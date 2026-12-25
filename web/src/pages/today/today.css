@@ -175,7 +175,7 @@
   }
   .proposal-todo:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
   .proposal-todo > b { flex: none; font-weight: 600; }
-  .proposal-todo > span { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+  .proposal-todo > span { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--ink-2); line-height: 18px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .proposal-todo > em { flex: none; margin-left: auto; color: var(--accent); font-style: normal; }
   /* 右栏和左栏同高：仓位建议、本周事件按内容高，标签组占剩下的高度，内容多了在标签里滚动。 */
   .today-todo { height: var(--today-col-h); }

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type NewsItem } from '../../api'
 import { strategyApi } from '../../api/endpoints'
-import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, StrategyItem, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
+import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -32,7 +32,7 @@ import { ProposalTodo } from './ProposalTodo'
 import { TodayBrief } from './TodayBrief'
 import { TodayNews } from './TodayNews'
 import { TodoTabs } from './TodoTabs'
-import { applyQuotes, briefPhaseTitle, bundleData, marketConclusion, showInitProgress, todayPhase, todoTabs, weekEvents, type TodoTabKey } from './todayModel'
+import { adviceBasis, applyQuotes, briefPhaseTitle, bundleData, marketConclusion, showInitProgress, todayPhase, todoTabs, weekEvents, type HomeStrategyState, type TodoTabKey } from './todayModel'
 import { startBootstrap } from '../../api/bootstrap'
 import { readMarketSnapshot, saveMarketSnapshot, shouldWriteMarketSnapshot, snapshotLabel } from '../../shellSnapshot'
 import './today.css'
@@ -74,8 +74,7 @@ export default function TodayPage() {
   const [mydayError, setMyDayError] = useState('')
   const [overview, setOverview] = useState<Overview>()
   const [overviewError, setOverviewError] = useState('')
-  const [strategy, setStrategy] = useState<StrategyItem>()
-  const [strategyNote, setStrategyNote] = useState('')
+  const [homeStrategy, setHomeStrategy] = useState<HomeStrategyState>({ status: 'loading' })
   const [fixing, setFixing] = useState('')
   const [primed, setPrimed] = useState<Primed | null>(null)
   const [lower, setLower] = useState<LowerPrimed | null>(null)
@@ -102,11 +101,8 @@ export default function TodayPage() {
   // 仓位卡只用近 60 个交易日（研究页的估值走势照常取全量）。
   const loadOverview = useCallback(() => api.overviewRecent(60).then((d) => { setOverview(d); publishOverview(d); setOverviewError('') }, (e) => setOverviewError(errText(e))), [publishOverview])
   // 仓位建议的依据：首页在用的那条策略，和策略库同一份数据。404 是首页参数没有对应的策略，不写依据。
-  const loadStrategy = useCallback(() => strategyApi.home().then((d) => { setStrategy(d); setStrategyNote('') }, (e) => {
-    const gone = e instanceof ApiError && e.status === 404
-    if (gone) setStrategy(undefined)
-    setStrategyNote(gone ? '' : '这条规则的回测暂时读不到')
-  }), [])
+  const loadStrategy = useCallback(() => strategyApi.home().then((item) => setHomeStrategy({ status: 'ok', item }),
+    (e) => setHomeStrategy((s) => (e instanceof ApiError && e.status === 404 ? { status: 'missing' } : { ...s, status: 'failed' }))), [])
   const reloadAll = useCallback(() => {
     void loadMarket()
     void loadMyDay()
@@ -139,7 +135,8 @@ export default function TodayPage() {
       const ov = bundleData(it.overview)
       if (ov) { setOverview(ov); publishOverview(ov); setOverviewError('') } else void loadOverview()
       const sg = bundleData(it.strategy)
-      if (sg) setStrategy(sg)
+      if (sg) setHomeStrategy({ status: 'ok', item: sg })
+      else if (it.strategy?.status === 404) setHomeStrategy({ status: 'missing' })
       else void loadStrategy()
       const hl = bundleData(it.health)
       if (hl) queryCache.set(QUERY_KEYS.dataHealth, hl)
@@ -180,8 +177,18 @@ export default function TodayPage() {
   // v9 L13-C：行业分类由后台单独同步，没有任务结束事件：缺的时候定时看，进度随之更新，取完自动换成云图。
   useVisibilityPoll(() => retryCloud(), cloudFix ? cloudFix.pollMs : null)
   useVisibilityPoll(() => loadStatus(), 60_000)
-  // 收盘同步后策略的回测在后台重算，算完换成结论。
-  useVisibilityPoll(() => loadStrategy(), strategy?.pending ? 30_000 : null)
+  // 仓位和依据只在同一版参数下一起显示。对不上时两样都立刻重取一次，还不行就每 30 秒再取；收盘同步后回测在后台重算，也这样等它算完。
+  const basis = adviceBasis(overview?.paramsVersion, homeStrategy)
+  const mismatch = overview && homeStrategy.item && homeStrategy.item.specVersion !== overview.paramsVersion ? `${overview.paramsVersion}|${homeStrategy.item.specVersion}` : ''
+  useEffect(() => {
+    if (!mismatch) return
+    void loadOverview()
+    void loadStrategy()
+  }, [mismatch, loadOverview, loadStrategy])
+  useVisibilityPoll(() => {
+    if (mismatch) void loadOverview()
+    return loadStrategy()
+  }, basis.retry || homeStrategy.item?.pending ? 30_000 : null)
 
   const live = !!status?.live || status?.phase === 'auction' || status?.phase === 'preopen'
   // 推送：指数 3 秒一跳、每轮全市场扫描后的家数；断线时每 12 秒兜底拉一次。
@@ -295,7 +302,7 @@ export default function TodayPage() {
         </div>
         <div className="today-col today-todo">
           <ProposalTodo items={myday?.proposals ?? []} onChanged={() => void loadMyDay()} />
-          <PositionPanel data={overview} error={overviewError} strategy={strategy} strategyNote={strategyNote} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
+          <PositionPanel data={overview} error={overviewError} strategy={basis.item} strategyNote={basis.note} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
           <WeekEventsBlock events={events} />
           <TodoTabs tabs={tabs} render={renderTab} picked={todoTab} onPick={setTodoTab} />
         </div>

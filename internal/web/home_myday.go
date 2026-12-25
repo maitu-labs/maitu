@@ -92,11 +92,12 @@ type mydayResponse struct {
 
 // mydayProposal 是首页提醒用的一份待处理提案；清单在点开预览时再取。
 type mydayProposal struct {
-	ID         int64  `json:"id"`
-	AccountID  int64  `json:"accountId"`
-	Strategy   string `json:"strategy"`
-	SignalDate string `json:"signalDate"`
-	Orders     int    `json:"orders"`
+	ID          int64  `json:"id"`
+	AccountID   int64  `json:"accountId"`
+	AccountName string `json:"accountName"`
+	Strategy    string `json:"strategy"`
+	SignalDate  string `json:"signalDate"`
+	Orders      int    `json:"orders"`
 }
 
 // mydaySec 是一只“我的”证券。
@@ -321,6 +322,14 @@ func (s *Server) mydayProposals(ctx context.Context) ([]mydayProposal, error) {
 	if err != nil {
 		return nil, err
 	}
+	accounts, err := s.store.SimAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accountNames := map[int64]string{}
+	for _, a := range accounts {
+		accountNames[a.ID] = a.Name
+	}
 	out := make([]mydayProposal, 0, len(items))
 	for _, p := range items {
 		var plan struct {
@@ -329,7 +338,7 @@ func (s *Server) mydayProposals(ctx context.Context) ([]mydayProposal, error) {
 		if err := json.Unmarshal(p.Plan, &plan); err != nil {
 			return nil, fmt.Errorf("提案 %d 的清单读不出来：%w", p.ID, err)
 		}
-		out = append(out, mydayProposal{ID: p.ID, AccountID: p.AccountID, Strategy: names[p.StrategyKey], SignalDate: p.SignalDate, Orders: len(plan.Orders)})
+		out = append(out, mydayProposal{ID: p.ID, AccountID: p.AccountID, AccountName: accountNames[p.AccountID], Strategy: names[p.StrategyKey], SignalDate: p.SignalDate, Orders: len(plan.Orders)})
 	}
 	return out, nil
 }
@@ -536,7 +545,7 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 	out := map[string][]mydayReason{}
 	// 盘中异动（V2 采集缓冲，按代码合并成“14:09 大单卖出 1159 手 等 23 条”）。
 	if s.tdxMonitor != nil {
-		res := s.tdxMonitor.Unusual(ctx, 200, mine, true)
+		res, unusual := s.tdxMonitor.UnusualByCode(ctx, mine)
 		switch {
 		case !res.Available:
 			sources["unusual"] = map[string]any{"available": false, "reason": res.Reason}
@@ -549,7 +558,7 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 			if len(res.Day) == 10 && res.Day != local.Format(time.DateOnly) {
 				day = res.Day[5:]
 			}
-			out = mergeReasons(out, unusualReasons(res.Items, day))
+			out = mergeReasons(out, unusualReasons(unusual, day))
 		}
 	}
 	since := dayStartMS(local)
@@ -604,48 +613,32 @@ func moveReasons(code, name, day string, price, pre float64) []mydayReason {
 // unusualPrice 是异动白话开头的成交价（“8.98 元大单卖出 1.8 万手”），标签里去掉，悬停里保留。
 var unusualPrice = regexp.MustCompile(`^[\d.]+ 元`)
 
-// unusualReasons 把同一只股票的多条异动合成一条：标签写最近一条的时间、内容和总条数（“14:09 大单卖出 1159 手 等 23 条”），
+// unusualReasons 把每只股票的异动写成一条：标签写最近一条的时间、内容和总条数（“14:09 大单卖出 1159 手 等 23 条”），
 // 带价格的原句放悬停。day 是异动所在的日期（MM-DD），今天的为空。
-func unusualReasons(items []job.UnusualItem, day string) map[string][]mydayReason {
-	type agg struct {
-		n      int
-		latest job.UnusualItem
-	}
-	by := map[string]*agg{}
-	for _, it := range items {
-		a := by[it.Code]
-		if a == nil {
-			a = &agg{latest: it}
-			by[it.Code] = a
-		}
-		a.n++
-		if it.Time > a.latest.Time {
-			a.latest = it
-		}
-	}
+func unusualReasons(by map[string]job.UnusualCount, day string) map[string][]mydayReason {
 	out := map[string][]mydayReason{}
 	for code, a := range by {
-		text := strings.TrimSpace(a.latest.Text)
+		text := strings.TrimSpace(a.Latest.Text)
 		if text == "" {
-			text = strings.TrimSpace(a.latest.Desc)
+			text = strings.TrimSpace(a.Latest.Desc)
 		}
-		clock := strings.TrimSpace(day + " " + shortClock(a.latest.Time))
+		clock := strings.TrimSpace(day + " " + shortClock(a.Latest.Time))
 		label := strings.TrimSpace(clock + " " + clipRunes(unusualPrice.ReplaceAllString(text, ""), 20))
 		detail := clipRunes(text, 40)
-		if a.n > 1 {
-			label += fmt.Sprintf(" 等 %d 条", a.n)
-			detail += fmt.Sprintf("（共 %d 条盘中异动）", a.n)
+		if a.N > 1 {
+			label += fmt.Sprintf(" 等 %d 条", a.N)
+			detail += fmt.Sprintf("（共 %d 条盘中异动）", a.N)
 		}
 		tone := ""
 		switch {
-		case a.latest.Dir > 0:
+		case a.Latest.Dir > 0:
 			tone = "up"
-		case a.latest.Dir < 0:
+		case a.Latest.Dir < 0:
 			tone = "down"
 		}
 		// 大盘股每天都有几条大单异动，10 条以上才算“需要看”。
 		sev := 1
-		if a.n >= 10 {
+		if a.N >= 10 {
 			sev = 2
 		}
 		out[code] = append(out[code], mydayReason{Kind: "unusual", Tone: tone, Text: label, Detail: detail, Sev: sev, Time: clock})
@@ -1082,7 +1075,7 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	return out
 }
 
-// mydaySignature 是“我的今天”原因来源的指纹（异动条数、最新相关资讯、最新告警、待处理提案），变化时通知前端重取。
+// mydaySignature 是“我的今天”原因来源的指纹（每只股票的异动条数和最近一条、最新相关资讯、最新告警、待处理提案），变化时通知前端重取。
 func (s *Server) mydaySignature(ctx context.Context) string {
 	mine, _, _ := s.loadMine(ctx)
 	codes := make([]string, 0, len(mine))
@@ -1094,8 +1087,12 @@ func (s *Server) mydaySignature(ctx context.Context) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "n%d", len(mine))
 	if s.tdxMonitor != nil && len(mineCodes) > 0 {
-		res := s.tdxMonitor.Unusual(ctx, 200, mineCodes, true)
-		fmt.Fprintf(&b, "|u%d", len(res.Items))
+		res, unusual := s.tdxMonitor.UnusualByCode(ctx, mineCodes)
+		fmt.Fprintf(&b, "|u%s", res.Day)
+		for _, code := range slices.Sorted(maps.Keys(unusual)) {
+			c := unusual[code]
+			fmt.Fprintf(&b, ";%s:%d:%s:%s", code, c.N, c.Latest.Time, c.Latest.Text)
+		}
 	}
 	if len(codes) > 0 {
 		if news, err := s.store.News(ctx, store.NewsQuery{Codes: codes, SinceTS: dayStartMS(s.now().In(ds.Shanghai)), Limit: 1}); err == nil && len(news) > 0 {

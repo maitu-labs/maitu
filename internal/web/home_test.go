@@ -124,11 +124,11 @@ func TestMyDayReasonRules(t *testing.T) {
 	if ratio, ok := intradayVolumeRatio(amounts, 1.6e8, 0); ok {
 		t.Fatalf("开盘 15 分钟内不判放量：%v", ratio)
 	}
-	un := unusualReasons([]job.UnusualItem{
+	un := unusualReasons(job.CountUnusual([]job.UnusualItem{
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:01:00"}, Text: "大单买入", Dir: 1},
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:05:00"}, Text: "5 分钟涨 1.2%", Dir: 1},
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:03:00"}, Text: "大单买入", Dir: 1},
-	}, "")
+	}, map[string]bool{"600519": true}), "")
 	if r := un["600519"]; len(r) != 1 || r[0].Text != "10:05 5 分钟涨 1.2% 等 3 条" || r[0].Detail != "5 分钟涨 1.2%（共 3 条盘中异动）" || r[0].Sev != 1 || r[0].Time != "10:05" {
 		t.Fatalf("异动合并：%+v", r)
 	}

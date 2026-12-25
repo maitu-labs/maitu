@@ -165,7 +165,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
           <a className="ml-auto" href={pageHref('news')}>全部 → 资讯页</a>
         </div>
       )}
-      {preview && <ProposalPreview accountId={accountId} proposal={preview} names={view.names} matchDate={matchDate} strategyNames={strategyNames}
+      {preview && <ProposalPreview account={view.account} proposal={preview} names={view.names} matchDate={matchDate} strategyNames={strategyNames}
         onChanged={onChanged} onClose={() => setPreview(null)} />}
     </section>
   )

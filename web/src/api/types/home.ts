@@ -48,7 +48,7 @@ export type MyDayHoldings = {
   value: number | null; dayPnL: number | null; dayPnLPct: number | null; equity: number | null; stockWeight: number | null; note?: string
 }
 /** 等主人处理的调仓提案（全部模拟账户，最新的在前）；清单点开预览时再取。 */
-export type MyDayProposal = { id: number; accountId: number; strategy: string; signalDate: string; orders: number }
+export type MyDayProposal = { id: number; accountId: number; accountName: string; strategy: string; signalDate: string; orders: number }
 export type MyDay = {
   asOf: string; counts: Partial<Record<'mine' | 'hold' | 'watch' | 'flagged', number>>
   rows: MyDayRow[]; holdings: MyDayHoldings

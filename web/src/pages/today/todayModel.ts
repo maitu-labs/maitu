@@ -5,7 +5,7 @@ import type { InitStatus } from '../../api/types'
 import { bjDateTime } from '../../fmt.ts'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
-import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayProposal, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
+import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayProposal, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, StrategyItem, Watchworthy } from '../../api/types'
 
 export function showInitProgress(initializing: boolean, init?: InitStatus) {
   return initializing || initVisible(init)
@@ -291,14 +291,35 @@ export function reasonLine(r: Pick<MyDayReason, 'kind' | 'text' | 'detail' | 'ti
   return [r.time, r.kind === 'unusual' && r.detail ? '' : reasonText(r, stale), r.detail].filter(Boolean).join(' ')
 }
 
-/** 待处理提案那一行；没有提案时为空，页面不留位置。 */
+/** 一份提案怎么称呼：“估值档持仓 · 账户名”；有别的账户同名（或没有名字）时带上账户号。 */
+export function proposalLabel(p: MyDayProposal, all: readonly MyDayProposal[]): string {
+  const same = all.some((x) => x.accountId !== p.accountId && x.accountName === p.accountName)
+  return `${p.strategy || '调仓'} · ${p.accountName || '模拟账户'}${same || !p.accountName ? ` #${p.accountId}` : ''}`
+}
+
+/** 待处理提案那一行，每份写明策略和账户；没有提案时为空，页面不留位置。 */
 export function proposalTodoText(items: readonly MyDayProposal[] | null | undefined): { head: string; names: string; title: string } | null {
   if (!items?.length) return null
   return {
     head: `${items.length} 条提案待处理`,
-    names: [...new Set(items.map((p) => p.strategy || '调仓'))].join('、'),
-    title: items.map((p) => `${p.strategy || '调仓'} · ${p.signalDate.slice(5)} 收盘后生成 · ${p.orders} 笔委托`).join('\n'),
+    names: items.map((p) => proposalLabel(p, items)).join('、'),
+    title: items.map((p) => `${proposalLabel(p, items)} · ${p.signalDate.slice(5)} 收盘后生成 · ${p.orders} 笔委托`).join('\n'),
   }
+}
+
+/** 首页在用的那条策略取到哪一步：missing 是接口答复没有对应的策略（404）；failed 时 item 还是上一次取到的。 */
+export type HomeStrategyState = { status: 'loading' | 'ok' | 'missing' | 'failed'; item?: StrategyItem }
+
+/**
+ * 仓位建议下面写什么依据：只有策略版本和仓位用的参数版本相同才放在一起，免得别处换了首页策略后拿旧依据配新仓位（或反过来）。
+ * 不同版或读不到时写明，retry 表示要接着取；没有对应的策略时留空。
+ */
+export function adviceBasis(paramsVersion: string | undefined, s: HomeStrategyState): { item?: StrategyItem; note: string; retry: boolean } {
+  if (!paramsVersion || s.status === 'loading' || s.status === 'missing') return { note: '', retry: false }
+  const retry = s.status === 'failed'
+  if (s.item?.specVersion === paramsVersion) return { item: s.item, note: '', retry }
+  if (retry) return { note: '这条规则的回测暂时读不到，稍后自动再取', retry }
+  return { note: '首页策略刚换过，仓位和依据还没对上，正在重新取', retry: true }
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

@@ -16,9 +16,9 @@ import { blockedRemedy, temperatureDimsNote, temperatureMissingDims } from './to
  */
 export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, strategy, strategyNote }: {
   data: Overview | undefined
-  /** 首页在用的那条策略，没取到时为空。 */
+  /** 首页在用的那条策略；没取到、或和这个仓位不是同一版参数时为空（adviceBasis）。 */
   strategy?: StrategyItem
-  /** 依据读不到时的一句话。 */
+  /** 依据写不出来时的一句话。 */
   strategyNote?: string
   error: string
   onFix: () => void

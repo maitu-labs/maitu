@@ -5,24 +5,58 @@ import test from 'node:test'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 import { strategyVerdict } from '../../strategyVerdict.ts'
-import { proposalTodoText, reasonLine } from './todayModel.ts'
+import { proposalCheckNote } from '../portfolio/portfolioModel.ts'
+import { adviceBasis, proposalTodoText, reasonLine } from './todayModel.ts'
 
 const { PositionPanel } = await import('./PositionPanel.tsx')
 const { MyDayItem } = await import('./MyDayPanel.tsx')
 const { ProposalTodo } = await import('./ProposalTodo.tsx')
+const { ProposalPreview } = await import('../../ProposalPreview.tsx')
 const { StrategyCard } = await import('../strategy/library/StrategyCard.tsx')
 const h = React.createElement
 const html = (el) => ReactDOMServer.renderToStaticMarkup(el)
 
-const proposal = (over = {}) => ({ id: 10, accountId: 1, strategy: '估值档持仓', signalDate: '2026-12-25', orders: 1, ...over })
+const proposal = (over = {}) => ({ id: 10, accountId: 1, accountName: '主账户', strategy: '估值档持仓', signalDate: '2026-12-25', orders: 1, ...over })
 
 test('待处理提案：有才写一行，没有时什么都不渲染', () => {
   assert.equal(proposalTodoText([]), null)
   assert.equal(proposalTodoText(undefined), null)
   assert.equal(html(h(ProposalTodo, { items: [], onChanged() {} })), '')
-  assert.deepEqual(proposalTodoText([proposal()]), { head: '1 条提案待处理', names: '估值档持仓', title: '估值档持仓 · 12-25 收盘后生成 · 1 笔委托' })
-  assert.equal(proposalTodoText([proposal(), proposal({ id: 11, strategy: '200 日均线择时' }), proposal({ id: 12, accountId: 2 })]).names, '估值档持仓、200 日均线择时')
+  assert.deepEqual(proposalTodoText([proposal()]), { head: '1 条提案待处理', names: '估值档持仓 · 主账户', title: '估值档持仓 · 主账户 · 12-25 收盘后生成 · 1 笔委托' })
+  assert.equal(proposalTodoText([proposal(), proposal({ id: 12, accountId: 2, accountName: '小账户' })]).names, '估值档持仓 · 主账户、估值档持仓 · 小账户', '两个账户跟同一条策略也分得开')
+  assert.equal(proposalTodoText([proposal(), proposal({ id: 12, accountId: 2 })]).names, '估值档持仓 · 主账户 #1、估值档持仓 · 主账户 #2', '账户同名时带账户号')
   assert.match(html(h(ProposalTodo, { items: [proposal()], onChanged() {} })), /1 条提案待处理.*估值档持仓.*预览/)
+})
+
+test('提案预览：标题写明账户名和账户号；换到另一份之前不能批准；写明出提案时的体检', () => {
+  const full = (over = {}) => ({ id: 10, strategyId: -1, strategyName: '估值档持仓', signalDate: '2026-12-25', mode: 'proposal', status: 'pending', plan: { targets: [], orders: [{ code: '510300', side: 'buy', qty: 100 }], note: '' }, ...over })
+  const view = (over) => html(h(ProposalPreview, { account: { id: 2, name: '小账户' }, proposal: full(), names: {}, onChanged() {}, onClose() {}, ...over }))
+  const approve = (m) => /<button[^>]*btn-primary[^>]*>/.exec(m)[0]
+  assert.match(view(), /小账户 #2 的调仓提案/)
+  assert.doesNotMatch(approve(view()), /disabled/)
+  assert.match(approve(view({ loading: true })), /disabled/)
+  assert.match(view({ switcher: (busy) => h('i', null, `可换:${!busy}`) }), /可换:true/)
+  assert.match(view({ proposal: full({ checkStatus: 'fail' }) }), /体检没通过。仍可批准/)
+  assert.match(view({ proposal: full({ checkStatus: 'none' }) }), /还没体检/)
+  assert.doesNotMatch(approve(view({ proposal: full({ checkStatus: 'fail' }) })), /disabled/, '只提醒，不拦人工批准')
+  assert.equal(view({ proposal: full({ checkStatus: 'fail', reason: '这条策略体检未通过；今天改为提案审批，需要你确认' }) }).match(/体检/g).length, 1, '原因里写过的不说两遍')
+  for (const s of ['pass', 'unsupported', undefined]) assert.equal(proposalCheckNote(s), '')
+})
+
+test('仓位和依据只有同一版参数才放在一起；对不上、读不到都写明并接着取，没有对应的策略留空', () => {
+  const item = { specVersion: 'a' }
+  assert.deepEqual(adviceBasis('a', { status: 'ok', item }), { item, note: '', retry: false })
+  const changed = adviceBasis('b', { status: 'ok', item })
+  assert.equal(changed.item, undefined, '旧依据不配新仓位')
+  assert.match(changed.note, /还没对上/)
+  assert.equal(changed.retry, true)
+  const failed = adviceBasis('b', { status: 'failed', item })
+  assert.equal(failed.item, undefined, '重取失败时也不拿旧的顶上')
+  assert.match(failed.note, /读不到/)
+  assert.deepEqual(adviceBasis('a', { status: 'failed', item }), { item, note: '', retry: true }, '同一版的旧依据照常显示')
+  assert.match(adviceBasis('a', { status: 'failed' }).note, /读不到/)
+  for (const s of [{ status: 'missing' }, { status: 'loading' }]) assert.deepEqual(adviceBasis('a', s), { note: '', retry: false })
+  assert.deepEqual(adviceBasis(undefined, { status: 'ok', item }), { note: '', retry: false }, '仓位还没到')
 })
 
 const strategy = (over = {}) => ({
