@@ -43,7 +43,7 @@ const (
 
 	// v7 W1：极速同步部分失败（例如 10 年国债、两融没取到）时按 Retry 间隔重试，最多这么多次，之后按已有数据继续推送、收尾。
 	settingFastPartialRetry = "schedule.fast.partial"   // 值是“日期:已重试次数”
-	settingCoreRetryDue     = "schedule.core_retry.due" // 不影响当天打分的部分失败：后台只同步核心指标的时刻（RFC3339）
+	settingCoreRetryDue     = "schedule.core_retry.due" // 不影响当天打分的部分失败：原交易日|后台同步时刻（RFC3339）
 	// FastPartialMaxRetries：极速同步部分失败后最多再试几次（数据健康“今日例行同步”一行引用）。
 	FastPartialMaxRetries = 3
 )
@@ -553,7 +553,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		syncFn = s.syncCore
 	}
 	syncErr := syncFn(ctx)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.runner.life.Closing() || errors.Is(syncErr, ErrShuttingDown) {
 		return
 	}
 	// v7 W1：部分失败不是失败（照常排全市场同步、照常打分），但也不是“数据完整”：见下方按次数重试。
@@ -751,14 +751,23 @@ func (s *Scheduler) laggedOnlyDegrade(ctx context.Context, date string) ([]strin
 // queueCoreRetry：部分失败但不影响当天打分时，安排 Retry 之后在后台只同步一次核心指标（第 n 次重试）。
 func (s *Scheduler) queueCoreRetry(ctx context.Context, now time.Time, n int) {
 	due := now.Add(s.Retry)
-	if err := s.runner.store.SetSetting(ctx, settingCoreRetryDue, due.Format(time.RFC3339Nano)); err != nil {
+	if due.After(s.coreRetryDeadline(ctx, now)) {
+		return
+	}
+	value := now.Format(time.DateOnly) + "|" + due.Format(time.RFC3339Nano)
+	if err := s.runner.store.SetSetting(ctx, settingCoreRetryDue, value); err != nil {
 		s.logf("调度：保存核心指标重试时间失败：%v", err)
 		return
 	}
 	s.logf("调度：%s 极速同步部分失败，没取到的项不进今天的打分，照常推送；%v 后后台第 %d 次重试（最多 %d 次）", now.Format(time.DateOnly), s.Retry, n, FastPartialMaxRetries)
 }
 
-// tickCoreRetry 在到点后只同步一次核心指标（不设极速预算）；仍部分失败且次数没用完就再排一次，22:00 或换日后作废。
+func (s *Scheduler) coreRetryDeadline(ctx context.Context, now time.Time) time.Time {
+	_, deadline := s.window(ctx)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai).Add(deadline)
+}
+
+// tickCoreRetry 在到点后只同步一次核心指标（不设极速预算）；仍部分失败且次数没用完就再排一次，过了配置的截止时间或换日后作废。
 func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
 	if s.syncCore == nil || s.runner == nil || s.runner.store == nil {
 		return
@@ -768,24 +777,35 @@ func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
 	if err != nil || v == "" {
 		return
 	}
-	due, err := time.Parse(time.RFC3339Nano, v)
-	if err != nil || now.Before(due) {
-		if err != nil {
-			_ = st.SetSetting(ctx, settingCoreRetryDue, "")
-		}
+	today := now.Format(time.DateOnly)
+	day, stamp, ok := strings.Cut(v, "|")
+	if !ok && s.fastPartialRetries(ctx, today) > 0 {
+		// 旧队列只存到期时间，用当天的重试计数确认原交易日。
+		day, stamp = today, v
+	}
+	due, err := time.Parse(time.RFC3339Nano, stamp)
+	deadline := s.coreRetryDeadline(ctx, now)
+	if err != nil || day != today || due.In(ds.Shanghai).Format(time.DateOnly) != today || due.After(deadline) || now.After(deadline) {
+		_ = st.SetSetting(ctx, settingCoreRetryDue, "")
 		return
 	}
-	today := now.Format(time.DateOnly)
-	if due.In(ds.Shanghai).Format(time.DateOnly) != today || now.Hour() >= 22 {
+	if now.Before(due) {
+		return
+	}
+	open, err := st.IsTradingDay(ctx, today)
+	if err != nil {
+		return
+	}
+	if !open {
 		_ = st.SetSetting(ctx, settingCoreRetryDue, "")
 		return
 	}
 	err = s.syncCore(ctx)
-	if errors.Is(err, ErrBusy) || ctx.Err() != nil {
+	if errors.Is(err, ErrBusy) || ctx.Err() != nil || s.runner.life.Closing() {
 		return // 有别的任务在跑：下一分钟再看
 	}
 	_ = st.SetSetting(ctx, settingCoreRetryDue, "")
-	if !errors.Is(err, ErrSyncPartial) {
+	if !errors.Is(err, ErrSyncPartial) && !errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
 	if n, ok := s.nextFastPartialRetry(ctx, today); ok {

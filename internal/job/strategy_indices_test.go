@@ -100,3 +100,32 @@ func TestStrategyIndexFetchesAndPersistsMissingGlobalHistory(t *testing.T) {
 		t.Fatalf("global history fetched %d times", calls.Load())
 	}
 }
+
+func TestBenchmarkRejectsStaleTail(t *testing.T) {
+	now := at("2026-12-25", "18:00")
+	s, _ := newTestScheduler(t, &now)
+	r := s.runner
+	r.now = func() time.Time { return now }
+	ctx := t.Context()
+	failed := errors.New("upstream unavailable")
+	r.indexFallback = func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error) {
+		return "", nil, failed
+	}
+	for _, code := range []string{"399006", "global:NDX"} {
+		if err := r.store.UpsertIndexBars(ctx, code, "fixture", []ds.IndexDailyBar{{Date: "2026-12-23", Close: 95}, {Date: "2026-12-24", Close: 100}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pts := []backtest.CustomSeriesPoint{{Date: "2026-12-24"}, {Date: "2026-12-25"}}
+	spec := backtest.CustomSpec{Benchmark: "399006"}
+	if err := r.applyStrategyBenchmark(ctx, pts, spec, true); !errors.Is(err, failed) {
+		t.Errorf("lost cause: %v", err)
+	}
+	if err := r.applyStrategyBenchmark(ctx, pts, spec, false); err == nil {
+		t.Error("missing benchmark silently carried")
+	}
+	spec.Benchmark = "global:NDX"
+	if err := r.applyStrategyBenchmark(ctx, pts, spec, false); err != nil || pts[1].BenchmarkClose != 100 {
+		t.Errorf("holiday: %v %v", pts, err)
+	}
+}

@@ -165,10 +165,13 @@ func latestWeekday(t time.Time) time.Time {
 }
 
 func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessDomain, error) {
-	marketDate, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
-	marketDate = latestWeekday(marketDate)
-	expected := marketDate.Format(time.DateOnly)
-	prior := latestWeekday(marketDate.AddDate(0, 0, -1)).Format(time.DateOnly)
+	days, err := s.store.TradingCalendar(ctx, "", ds.LatestFinalDate(now))
+	if err != nil {
+		return nil, err
+	}
+	cal := job.HealthCalendar{TradingCalendar: days}
+	expected := cal.Expected(now)
+	prior := cal.Previous(expected)
 	global := job.GlobalIndexExpected(now)
 	coverage, err := s.store.Coverage(ctx)
 	if err != nil {
@@ -317,6 +320,9 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 	if err != nil {
 		return m, err
 	}
+	// 其他数据域计算期间，后台可能又写入了一根已收盘的 K 线。
+	// 只用读取后的时刻核实它已收盘，落后阈值仍相对本次检查的起点。
+	readAt := s.now()
 	latest := map[string]int64{}
 	for _, item := range rows {
 		if item.Market != "spot" {
@@ -343,7 +349,7 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 			closed := time.UnixMilli(last).Add(duration)
 			at := closed.In(ds.Shanghai).Format("2006-01-02 15:04")
 			m.Latest = max(m.Latest, at)
-			if !closed.After(now) && now.Sub(closed) <= max(duration+grace, 30*time.Minute) {
+			if (!closed.After(now) || !closed.After(readAt)) && now.Sub(closed) <= max(duration+grace, 30*time.Minute) {
 				m.Current++
 			} else {
 				m.Lagging = append(m.Lagging, symbol+" "+interval+" 停在 "+at)

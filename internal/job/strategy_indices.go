@@ -14,12 +14,21 @@ import (
 	"market-thermometer/internal/store"
 )
 
+type indexLoadMode int
+
+const (
+	indexOnDemand indexLoadMode = iota
+	indexWarmup
+	indexBenchmark
+)
+
 // LoadStrategyIndex keeps the index close history in DuckDB and fills missing ranges on demand.
 func (r *Runner) LoadStrategyIndex(ctx context.Context, code, from, to string, refresh bool) ([]ds.IndexDailyBar, error) {
-	return r.loadStrategyIndex(ctx, code, from, to, refresh, true)
+	return r.loadStrategyIndex(ctx, code, from, to, refresh, indexOnDemand)
 }
 
-func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, refresh, shareFetch bool) ([]ds.IndexDailyBar, error) {
+func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, refresh bool, mode indexLoadMode) ([]ds.IndexDailyBar, error) {
+	shareFetch := mode != indexWarmup
 	def, ok := ds.LookupStrategyIndex(code)
 	if !ok {
 		return nil, fmt.Errorf("未知指数代码：%s", code)
@@ -76,7 +85,9 @@ func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, r
 		_ = r.fillStrategyIndex(ctx, def, "head", start, first.AddDate(0, 0, -1), now, shareFetch)
 	}
 	if last.Before(end) {
-		_ = r.fillStrategyIndex(ctx, def, "tail", last.AddDate(0, 0, 1), end, now, shareFetch)
+		if err := r.fillStrategyIndex(ctx, def, "tail", last.AddDate(0, 0, 1), end, now, shareFetch); err != nil && mode == indexBenchmark {
+			return nil, fmt.Errorf("补取至 %s 失败：%w", to, err)
+		}
 	}
 	return read()
 }
@@ -189,11 +200,37 @@ func (r *Runner) applyStrategyBenchmark(ctx context.Context, points []backtest.C
 	if to < from {
 		return nil
 	}
-	bars, err := r.LoadStrategyIndex(ctx, spec.Benchmark, from, to, refresh)
+	// 基准末尾只允许跨过明确的休市日。不要用目标市场的休市表替代基准市场。
+	end, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return err
+	}
+	var required string
+	switch spec.Benchmark {
+	case "global:SPX", "global:NDX", "global:VIX":
+		required = (&USMarket{st: r.store}).lastOpenDay(ctx, to)
+	default:
+		if strings.HasPrefix(spec.Benchmark, "global:") {
+			// 其他海外市场没有专用日历，工作日缺数保守报缺。
+			for end.Weekday() == time.Saturday || end.Weekday() == time.Sunday {
+				end = end.AddDate(0, 0, -1)
+			}
+			required = end.Format(time.DateOnly)
+		} else {
+			required, err = r.store.PrevTradingDay(ctx, end.AddDate(0, 0, 1).Format(time.DateOnly))
+			if err != nil {
+				return err
+			}
+		}
+	}
+	bars, err := r.loadStrategyIndex(ctx, spec.Benchmark, from, required, refresh, indexBenchmark)
 	if err != nil {
 		return fmt.Errorf("读取回测基准 %s：%w", spec.Benchmark, err)
 	}
-	if len(bars) < 2 || bars[0].Date > from || bars[len(bars)-1].Date < from {
+	if len(bars) == 0 || bars[len(bars)-1].Date < required {
+		return fmt.Errorf("基准 %s 缺少 %s 的收盘数据，请同步后重试或缩短区间", spec.Benchmark, required)
+	}
+	if len(bars) < 2 || bars[0].Date > from {
 		return fmt.Errorf("基准 %s 缺少回测区间内可用的日线，请同步后重试或缩短区间", spec.Benchmark)
 	}
 	var price float64

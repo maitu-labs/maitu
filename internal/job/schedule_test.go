@@ -897,3 +897,83 @@ func TestScoredTodayTreatsNoScoreAsIncomplete(t *testing.T) {
 		t.Fatalf("只缺滞后维度时推送说明原因：%s", got)
 	}
 }
+
+func TestCoreDeadlineRetriesWithoutCancelingDay(t *testing.T) {
+	clock := at("2026-12-25", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	s.sync = func(ctx context.Context) error {
+		_, id, err := s.runner.begin(ctx, "sync-core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 用已过期的内部期限代替五分钟等待，外层调度仍在运行。
+		expired, cancel := context.WithDeadline(s.runner.jobContext, time.Now().Add(-time.Second))
+		defer cancel()
+		s.runner.jobContext = expired
+		st := s.runner.finish(id, "partial", "")
+		if st.State != "failed" || !strings.Contains(strings.Join(st.Log, ""), "超时") {
+			t.Errorf("status=%+v", st)
+		}
+		return syncStatusErr(st, nil)
+	}
+	s.tick(ctx)
+	if done, _ := s.runner.store.Setting(ctx, SettingScheduleDone); done != "" || !s.nextAttempt().After(clock) {
+		t.Errorf("done=%q next=%v", done, s.nextAttempt())
+	}
+}
+
+func TestCoreRetryRespectsTradingDateAndWindow(t *testing.T) {
+	clock := at("2026-12-25", "22:15")
+	s, pr := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "23:59"); err != nil {
+		t.Fatal(err)
+	}
+	s.queueCoreRetry(ctx, clock, 1)
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != 1 {
+		t.Errorf("same-day retry count %d", pr.coreSyncs)
+	}
+	clock = at("2026-12-25", "23:40")
+	s.queueCoreRetry(ctx, clock, 2)
+	before := pr.coreSyncs
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != before {
+		t.Error("retried after midnight")
+	}
+	clock = at("2026-12-25", "20:10")
+	s.queueCoreRetry(ctx, clock, 2)
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "20:30"); err != nil {
+		t.Fatal(err)
+	}
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != before {
+		t.Error("ignored changed deadline")
+	}
+	if v, err := s.runner.store.Setting(ctx, settingCoreRetryDue); err != nil || v != "" {
+		t.Errorf("expired retry still queued %q %v", v, err)
+	}
+}
+
+func TestCoreUsesOfficialCalendar(t *testing.T) {
+	now := at("2026-12-25", "19:00")
+	s, _ := newTestScheduler(t, &now)
+	st := s.runner.store
+	ctx := t.Context()
+	var days []store.CalendarDay
+	for d := 1; d <= 31; d++ {
+		date := time.Date(2026, 12, d, 0, 0, 0, 0, ds.Shanghai)
+		days = append(days, store.CalendarDay{Date: date.Format(time.DateOnly), Open: d != 25 && d != 23 && date.Weekday() != time.Saturday && date.Weekday() != time.Sunday})
+	}
+	if _, err := st.ApplyOfficialCalendar(ctx, days, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2026-12-22", Value: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := CheckCoreInputs(ctx, st, nil, market.CN, now, false)
+	if err != nil || len(inputs) == 0 || inputs[0].Expected != "2026-12-24" || inputs[0].Lag != 1 {
+		t.Fatalf("inputs=%+v err=%v", inputs, err)
+	}
+}

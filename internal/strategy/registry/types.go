@@ -84,6 +84,8 @@ type BacktestSummary struct {
 	Benchmark    string   `json:"benchmark,omitempty"`
 	DataTo       string   `json:"dataTo,omitempty"`
 	ComputedAt   string   `json:"computedAt,omitempty"`
+
+	BenchmarkChecked bool `json:"benchmarkChecked,omitempty"` // 自选基准已校验区间末尾
 }
 
 // Binding 是策略与模拟盘账户的绑定摘要。

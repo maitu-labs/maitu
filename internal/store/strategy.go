@@ -722,6 +722,17 @@ func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]
 		if err := rows.Scan(&st.Key, &st.SpecVersion, &st.DataTo, &bt, &ck, &st.ComputedAt); err != nil {
 			return nil, err
 		}
+		// 旧版自选指数基准可能把缺失尾段算成零收益。仅让摘要失效，
+		// 由策略库原队列重算，保留策略版本与模拟盘依赖的体检记录。
+		var summary struct {
+			Benchmark        string
+			BenchmarkChecked bool
+		}
+		if json.Unmarshal([]byte(bt), &summary) == nil && !summary.BenchmarkChecked {
+			if _, ok := ds.LookupStrategyIndex(summary.Benchmark); ok {
+				bt = "null"
+			}
+		}
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		out[st.Key] = append(out[st.Key], st)
 	}

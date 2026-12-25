@@ -654,3 +654,32 @@ func TestUSQuotePollingAfterClose(t *testing.T) {
 		t.Fatalf("收盘 10 分钟后只补新主题：%v", got)
 	}
 }
+
+func TestUSBarsRequirePublishedFinal(t *testing.T) {
+	u, src, st := newUSTest(t, time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai))
+	src.vols = map[string]float64{}
+	ctx := t.Context()
+	u.RunOnce(ctx)
+	if done, err := st.Setting(ctx, settingUSBarsDone); err != nil || done != "" {
+		t.Errorf("empty response marked done %q %v", done, err)
+	}
+	src.vols["2026-12-16"] = 1
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil {
+		t.Error("overlap alone counted as success")
+	}
+	src.vols["2026-12-17"] = 1
+	now := u.now()
+	u.now = func() time.Time { return now }
+	now = now.Add(usEnsureFailRetry)
+	requests := len(src.barReqs)
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil || len(src.barReqs) != requests {
+		t.Error("retried unpublished data too soon")
+	}
+	now = now.Add(usEnsureRetry)
+	if err := u.EnsureBars(ctx, "NVDA"); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(ctx, USMarketID, "NVDA"); last != "2026-12-17" {
+		t.Errorf("last=%q", last)
+	}
+}

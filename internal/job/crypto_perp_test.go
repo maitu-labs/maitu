@@ -379,3 +379,76 @@ func TestPerpSyncSpotBasisFillsMissing(t *testing.T) {
 		t.Fatalf("现货源未安装应跳过 n=%d err=%v", n, err)
 	}
 }
+
+func TestPerpResumesRecentStatsAfterDowntime(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	src := &fakePerpSource{name: "binance"}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	ctx := t.Context()
+	if err := st.SaveOpenInterest(ctx, src.name, "BTCUSDT", "5m", []ds.OpenInterest{{T: now.AddDate(0, 0, -45).UnixMilli(), OIUSD: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	// 正常配置的 5m 只回填两天，停机后的增量同样不能越过这个边界。
+	if _, err := c.perpSyncOI(ctx, src, src.name, "BTCUSDT", "5m", 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.oWindows) != 1 || src.oWindows[0] != [2]int64{now.AddDate(0, 0, -2).UnixMilli(), now.UnixMilli()} {
+		t.Errorf("two day window=%v", src.oWindows)
+	}
+	stale := now.AddDate(0, 0, -45).UnixMilli()
+	ls := &fakeLSRSource{fakePerpSource: fakePerpSource{name: src.name}}
+	if err := st.SaveLongShort(ctx, src.name, "BTCUSDT", "5m", []ds.LongShort{{T: stale, Ratio: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.perpSyncLSR(ctx, ls, src.name, "BTCUSDT", "5m", 2); err != nil {
+		t.Fatal(err)
+	}
+	flow := &fakeFlowSource{fakePerpSource: fakePerpSource{name: src.name}}
+	for _, kind := range []string{store.CryptoFlowTaker, store.CryptoFlowTopPosition} {
+		if err := st.SaveCryptoFlow(ctx, src.name, "BTCUSDT", kind, "5m", []store.CryptoFlowPoint{{T: stale, Ratio: 1}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.perpSyncFlow(ctx, flow, src.name, "BTCUSDT", kind, "5m", 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, wins := range [][][2]int64{ls.lWindows, flow.takerWins, flow.topWins} {
+		if len(wins) != 1 || wins[0] != src.oWindows[0] {
+			t.Errorf("inconsistent windows=%v", wins)
+		}
+	}
+	src.oWindows = nil
+	// 更长的窗口也要先裁剪保留期，空段继续往前扫。
+	for range 2 {
+		if _, err := c.perpSyncOI(ctx, src, src.name, "BTCUSDT", "5m", 60); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(src.oWindows) != 2 || src.oWindows[0][1] != now.UnixMilli() || src.oWindows[1][1] != src.oWindows[0][0] || src.oWindows[1][0] < now.AddDate(0, 0, -30).UnixMilli() {
+		t.Errorf("windows=%v", src.oWindows)
+	}
+}
+
+func TestPerpNewContractFundingBackfill(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	listed := now.AddDate(0, 0, -30).UnixMilli()
+	src := &fakePerpSource{name: "binance", funding: func(from, to int64) ([]ds.FundingRate, error) {
+		if from <= listed && to > listed {
+			return []ds.FundingRate{{T: listed, Rate: .0001}, {T: now.Add(-time.Minute).UnixMilli(), Rate: .0001}}, nil
+		}
+		return nil, nil
+	}}
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	ctx := t.Context()
+	for range 3 {
+		if _, err := c.perpSyncFunding(ctx, src, src.name, "BTCUSDT", 180); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last, err := st.LastFundingRateT(ctx, src.name, "BTCUSDT"); err != nil || last == 0 {
+		t.Errorf("last=%d err=%v", last, err)
+	}
+	if len(src.fWindows) != 3 || src.fWindows[0][1] != now.UnixMilli() || src.fWindows[1][1] > listed || src.fWindows[2][1] != src.fWindows[1][0] {
+		t.Errorf("windows=%v", src.fWindows)
+	}
+}

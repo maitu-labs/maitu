@@ -554,3 +554,28 @@ func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
 		t.Fatalf("旧页面新存的参数集被认成温度计策略：%+v", thermos)
 	}
 }
+
+func TestStrategyStatOldIndexBenchmark(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	check := json.RawMessage(`{"status":"pass"}`)
+	for _, tc := range []struct {
+		summary string
+		hidden  bool
+	}{
+		{`{"benchmark":"000300","benchCagr":0}`, true},
+		{`{"benchmark":"global:NDX","benchmarkChecked":true,"benchCagr":0}`, false},
+		{`{"benchmark":"标的买入持有","benchCagr":0}`, false},
+	} {
+		if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-25", json.RawMessage(tc.summary), check, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := s.StrategyStats(ctx, []string{"cs:1"})
+		if err != nil || len(stats["cs:1"]) != 1 {
+			t.Fatal(err)
+		}
+		got := stats["cs:1"][0]
+		if (string(got.Backtest) == "null") != tc.hidden || string(got.Check) != string(check) {
+			t.Errorf("backtest=%s check=%s", got.Backtest, got.Check)
+		}
+	}
+}

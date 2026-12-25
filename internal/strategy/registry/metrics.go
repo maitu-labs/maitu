@@ -49,6 +49,7 @@ func FromCustomResult(res backtest.CustomResult) BacktestSummary {
 	}
 	if res.Spec.Benchmark != "" {
 		out.Benchmark = res.Spec.Benchmark
+		out.BenchmarkChecked = true
 	}
 	if res.OutSample != nil {
 		out.OOSCAGR, out.OOSBenchCAGR = fptr(res.OutSample.CAGR), fptr(res.OutSample.BenchCAGR)
