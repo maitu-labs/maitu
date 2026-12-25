@@ -235,7 +235,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if counts["l1"] != 3.0 || counts["l2"] != 3.0 || counts["stocks"] != 4.0 {
 		t.Fatalf("层级计数：%v", counts)
 	}
-	if f, _ := resp["fields"].([]any); len(f) != 8 || f[0] != "code" || f[7] != "amp" {
+	if f, _ := resp["fields"].([]any); len(f) != 9 || f[0] != "code" || f[7] != "amp" || f[8] != "sharesPending" {
 		t.Fatalf("字段说明：%v", resp["fields"])
 	}
 	var bank map[string]any
@@ -252,7 +252,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 		t.Fatalf("二级全国性银行：%v", child)
 	}
 	row := child["stocks"].([]any)[0].([]any)
-	if len(row) != 8 || row[1] == "" {
+	if len(row) != len(cloudFields) || row[1] == "" {
 		t.Fatalf("个股数组带名称：%v", row)
 	}
 	summary := resp["summary"].(map[string]any)
@@ -278,7 +278,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 		t.Fatalf("top=0 应拒绝：%d", w.Code)
 	}
 	// 全图不受 top 请求的影响（两份分开缓存）
-	if again := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); len(again["fields"].([]any)) != 8 {
+	if again := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); len(again["fields"].([]any)) != len(cloudFields) {
 		t.Fatalf("全图字段：%v", again["fields"])
 	}
 	if _, ok := summary["amountCompare"]; !ok {
@@ -608,5 +608,17 @@ func TestMarketCloudCapsFillingWhilePaused(t *testing.T) {
 	in.Pause(ctx)
 	if got := filling(); got != true {
 		t.Fatalf("初始化暂停：%v，应为 true", got)
+	}
+}
+
+func TestCloudRowSharesPending(t *testing.T) {
+	stocks := map[string]job.HomeStock{"600000": {Price: 5, PreClose: 5, Amount: 1000}, "600001": {Price: 5, PreClose: 5, Amount: 1000}}
+	job.ApplyIntradayCaps(stocks, map[string]store.MarketCapBase{"600000": {PrevClose: 10, Close: 10, TotalMV: 1000}})
+	i := slices.Index(cloudFields, "sharesPending")
+	if i < 0 {
+		t.Fatal("缺少股本待核标志")
+	}
+	if cloudStockRow("600000", "", stocks["600000"])[i] != 1 || cloudStockRow("600001", "", stocks["600001"])[i] == 1 {
+		t.Fatal("缺估值与股本待核混淆")
 	}
 }

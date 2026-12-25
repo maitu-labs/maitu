@@ -127,6 +127,9 @@ func (f *Filter) Active() bool {
 	return false
 }
 
+// UsesValuationPercentiles 表示依赖个股五年估值分位，不包括行业内排名。
+func (f Filter) UsesValuationPercentiles() bool { return f.PEPctMax != nil || f.PBPctMax != nil }
+
 // UsesCurrentState 报告条件是否依赖只有当前值的数据（行业 / 板块成分、自选清单、名称关键字），
 // 历史截面上按当前值筛选，存在后视偏差。
 func (f *Filter) UsesCurrentState() bool {

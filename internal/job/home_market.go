@@ -42,8 +42,9 @@ type HomeStock struct {
 	Low      float64
 	Amount   float64
 	// v4 P4：盘中总市值、流通市值（元）＝ 最近交易日估值按现价换算（store.IntradayCaps）；没有估值时为 0。
-	TotalMV float64
-	FloatMV float64
+	TotalMV       float64
+	FloatMV       float64
+	SharesPending bool // 昨收异常且缺少已生效的股本变动
 }
 
 // Amp 返回振幅（小数，(最高 − 最低) ÷ 昨收）；没有成交或昨收无效时 ok=false。
@@ -477,7 +478,9 @@ func (h *HomeMarket) fillBases(ctx context.Context) {
 	next := *snap
 	h.summarize(ctx, &next, all)
 	if next.named <= snap.named && next.capped == snap.capped && next.CapsDay == snap.CapsDay {
-		if maps.EqualFunc(next.Stocks, snap.Stocks, func(a, b HomeStock) bool { return a.TotalMV == b.TotalMV && a.FloatMV == b.FloatMV }) {
+		if maps.EqualFunc(next.Stocks, snap.Stocks, func(a, b HomeStock) bool {
+			return a.TotalMV == b.TotalMV && a.FloatMV == b.FloatMV && a.SharesPending == b.SharesPending
+		}) {
 			return
 		}
 	}
@@ -581,6 +584,7 @@ func ApplyIntradayCaps(stocks map[string]HomeStock, caps map[string]store.Market
 		if !ok {
 			continue
 		}
+		st.SharesPending = b.SharesPending(st.PreClose)
 		st.TotalMV, st.FloatMV = store.IntradayCaps(b, st.Price, st.PreClose)
 		stocks[code] = st
 	}

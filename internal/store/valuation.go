@@ -389,15 +389,18 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 
 // SaveComputedValuation 仅在估值落库成功时清理本次读取的版本，保留计算期间新到的财报。
 func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64) (int64, error) {
-	return s.saveValuation(ctx, rows, versions, false)
+	return s.saveValuation(ctx, rows, versions, nil)
 }
 
 // SaveLatestValuation 只推进最新截面，按版本保留历史重算任务。
-func (s *Store) SaveLatestValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64) (int64, error) {
-	return s.saveValuation(ctx, rows, versions, true)
+func (s *Store) SaveLatestValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64, resume map[string]int) (int64, error) {
+	if resume == nil {
+		resume = map[string]int{}
+	}
+	return s.saveValuation(ctx, rows, versions, resume)
 }
 
-func (s *Store) saveValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64, latest bool) (int64, error) {
+func (s *Store) saveValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64, resume map[string]int) (int64, error) {
 	values := make([][]any, 0, 1024)
 	for code, list := range rows {
 		for _, r := range list {
@@ -433,6 +436,18 @@ func (s *Store) saveValuation(ctx context.Context, rows map[string][]valuation.R
 		}
 		inserted, _ := res.RowsAffected()
 		updated += inserted
+		// 预写最新日时，把尚未补齐的区间留给正常增量流程。若期间又有财报入库，只提前起点，不覆盖新版本。
+		if resume != nil {
+			var pending [][]any
+			for c, list := range rows {
+				if d, ok := resume[c]; ok && len(list) > 0 {
+					pending = append(pending, []any{c, d, 1})
+				}
+			}
+			if err := queueValuation(ctx, tx, pending, false); err != nil {
+				return err
+			}
+		}
 		var conditions []string
 		var args []any
 		for c, list := range rows {
@@ -443,7 +458,7 @@ func (s *Store) saveValuation(ctx context.Context, rows map[string][]valuation.R
 		}
 		if len(conditions) > 0 {
 			stmt := `DELETE FROM valuation_pending WHERE `
-			if latest {
+			if resume != nil {
 				stmt = `UPDATE valuation_pending SET latest_day=(SELECT MAX(d) FROM valuation_stage v WHERE v.code=valuation_pending.code) WHERE `
 			}
 			if _, err := tx.ExecContext(ctx, stmt+strings.Join(conditions, " OR "), args...); err != nil {
@@ -583,27 +598,34 @@ func (s *Store) loadShares(ctx context.Context, where string, args ...any) (map[
 
 // ValuationHistoryPending 只统计可重算的 A 股，排除财报里有、行情库里没有的股票。
 func (s *Store) ValuationHistoryPending(ctx context.Context) (bool, error) {
+	pending, err := s.pendingValuationCodes(ctx)
+	return len(pending) > 0, err
+}
+
+// pendingValuationCodes 是历史重算期间排名、分位显示和筛选共同的判据。
+func (s *Store) pendingValuationCodes(ctx context.Context) (map[string]bool, error) {
 	var queued bool
 	if err := s.duckRead.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM valuation_pending WHERE after_day=0)`).Scan(&queued); err != nil || !queued {
-		return false, err
+		return nil, err
 	}
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT p.code FROM valuation_pending p WHERE p.after_day=0
 		AND EXISTS (SELECT 1 FROM stock_share h WHERE h.code=p.code)
 		AND EXISTS (SELECT 1 FROM stock_bar b WHERE b.code=p.code AND b.d>=20150101)`)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer rows.Close()
+	pending := map[string]bool{}
 	for rows.Next() {
 		var code string
 		if err := rows.Scan(&code); err != nil {
-			return false, err
+			return nil, err
 		}
 		if ds.KindOf(code) == ds.KindStock {
-			return true, nil
+			pending[code] = true
 		}
 	}
-	return false, rows.Err()
+	return pending, rows.Err()
 }
 
 // 兼容已有待算记录但没有最新截面进度的库。

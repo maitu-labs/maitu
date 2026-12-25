@@ -118,7 +118,7 @@ func IntradayCaps(b MarketCapBase, price, preClose float64) (total, float float6
 	}
 	// 未取得新股本时，若行情昨收与旧基准价背离超过 10%，可能漏了送转。
 	// 不按价格反推股本，避免把现金分红也算成扩股。
-	if b.PrevClose > 0 && preClose > 0 && (preClose < b.PrevClose*0.9 || preClose > b.PrevClose*1.1) {
+	if b.SharesPending(preClose) {
 		return 0, 0
 	}
 	ref := b.Close
@@ -130,4 +130,9 @@ func IntradayCaps(b MarketCapBase, price, preClose float64) (total, float float6
 	}
 	ratio := price / ref
 	return b.TotalMV * ratio, b.FloatMV * ratio
+}
+
+// SharesPending 表示有估值基数，但疑似送转后还无法确认股本。
+func (b MarketCapBase) SharesPending(preClose float64) bool {
+	return b.TotalShares <= 0 && b.PrevClose > 0 && preClose > 0 && (preClose < b.PrevClose*0.9 || preClose > b.PrevClose*1.1)
 }

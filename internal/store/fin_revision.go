@@ -80,7 +80,14 @@ func markReportChanges(ctx context.Context, tx *sql.Tx, rows [][]any, today int)
 	for c, d := range dirty {
 		pending = append(pending, []any{c, d, 1})
 	}
-	return bulkUpsert(ctx, tx, `INSERT INTO valuation_pending(code,after_day,revision) VALUES `,
-		` ON CONFLICT(code) DO UPDATE SET after_day=CASE WHEN excluded.after_day<valuation_pending.after_day THEN excluded.after_day ELSE valuation_pending.after_day END,
-		latest_day=0, revision=valuation_pending.revision+1`, 3, pending, duckBulkChunk)
+	return queueValuation(ctx, tx, pending, true)
+}
+
+// queueValuation 合并待算区间，只有财报变化才使已经完成的最新截面失效。
+func queueValuation(ctx context.Context, tx *sql.Tx, pending [][]any, reportChanged bool) error {
+	update := ` ON CONFLICT(code) DO UPDATE SET after_day=CASE WHEN excluded.after_day<valuation_pending.after_day THEN excluded.after_day ELSE valuation_pending.after_day END`
+	if reportChanged {
+		update += `, latest_day=0, revision=valuation_pending.revision+1`
+	}
+	return bulkUpsert(ctx, tx, `INSERT INTO valuation_pending(code,after_day,revision) VALUES `, update, 3, pending, duckBulkChunk)
 }

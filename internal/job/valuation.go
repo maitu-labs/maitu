@@ -131,7 +131,7 @@ func (r *Runner) runValuationJob(ctx context.Context, id int64, full bool) *Stat
 
 // valuationAfterSync 在日常全市场日线同步之后顺带更新估值（限时；首次回填没做完时下次接着做）。失败只记日志。
 func (r *Runner) valuationAfterSync(ctx context.Context) {
-	if ctx.Err() != nil || r.valuationSource(ctx) == nil {
+	if ctx.Err() != nil {
 		return
 	}
 	r.update(func(s *Status) { s.Phase = "valuation" })
@@ -180,30 +180,28 @@ func (v valuationResult) summary() string {
 
 // syncValuation 执行三步；ctx 结束（分片到时、限时或取消）时停止拉取与计算，已写入的保留。落库用 saveCtx。
 func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts) (res valuationResult, err error) {
-	src := r.valuationSource(ctx)
-	if src == nil {
-		return res, ErrNoValuationInputs
-	}
 	began := r.now()
-	// 升级中的日常任务优先用本地数据补最新截面，避免联网超时或历史回填挤占当日预算。
+	// 先算当日，再访问网络。已经完成历史重算的股票也要跟上新交易日。
 	if opts.daily {
-		pending, err := r.store.ValuationHistoryPending(saveCtx)
+		targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
 		if err != nil {
 			return res, err
 		}
-		if pending {
-			targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
-			if err != nil {
-				return res, err
-			}
-			have, err := r.store.ShareCodes(saveCtx)
-			if err != nil {
-				return res, err
-			}
-			if err := r.refreshUpgradeLatest(ctx, saveCtx, targets, have, &res); err != nil || ctx.Err() != nil {
-				return res, err
-			}
+		have, err := r.store.ShareCodes(saveCtx)
+		if err != nil {
+			return res, err
 		}
+		if err := r.refreshLatest(ctx, saveCtx, targets, have, true, &res); err != nil || ctx.Err() != nil {
+			return res, err
+		}
+	}
+	src := r.valuationSource(ctx)
+	if src == nil {
+		if opts.daily {
+			res.complete = true
+			return res, nil
+		}
+		return res, ErrNoValuationInputs
 	}
 	finOK, err := r.syncFinFiles(ctx, saveCtx, src, &res)
 	if err != nil {
@@ -380,7 +378,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	if err != nil {
 		return err
 	}
-	if err := r.refreshUpgradeLatest(ctx, saveCtx, targets, have, res); err != nil || ctx.Err() != nil {
+	if err := r.refreshLatest(ctx, saveCtx, targets, have, false, res); err != nil || ctx.Err() != nil {
 		return err
 	}
 	start := dateInt(ValuationFrom)
@@ -394,7 +392,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		f := start
 		switch {
 		case opts.daily && upgradeValuationTarget(t):
-			// 新财报可能已使刚才的最新截面失效，refreshUpgradeLatest 已按新版本重算。历史留给后台分片。
+			// 新财报可能已使刚才的最新截面失效，refreshLatest 已按新版本重算。历史留给后台分片。
 			continue
 		case opts.full:
 		case t.LastVal == 0:
@@ -417,24 +415,40 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		from[t.Code] = f
 		codes = append(codes, t.Code)
 	}
-	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, false, res)
+	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, nil, res)
 }
 
-// refreshUpgradeLatest 先只读取每只股票的最后一根日线。每批单独提交，重启或切片后跳过已完成的版本。
-func (r *Runner) refreshUpgradeLatest(ctx, saveCtx context.Context, targets []store.ValuationTarget, have map[string]bool, res *valuationResult) error {
+// refreshLatest 先只读取每只股票的最后一根日线。每批单独提交，重启或切片后跳过已完成的版本。
+func (r *Runner) refreshLatest(ctx, saveCtx context.Context, targets []store.ValuationTarget, have map[string]bool, fillMissing bool, res *valuationResult) error {
+	resume := map[string]int{}
 	var codes []string
 	from := map[string]int{}
 	versions := map[string]int64{}
 	for _, t := range targets {
-		if upgradeValuationTarget(t) && have[t.Code] && t.LatestDay < t.LastBar {
+		if !have[t.Code] {
+			continue
+		}
+		upgrade := upgradeValuationTarget(t)
+		missing := fillMissing && t.LastVal < t.LastBar
+		if (upgrade && t.LatestDay < t.LastBar) || missing {
+			// 最新截面会推进 LastVal。记住原来的增量起点，避免联网超时后把中间缺口当作已算。
+			if missing && !upgrade {
+				after := addDaysInt(dateInt(ValuationFrom), -1)
+				if t.LastVal > 0 {
+					after = max(after, addDaysInt(t.LastVal, -valuationRevisitDays-1))
+				}
+				resume[t.Code] = after
+			}
+
 			codes = append(codes, t.Code)
 			from[t.Code], versions[t.Code] = t.LastBar, t.Revision
 		}
 	}
-	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, true, res)
+	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, resume, res)
 }
 
-func (r *Runner) runValuationBatches(ctx, saveCtx context.Context, codes []string, from map[string]int, versions map[string]int64, latest bool, res *valuationResult) error {
+func (r *Runner) runValuationBatches(ctx, saveCtx context.Context, codes []string, from map[string]int, versions map[string]int64, resume map[string]int, res *valuationResult) error {
+	latest := resume != nil
 	res.pending = len(codes)
 	if len(codes) == 0 {
 		return nil
@@ -467,11 +481,12 @@ func (r *Runner) runValuationBatches(ctx, saveCtx context.Context, codes []strin
 				out[code] = stockval.Compute(bars, in.Shares[code], in.Reports[code])
 			}
 		}
-		save := r.store.SaveComputedValuation
+		var n int64
 		if latest {
-			save = r.store.SaveLatestValuation
+			n, err = r.store.SaveLatestValuation(saveCtx, out, versions, resume)
+		} else {
+			n, err = r.store.SaveComputedValuation(saveCtx, out, versions)
 		}
-		n, err := save(saveCtx, out, versions)
 		if err != nil {
 			return err
 		}
@@ -557,4 +572,21 @@ func finFileDue(f ds.FinFile, known store.FinFileState, now time.Time) bool {
 
 func upgradeValuationTarget(t store.ValuationTarget) bool {
 	return t.Revision != 0 && t.DirtyAfter == 0
+}
+
+// valuationHistorySlice 只用本地原料。每批提交时清理对应版本，片间释放任务槽。
+func (r *Runner) valuationHistorySlice(ctx context.Context) (res valuationResult, err error) {
+	slice, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	targets, err := r.store.ValuationTargets(ctx, ValuationFrom)
+	if err != nil {
+		return res, err
+	}
+	targets = slices.DeleteFunc(targets, func(v store.ValuationTarget) bool { return !upgradeValuationTarget(v) })
+	if err = r.computeValuation(slice, ctx, targets, valuationOpts{}, true, &res); err != nil {
+		return res, err
+	}
+	pending, err := r.store.ValuationHistoryPending(ctx)
+	res.complete = err == nil && !pending
+	return res, err
 }

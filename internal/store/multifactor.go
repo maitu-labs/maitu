@@ -223,9 +223,6 @@ func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f scre
 		return nil, err
 	}
 	f.Kind = "stock"
-	if codes, ok, err := m.savedScreen(ctx, date, f); ok || err != nil {
-		return codes, err
-	}
 	var watched map[string]bool
 	if f.Watched {
 		list, err := m.s.StockWatched(ctx)
@@ -241,7 +238,10 @@ func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f scre
 	if err != nil {
 		return nil, err
 	}
-	rows, asOf, err := m.s.buildScreenerSnapshot(ctx, date, f.PEPctMax != nil || f.PBPctMax != nil)
+	if codes, ok, err := m.savedScreen(ctx, date, f); ok || err != nil {
+		return codes, err
+	}
+	rows, asOf, err := m.s.buildScreenerSnapshot(ctx, date, f.UsesValuationPercentiles())
 	if err != nil {
 		return nil, err
 	}

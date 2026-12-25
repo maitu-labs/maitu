@@ -207,13 +207,6 @@ func (in *Initializer) load(ctx context.Context) {
 			}
 		}
 		in.status = saved
-		if pending, err := in.store.ValuationHistoryPending(ctx); err == nil && pending {
-			for i, p := range in.status.Phases {
-				if p.Key == "valuation" && (p.State == PhaseDone || p.State == PhaseSkipped || p.State == PhaseFailed) {
-					in.status.Phases[i] = freshPhases()[i]
-				}
-			}
-		}
 		in.upgradeDone()
 	} else {
 		in.status = InitStatus{State: InitIdle, Phases: freshPhases()}
@@ -455,26 +448,7 @@ func (in *Initializer) autoStart(ctx context.Context) bool {
 	in.load(ctx)
 	idle := in.status.State == InitIdle
 	in.mu.Unlock()
-	if !idle {
-		return false
-	}
-	if !in.auto || !in.Needed(ctx) {
-		// 老库可能早于首次初始化功能。只安排本地估值重算，不触发其他初始化动作。
-		if pending, err := in.store.ValuationHistoryPending(ctx); err == nil && pending {
-			in.mu.Lock()
-			defer in.mu.Unlock()
-			if in.status.State == InitIdle {
-				for i, p := range in.status.Phases {
-					if p.Key != "valuation" {
-						in.status.Phases[i].State = PhaseSkipped
-					}
-				}
-				in.status.State = InitDone
-				in.upgradeDone()
-				in.save(ctx)
-				return true
-			}
-		}
+	if !idle || !in.auto || !in.Needed(ctx) {
 		return false
 	}
 	in.Start(ctx, "检测到核心历史为空或不全，自动开始")
@@ -892,20 +866,13 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration, yield <-ch
 
 // initValuation 做一片个股估值（财报文件 → 股本 → 计算，都可续做）：最多运行 slice，yield 收到信号时提前结束。
 func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
-	rebuilding, err := r.store.ValuationHistoryPending(ctx)
-	if err != nil {
-		return phaseResult{state: PhasePartial, detail: err.Error()}
-	}
-	if !rebuilding && r.valuationSource(ctx) == nil {
+	if r.valuationSource(ctx) == nil {
 		return phaseResult{state: PhaseSkipped, detail: "未配置估值原料数据源（通达信 tdx），选股的市值与 PE/PB 不可用"}
 	}
-	if !rebuilding && !r.hasLocalStocks(ctx) {
+	if !r.hasLocalStocks(ctx) {
 		return phaseResult{state: PhaseSkipped, detail: "没有个股日线，跳过个股估值"}
 	}
-	before, err := r.store.ValuationTargets(ctx, ValuationFrom)
-	if err != nil {
-		return phaseResult{state: PhasePartial, detail: err.Error()}
-	}
+	before, _ := r.store.ValuationTargets(ctx, ValuationFrom)
 	sliceCtx, cancel := context.WithTimeout(ctx, slice)
 	defer cancel()
 	if yield != nil {
@@ -922,27 +889,9 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 		}()
 	}
 	r.update(func(s *Status) { s.Phase = "valuation" })
-	var res valuationResult
-	if rebuilding {
-		targets := slices.DeleteFunc(slices.Clone(before), func(v store.ValuationTarget) bool { return !upgradeValuationTarget(v) })
-		err = r.computeValuation(sliceCtx, ctx, targets, valuationOpts{}, true, &res)
-		if err == nil && sliceCtx.Err() == nil {
-			var pending bool
-			pending, err = r.store.ValuationHistoryPending(ctx)
-			res.complete = err == nil && !pending
-			if res.complete {
-				if stats, e := r.store.StockStats(ctx); e == nil && stats.Last != "" {
-					if _, e = r.store.BuildFactorRanks(ctx, stats.Last); e != nil {
-						r.logf("估值重算后生成排名失败：%v", e)
-					}
-				}
-			}
-		}
-	} else {
-		res, err = r.syncValuation(sliceCtx, ctx, valuationOpts{})
-	}
+	res, err := r.syncValuation(sliceCtx, ctx, valuationOpts{})
 	after, _ := r.store.ValuationTargets(ctx, ValuationFrom)
-	progress := valuedCount(after) > valuedCount(before) || res.rows > 0 || res.files > 0 || res.shares > 0
+	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0
 	detail := fmt.Sprintf("已有估值 %d / %d 只；%s", valuedCount(after), len(after), res.summary())
 	r.noteDomainResult(ctx, HealthDomainValuation, err)
 	switch {

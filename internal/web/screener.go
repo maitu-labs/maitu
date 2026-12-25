@@ -98,6 +98,10 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.runScreen(ctx, filter, asOfReq, refresh)
 	if err != nil {
+		if errors.Is(err, store.ErrValuationPercentilesPending) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		var notFound *store.BoardNotFoundError
 		var unknown *store.ExcludeNotFoundError
 		if errors.As(err, &notFound) || errors.As(err, &unknown) {

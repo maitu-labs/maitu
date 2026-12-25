@@ -70,9 +70,12 @@ func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f scre
 		return nil, false, err
 	}
 	var out map[string]bool
-	values := make([][]any, len(keys))
+	values := make([][]any, 0, len(keys))
 	for i, other := range m.saved {
 		matcher, err := m.s.NewScreenerMatcher(ctx, other, nil)
+		if err == ErrValuationPercentilesPending && keys[i] != key {
+			continue
+		}
 		if err != nil {
 			return nil, false, err
 		}
@@ -82,7 +85,7 @@ func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f scre
 			list[k] = row.Code
 		}
 		joined := strings.Join(list, ",")
-		values[i] = []any{date, keys[i], version, joined}
+		values = append(values, []any{date, keys[i], version, joined})
 		if keys[i] == key {
 			out = splitCodes(joined)
 		}

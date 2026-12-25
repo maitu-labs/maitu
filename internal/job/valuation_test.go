@@ -387,7 +387,8 @@ func TestLateReportRecomputesWithoutNewBars(t *testing.T) {
 	}
 }
 
-func TestUpgradeValuationLatestFirst(t *testing.T) {
+func upgradeValuationFixture(t *testing.T) (*Runner, *store.Store, *valSource) {
+	t.Helper()
 	ctx := t.Context()
 	_, st, src := newValuationRunner(t)
 	if err := st.SaveShareChanges(ctx, src.shares); err != nil {
@@ -431,11 +432,17 @@ func TestUpgradeValuationLatestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	t.Cleanup(func() { reopened.Close() })
 	r := NewRunner(reopened, nil, market.CN, time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
+	return r, reopened, src
+}
+
+func TestUpgradeValuationLatestFirst(t *testing.T) {
+	ctx := t.Context()
+	r, reopened, _ := upgradeValuationFixture(t)
 	in := NewInitializer(r)
-	if status := in.Status(ctx); status.State != InitRunning || !in.Filling(ctx, "valuation") {
-		t.Fatalf("已完成的初始化未重排估值 %+v", status)
+	if status := in.Status(ctx); status.State != InitDone || in.Filling(ctx, "valuation") {
+		t.Errorf("升级重算不能重开初始化 %+v", status)
 	}
 	targets, err := reopened.ValuationTargets(ctx, ValuationFrom)
 	if err != nil || len(targets) != 2 {
@@ -462,14 +469,95 @@ func TestUpgradeValuationLatestFirst(t *testing.T) {
 	if err != nil || !strings.Contains(ValuationHealthDomain(ValuationHealthInput{Coverage: cov}).Detail, "历史重算中") {
 		t.Fatalf("缺少历史重算提示 %+v %v", cov, err)
 	}
-	if got := r.initValuation(ctx, time.Minute, nil); got.state != PhaseDone {
-		t.Fatalf("离线续算失败 %+v", got)
+	now := at("2024-11-01", "18:20")
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return now }
+	if err := reopened.SetSettings(ctx, map[string]string{settingFullStocksDue: now.Format(time.RFC3339Nano), settingFullStocksDate: "2024-11-01", settingFullStocksDone: "2024-11-01", settingStocksSuccess: "2024-11-01", settingMaintenanceDone: "2024-11-01", SettingFirstBackfill: "off"}); err != nil {
+		t.Fatal(err)
 	}
+	s.tickStocks(ctx)
 	if pending, err := reopened.ValuationHistoryPending(ctx); err != nil || pending {
 		t.Fatalf("历史标记未清理 %v %v", pending, err)
 	}
 	rows, err := reopened.StockExt(ctx, "600519")
 	if err != nil || rows[0].PB == nil {
 		t.Fatalf("历史未补齐 %+v %v", rows, err)
+	}
+}
+
+type stalledFinSource struct {
+	*valSource
+	asked bool
+}
+
+func (v *stalledFinSource) FinFiles(ctx context.Context) ([]ds.FinFile, error) {
+	v.asked = true
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestUpgradeAcrossCloseAndOffline(t *testing.T) {
+	ctx := t.Context()
+	r, st, src := upgradeValuationFixture(t)
+	clock := at("2024-11-04", "14:30")
+	r.now = func() time.Time { return clock }
+	s := NewScheduler(r, nil)
+	s.now = r.now
+	// 上一交易日已经重算了一只，另一只保留升级标记。
+	targets, err := st.ValuationTargets(ctx, ValuationFrom)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets %+v %v", targets, err)
+	}
+	if err := r.computeValuation(ctx, ctx, targets[:1], valuationOpts{}, true, &valuationResult{}); err != nil {
+		t.Fatal(err)
+	}
+	in := NewInitializer(r)
+	in.autoStart(ctx)
+	if in.Status(ctx).State != InitDone {
+		t.Error("盘中初始化状态被改写")
+	}
+	if err := st.SetSettings(ctx, map[string]string{settingFullStocksDue: at("2024-11-04", "18:00").Format(time.RFC3339Nano), settingFullStocksDate: "2024-11-04", settingMaintenanceDone: "2024-11-04", SettingFirstBackfill: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	offline := &stalledFinSource{valSource: src}
+	r.SetStocks([]ds.StockSource{offline}, 1)
+	calls := 0
+	s.syncStocks = func(ctx context.Context) error {
+		calls++
+		bars := map[string][]ds.StockBar{}
+		for _, v := range targets {
+			bars[v.Code] = []ds.StockBar{{Date: "2024-11-04", Close: 12, Mult: 1}}
+		}
+		if err := st.SaveStockBars(ctx, "tdx", bars); err != nil {
+			t.Fatal(err)
+		}
+		budget, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_, err := r.syncValuation(budget, ctx, valuationOpts{daily: true})
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if !offline.asked || !errors.Is(budget.Err(), context.DeadlineExceeded) {
+			t.Fatal("没有模拟联网超时")
+		}
+		for _, v := range targets {
+			rows, err := st.StockExt(ctx, v.Code)
+			if err != nil || len(rows) == 0 || rows[len(rows)-1].Date != "2024-11-04" || rows[len(rows)-1].PB == nil {
+				t.Errorf("联网超时前未补到收盘日 %s: %+v %v", v.Code, rows, err)
+			}
+		}
+		if pending, err := st.ValuationHistoryPending(ctx); err != nil || !pending {
+			t.Errorf("日常同步误清历史任务 %v %v", pending, err)
+		}
+		return nil
+	}
+	s.tickStocks(ctx)
+	if calls != 0 {
+		t.Fatal("收盘前抢跑")
+	}
+	clock = at("2024-11-04", "18:01")
+	s.tickStocks(ctx)
+	if calls != 1 {
+		t.Fatalf("收盘后没有按计划同步 %d", calls)
 	}
 }

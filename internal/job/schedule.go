@@ -111,10 +111,11 @@ type Scheduler struct {
 	// initCorePending 返回 true 时本轮不做每日同步（首次初始化的核心阶段还没做完一轮，见 Initializer.CorePending）。
 	initCorePending func(ctx context.Context) bool
 
-	tryMu       sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
-	nextTry     time.Time
-	weekMu      sync.Mutex
-	nextWeekTry time.Time
+	tryMu         sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
+	nextTry       time.Time
+	weekMu        sync.Mutex
+	nextWeekTry   time.Time
+	nextValuation time.Time // 只由 runStocks 串行读写，片间让出任务槽
 }
 
 // SetInitGate 让每日同步在首次初始化的核心阶段做完一轮之前让路。
@@ -267,6 +268,53 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 		}
 	}
 	s.tickFirstBackfill(ctx, today)
+	if taskDate == today && !stale && mode != FullStocksManual {
+		s.tickValuationHistory(ctx, today)
+	}
+}
+
+// tickValuationHistory 只接在当天全市场同步成功之后。升级不修改初始化状态，重启按已提交的进度继续。
+func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
+	now := s.now().In(ds.Shanghai)
+	if ctx.Err() != nil || now.Format(time.DateOnly) != today || now.Before(s.nextValuation) || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-5*time.Minute)) {
+		return
+	}
+	st := s.runner.store
+	if ok, err := st.Setting(ctx, settingStocksSuccess); err != nil || ok != today {
+		return
+	}
+	pending, err := st.ValuationHistoryPending(ctx)
+	if err != nil {
+		s.logf("读取估值历史重算进度失败：%v", err)
+		s.nextValuation = now.Add(time.Minute)
+		return
+	}
+	if !pending {
+		s.nextValuation = atShanghai(today, 24*time.Hour)
+		return
+	}
+	r := s.runner
+	jobCtx, id, err := r.begin(ctx, "valuation")
+	if err != nil {
+		return
+	}
+	r.update(func(st *Status) { st.Phase = "valuation" })
+	res, err := r.valuationHistorySlice(jobCtx)
+	state, detail := "done", "个股估值历史重算中，"+res.summary()
+	s.nextValuation = s.now().Add(15 * time.Second)
+	if err != nil {
+		state, detail = "failed", err.Error()
+		s.nextValuation = s.now().Add(5 * time.Minute)
+	} else if res.complete {
+		detail = "个股估值历史重算完成，" + res.summary()
+		if _, e := st.BuildFactorRanks(jobCtx, today); e != nil {
+			r.logf("估值重算后生成排名失败：%v", e)
+		}
+	}
+	r.noteDomainResult(jobCtx, HealthDomainValuation, err)
+	if r.finish(id, state, detail).State == "canceled" {
+		s.nextValuation = atShanghai(today, 24*time.Hour)
+	}
 }
 
 // settingGlobalDailyTry 记最近一次每日海外指数补齐的尝试时间（RFC3339）。
