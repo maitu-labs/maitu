@@ -227,7 +227,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 		}
 		s.names[code] = name
 	}
-	if len(ext) > 0 {
+	if len(ext) > 0 && !ds.ReturnRequestExt(ctx, ext) {
 		if s.ext == nil {
 			s.ext = map[string][]ds.StockExt{}
 		}

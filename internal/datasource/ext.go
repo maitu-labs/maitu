@@ -48,3 +48,21 @@ func ProvidesValuation(s StockSource) bool {
 	v, ok := s.(ValuationProvider)
 	return ok && v.ProvidesValuation()
 }
+
+type requestExtKey struct{}
+
+// BarsWithExt 让本次请求直接接收扩展行，不读写日常批量同步共用的扩展缓存。
+func BarsWithExt(ctx context.Context, src StockSource, code, from, to string) ([]StockBar, []StockExt, error) {
+	var ext []StockExt
+	bars, err := src.Bars(context.WithValue(ctx, requestExtKey{}, &ext), code, from, to)
+	return bars, ext, err
+}
+
+// ReturnRequestExt 只在同步调用 BarsWithExt 时交回扩展行，其余请求仍走批量收集器。
+func ReturnRequestExt(ctx context.Context, rows []StockExt) bool {
+	out, ok := ctx.Value(requestExtKey{}).(*[]StockExt)
+	if ok {
+		*out = rows
+	}
+	return ok
+}
