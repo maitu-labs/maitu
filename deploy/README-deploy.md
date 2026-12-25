@@ -179,8 +179,9 @@ sudo cat /srv/mt/data/setup-token
 
 ## 四、备份与恢复
 
-- `backup.sh daily`：每天 05:30（北京时间，A 股、美股都不在盘中）由 `mt-backup.timer` 执行，保留 14 天。
-- `backup.sh predeploy`：`deploy.sh` 每次切换前自动执行，保留最近 5 份。
+- `backup.sh daily`：每天 05:30（北京时间，A 股、美股都不在盘中）由 `mt-backup.timer` 执行，保留最近 3 份。
+- `backup.sh predeploy`：`deploy.sh` 每次切换前自动执行，保留最近 2 份。
+- 两类各自按份数保留，新备份写好以后才删旧的；备份连续失败时，旧的不会被删光。
 - DuckDB 文件在进程打开时不能直接复制，所以备份是**冷备**：容器先停，复制到暂存目录后立刻重启（停机只有复制耗时），再在容器外检查 `mt.db` 完整性、压缩。
 - **备份里有 AI 密钥、Webhook、登录口令哈希**，归档权限 600；拷到异地前先加密（`age`、`rclone crypt` 等）。
 
