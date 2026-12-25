@@ -8,10 +8,10 @@ const bt = (patch = {}) => ({
   maxDD: -0.2, trades: 40, turnover: 2, benchmark: '标的买入持有', dataTo: '2026-01-02', ...patch,
 })
 const check = (patch = {}) => ({ status: 'pass', dataTo: '2026-01-02', items: [], backtest: { benchMaxDD: -0.45 }, ...patch })
-const item = (patch = {}) => ({ kind: 'rule', source: 'builtin', target: { kind: 'index', code: '000300', name: '沪深300' }, backtest: bt(), check: check(), live: null, pending: false, ...patch })
+const item = (patch = {}) => ({ kind: 'rule', kindLabel: '条件择时', source: 'builtin', target: { kind: 'index', code: '000300', name: '沪深300' }, backtest: bt(), check: check(), live: null, pending: false, ...patch })
 const level = (patch) => strategyVerdict(item(patch)).level
-/** 一句话里有几个数字；“沪深300”是名字，不算。 */
-const numbers = (text) => (text.replaceAll('沪深300', '').match(/\d+(\.\d+)?/g) ?? []).length
+/** 一句话里有几个数字；“沪深300”是名字、“2021 年以来”是时间、“另有 N 条”是条数，不算。 */
+const numbers = (text) => (text.replaceAll('沪深300', '').replace(/\d{4} 年( \d+ 月)?以来|另有 \d+ 条/g, '').match(/\d+(\.\d+)?/g) ?? []).length
 const state = (v, id) => v.checks.find((c) => c.id === id)?.state
 
 test('每一条都满足才写“可以跟”，理由写年化差和回撤差', () => {
@@ -28,17 +28,18 @@ test('任何一条不满足或缺数据都不能写“可以跟”', () => {
     全程没赚钱: [{ backtest: bt({ cagr: -0.01, benchCagr: -0.03 }) }, /全程没赚钱/],
     回撤更大: [{ backtest: bt({ maxDD: -0.46 }) }, /最大回撤大 1\.0 个百分点/],
     回测太短: [{ backtest: bt({ from: '2021-06-01', split: '2023-01-01' }) }, /回测只有 4\.6 年/],
-    样本外太短: [{ backtest: bt({ split: '2024-06-01' }) }, /样本外只有 1\.6 年/],
+    样本外太短: [{ backtest: bt({ split: '2024-06-01' }) }, /但 2024 年 6 月以来才 1\.6 年，太短$/],
     调仓太少: [{ backtest: bt({ trades: 9 }) }, /只调仓 9 次，样本太少/],
-    缺调仓次数: [{ backtest: bt({ trades: null }) }, /缺调仓次数/],
+    缺调仓次数: [{ backtest: bt({ trades: null }) }, /不过调仓次数还没接上$/],
     体检没通过: [{ check: check({ status: 'fail', items: [{ id: 'trades', status: 'fail' }] }) }, /体检没通过：交易次数太少/],
     体检有疑点: [{ check: check({ status: 'caution', items: [{ id: 'cost', status: 'caution' }] }) }, /体检有疑点：交易成本高一点就跑不赢/],
-    没有体检: [{ check: null }, /缺基准的回撤/],
-    不做体检: [{ kind: 'thermo', check: { status: 'unsupported', dataTo: '2026-01-02' } }, /缺基准的回撤/],
-    缺样本外: [{ backtest: bt({ oosCagr: null, oosBenchCagr: null }) }, /缺样本外的数字/],
-    缺最大回撤: [{ backtest: bt({ maxDD: null }) }, /缺基准的回撤/],
-    缺区间: [{ backtest: bt({ from: undefined }) }, /缺回测区间/],
-    体检是另一天的数据: [{ check: check({ dataTo: '2025-12-31' }) }, /缺基准的回撤/],
+    没有体检: [{ check: null }, /不过还没做体检$/],
+    不做体检: [{ kind: 'thermo', kindLabel: '大盘择时', check: { status: 'unsupported', dataTo: '2026-01-02' } }, /不过大盘择时的回撤对比还没接上$/],
+    不做体检但有基准回撤: [{ kind: 'thermo', kindLabel: '大盘择时', check: { status: 'unsupported', backtest: { benchMaxDD: -0.45 } } }, /不过大盘择时的体检还没接上$/],
+    缺样本外: [{ backtest: bt({ oosCagr: null, oosBenchCagr: null }) }, /不过 2021 年以来的表现还没单独算$/],
+    缺最大回撤: [{ backtest: bt({ maxDD: null }) }, /不过最大回撤还没算出来$/],
+    缺区间: [{ backtest: bt({ from: undefined }) }, /不过回测的起止日期还没接上$/],
+    体检是另一天的数据: [{ check: check({ dataTo: '2025-12-31' }) }, /不过还没做体检$/],
     上线跑输: [{ live: { tracking: true, matured: 30, minSamples: 30, verdict: 'lose' } }, /上线以来跑输基准/],
     AI生成: [{ source: 'ai' }, /AI 写规则时看过这段历史/],
   }
@@ -49,6 +50,8 @@ test('任何一条不满足或缺数据都不能写“可以跟”', () => {
     assert.ok(v.gap, `${name}：要有“差在哪”`)
     assert.ok(numbers(v.text) <= 2, `${name}：一句结论不超过 2 个数字：${v.text}`)
     assert.ok(v.checks.some((c) => c.state !== 'ok'), name)
+    assert.doesNotMatch(JSON.stringify([v.text, v.gap, v.checks]), /样本外|缺/, `${name}：不写行话，也不写“缺……”`)
+    assert.equal(v.todo, /还没|要等/.test(v.gap) && name !== 'AI生成', `${name}：分清是数据没接上还是策略不达标`)
   }
 })
 
@@ -74,21 +77,46 @@ test('跑输基准：少 0.5 个百分点以内且回撤小三分之一以上归
   assert.ok(numbers(lag(0.02, -0.05).text) <= 2 && numbers(steady.text) <= 2)
   assert.match(lag(0.02, -0.05).text, /^年化比一直拿着沪深300 低 3\.0 个百分点，最大回撤小 40\.0 个百分点$/)
   assert.equal(level({ backtest: bt({ cagr: -0.001, benchCagr: 0.002, maxDD: -0.1 }) }), 'avoid', '自己都没赚钱不算稳')
-  const missing = strategyVerdict(item({ kind: 'thermo', backtest: bt({ cagr: 0.047, benchmark: '沪深300 买入持有' }), check: { status: 'unsupported' } }))
+  const missing = strategyVerdict(item({ kind: 'thermo', kindLabel: undefined, backtest: bt({ cagr: 0.047, benchmark: '沪深300 买入持有' }), check: { status: 'unsupported' } }))
   assert.equal(missing.level, 'avoid')
-  assert.match(missing.text, /缺基准的回撤，算不出是不是更稳/)
+  assert.match(missing.text, /；这类策略的回撤对比还没接上，说不准是不是更稳$/)
+})
+
+test('少赚但稳很多：样本外、体检、上线有一条不好，就接在好话后面写出来', () => {
+  const steady = (patch = {}, more = {}) => strategyVerdict(item({ backtest: bt({ cagr: 0.047, maxDD: -0.2, ...patch }), ...more }))
+  const good = '少赚 0.3 个百分点，最大回撤小 25.0 个百分点'
+  assert.equal(steady().text, good, '别的都满足时才只写好话')
+  const cases = [
+    [steady({ oosCagr: -0.01, oosBenchCagr: -0.05 }), '，但 2021 年以来没赚钱'],
+    [steady({ oosCagr: 0.01 }), '，但 2021 年以来跑输基准'],
+    [steady({}, { check: check({ status: 'fail', items: [{ id: 'perturb', status: 'fail' }] }) }), '，但体检没通过'],
+    [steady({}, { check: check({ status: 'caution' }) }), '，但体检有疑点'],
+    [steady({}, { live: { tracking: true, matured: 30, minSamples: 30, verdict: 'lose' } }), '，但上线跑输基准'],
+    [steady({ oosCagr: -0.01 }, { check: check({ status: 'fail' }), live: { tracking: true, matured: 30, minSamples: 30, verdict: 'lose' } }), '，但上线跑输基准，另有 3 条不满足'],
+    [steady({ trades: 6 }), '，但调仓次数太少'],
+  ]
+  for (const [v, bad] of cases) {
+    assert.deepEqual([v.level, v.text], ['reference', good + bad])
+    assert.ok(numbers(v.text) <= 2, v.text)
+  }
+  assert.equal(steady({}, { kind: 'multifactor', check: check({ status: 'none' }), pending: true }).level, 'avoid', '体检没算完就没有基准回撤，不能当成稳')
+})
+
+test('策略自己的短板排在“数据还没接上”前面', () => {
+  const v = strategyVerdict(item({ backtest: bt({ oosCagr: null, oosBenchCagr: null }), check: check({ status: 'caution' }) }))
+  assert.deepEqual([v.gap, v.todo], ['体检有疑点', false])
 })
 
 test('调仓太少又跑输基准的归“不建议”：先看跑没跑赢', () => {
   assert.equal(level({ backtest: bt({ cagr: 0.01, trades: 3 }) }), 'avoid')
 })
 
-test('首页依据、选股方案用同一个函数：只给手上有的字段，缺的写缺，不会写成“可以跟”', () => {
+test('首页依据、选股方案用同一个函数：只给手上有的字段，没有的写还没算，不会写成“可以跟”', () => {
   const preset = (cagr) => judgeBacktest({ cagr, benchCagr: 0.05, bench: '沪深300', from: '2020-01-02', to: '2026-01-02', maxDD: -0.3, trades: 37 })
-  assert.deepEqual([preset(0.1).level, preset(0.1).text], ['reference', '年化比沪深300 高 5.0 个百分点，但缺样本外的数字'])
+  assert.deepEqual([preset(0.1).level, preset(0.1).text], ['reference', '年化比沪深300 高 5.0 个百分点，不过没用来定规则的那几年的表现还没单独算'])
   assert.deepEqual([preset(-0.2).level, preset(-0.2).text], ['avoid', '年化比沪深300 低 25.0 个百分点'])
-  const { kind, source, target, pending, ...facts } = item()
-  const direct = judgeBacktest({ ...facts.backtest, bench: benchText(item()), benchMaxDD: facts.check.backtest.benchMaxDD, check: facts.check, live: facts.live })
+  const { kind, kindLabel, source, target, pending, ...facts } = item()
+  const direct = judgeBacktest({ ...facts.backtest, bench: benchText(item()), kindLabel: '条件择时', benchMaxDD: facts.check.backtest.benchMaxDD, check: facts.check, live: facts.live })
   assert.deepEqual(direct, strategyVerdict(item()), '同一条策略在两处说同样的话')
 })
 
@@ -98,8 +126,8 @@ test('没算出来时写“暂无结论”和原因，不猜', () => {
   assert.equal(text({ backtest: null, pending: true }), '回测正在后台计算')
   assert.equal(text({ backtest: null, pending: true, pendingNote: '数据同步进行中，同步完自动计算' }), '数据同步进行中，同步完自动计算')
   assert.equal(text({ backtest: bt({ available: false, reason: '缺估值数据' }) }), '缺估值数据')
-  assert.equal(text({ backtest: bt({ benchCagr: null }) }), '回测缺年化或基准年化')
-  assert.equal(text({ backtest: bt({ cagr: Number.NaN }) }), '回测缺年化或基准年化')
+  assert.equal(text({ backtest: bt({ benchCagr: null }) }), '回测的年化还没算出来')
+  assert.equal(text({ backtest: bt({ cagr: Number.NaN }) }), '回测的年化还没算出来')
   assert.equal(text({ kind: 'multifactor', check: null, pending: true }), '体检还在算，算完给结论')
 })
 
@@ -128,12 +156,16 @@ test('没有一条“可以跟”时说清差在哪；有“可以跟”或都�
   const ref = strategyVerdict(item({ backtest: bt({ oosCagr: -0.01, oosBenchCagr: -0.05 }) }))
   const bad = strategyVerdict(item({ backtest: bt({ cagr: 0.01 }) }))
   const none = strategyVerdict(item({ backtest: null }))
-  assert.equal(noFollowText([ref, bad, bad, none]), '现在没有哪条达到“可以跟”，差在：2 条年化比基准低，1 条样本外没赚钱。')
+  assert.equal(noFollowText([ref, bad, bad, none]), '现在没有哪条达到“可以跟”，差在：年化比基准低的 2 条，2021 年以来没赚钱的 1 条。')
+  const todo = strategyVerdict(item({ kind: 'thermo', kindLabel: '大盘择时', check: { status: 'unsupported' } }))
+  assert.equal(noFollowText([bad, todo, todo]), '现在没有哪条达到“可以跟”，差在：年化比基准低的 1 条。还有 2 条是我们的数据没接全，不是策略的问题：大盘择时的回撤对比还没接上。')
+  assert.equal(noFollowText([todo]), '现在没有哪条达到“可以跟”。还有 1 条是我们的数据没接全，不是策略的问题：大盘择时的回撤对比还没接上。')
   assert.equal(noFollowText([strategyVerdict(item()), bad]), '')
   assert.equal(noFollowText([none]), '')
   assert.equal(noFollowText([]), '')
 })
 
-test('规则说明覆盖每一档', () => {
+test('规则说明覆盖每一档，不写行话', () => {
+  assert.doesNotMatch(JSON.stringify(VERDICT_RULES), /样本外|缺/)
   assert.deepEqual(VERDICT_RULES.map((r) => r.level), Object.keys(VERDICT_LABEL))
 })

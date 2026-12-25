@@ -1,7 +1,7 @@
 import { Modal } from '../../../ui/Modal'
 import { VERDICT_CAVEAT, VERDICT_LABEL, VERDICT_RULES, type Verdict, type VerdictCheck } from '../../../strategyVerdict'
 
-const STATE_TEXT: Record<VerdictCheck['state'], string> = { ok: '满足', no: '不满足', missing: '缺数据' }
+const STATE_TEXT: Record<VerdictCheck['state'], string> = { ok: '满足', no: '不满足', missing: '待接上' }
 
 /** v11-P1：点卡片上的结论打开。先逐条列出这条策略满足哪几条，再写三档怎么定；规则文字和判断在同一个文件（strategyVerdict.ts）。 */
 export function VerdictDialog({ name, verdict, onClose }: { name: string; verdict: Verdict; onClose: () => void }) {
