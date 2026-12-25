@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudFixOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
-  layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
+  indexPctOf, layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
   sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
 
@@ -512,4 +512,30 @@ test('scope row title: mine says ETFs are not in the cloud', async () => {
   assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: true, count: 13 }, '成分按流通市值加权'), '自选与持仓：13 只 · 涨跌口径：成分按流通市值加权；只含股票，场内基金（ETF 等）不在云图里')
   assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: false, count: 0 }), '还没有自选或持仓：先在看盘页加自选；只含股票，场内基金（ETF 等）不在云图里')
   assert.equal(scopeRowTitle({ key: 'hs300', name: '沪深300', available: true, count: 300 }, '指数实时涨跌'), '沪深300：300 只 · 涨跌口径：指数实时涨跌')
+})
+
+test('左栏指数涨跌：云图还是 12-24 的、指数已换到 12-25 时不混用', () => {
+  const idx = (time) => [{ code: '000001', name: '上证指数', price: 3577.83, preClose: 3583.72, pct: -0.0016, time }]
+  const sh = { key: 'sh', name: '上证A股', indexCode: '000001', available: true, count: 2300, pct: 0.0021 }
+  const change = (time, quoteDay) => scopeChange(sh, indexPctOf(idx(time), quoteDay))
+  assert.deepEqual(change('2026-12-25 09:11:00', '2026-12-24'), { pct: 0.0021, basis: '成分按流通市值加权' }, '9:10 的空报价不写成 12-24 的 0.00%')
+  assert.deepEqual(change('2026-12-25 09:25:48', '2026-12-24'), { pct: 0.0021, basis: '成分按流通市值加权' }, '9:25 撮合后、云图还没扫到今天')
+  assert.equal(change('2026-12-25 09:31:00', '2026-12-25').pct, -0.0016, '同一天照常用指数')
+  assert.equal(change('2026-12-24 16:14:09', '2026-12-24').pct, -0.0016, '盘前、周末都是上一交易日的')
+  assert.equal(change('2026-12-25 09:31:00', undefined).pct, -0.0016, '旧接口没有 quoteDay')
+})
+
+test('云图写的时间：午间休市不写成收盘，15:00 起写当天收盘，看上一交易日写上一交易日', () => {
+  const at = (phase, asOf, quoteDay, extra = {}) => { const d = { phase, asOf, quoteDay, ...extra }; return [compactAsOf(d), sideStatus(d).text, refreshText(d)] }
+  const day = '2026-12-25'
+  assert.deepEqual(at('trading', `${day}T11:29:40+08:00`, day), ['11:29', '盘中 11:29', '最近刷新 11:29 · 每分钟一次'])
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day), ['午间休市', '午间休市', '午间休市 · 上午收盘时的数据'], '今天 11:45')
+  assert.deepEqual(at('trading', `${day}T13:00:20+08:00`, day), ['13:00', '盘中 13:00', '最近刷新 13:00 · 每分钟一次'], '今天 13:00 刚开盘')
+  assert.deepEqual(at('trading', `${day}T15:03:10+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '15:00–15:05 后端还算交易时段')
+  assert.deepEqual(at('closed', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '今天 15:00 之后')
+  assert.deepEqual(at('offhours', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '过了零点、还没重新扫描')
+  assert.deepEqual(at('offhours', '2026-12-26T12:10:00+08:00', day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '周末中午扫到的是周五的')
+  assert.deepEqual(at('offhours', `${day}T05:31:12+08:00`, '2026-12-24'), ['12-24 收盘', '12-24 收盘', '非交易时段 · 12-24 收盘定格'], '开盘前')
+  assert.deepEqual(at('trading', `${day}T05:31:12+08:00`, '2026-12-24', { note: '今天还没开盘' }), ['12-24 收盘', '12-24 收盘', '今天还没开盘 · 12-24 收盘定格'], '集合竞价')
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day, { stale: true })[1], '11:45 未更新')
 })

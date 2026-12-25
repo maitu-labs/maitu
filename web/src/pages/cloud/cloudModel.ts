@@ -476,6 +476,14 @@ export const SIZE_LABEL: Record<CloudSizeKey, string> = { mv: '总市值', float
 export const SIZE_ORDER: CloudSizeKey[] = ['mv', 'float', 'amount']
 export const SCOPE_ORDER: CloudScopeKey[] = ['all', 'sh', 'sz', 'hs300', 'a500', 'cyb', 'kcb', 'bj', 'mine']
 
+/**
+ * 左栏能用的实时指数涨跌。云图还是上一交易日的数据（quoteDay）、指数已经换到今天时（9:10–9:25）不用：
+ * 标题写着“12-24 收盘”，旁边不能是今天的涨跌；这几分钟退回成分加权。没有 quoteDay 时不比日期。
+ */
+export function indexPctOf(indices: readonly { code: string; name: string; price: number; preClose: number; pct: number; time: string }[], quoteDay: string | undefined): Map<string, { pct: number; name: string }> {
+  return new Map(indices.filter((q) => q.price > 0 && q.preClose > 0 && (!quoteDay || !q.time || q.time.slice(0, 10) === quoteDay)).map((q) => [q.code, { pct: q.pct, name: q.name }]))
+}
+
 /** 左栏每个范围的涨跌：有实时指数的用指数（标指数名），否则用成分按流通市值加权（标“成分加权”）。 */
 export function scopeChange(view: CloudScopeView, indexPct: Map<string, { pct: number; name: string }>): { pct: number | null; basis: string } {
   if (!view.available) return { pct: null, basis: '' }
@@ -522,36 +530,52 @@ const hhmm = (iso: string | undefined) => (iso ? /T(\d{2}:\d{2})/.exec(iso)?.[1]
 
 type CloudWhen = Pick<MarketCloud, 'phase' | 'asOf' | 'quoteDay' | 'stale' | 'note'> | null | undefined
 
-/** 现在画的是已收盘的一天：收盘后、非交易时段，或交易日 9:25 撮合前（note 非空，还是上一交易日的数据）。 */
-const settled = (data: NonNullable<CloudWhen>) => data.phase !== 'trading' || !!data.note
+/**
+ * 现在画的是哪种数据，悬停说明、左栏标签、首页小云图共用：
+ *   settled 已收盘的一天：当天 15:00 起、非交易时段看上一交易日，或交易日 9:25 撮合前（note 非空）；
+ *   midday 今天上午的（午间休市，不能写成“收盘”）；live 盘中。
+ * asOf 是接口给的北京时间，直接取字面上的日期和时分，不经浏览器时区换算。
+ */
+function cloudMoment(data: NonNullable<CloudWhen>): 'live' | 'midday' | 'settled' {
+  if (data.note) return 'settled'
+  const t = hhmm(data.asOf)
+  const today = !!data.quoteDay && data.asOf?.slice(0, 10) === data.quoteDay // 数据就是扫描那天的
+  if (!today) return data.phase === 'trading' ? 'live' : 'settled'
+  if (t >= '15:00') return 'settled'
+  return data.phase !== 'trading' && t >= '11:30' && t < '13:00' ? 'midday' : 'live'
+}
 
 /** 数据所属交易日的收盘：“12-24 收盘”。过了零点、周末页面还开着也不会看错是哪天的。 */
 const closeOf = (data: NonNullable<CloudWhen>) => (data.quoteDay ? `${data.quoteDay.slice(5)} 收盘` : '最近收盘')
 
-/** 刷新状态（悬停里的完整说明）：盘中“最近刷新 14:32 · 每分钟一次”；其余“12-24 收盘定格”，开盘前先说明还没开盘。 */
+/** 刷新状态（悬停里的完整说明）：盘中“最近刷新 14:32 · 每分钟一次”；午间“午间休市 · 上午收盘时的数据”；其余“12-24 收盘定格”，开盘前先说明还没开盘。 */
 export function refreshText(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
   if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
-  if (!settled(data)) return `最近刷新 ${t} · 每分钟一次`
-  if (data.phase === 'trading') return `今天还没开盘 · ${closeOf(data)}定格`
-  return `${data.phase === 'closed' ? '已收盘' : '非交易时段'} · ${closeOf(data)}定格`
+  const moment = cloudMoment(data)
+  if (moment === 'midday') return '午间休市 · 上午收盘时的数据'
+  if (moment === 'live') return data.phase === 'trading' ? `最近刷新 ${t} · 每分钟一次` : `最近刷新 ${t}`
+  if (data.note) return `今天还没开盘 · ${closeOf(data)}定格`
+  return `${data.phase === 'offhours' ? '非交易时段' : '已收盘'} · ${closeOf(data)}定格`
 }
 
-/** 首页小图面板头的“时间”（不超过 12 个字，完整的 refreshText 在悬停里）：盘中“14:32”，其余“12-24 收盘”，最近一轮失败“14:32 未更新”。 */
+/** 首页小图面板头的“时间”（不超过 12 个字，完整的 refreshText 在悬停里）：盘中“14:32”，午间“午间休市”，其余“12-24 收盘”，最近一轮失败“14:32 未更新”。 */
 export function compactAsOf(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
   if (data.stale) return `${t} 未更新`
-  return settled(data) ? closeOf(data) : t
+  const moment = cloudMoment(data)
+  return moment === 'settled' ? closeOf(data) : moment === 'midday' ? '午间休市' : t
 }
 
-/** 云图左栏顶部的状态标签（完整说明 refreshText 在悬停里）：盘中“盘中 14:32”，其余“12-24 收盘”；最近一轮扫描失败“14:32 未更新”（warn）；还没有快照时为空。 */
+/** 云图左栏顶部的状态标签（完整说明 refreshText 在悬停里）：盘中“盘中 14:32”，午间“午间休市”，其余“12-24 收盘”；最近一轮扫描失败“14:32 未更新”（warn）；还没有快照时为空。 */
 export function sideStatus(data: CloudWhen): { text: string; warn: boolean } {
   if (!data?.asOf) return { text: '', warn: false }
   const t = hhmm(data.asOf)
   if (data.stale) return { text: `${t} 未更新`, warn: true }
-  return { text: settled(data) ? closeOf(data) : `盘中 ${t}`, warn: false }
+  const moment = cloudMoment(data)
+  return { text: moment === 'settled' ? closeOf(data) : moment === 'midday' ? '午间休市' : `盘中 ${t}`, warn: false }
 }
 
 /** 面积折算的短标签（“折算 361 只”），完整的 sizeNote 放在它的悬停里；没有折算或隐藏的股票时为空。 */

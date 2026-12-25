@@ -13,6 +13,7 @@ const { WatchList } = await import('./pages/watch/WatchList.tsx')
 const { LiveChange } = await import('./screener/LiveQuote.tsx')
 const { QuoteChange } = await import('./pages/news/QuoteChange.tsx')
 const { MyDayItem } = await import('./pages/today/MyDayPanel.tsx')
+const { MarketStrip } = await import('./pages/today/MarketStrip.tsx')
 const h = React.createElement
 const html = (el) => ReactDOMServer.renderToStaticMarkup(el)
 const day = '2026-12-23'
@@ -131,4 +132,13 @@ test('今日页 9:10–9:15：报价还停在昨天的那一行，“跌停”�
   assert.match(news, />公告：复牌</, '公告不按报价算，不加日期')
   assert.match(html(h(MyDayItem, { row: row(`${day} 10:00:00`), today: day, blankDay: '' })), />跌停</, '今天的照原样')
   assert.match(html(h(MyDayItem, { row: row('2026-12-22 16:14:49'), today: day, blankDay: '' })), />跌停</, '整栏都是昨天的，标题已写“12-22 收盘”')
+})
+
+test('今日页指数：9:15 前写“昨收”时用昨收，不用空报价里差几分的现价', () => {
+  const strip = (time) => html(h(MarketStrip, { today: '2026-12-25', data: { indices: [{ code: '000001', name: '上证指数', price: 3583.57, preClose: 3583.72, pct: -0.00004, amount: 0, time, spark: [] }], indicesAsOf: '', indicesError: '', sufficient: false } }))
+  const pre = strip('2026-12-25 09:11:00')
+  assert.match(pre, /3,583\.72/)
+  assert.match(pre, /昨收/)
+  assert.doesNotMatch(pre, /3,583\.57/)
+  assert.match(strip('2026-12-25 09:31:00'), /3,583\.57/, '开盘后照常用现价')
 })
