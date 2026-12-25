@@ -34,7 +34,7 @@ export type PageMeta = {
 }
 
 /**
- * primary：顶栏直接平铺；menu：顶栏下拉（研究）；icon：顶栏右侧图标菜单（系统）。
+ * primary：顶栏直接平铺；menu：顶栏下拉（研究，只剩两页时自动变成平铺，见 topNavItems）；icon：顶栏右侧图标菜单（系统）。
  * optional：可选能力的一级入口（美股、加密），子页全部关闭或不可用时整个入口不显示；其余一级入口始终显示。
  * group：v5 W2（方案 5.1，决策 D7）market 表示顶栏“市场组”胶囊（A股 │ 美股 │ 加密），相邻的同组入口画在一个胶囊里；
  * 只剩 A股 一个市场时胶囊照样渲染，不塌缩成普通项。
@@ -54,9 +54,9 @@ export type WorkspaceMeta = {
 }
 
 // 一级导航（顺序即顶栏顺序），pages 为二级子页顺序，第一个是该工作区的默认页。
-// v5 W2（方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究▾。
+// v5 W2（方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究。
 // v5 W11（方案 5.3，D4）：被合并的页面（场外基金、事件日历、研究首页、估值与历史、温度计实验室、母组合、AI 工作台、永续）
-// 不再是路由页，旧地址经 MERGED_ROUTES 跳到新位置；“研究 ▾”只剩 3 项。
+// 不再是路由页，旧地址经 MERGED_ROUTES 跳到新位置；研究剩 3 项（研究笔记默认关，关着时只有 2 项）。
 export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'today', label: '今日', pages: ['overview'], display: 'primary' },
   { key: 'watch', label: 'A股', pages: ['quote'], display: 'primary', group: 'market' },
@@ -265,6 +265,9 @@ export type TopNavItem = WorkspaceMeta & {
   items: PageMeta[]
 }
 
+/** 下拉菜单至少要有这么多项才值得展开；不够时顶栏直接点进第一页，其余在页头分段里切换（v11 P5）。 */
+const NAV_MENU_MIN = 3
+
 /**
  * 顶栏一级导航。今日、A股、云图、选股、资讯、策略、持仓、研究、系统 9 项始终显示：
  * 模块全部关闭的一级页（例如持仓）点进去显示启用提示，而不是从导航里消失、让用户找不到。
@@ -275,7 +278,8 @@ export function topNavItems(modules: Record<string, boolean>): TopNavItem[] {
     const items = visibleSubpages(workspace.key, modules)
     if (workspace.optional && !items.length) return []
     const entry = items[0]?.path ?? workspace.pages[0]
-    return [{ ...workspace, entry, href: pageHref(entry), items }]
+    const display = workspace.display === 'menu' && items.length < NAV_MENU_MIN ? 'primary' : workspace.display
+    return [{ ...workspace, display, entry, href: pageHref(entry), items }]
   })
 }
 
