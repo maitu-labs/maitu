@@ -90,6 +90,16 @@ type Runner struct {
 	// extMu / extPending：已从数据源取走、但还没落盘的扩展字段（保存失败时放回，下次一起提交，不丢开高低）。
 	extMu      sync.Mutex
 	extPending map[string][]ds.StockExt
+
+	// 财报文件服务器拒绝或限速后的冷却（见 syncFinFiles）。
+	finBlockMu    sync.Mutex
+	finBlockUntil time.Time
+	finBlockWhy   string
+
+	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
+	stockRoundMu    sync.Mutex
+	stockRoundDay   string
+	stockRoundCodes map[string]bool
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
