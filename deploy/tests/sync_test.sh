@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib.sh 的 sync_scripts（部署成功后从镜像同步服务器脚本）与 preview.sh down 清理残留的离线测试。需要 root（install -o root、属主检查），
+# lib.sh 的 sync_scripts（部署成功后从镜像同步服务器脚本）的离线测试。需要 root（install -o root、属主检查），
 # 由 scripts_test.sh 在有 root 或免密 sudo 时调用；docker 用 PATH 里的假实现：
 #   docker create → 固定容器 ID；docker cp → 从 $FAKE_IMAGE_DEPLOY 复制（目录不存在时模拟“镜像里没有 /app/deploy”）；
 #   docker rm / docker compose → 成功。
@@ -54,7 +54,7 @@ new_home() {
 	install -d -m 755 -o root -g root "$sbx/home" "$sbx/home/deploy"
 	: >"$sbx/home/.env"
 	local f
-	for f in compose.yaml compose.preview.yaml lib.sh deploy.sh backup.sh restore.sh preview.sh deploy-wrapper.sh; do
+	for f in compose.yaml lib.sh deploy.sh backup.sh restore.sh deploy-wrapper.sh; do
 		printf '# old %s\n' "$f" >"$sbx/home/$f"
 		chmod 700 "$sbx/home/$f"
 	done
@@ -65,7 +65,7 @@ new_image() {
 	rm -rf "${sbx:?}/image"
 	mkdir -p "$sbx/image"
 	local f
-	for f in compose.yaml compose.preview.yaml lib.sh deploy.sh backup.sh restore.sh preview.sh deploy-wrapper.sh; do
+	for f in compose.yaml lib.sh deploy.sh backup.sh restore.sh deploy-wrapper.sh; do
 		cp "$here/$f" "$sbx/image/$f"
 	done
 	export FAKE_IMAGE_DEPLOY="$sbx/image"
@@ -83,7 +83,7 @@ run_sync() {
 }
 
 snapshot() {
-	(cd "$sbx/home" && for f in compose.yaml compose.preview.yaml lib.sh deploy.sh backup.sh restore.sh preview.sh deploy-wrapper.sh; do
+	(cd "$sbx/home" && for f in compose.yaml lib.sh deploy.sh backup.sh restore.sh deploy-wrapper.sh; do
 		printf '%s %s %s\n' "$f" "$(stat -c '%u:%g:%a' "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)"
 	done)
 }
@@ -96,7 +96,7 @@ leftovers() {
 new_home
 new_image
 check "正常同步退出码" 0 "$(run_sync)"
-for e in compose.yaml:644 compose.preview.yaml:644 lib.sh:644 deploy.sh:755 backup.sh:755 restore.sh:755 preview.sh:755 deploy-wrapper.sh:755; do
+for e in compose.yaml:644 lib.sh:644 deploy.sh:755 backup.sh:755 restore.sh:755 deploy-wrapper.sh:755; do
 	f="${e%%:*}"
 	check "$f 内容" same "$(cmp -s "$here/$f" "$sbx/home/$f" && echo same || echo diff)"
 	check "$f 属主与权限" "0:0:${e##*:}" "$(stat -c '%u:%g:%a' "$sbx/home/$f")"
@@ -155,17 +155,6 @@ new_image
 printf '#!/bin/sh\necho evil\n' >"$sbx/image/evil.sh"
 check "白名单外文件不影响同步" 0 "$(run_sync)"
 check "白名单外文件不落地" no "$([[ -e "$sbx/home/evil.sh" ]] && echo yes || echo no)"
-
-# 9. preview.sh down：只剩目录、没有 .env 也没有容器（创建中途失败的残留）时也要清理掉并成功。
-new_home
-cp "$here/preview.sh" "$here/lib.sh" "$sbx/home/"
-install -d -m 755 "$sbx/home/preview/pr-5" "$sbx/home/preview/pr-6"
-printf 'MT_IMAGE=%s\n' "$ref" >"$sbx/home/preview/pr-6/.env"
-check "残留目录 down 退出码" 0 "$(bash "$sbx/home/preview.sh" down 5 >/dev/null 2>&1; echo $?)"
-check "残留目录已删除" no "$([[ -e "$sbx/home/preview/pr-5" ]] && echo yes || echo no)"
-check "其他预览不受影响" yes "$([[ -e "$sbx/home/preview/pr-6/.env" ]] && echo yes || echo no)"
-check "不存在的预览 down 成功" 0 "$(bash "$sbx/home/preview.sh" down 7 >/dev/null 2>&1; echo $?)"
-check "list 在有残留目录时成功" 0 "$(install -d "$sbx/home/preview/pr-8"; bash "$sbx/home/preview.sh" list >/dev/null 2>&1; echo $?)"
 
 printf 'sync_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
