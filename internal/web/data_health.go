@@ -294,23 +294,28 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 	case c.Real == 0:
 		d.Status, d.Detail = job.HealthMissing, "还没有可对照的中证实值"
 	case c.GapFrom != "":
-		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("自 %s 起有 %d/%d 个交易日的中证实值，首个缺口 %s", c.First, c.Real, c.Required, c.GapFrom)
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("中证实值 %d/%d 日，首个缺口 %s", c.Real, c.Required, c.GapFrom)
 	case job.TradingDaysBehind(c.Latest, expected) > 1:
 		d.Status, d.Detail = job.HealthStale, "中证实值停在 "+c.Latest
 	default:
 		d.Status, d.Detail = job.HealthOK, fmt.Sprintf("自 %s 起 %d 个交易日均为中证实值", c.First, c.Real)
 	}
 	if d.Status != job.HealthOK {
+		d.Note = "暂无其他实值来源"
 		if c.Estimated != "" {
 			if c.Real == 0 {
 				d.Source = "仅有价格外推"
 			}
-			d.Detail += "。价格外推到 " + c.Estimated + "，不计入对照"
+			d.Note = "价格外推到 " + c.Estimated + "，不计入对照。" + d.Note
 		}
 		if p := s.runner.TotalReturnProgress(); p.Message != "" {
-			d.Detail += "。" + p.Message
 			if p.RetryAt.IsZero() {
+				d.Detail += "。" + d.Note
 				d.Note = p.Message
+			} else if s.runner.TotalReturnAuto() {
+				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 自动再试")
+			} else {
+				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 后可同步核心指标")
 			}
 		} else if routed && s.runner.TotalReturnAuto() {
 			d.Detail += "。核心指标同步会自动补齐"
@@ -319,8 +324,7 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 		} else {
 			d.Detail += "。同步核心指标时自动补齐"
 		}
-		d.Detail += "。暂无其他实值来源"
-		if routed {
+		if routed && d.Recover == "" {
 			d.Fix = &job.HealthFix{Action: "sync.core", Label: "同步核心指标", Estimate: "约 2 分钟"}
 		}
 		d.LastError = job.DomainError(ctx, s.store, d.Domain, d.Source)

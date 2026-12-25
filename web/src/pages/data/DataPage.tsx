@@ -14,7 +14,7 @@ import { ErrorState, LoadingState, EmptyState } from '../../ui/StateViews'
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { resumeInit } from '../../hooks/useInitStatus'
 import { fetchDataHealth, notifyDataHealthChanged, startHealthFix } from '../../ui/HealthDot'
-import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthProgress, healthTone, totalReturnProgress } from '../../dataHealthModel'
+import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthProgress, healthTone, totalReturnPollMs, totalReturnProgress } from '../../dataHealthModel'
 import { maintenanceKeys } from './maintenanceKeys'
 import { fixConfirmText } from './dataFixConfirm'
 import { anomalyBadge, anomalySections, type AnomalySection } from './dataAnomalyModel'
@@ -138,7 +138,7 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
  */
 export default function DataPage() {
   const { data: health, error: healthError, refetch: loadHealth } = useQuery(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 5_000 })
-  useVisibilityPoll(() => loadHealth(), health?.domains.some((d) => d.domain === 'core.hs300_tr' && d.syncing) ? 10_000 : null)
+  useVisibilityPoll(() => loadHealth(), totalReturnPollMs(health?.domains))
   const [resuming, setResuming] = useState(false)
   const [fixing, setFixing] = useState('')
   const [fixNotes, setFixNotes] = useState<Record<string, { ok: boolean; text: string }>>({})

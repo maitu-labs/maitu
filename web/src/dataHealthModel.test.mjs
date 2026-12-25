@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverageText, domainReason, groupDomains, healthProgress, healthSummary, healthTone, isProblem, totalReturnProgress } from './dataHealthModel.ts'
+import { coverageText, domainReason, groupDomains, healthProgress, healthSummary, healthTone, isProblem, totalReturnPollMs, totalReturnProgress } from './dataHealthModel.ts'
 
 const d = (domain, status, extra = {}) => ({ domain, label: domain, group: 'g', status, coverage: null, affects: [], ...extra })
 const health = (domains, extra = {}) => {
@@ -107,4 +107,7 @@ test('全收益自动补齐时显示中证实值覆盖率，价格外推说明�
   const tr = d('core.hs300_tr', 'partial', { syncing: true, coverage: 0.004, note: '对照数据正在补，约 2 分钟', detail })
   assert.deepEqual(totalReturnProgress([tr]), { text: '沪深300 全收益 · 中证实值 0.4% · 对照数据正在补，约 2 分钟', detail })
   assert.equal(totalReturnProgress([]), null)
+  assert.equal(totalReturnPollMs([tr]), 10_000)
+  assert.equal(totalReturnPollMs([{ ...tr, syncing: false, recover: '自动再试' }]), 60_000)
+  assert.equal(totalReturnPollMs([{ ...tr, status: 'ok' }]), null)
 })
