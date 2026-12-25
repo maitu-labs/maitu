@@ -75,19 +75,11 @@ func (s *Store) SearchFunds(ctx context.Context, q string, limit int) ([]ds.Fund
 
 // WatchFund / UnwatchFund 维护自选场外基金，同时同步至统一自选表 stock_watch(kind='ofund')。
 func (s *Store) WatchFund(ctx context.Context, code string, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now)); err != nil {
-		return err
-	}
-	_ = s.WatchStock(ctx, SecOFund, code, now)
-	return nil
+	return s.WatchStock(ctx, SecOFund, code, now)
 }
 
 func (s *Store) UnwatchFund(ctx context.Context, code string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code); err != nil {
-		return err
-	}
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM stock_watch WHERE kind=? AND code=?`, SecOFund, code)
-	return nil
+	return s.UnwatchStock(ctx, SecOFund, code)
 }
 
 type WatchedFund struct {

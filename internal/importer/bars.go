@@ -71,9 +71,9 @@ func ParseBars(r io.Reader) (map[string][]ds.StockBar, error) {
 			errs = append(errs, fmt.Errorf("第 %d 行：代码 %q 不是沪深 A 股或场内基金", line, code))
 		case e3 != nil:
 			errs = append(errs, fmt.Errorf("第 %d 行：日期 %q 应为 YYYY-MM-DD 或 YYYYMMDD", line, get("date")))
-		case e1 != nil || closeV <= 0:
+		case e1 != nil || !ds.ValidBarValue(closeV):
 			errs = append(errs, fmt.Errorf("第 %d 行：收盘价 %q 不合法", line, get("close")))
-		case e2 != nil || mult <= 0:
+		case e2 != nil || !ds.ValidBarValue(mult):
 			errs = append(errs, fmt.Errorf("第 %d 行：除权乘数 %q 不合法", line, get("mult")))
 		default:
 			out[code] = append(out[code], ds.StockBar{Date: date, Close: closeV, Mult: mult})
@@ -102,6 +102,12 @@ func ImportBars(ctx context.Context, st *store.Store, bars map[string][]ds.Stock
 	codes := make([]string, 0, len(bars))
 	rows := 0
 	for c, b := range bars {
+		if ds.KindOf(c) == "" {
+			return Result{}, fmt.Errorf("证券代码 %q 不合法", c)
+		}
+		if err := store.ValidateStockBars(c, b); err != nil {
+			return Result{}, err
+		}
 		codes = append(codes, c)
 		rows += len(b)
 	}

@@ -624,9 +624,9 @@ export const api = {
   pmWatch: (slug: string) => request<{ ok: boolean }>('POST', '/api/pm/watch', { slug }),
   pmUnwatch: (slug: string) => request<{ ok: boolean }>('DELETE', `/api/pm/watch/${encodeURIComponent(slug)}`),
   syncPM: () => request<{ ok: boolean }>('POST', '/api/pm/sync'),
-  pmSim: () => request<{ accounts: PMAccountView[]; globalHalt: boolean; defaults: PMSimParams }>('GET', '/api/pm/sim'),
+  pmSim: () => request<{ accounts: PMAccountView[]; readOnly: boolean; globalHalt: boolean; defaults: PMSimParams }>('GET', '/api/pm/sim'),
   pmSimCreate: (name: string, cash: number, params?: PMSimParams) => request<{ id: number }>('POST', '/api/pm/sim/accounts', { name, cash, params }),
-  pmSimAccount: (id: number) => request<PMAccountView>('GET', `/api/pm/sim/accounts/${id}`),
+  pmSimAccount: (id: number) => request<PMAccountView & { readOnly: boolean }>('GET', `/api/pm/sim/accounts/${id}`),
   pmSimParams: (id: number, p: PMSimParams) => request<{ ok: boolean }>('PUT', `/api/pm/sim/accounts/${id}/params`, p),
   pmSimDelete: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pm/sim/accounts/${id}`),
   pmSimOrder: (o: PMOrderReq) => request<PMOrder>('POST', '/api/pm/sim/orders', o),
@@ -649,8 +649,8 @@ export const api = {
     request<MarketCloud>('GET', `/api/market/cloud?scope=${encodeURIComponent(scope)}&size=${encodeURIComponent(size)}`, undefined, signal),
   marketCloudSector: (code: string, signal?: AbortSignal) =>
     request<MarketCloudSector>('GET', `/api/market/cloud/sector?code=${encodeURIComponent(code)}`, undefined, signal),
-  marketCloudKline: (code: string, signal?: AbortSignal) =>
-    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}`, undefined, signal),
+  marketCloudKline: (code: string, signal?: AbortSignal, revision?: number) =>
+    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}${revision ? `&v=${revision}` : ''}`, undefined, signal),
   // ---- v4 P10：资讯 AI 状态与方向判断战绩、“今天与你有关的 3 件事” ----
   newsAI: (signal?: AbortSignal) => request<NewsAIResp>('GET', '/api/news/ai', undefined, signal),
   newsTodayTop: (signal?: AbortSignal) => request<NewsTodayTop>('GET', '/api/news/today-top', undefined, signal),

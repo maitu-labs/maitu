@@ -268,3 +268,11 @@ test('回撤在改动说明、保存备注和编辑器中统一显示正数幅�
   const next = versionFromDraft(2, resp('cross_down', -13.75), base, 2)
   assert.equal(saveRequest(next, '回撤', '', {}, 'cs:1').body.note, 'v2：买入 距60日高点回撤 ≥ 12.25% → 距60日高点回撤 上穿 13.75%')
 })
+
+test('年化样本不足时不显示零收益或虚构的超额', () => {
+  const c = conclusionParts(check({ backtest: { ...check().backtest, cagr: null, benchCagr: null, oosCagr: null, oosBenchCagr: null } }))
+  assert.equal(c.cagr, '—')
+  assert.equal(c.bench, '—')
+  assert.equal(c.excessPP, null)
+  assert.equal(c.oos, null)
+})

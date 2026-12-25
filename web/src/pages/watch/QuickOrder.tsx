@@ -1,9 +1,10 @@
 // V10 右栏：快捷下单——只下模拟单。提交走 /api/sim/accounts/{id}/orders，由核心 sim.Checkers 强制风控校验（不可绕过）；
 // 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
-import { useCallback, useEffect, useState } from 'react'
-import { api, type SimAccount, type SimView } from '../../api'
-import { simLiveApi } from '../../api/endpoints'
-import { useQuery } from '../../hooks/useQuery'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, type SimAccount, type SimLive, type SimView } from '../../api'
+import { openOrderPanel, quickOrderInput } from './orderPanel'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { beijingDate } from '../../tdxView'
 import { matchSentence } from '../portfolio/portfolioModel'
 import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { readStorage, writeStorage } from '../../safeStorage'
@@ -22,11 +23,14 @@ export type SimState = { status: 'off' | 'loading' | 'none' | 'ready' | 'error';
 /** 读取模拟盘账户（模块关闭时不请求）。持仓分组与快捷下单共用。 */
 export function useSimAccount(enabled: boolean | null): SimState & { reload: () => void; choose: (id: number) => void } {
   const [state, setState] = useState<SimState>({ status: 'loading', accounts: [], view: null, error: '' })
+  const [day, setDay] = useState(() => beijingDate(Date.now()))
+  useVisibilityPoll(() => setDay(beijingDate(Date.now())), enabled ? 1000 : null)
   const [nonce, setNonce] = useState(0)
   const [chosen, setChosen] = useState(() => Number(readStorage(ACCOUNT_KEY) || 0))
   useEffect(() => {
     if (enabled === null) return
     if (!enabled) { setState({ status: 'off', accounts: [], view: null, error: '' }); return }
+    setState(s => ({ ...s, status: 'loading', view: null }))
     let alive = true
     api.simAccounts().then(async ({ accounts }) => {
       if (!alive) return
@@ -36,7 +40,7 @@ export function useSimAccount(enabled: boolean | null): SimState & { reload: () 
       if (alive) setState({ status: 'ready', accounts, view, error: '' })
     }).catch((e: Error) => { if (alive) setState((s) => ({ ...s, status: 'error', error: e.message })) })
     return () => { alive = false }
-  }, [enabled, chosen, nonce])
+  }, [enabled, chosen, nonce, day])
   const reload = useCallback(() => setNonce((n) => n + 1), [])
   const choose = useCallback((id: number) => { writeStorage(ACCOUNT_KEY, String(id)); setChosen(id) }, [])
   return { ...state, reload, choose }
@@ -73,12 +77,32 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
   const [qty, setQty] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { setQty(''); setError('') }, [sec.code, side])
+  useEffect(() => { setQty(''); setError('') }, [sec.code, side, sim.view?.account.id, open])
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
-  // v7-W7：成交日写具体日期（服务端 GET /api/sim/accounts/{id}/live 的 nextMatchDate，与持仓页同一字段与写法）；
-  // 还没取到时写“下一交易日收盘成交”，含义不变。成交日按天变，一分钟内复用。
-  const liveId = sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
-  const matchDate = useQuery(liveId !== null ? `sim-live:${liveId}` : null, () => simLiveApi.get(liveId as number), { staleMs: 60_000 }).data?.nextMatchDate ?? ''
+  // 展开后先核对本次取到的回放版本。收起、换账户或重放后不复用旧可卖量。
+  const liveId = open && sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
+  const version = sim.view?.replayVersion
+  const [quote, setQuote] = useState<SimLive | null>(null)
+  const mismatched = useRef('')
+  const { reload } = sim
+  useEffect(() => {
+    if (liveId === null) { setQuote(null); return }
+    return openOrderPanel(liveId, data => {
+      if (!data || !version || data.replayVersion !== version) {
+        setQuote(null)
+        if (data?.replayVersion && data.replayVersion !== mismatched.current) {
+          mismatched.current = data.replayVersion
+          reload()
+        }
+        return
+      }
+      mismatched.current = ''
+      setQuote(data)
+    })
+  }, [liveId, version, reload])
+  const valuation = liveId !== null && quote?.replayVersion === version ? quote : null
+  const sellable = valuation ? valuation.rows.find(r => r.code === sec.code)?.sellable ?? 0 : undefined
+  const matchDate = valuation?.nextMatchDate ?? ''
   // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
   const risk = useReadbar(sec.kind, sec.code, open && tradable && sim.status === 'ready').data?.risk ?? null
   const head = (
@@ -107,7 +131,8 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
   const pos = positionCost(view, sec.kind, sec.code)
   const digits = sec.kind === 'fund' ? 3 : 2
   const costText = pos ? costLine(pos.avg, price, digits) : ''
-  const n = Math.max(0, Math.floor(Number(qty) || 0))
+  const order = quickOrderInput(sec.code, side, qty)
+  const n = order.qty
   const est = n * price
   if (!open) {
     return (
@@ -123,7 +148,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
     if (!(n > 0) || busy) return
     setBusy(true)
     setError('')
-    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(({ ids }) => {
+    api.placeSimOrders(view.account.id, 'manual', [order]).then(({ ids }) => {
       toast.success(simOrderPlacedMessage({ ids: ids ?? [], code: sec.code, name: sec.name, side, qty: n, matchDate }))
       setQty('')
       sim.reload()
@@ -150,7 +175,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
         <label className="row"><span>数量</span><input inputMode="numeric" value={qty} placeholder={`股，整手 ${lot}`} aria-label="委托数量（股）" onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} /></label>
         <div className="seg" aria-label="按比例填数量">
           {FRACTIONS.map(([f, label]) => (
-            <button key={label} type="button" onClick={() => setQty(String(quickQty({ side, fraction: f, cash, price, position: held, lot })))}>{label}</button>
+            <button key={label} type="button" disabled={side === 'sell' && !sellable} onClick={() => setQty(String(quickQty({ side, fraction: f, cash, price, sellable, lot })))}>{label}</button>
           ))}
         </div>
         {side === 'buy' && risk && (() => {
@@ -167,7 +192,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
             </div>
           )
         })()}
-        <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{n > 0 && price > 0 ? ` · 预计 ${yuanText(est)}` : ''}</div>
+        <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股 · 可卖 {sellable == null ? '待确认' : sellable.toLocaleString('zh-CN') + ' 股'}{n > 0 && price > 0 ? ` · 预计 ${yuanText(est)}` : ''}</div>
         {usage && <Usage label="单标的占比" used={posPct} cap={usage.maxPositionPct} unit="pct" />}
         {usage && side === 'buy' && <Usage label="今日买入" used={usage.dailyBuy} cap={usage.maxDailyBuy} unit="yuan" />}
         {usage?.halted && <div className="text-[var(--bad)]">模拟盘已熔断：{usage.haltReason || '暂停下单'}</div>}
