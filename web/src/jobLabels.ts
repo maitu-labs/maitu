@@ -7,6 +7,7 @@ export const JOB_TEXT: Record<string, string> = {
   'daily-maintenance': '证券名称与基金净值维护', sync: '增量同步核心与全市场', backfill: '全量历史回填',
   breadth: '更新市场广度', 'breadth-backfill': '回填全市场日线与广度', funds: '场外基金净值同步',
   crosscheck: '多源交叉核对', gapfill: '补齐个股日线缺口', names: '更新股票与基金名称',
+  'repair-multipliers': '核对除权乘数',
   'ext-backfill': '回填 K 线与估值指标', 'ohlc-backfill': '补齐日线开高低与成交量', 'ohlc-fill': '按日期补开高低（参考源）', valuation: '补齐个股估值', 'valuation-history': '订正历史估值', fundamentals: '同步财报与现金分红',
   'cn-index-warmup': '补齐境内宽基与估值雷达', 'global-index-warmup': '补齐海外与宏观指数', derived: '重算市场广度与温度', 'follow-recheck': '启动时补评策略',
   'init-core': '初始化：核心指标', 'init-names': '初始化：证券清单与名称', 'init-watchlist': '初始化：自选与持仓', 'init-indices': '初始化：指数日线',

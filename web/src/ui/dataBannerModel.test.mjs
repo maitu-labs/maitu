@@ -123,3 +123,7 @@ test('DataBannerView lists each fix that did not start with its reason and a nex
   assert.doesNotMatch(running, /mt-data-banner-fails/, 'hidden while a new round is running')
   assert.doesNotMatch(r({ health: h, results: null }), /has-fails/)
 })
+
+test('订正除权乘数需要单独点击，不随修复全部启动', () => {
+  assert.deepEqual(fixQueue([dom('consistency.multipliers', { fix: { action: 'repair.multipliers', label: '核对并修复' } })]), [])
+})

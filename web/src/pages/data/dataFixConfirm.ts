@@ -9,6 +9,7 @@ const IN_JOB_PANEL = new Set([
 
 const OWN_TEXT: Record<string, string> = {
   'sync.us-earnings': '在后台重新取一次，取到后这一行自动恢复正常；还取不到时，约半小时内会再试几次。期间可以离开本页面。',
+  'repair.multipliers': '后台限速向通达信核对，只修复收盘价一致且能确认漏记的除权乘数。成交量和成交额保持不变。修复后会刷新派生数据，不触发模拟跟单。进度见下方任务面板。',
   'repair.index-offdays': '立即执行：删掉指数日线里落在非交易日的行，删掉的内容记在操作记录里。',
 }
 

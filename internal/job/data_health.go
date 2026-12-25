@@ -110,6 +110,7 @@ const (
 	HealthDomainIntradayBars = "consistency.intraday"
 	HealthDomainAmountPair   = "consistency.amount"
 	HealthDomainIndexOffDays = "consistency.index-offdays"
+	HealthDomainMultipliers  = "consistency.multipliers"
 )
 
 // 数据域分组（前端按组展示）。

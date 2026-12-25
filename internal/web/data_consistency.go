@@ -47,6 +47,7 @@ type consistencyState struct {
 	scanAt      time.Time
 	scanRunning bool
 	scan        zeroVolumeScan
+	repairGen   uint64 // 防止修复前启动的扫表覆盖修复后的数量
 
 	barsAt      time.Time
 	barsRunning bool
@@ -73,6 +74,8 @@ type zeroVolumeScan struct {
 	// 指数日线里的非交易日行（与成交量为 0 同一轮后台扫表）。
 	offDays    store.IndexOffDayReport
 	offDaysErr error
+	multCount  int
+	multErr    error
 }
 
 // intradayCount 是某个市场参考证券最近一个已收盘交易日的 1 分钟线根数。
@@ -94,6 +97,16 @@ func (s *Server) consistencyDomains(ctx context.Context, now time.Time) []job.He
 	s.consistency.mu.Unlock()
 	out := []job.HealthDomain{s.overseasConsistency(ctx, now), s.amountConsistency(ctx), s.volumeConsistency(ctx)}
 	out = append(out, zeroVolumeDomain(scan, scanAt), indexOffDayDomain(scan, scanAt))
+	if scan.multErr != nil {
+		out = append(out, readFailure(job.HealthDomainMultipliers, "除权乘数", job.HealthGroupConsistency, scan.multErr))
+	} else if scan.multCount > 0 {
+		out = append(out, job.HealthDomain{
+			Domain: job.HealthDomainMultipliers, Label: "除权乘数", Group: job.HealthGroupConsistency, Status: job.HealthSuspect,
+			Detail:  fmt.Sprintf("%d 只股票在分红送转日的腾讯日线乘数仍为 1，可能漏记除权", scan.multCount),
+			Affects: []string{"复权走势", "市场广度", "策略回测"},
+			Fix:     &job.HealthFix{Action: "repair.multipliers", Label: "核对并修复"},
+		})
+	}
 	if s.intradayProbe != nil {
 		out = append(out, intradayDomain(bars, barsAt))
 	}
@@ -108,9 +121,13 @@ func (s *Server) refreshConsistency(now time.Time) {
 	defer c.mu.Unlock()
 	if !c.scanRunning && (c.scanAt.IsZero() || now.Sub(c.scanAt) >= consistencyScanTTL) {
 		c.scanRunning = true
+		gen := c.repairGen
 		if !s.goBackground(func(ctx context.Context) {
 			res := s.scanZeroVolume(ctx, now)
 			c.mu.Lock()
+			if gen != c.repairGen {
+				res.multCount, res.multErr = c.scan.multCount, c.scan.multErr
+			}
 			c.scan, c.scanAt, c.scanRunning = res, now, false
 			c.mu.Unlock()
 		}) {
@@ -139,6 +156,8 @@ func (s *Server) refreshConsistency(now time.Time) {
 func (s *Server) scanZeroVolume(ctx context.Context, now time.Time) zeroVolumeScan {
 	res := zeroVolumeScan{done: true}
 	res.offDays, res.offDaysErr = s.store.FindIndexOffDays(ctx)
+	suspects, err := s.store.SuspectMultipliers(ctx)
+	res.multCount, res.multErr = len(suspects), err
 	since := now.Add(-7 * 24 * time.Hour).UnixMilli()
 	for _, iv := range zeroVolumeIntervals {
 		dur, ok := ds.KlineIntervals[iv]
@@ -705,4 +724,18 @@ func cnIntradayProbeAllowed(local time.Time, isOpen func(string) bool) bool {
 	}
 	m := local.Hour()*60 + local.Minute()
 	return m < 9*60+15 || m >= 15*60+30
+}
+
+// 修复完成后立即重新统计，不等十分钟的后台扫表。
+func (s *Server) afterMultiplierRepair(ctx context.Context, changed bool) {
+	if changed {
+		s.invalidateHistoryCaches(ctx)
+	}
+	suspects, err := s.store.SuspectMultipliers(ctx)
+	c := &s.consistency
+	c.mu.Lock()
+	c.repairGen++
+	c.scan.multCount, c.scan.multErr = len(suspects), err
+	c.mu.Unlock()
+	s.invalidateDataHealth()
 }

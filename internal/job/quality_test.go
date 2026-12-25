@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -430,5 +431,45 @@ func TestAuditBarsPreviewApply(t *testing.T) {
 	}
 	if e, err := st.StockExt(ctx, code); err != nil || len(e) != 2 || e[0].Open != 5 || e[0].Volume != 123 || e[1].Volume != 2 {
 		t.Fatalf("单独修复开高低和成交 %v %v", e, err)
+	}
+}
+
+func TestMultiplierRepairOnlyVerifiedEvents(t *testing.T) {
+	r, st, _ := newValuationRunner(t)
+	ctx := t.Context()
+	const code = "600010"
+	const a, b, c, d = "2024-10-28", "2024-10-29", "2024-10-30", "2024-10-31"
+	original := []ds.StockBar{{Date: a, Close: 7, Mult: 1}, {Date: b, Close: 8, Mult: 1}, {Date: c, Close: 9, Mult: 1}, {Date: d, Close: 10, Mult: 1.3}}
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tencent": {code: original}, "tdx": {"600011": original}},
+		map[string][]ds.StockExt{code: {{Date: a, Open: 6, High: 8, Low: 5, Volume: 99, Amount: 777}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCashDividends(ctx, []ds.CashDividend{{Code: code, ExDate: a, CashPerShare: 0.2}, {Code: code, ExDate: d, CashPerShare: 0.3},
+		{Code: "600011", ExDate: a, CashPerShare: 0.2}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{code: {{Date: a, Bonus: 1.1}, {Date: c, Bonus: 1.2}}}); err != nil {
+		t.Fatal(err)
+	}
+	src := &srcStocks{name: "tdx", bars: map[string][]ds.StockBar{code: {{Date: a, Close: 7, Mult: 1.2}, {Date: b, Close: 8, Mult: 2},
+		{Date: c, Close: 10, Mult: 1.1}, {Date: d, Close: 10, Mult: 2}}}}
+	if targets, err := st.SuspectMultipliers(ctx); err != nil || len(targets) != 1 || len(targets[code]) != 2 {
+		t.Fatalf("现金与送转去重、同日同源且乘数为 1：%v %v", targets, err)
+	}
+	if n, skipped, err := r.checkMultipliers(ctx, src); err != nil || n != 1 || skipped != 1 {
+		t.Fatalf("n=%d skipped=%d %v", n, skipped, err)
+	}
+	original[0].Mult = 1.2
+	if bars, err := st.StockBars(ctx, code, ""); err != nil || !slices.Equal(bars, original) {
+		t.Fatalf("只修同收盘的除权日：%v %v", bars, err)
+	}
+	if ext, err := st.StockExt(ctx, code); err != nil || len(ext) != 1 || ext[0].Open != 6 || ext[0].Volume != 99 || ext[0].Amount != 777 {
+		t.Fatalf("开高低和成交不能改：%v %v", ext, err)
+	}
+	if n, _, err := r.checkMultipliers(ctx, src); err != nil || n != 0 {
+		t.Fatalf("重复修复 %d %v", n, err)
+	}
+	if n, err := st.RepairMultipliers(ctx, map[string][]ds.StockBar{code: {{Date: c, Close: 10, Mult: 2}}}); err != nil || n != 0 {
+		t.Fatalf("核对后收盘有变仍写入 %d %v", n, err)
 	}
 }

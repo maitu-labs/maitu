@@ -381,16 +381,6 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 		return nil, nil // 已退市或尚未上市：没有日线
 	}
 	all, ext := build(raw, events(x.List))
-	if ds.KindOf(code) == ds.KindStock {
-		if sc := shareChanges(x.List); len(sc) > 0 {
-			s.mu.Lock()
-			if s.shares == nil {
-				s.shares = map[string][]ds.ShareChange{}
-			}
-			s.shares[code] = sc // 股本变迁顺带记下（估值原料），不额外请求
-			s.mu.Unlock()
-		}
-	}
 	last := ds.LatestFinalDate(s.now())
 	var outExt []ds.StockExt
 	for i, b := range all {
@@ -399,7 +389,26 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 			outExt = append(outExt, ext[i])
 		}
 	}
-	if len(outExt) > 0 && !ds.ReturnRequestExt(ctx, outExt) {
+	s.collectBarExtras(ctx, code, outExt, x.List)
+	return bars, nil
+}
+
+func (s *Source) collectBarExtras(ctx context.Context, code string, outExt []ds.StockExt, items []proto.XDXRItem) {
+	// 单次核对和补缺只把数据交给这次调用，不把股本或扩展行混进下次全市场同步。
+	if ds.ReturnRequestExt(ctx, outExt) {
+		return
+	}
+	if ds.KindOf(code) == ds.KindStock {
+		if sc := shareChanges(items); len(sc) > 0 {
+			s.mu.Lock()
+			if s.shares == nil {
+				s.shares = map[string][]ds.ShareChange{}
+			}
+			s.shares[code] = sc // 股本变迁顺带记下（估值原料），不额外请求
+			s.mu.Unlock()
+		}
+	}
+	if len(outExt) > 0 {
 		s.mu.Lock()
 		if s.ext == nil {
 			s.ext = map[string][]ds.StockExt{}
@@ -407,7 +416,6 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 		s.ext[code] = outExt
 		s.mu.Unlock()
 	}
-	return bars, nil
 }
 
 // daily 从最新一页向前翻，直到覆盖 from 之前的一根（计算 from 当天的除权乘数要用前一日收盘）。

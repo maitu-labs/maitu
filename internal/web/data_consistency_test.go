@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -257,5 +258,66 @@ func TestIndexOffDayDomainReportsReferenceGap(t *testing.T) {
 	d := indexOffDayDomain(scan, at)
 	if d.Status != job.HealthSuspect || d.Fix != nil || !strings.Contains(d.Detail, "日线缺 2020-06-15") || !strings.Contains(d.Detail, "2 行指数日线不清理") {
 		t.Fatalf("参考日线缺一天：%+v", d)
+	}
+}
+
+type multiplierSource struct{}
+
+func (multiplierSource) Name() string { return "tdx" }
+func (multiplierSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	return nil, ds.ErrNotSupported
+}
+func (multiplierSource) Bars(context.Context, string, string, string) ([]ds.StockBar, error) {
+	return []ds.StockBar{{Date: "2026-05-06", Close: 8, Mult: 1.1}}, nil
+}
+
+func TestMultiplierHealth(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	const code, day = "600001", "2026-05-06"
+	scan := func() *job.HealthDomain {
+		t.Helper()
+		now := time.Now()
+		srv.consistency.scan, srv.consistency.scanAt = srv.scanZeroVolume(ctx, now), now
+		for _, d := range srv.consistencyDomains(ctx, now) {
+			if d.Domain == "consistency.multipliers" {
+				return &d
+			}
+		}
+		return nil
+	}
+	if d := scan(); d != nil {
+		t.Fatalf("无可疑日线仍显示：%+v", d)
+	}
+	if err := st.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{code: {{Date: day, Close: 8, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCashDividends(ctx, []ds.CashDividend{{Code: code, ExDate: day, CashPerShare: 0.2}}); err != nil {
+		t.Fatal(err)
+	}
+	d := scan()
+	if d == nil || d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "1 只") || d.Fix == nil || d.Fix.Label != "核对并修复" {
+		t.Fatalf("应显示数量和修复入口：%+v", d)
+	}
+	srv.runner.SetStocks([]ds.StockSource{multiplierSource{}}, 1)
+	srv.trackBacktest.key = "old"
+	srv.runner.OnDailySync(func(string) { t.Error("订正不能触发每日同步回调") })
+	result, err := srv.runHealthFix(ctx, *d)
+	if err != nil || result.Job == nil || result.Job.Kind != "repair-multipliers" {
+		t.Fatalf("应走后台任务：%+v %v", result, err)
+	}
+	deadline := time.After(15 * time.Second)
+	for srv.runner.Current().State == "running" {
+		select {
+		case <-deadline:
+			t.Fatal("任务没有结束")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if srv.trackBacktest.key != "" || srv.consistency.scan.multCount != 0 {
+		t.Fatal("完成后应作废历史缓存，并刷新待核对股票数")
+	}
+	if d := scan(); d != nil {
+		t.Fatalf("修复后仍提示：%+v", d)
 	}
 }

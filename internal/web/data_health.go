@@ -737,6 +737,8 @@ func syncingDomains(kind string) []string {
 		return []string{job.HealthDomainFundamental}
 	case "valuation", "init-valuation":
 		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
+	case "repair-multipliers":
+		return []string{job.HealthDomainMultipliers}
 	case "crosscheck", "gapfill", "crosscheck-repair":
 		return []string{job.HealthDomainStocks}
 	case "ohlc-backfill":
@@ -1023,6 +1025,11 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
 	case "sync.names":
 		st, err = s.startOrQueue(d.Domain, s.runner.StartNames)
+	case "repair.multipliers":
+		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartMultiplierRepair(s.afterMultiplierRepair) })
+		if errors.Is(err, job.ErrNoStockSource) {
+			return res, fixUnavailableError{"请在个股数据源中启用通达信（tdx）后再核对除权乘数"}
+		}
 	case "sync.ohlc":
 		st, err = s.startOrQueue(d.Domain, s.runner.StartOHLCBackfill)
 	case "sync.valuation":

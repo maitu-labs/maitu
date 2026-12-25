@@ -1,6 +1,7 @@
 package tdx
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"testing"
@@ -81,5 +82,26 @@ func TestConnectionsOptionSurvivesJSON(t *testing.T) {
 	}
 	if got := src.(*Source).conns; got != 8 {
 		t.Fatalf("conns = %d, want 8", got)
+	}
+}
+
+type auditSource struct{ *Source }
+
+func (s auditSource) Bars(ctx context.Context, code, _, _ string) ([]ds.StockBar, error) {
+	s.collectBarExtras(ctx, code, []ds.StockExt{{Open: 9}}, []proto.XDXRItem{
+		{Date: time.Date(2026, 7, 16, 0, 0, 0, 0, time.UTC), Category: 1, Songzhuangu: p32(1)},
+	})
+	return nil, nil
+}
+
+func TestAuditDoesNotCollectShares(t *testing.T) {
+	const code = "600000"
+	src := auditSource{&Source{shares: map[string][]ds.ShareChange{code: {{Total: 100}}}, ext: map[string][]ds.StockExt{code: {{Open: 8}}}}}
+	_, ext, err := ds.BarsWithExt(t.Context(), src, code, "", "")
+	if err != nil || len(ext) != 1 || ext[0].Open != 9 {
+		t.Fatalf("本次请求没有拿到自己的扩展行：%v %v", ext, err)
+	}
+	if src.TakeShares()[code][0].Total != 100 || src.TakeExt()[code][0].Open != 8 {
+		t.Fatal("单次核对混入了共享的股本或扩展行")
 	}
 }
