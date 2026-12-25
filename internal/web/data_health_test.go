@@ -308,3 +308,16 @@ func TestRunHealthFixExplainsWhyItDidNotStart(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthProgressMatchesFullStatus(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	srv.opt.Init = job.NewInitializer(srv.runner)
+	srv.opt.Boards = job.NewTDXBoardSyncer(st)
+	srv.opt.Init.SetBoards(srv.opt.Boards)
+	full, b := srv.opt.Init.Status(ctx), srv.opt.Boards.Progress(ctx)
+	want := fmt.Sprintf("-|%s:%s|b:%v:%v", full.State, full.Current, b.Running, b.Ready)
+	if got := srv.healthProgress(ctx); got.key != want || got.boards != b {
+		t.Fatalf("key = %s, want %s, boards = %+v", got.key, want, got.boards)
+	}
+}

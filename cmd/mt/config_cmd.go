@@ -45,7 +45,7 @@ func cmdConfig(args []string) error {
 			fmt.Println("数据库尚无 app_config 记录（启动 mt serve 时将自动初始化内置默认配置）。")
 			return nil
 		}
-		b, _ := json.MarshalIndent(cfg, "", "  ")
+		b, _ := json.MarshalIndent(cfg.Masked(), "", "  ")
 		fmt.Printf("# source=%s updatedAt=%s hasPassword=%v aiApiKeySet=%v\n%s\n", src, updated, cfg.AdminPasswordHash != "", cfg.AI.APIKey != "", string(b))
 		return nil
 
@@ -57,6 +57,9 @@ func cmdConfig(args []string) error {
 		}
 		cfg, err := config.Load(*file)
 		if err != nil {
+			return err
+		}
+		if err := cfg.ValidateNetwork(nil); err != nil {
 			return err
 		}
 		st, err := store.Open(*dbPath)

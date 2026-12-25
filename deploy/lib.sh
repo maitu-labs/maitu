@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# deploy.sh / backup.sh / restore.sh / preview.sh 共用的路径与小工具。由脚本 source，不单独执行。
+# deploy.sh / backup.sh / restore.sh 共用的路径与小工具。由脚本 source，不单独执行。
 # 约定：调用方先设置 MT_HOME（脚本所在目录，测试机上为 /srv/mt）。
 # shellcheck disable=SC2034  # 这里定义的变量由各脚本使用
 
@@ -29,6 +29,41 @@ die() {
 require_root() {
 	[[ ${EUID:-$(id -u)} -eq 0 ]] || die "需要 root 权限运行（sudo $0 …）"
 }
+
+# 只检查冷备副本。主库连同 WAL 再复制一份，避免 root 在待恢复目录里创建日志文件。
+check_backup_data() (
+	local dir="$1" db probe check upgrading bytes header
+	for db in mt.db market.duckdb tick.duckdb; do
+		[[ -f "$dir/$db" && -s "$dir/$db" && -r "$dir/$db" && ! -L "$dir/$db" ]] ||
+			die "缺少可读的非空数据库 $db，请核对数据卷。若转换中断，请先单独保留完整目录和转换原件"
+	done
+	# 只读文件头。SQLite 至少有一页，DuckDB 至少有三个 4 KiB 文件头。
+	for db in market.duckdb tick.duckdb; do
+		bytes="$(stat -c %s "$dir/$db")"
+		header="$(od -An -tx1 -N16 "$dir/$db" | tr -d '[:space:]')"
+		case "$header" in
+		53514c69746520666f726d6174203300) ((bytes >= 512)) || die "$db 的 SQLite 文件被截断" ;;
+		????????????????4455434b????????) ((bytes >= 12288)) || die "$db 的 DuckDB 文件被截断" ;;
+		*) die "$db 文件头无法识别" ;;
+		esac
+	done
+	command -v sqlite3 >/dev/null || die "需要 sqlite3 才能检查备份"
+	probe="$(mktemp -d)"
+	trap 'rm -rf "$probe"' EXIT
+	cp -- "$dir/mt.db" "$probe/"
+	for db in mt.db-wal mt.db-journal; do
+		if [[ -e "$dir/$db" ]]; then
+			[[ -f "$dir/$db" && ! -L "$dir/$db" ]] || die "无效的数据库日志文件 $db"
+			cp -- "$dir/$db" "$probe/"
+		fi
+	done
+	check="$(sqlite3 "$probe/mt.db" 'PRAGMA quick_check;' 2>/dev/null)" || die "mt.db 完整性检查失败"
+	[[ "$check" == ok ]] || die "mt.db 完整性检查失败"
+	upgrading="$(sqlite3 "$probe/mt.db" "SELECT value FROM meta WHERE key='schema_upgrading_to';" 2>/dev/null)" || die "无法读取 mt.db 的升级状态"
+	if [[ -n "$upgrading" ]]; then
+		log "WARN: 数据正升级到结构版本 ${upgrading//[^0-9]/}，只有认识该版本的程序能打开，不能用来退回旧版本"
+	fi
+)
 
 # 部署、备份、恢复互斥。子脚本通过 MT_LOCK_HELD 继承父脚本已持有的锁，避免自锁。
 acquire_lock() {
@@ -65,19 +100,67 @@ run_detached() {
 	exit "$rc"
 }
 
-container_exists() {
-	docker inspect "$CONTAINER" >/dev/null 2>&1
-}
-
-container_running() {
-	[[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == "true" ]]
+# 仅明确已停或不存在时输出空串。其他 inspect 故障不能按停机处理。
+running_image() {
+	local running image
+	if ! running="$(docker inspect --type container -f '{{.State.Running}}' "$CONTAINER" 2>&1)"; then
+		case "${running##*$'\n'}" in
+		"Error: No such container: $CONTAINER" | "Error: No such object: $CONTAINER") return 0 ;;
+		*) log "无法查询容器状态，中止操作"; return 1 ;;
+		esac
+	fi
+	case "$running" in
+	false) return 0 ;;
+	true)
+		if ! image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)" || [[ -z "$image" ]]; then
+			log "无法确认运行中的容器镜像"
+			return 1
+		fi
+		printf '%s\n' "$image"
+		;;
+	*) log "容器状态未知，中止操作"; return 1 ;;
+	esac
 }
 
 stop_container() {
-	if container_running; then
-		log "停止容器 $CONTAINER"
-		docker stop -t 60 "$CONTAINER" >/dev/null
-	fi
+	log "停止容器 $CONTAINER"
+	docker stop -t 60 "$CONTAINER" >/dev/null || { log "停止容器失败"; return 1; }
+}
+
+load_health_config() {
+	port="$(env_get MT_HOST_PORT)"
+	port="${port:-8080}"
+	health_timeout="${MT_HEALTH_TIMEOUT:-$(env_get MT_HEALTH_TIMEOUT)}"
+	health_timeout="${health_timeout:-180}"
+	[[ "$health_timeout" =~ ^[1-9][0-9]{0,4}$ ]] || die "MT_HEALTH_TIMEOUT 应为 1–99999 的整数秒，未做任何改动" 64
+}
+
+# wait_main_healthy <ref>：等待容器以指定镜像运行且 /healthz 返回 2xx。
+wait_main_healthy() {
+	local want="$1" deadline image restarts
+	deadline=$((SECONDS + health_timeout))
+	while ((SECONDS < deadline)); do
+		image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)" || { log "无法确认容器镜像"; return 1; }
+		if [[ "$image" == "$want" ]]; then
+			if curl -fsS --max-time 5 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
+				return 0
+			fi
+			restarts="$(docker inspect -f '{{.RestartCount}}' "$CONTAINER" 2>/dev/null)" || { log "无法确认容器重启次数"; return 1; }
+			if ((restarts >= 3)); then
+				log "容器已重启 $restarts 次，判定启动失败"
+				return 1
+			fi
+		fi
+		sleep 3
+	done
+	log "等待 /healthz 超过 ${health_timeout} 秒"
+	return 1
+}
+
+start_healthy() {
+	log "重新启动容器 $CONTAINER"
+	docker start "$CONTAINER" >/dev/null || { log "ERROR: 容器启动命令失败，请立即检查"; return 1; }
+	wait_main_healthy "$1" || { log "ERROR: 容器启动后未通过健康检查，请立即检查"; return 1; }
 }
 
 # pull_image <ref>：拉取镜像，每次最多 MT_PULL_TIMEOUT 秒，失败或超时重试一次（已下载的层会接着用）；都不成功返回 1。
@@ -123,12 +206,11 @@ record() {
 # 服务器脚本自同步（deploy.sh 部署成功后调用）的白名单：<文件名>:<权限>。
 # 与 Dockerfile.duckdb 复制到 /app/deploy 的清单一致，image-smoke.sh 会核对。只同步这些文件，.env、sudoers、authorized_keys、systemd 单元一律不碰。
 readonly SYNC_FILES=(
-	compose.yaml:644 compose.preview.yaml:644 lib.sh:644
-	deploy.sh:755 backup.sh:755 restore.sh:755 preview.sh:755 deploy-wrapper.sh:755
+	compose.yaml:644 lib.sh:644
+	deploy.sh:755 backup.sh:755 restore.sh:755 deploy-wrapper.sh:755
 )
 
 # sync_scripts <ref>：从镜像 <ref>（刚部署成功的 digest）的 /app/deploy 取出服务器脚本，校验后原子替换 $MT_HOME 下的副本。
-#   - 只在主实例部署成功后调用，绝不从预览镜像（未合入的 PR 代码）同步；
 #   - 从全新 docker create 的容器里取文件，不从运行中的容器复制（运行中的 /app 归应用用户所有）；
 #   - 每个文件必须是普通文件（非符号链接）、非空、小于 1 MiB，脚本先过 bash -n，compose 文件先过 compose config；
 #   - 全部通过后才在 $MT_HOME 内（同一文件系统）逐个 rename 替换，属主固定 root:root、权限按白名单，
@@ -197,14 +279,6 @@ sync_scripts_in() {
 			;;
 		compose.yaml)
 			docker compose --project-directory "$MT_HOME" -f "$src" --env-file "$ENV_FILE" config -q >/dev/null 2>&1 || {
-				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
-				return 1
-			}
-			;;
-		compose.preview.yaml)
-			env MT_IMAGE="example.invalid/mt@sha256:$(printf '0%.0s' {1..64})" MT_PREVIEW_NAME=mt-pr-0 MT_PREVIEW_PR=0 \
-				MT_HOST_PORT=1 MT_MEM_LIMIT=1g MT_CPUS=1 MT_PREVIEW_DATA=/nonexistent \
-				docker compose -p mt-pr-0 -f "$src" --env-file /dev/null config -q >/dev/null 2>&1 || {
 				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
 				return 1
 			}

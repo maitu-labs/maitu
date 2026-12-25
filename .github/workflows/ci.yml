@@ -157,9 +157,6 @@ jobs:
         run: |
           printf 'MT_IMAGE=example.invalid/mt@sha256:%064d\n' 0 > "$RUNNER_TEMP/mt.env"
           docker compose -f deploy/compose.yaml --env-file "$RUNNER_TEMP/mt.env" config -q
-          MT_IMAGE=example.invalid/mt@sha256:$(printf '%064d' 0) MT_PREVIEW_NAME=mt-pr-1 MT_PREVIEW_PR=1 \
-            MT_HOST_PORT=18181 MT_MEM_LIMIT=1g MT_PREVIEW_DATA=/tmp/mt-pr-1 \
-            docker compose -p mt-pr-1 -f deploy/compose.preview.yaml --env-file /dev/null config -q
 
       - name: Workflow script tests
         run: python3 -m unittest discover -s .github/scripts/tests

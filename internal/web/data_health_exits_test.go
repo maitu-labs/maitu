@@ -13,7 +13,7 @@ func TestDataHealthEveryProblemHasAnExit(t *testing.T) {
 	srv, _, _ := newTestServerWithStore(t)
 	now := time.Date(2026, 12, 21, 17, 17, 0, 0, time.FixedZone("CST", 8*3600))
 	srv.now = func() time.Time { return now }
-	res := srv.buildDataHealth(t.Context(), now)
+	res := srv.buildDataHealth(t.Context(), now, srv.healthProgress(t.Context()))
 	problems := 0
 	for _, d := range res.Domains {
 		if job.HealthSeverity(d.Status) == 0 {

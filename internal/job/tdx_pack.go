@@ -140,14 +140,7 @@ func (s *TDXPackSyncer) SyncDate(ctx context.Context, date string, dryRun bool) 
 	if dryRun {
 		return rep, nil
 	}
-	// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
-	if err := s.st.InsertStockBarsKeepExisting(ctx, TDXPackSource, bars); err != nil {
-		return rep, err
-	}
-	if err := s.st.SaveStockExt(ctx, ext); err != nil {
-		return rep, err
-	}
-	return rep, nil
+	return rep, s.st.SaveStockPack(ctx, TDXPackSource, bars, ext)
 }
 
 func positiveMin(vals ...float64) float64 {

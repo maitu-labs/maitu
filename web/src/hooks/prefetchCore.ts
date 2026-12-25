@@ -15,7 +15,7 @@ export const PAGE_FIRST_API: Record<string, string[]> = {
   signals: ['/api/signals', '/api/track-record/overview?horizon=20'],
   sim: ['/api/sim/accounts'],
   crypto: ['/api/crypto'],
-  data: ['/api/data/freshness'],
+  data: ['/api/data/health'],
 }
 
 /**

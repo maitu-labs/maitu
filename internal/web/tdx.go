@@ -8,7 +8,6 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
-	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
 
@@ -152,49 +151,7 @@ func (s *Server) tdxUnusual(w http.ResponseWriter, r *http.Request) {
 // mineStockCodes 返回“与我相关”的个股代码：自选股票、组合持仓里的股票、模拟盘已成交净持有的股票。
 // 读失败的来源跳过（只影响排序，不影响接口可用性）。
 func (s *Server) mineStockCodes(ctx context.Context) map[string]bool {
-	out := map[string]bool{}
-	if watched, err := s.store.StockWatched(ctx); err == nil {
-		for _, w := range watched {
-			if w.Kind == store.SecStock {
-				out[w.Code] = true
-			}
-		}
-	}
-	if portfolios, err := s.store.Portfolios(ctx); err == nil {
-		for _, p := range portfolios {
-			for _, it := range p.Items {
-				if it.Kind == store.SecStock {
-					out[it.Code] = true
-				}
-			}
-		}
-	}
-	if accounts, err := s.store.SimAccounts(ctx); err == nil {
-		for _, a := range accounts {
-			orders, err := s.store.SimOrders(ctx, a.ID)
-			if err != nil {
-				continue
-			}
-			net := map[string]float64{}
-			for _, o := range orders {
-				if o.Status != sim.StatusFilled || o.Kind != store.SecStock {
-					continue
-				}
-				switch o.Side {
-				case sim.Buy:
-					net[o.Code] += o.Qty
-				case sim.Sell:
-					net[o.Code] -= o.Qty
-				}
-			}
-			for code, qty := range net {
-				if qty > 0 {
-					out[code] = true
-				}
-			}
-		}
-	}
-	return out
+	return s.store.MineStockCodes(ctx)
 }
 
 // tdxTopBoard GET /api/tdx/top-board?type=rise|fall|amplitude|speed|volumeRatio|commissionRatio|turnover&limit=20

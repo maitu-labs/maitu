@@ -1,7 +1,7 @@
 name: DuckDB image (reusable)
 
 # DuckDB 版（CGO_ENABLED=1）多架构镜像的构建、冒烟和发布，由两处调用：
-#   - image.yml：push main、PR、手动，出 :main / :sha-<7 位> / :pr-<编号>；
+#   - image.yml：main 分支推送 :main 和 :sha-<7 位>，PR 只构建和冒烟；
 #   - build-release.yml：正式发版，出 :vX.Y.Z-duckdb（:latest-duckdb 由它最后统一移动）。
 # 步骤：
 #   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上原生构建（Dockerfile.duckdb），不交叉编译、不用 QEMU；
@@ -21,7 +21,7 @@ on:
         type: string
         default: ''
       tags:
-        description: '要打的标签，空格分隔，不带镜像地址。留空时 PR 打 pr-<编号>，其他打 sha-<7 位>，main 分支再加 main'
+        description: '要打的标签，空格分隔，不带镜像地址。留空时打 sha-<7 位>，main 分支再加 main'
         required: false
         type: string
         default: ''
@@ -181,10 +181,8 @@ jobs:
         id: manifest
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           TAGS: ${{ inputs.tags }}
           VERSION: ${{ inputs.version }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
@@ -196,8 +194,6 @@ jobs:
           elif [[ -n "$TAGS" ]]; then
             # 发版：只打传进来的标签，不动 :main 和 :sha-*。
             for t in $TAGS; do tags+=("$image:$t"); done
-          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
-            tags+=("$image:pr-$PR_NUMBER")
           else
             tags+=("$image:sha-${HEAD_SHA::7}")
             if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then

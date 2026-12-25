@@ -24,7 +24,7 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 		raw[i] = RawMinute{Price: 3600, Avg: 3590, Lots: 25000}
 	}
 	s.calibrate(raw, at.Add(5*time.Second))
-	if got := s.points[0].Vol; got != 25000*1e4 {
+	if got := s.minutePoint(0).Vol; got != 25000*1e4 {
 		t.Fatalf("calibrated index point = amount in yuan: %v", got)
 	}
 	if b := s.bars["1m"]; b.V != 3e7 {
@@ -33,8 +33,9 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 
 	stock := Key{KindStock, "600519"}
 	s = newSeries(stock, "2026-12-21")
-	s.apply(Quote{Kind: KindStock, Price: 1500, PreClose: 1490, Volume: 1e6, Amount: 1.5e9}, at)
-	res = s.apply(Quote{Kind: KindStock, Price: 1501, PreClose: 1490, Volume: 1e6 + 300, Amount: 1.5e9 + 450300}, at.Add(3*time.Second))
+	// 与下面 31 分钟 × 700 股的校准总量一致，避免把单位测试变成迟到校准。
+	s.apply(Quote{Kind: KindStock, Price: 1500, PreClose: 1490, Volume: 21400, Amount: 21400 * 1500}, at)
+	res = s.apply(Quote{Kind: KindStock, Price: 1501, PreClose: 1490, Volume: 21400 + 300, Amount: 21400*1500 + 450300}, at.Add(3*time.Second))
 	if len(res.points) != 1 || res.points[0].Vol != 300 {
 		t.Fatalf("stock point keeps the share delta: %+v", res.points)
 	}
@@ -42,8 +43,8 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 		raw[i] = RawMinute{Price: 1500, Avg: 1500, Lots: 7}
 	}
 	s.calibrate(raw, at.Add(5*time.Second))
-	if s.points[0].Vol != 700 || s.bars["1m"].V != 700 {
-		t.Fatalf("stock calibration: point %v bar %v", s.points[0].Vol, s.bars["1m"].V)
+	if s.minutePoint(0).Vol != 700 || s.bars["1m"].V != 700 {
+		t.Fatalf("stock calibration: point %v bar %v", s.minutePoint(0).Vol, s.bars["1m"].V)
 	}
 }
 
@@ -51,15 +52,23 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 func TestIndexAmountJumpOnSourceSwitchIsCapped(t *testing.T) {
 	at := time.Date(2026, 12, 21, 10, 0, 10, 0, Shanghai)
 	s := newSeries(Key{KindIndex, "sh000001"}, "2026-12-21")
-	s.apply(Quote{Kind: KindIndex, Price: 3600, Volume: 1e10, Amount: 1.2e11}, at)
+	s.apply(Quote{Kind: KindIndex, Source: "tdx", Price: 3600, Volume: 1e10, Amount: 1.2e11}, at)
 	// 另一个源的累计成交额多出 50 亿，但成交量只多 100 万股（按均价 12 元约 1200 万元）
-	res := s.apply(Quote{Kind: KindIndex, Price: 3601, Volume: 1e10 + 1e6, Amount: 1.2e11 + 5e9}, at.Add(3*time.Second))
+	res := s.apply(Quote{Kind: KindIndex, Source: "tencent", Price: 3601, Volume: 1e10 + 1e6, Amount: 1.2e11 + 5e9}, at.Add(3*time.Second))
 	if len(res.points) != 1 || res.points[0].Vol < 1.1e7 || res.points[0].Vol > 1.3e7 {
 		t.Fatalf("amount jump must be estimated from volume × average: %+v", res.points)
 	}
+	// 校准累计只增加 1200 万元，不能把原始源多报的 49.88 亿元补回当前分钟。
+	raw := make([]RawMinute, 31)
+	raw[29] = RawMinute{Price: 3600, Lots: 12000000}
+	raw[30] = RawMinute{Price: 3601, Lots: 1200}
+	s.calibrate(raw, at.Add(4*time.Second))
+	if got := s.minuteEvent(true, nil).Points; len(got) != 2 || got[1].Vol != 1.2e7 {
+		t.Fatalf("校准后不应出现跳变: %v", got)
+	}
 	// 之后正常增量照常累计（基线已跟上新源）
-	res = s.apply(Quote{Kind: KindIndex, Price: 3602, Volume: 1e10 + 2e6, Amount: 1.2e11 + 5e9 + 1.25e7}, at.Add(6*time.Second))
-	if got := res.points[0].Vol; got < 2.3e7 || got > 2.6e7 {
+	res = s.apply(Quote{Kind: KindIndex, Source: "tencent", Price: 3602, Volume: 1e10 + 2e6, Amount: 1.2e11 + 5e9 + 1.25e7}, at.Add(6*time.Second))
+	if got := res.points[0].Vol; got != 1.2e7+1.25e7 {
 		t.Fatalf("normal delta after the switch: %v", got)
 	}
 }
@@ -84,7 +93,7 @@ func TestCalibrateSkipsPreOpenPlaceholder(t *testing.T) {
 		{"开盘第一分钟有成交", at(9, 30), []RawMinute{{Price: 1531, Avg: 1531, Lots: 20}}, 1},
 		{"收盘后整天", at(16, 0), make([]RawMinute, 240), 240},
 	} {
-		s := newSeries(k, "2026-12-23")
+		s := newSeries(k, tradingDate(c.at))
 		s.calibrate(c.raw, c.at)
 		if len(s.points) != c.want || !s.calibrated {
 			t.Errorf("%s：%d 个点，应为 %d（calibrated=%v）", c.name, len(s.points), c.want, s.calibrated)

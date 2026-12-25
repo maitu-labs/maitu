@@ -26,7 +26,7 @@ import (
 //	GET  /api/screener/backtest/{id}                                        → 任务状态（排队位置、已用时间、结果）
 //
 // 复用多因子截面回测（job.Runner.RunMultiFactorBacktest，与选股方案战绩同一口径：同一筛选条件，每月按一个因子
-// 或综合打分取前 10 只等权持有）。一次只跑一个，其余排队；同一组条件 + 同一数据日直接复用结果。
+// 或综合打分取前 10 只等权持有）。一次只跑一个，其余排队；条件、数据日和日历修订号都相同时复用结果。
 // 选股页每次改条件都可能发起一个新任务：带上 replaces 时，被取代的任务如果还在排队就撤掉（已在跑的跑完留作缓存）。
 
 const (
@@ -369,8 +369,11 @@ func sbtSpec(req screenerBacktestRequest, last string) (backtest.MultiFactorSpec
 	return spec, ranking, 0, ""
 }
 
-func sbtID(spec backtest.MultiFactorSpec) string {
-	raw, _ := json.Marshal(spec)
+func sbtID(spec backtest.MultiFactorSpec, revision int64) string {
+	raw, _ := json.Marshal(struct {
+		Spec             backtest.MultiFactorSpec
+		CalendarRevision int64
+	}{spec, revision})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:10])
 }
@@ -395,8 +398,13 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
+	rev, err := s.store.HS300CalendarRevision(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	q := s.screenerBTQueue()
-	job, start, err := q.submit(sbtID(spec), spec, ranking, strings.TrimSpace(req.Replaces), s.now())
+	job, start, err := q.submit(sbtID(spec, rev), spec, ranking, strings.TrimSpace(req.Replaces), s.now())
 	if err != nil {
 		writeErr(w, http.StatusTooManyRequests, err.Error())
 		return
@@ -411,8 +419,13 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) screenerBacktestGet(w http.ResponseWriter, r *http.Request) {
+	rev, err := s.store.HS300CalendarRevision(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	job, ok := s.screenerBTQueue().get(r.PathValue("id"), s.now())
-	if !ok {
+	if !ok || job.ID != sbtID(job.spec, rev) {
 		writeErr(w, http.StatusNotFound, "回测任务已过期，请重新发起")
 		return
 	}

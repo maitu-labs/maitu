@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Scale } from 'lucide-react'
-import { api, ApiError, type PortfolioData, type SimPlanScoped, type SimProposal } from '../../api'
+import { api, ApiError, type PortfolioData, type SimPlanScoped } from '../../api'
 import { fmtNumber } from '../../fmt'
 import { TIER_TEXT } from '../../temperature'
 import { useToast } from '../../ui/Feedback'
@@ -221,32 +221,6 @@ export function RebalanceDrawer({ accountId, mode, empty, names, matchDate, onCl
         {loading && <LoadingState rows={2} label="正在按最新收盘价测算并做风控预检…" />}
         {plan && info && <RebalancePreview orders={planOrders} info={info} names={{ ...names, ...plan.names }} prices={plan.plan.prices} checks={plan.checks} note={plan.plan.note}
           sellOthers={sellOthers} onSellOthersChange={needsPortfolio ? toggleOthers : undefined} busy={loading || busy} />}
-      </div>
-    </Modal>
-  )
-}
-
-/**
- * 提案“预览”：同一个预览组件，清单与范围来自已经生成的提案（plan_json 里的 protected / strategyName），确认走原来的“批准 / 忽略”接口。
- */
-export function ProposalDrawer({ title, source, proposal, names, busy, error, matchDate, onApprove, onDismiss, onClose }: {
-  title: string; source: ReactNode; proposal: SimProposal; names: Record<string, string>; matchDate?: string
-  busy: boolean; error: string; onApprove: () => void; onDismiss: () => void; onClose: () => void
-}) {
-  const orders = proposal.plan.orders ?? []
-  const info = planScopeInfo({ plan: proposal.plan })
-  return (
-    <Modal title={title} description={`提案在收盘同步后生成；批准后照常经过核心风控，${matchDateText(matchDate) || '下一交易日'}按收盘价撮合`} icon={<Scale className="h-4 w-4" />} size="3xl" onClose={onClose}
-      footer={<>
-        <AIScreenButton orders={orders} />
-        <button type="button" className="btn btn-ghost" disabled={busy} onClick={onDismiss}>忽略</button>
-        <button type="button" className="btn btn-primary" disabled={busy || orders.length === 0} onClick={onApprove}>{busy ? '提交中…' : '批准并提交模拟委托'}</button>
-      </>}>
-      <div className="grid gap-3">
-        {!info.strategyName && <div className="ph-preview-source">{source}</div>}
-        {proposal.reason && <p className="muted m-0 whitespace-pre-line text-xs">{proposal.reason}</p>}
-        {error && <div className="error" role="alert" data-ux-block="order-feedback">{error}</div>}
-        <RebalancePreview orders={orders} info={info} names={names} prices={(proposal.plan as { prices?: Record<string, number> }).prices} note={proposal.plan.note} date={proposal.signalDate} busy={busy} />
       </div>
     </Modal>
   )
