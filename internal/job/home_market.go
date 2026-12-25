@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"sort"
 	"sync"
@@ -41,8 +42,9 @@ type HomeStock struct {
 	Low      float64
 	Amount   float64
 	// v4 P4：盘中总市值、流通市值（元）＝ 最近交易日估值按现价换算（store.IntradayCaps）；没有估值时为 0。
-	TotalMV float64
-	FloatMV float64
+	TotalMV       float64
+	FloatMV       float64
+	SharesPending bool // 昨收异常且缺少已生效的股本变动
 }
 
 // Amp 返回振幅（小数，(最高 − 最低) ÷ 昨收）；没有成交或昨收无效时 ok=false。
@@ -96,7 +98,8 @@ type HomeMarketSnapshot struct {
 	// named 是汇总时查得到名称的股票数：2026-07-06 前主板 ST 的 5% 涨跌停要靠名称判断。
 	named int
 	// capped 是有总市值的股票数。
-	capped int
+	capped      int
+	capRevision int
 }
 
 // lacksNames 报告汇总这份快照时，本地是不是还缺一成以上的证券名称（新装当天还没同步到）。
@@ -107,9 +110,9 @@ func (s *HomeMarketSnapshot) lacksNames() bool { return s.named*10 < len(s.Stock
 func (s *HomeMarketSnapshot) LacksCaps() bool { return s.capped < len(s.Stocks) }
 
 // Version 标识这份快照的内容，给按快照缓存结果的地方用：补算（fillBases）只补名称与市值、不改行情时间，
-// 只看 AsOf 会一直用补算前的结果。补算只在名称或有市值的股票变多、或市值换了一天时才换快照，所以这几项合起来不会重复。
+// 只看 AsOf 会一直用补算前的结果。同日更正也要使缓存失效。
 func (s *HomeMarketSnapshot) Version() string {
-	return fmt.Sprintf("%s/%d/%d/%d", s.AsOf.Format(time.RFC3339Nano), s.CapsDay, s.capped, s.named)
+	return fmt.Sprintf("%s/%d/%d/%d/%d", s.AsOf.Format(time.RFC3339Nano), s.CapsDay, s.capped, s.named, s.capRevision)
 }
 
 // HomeMarketStatus 是扫描器的状态（接口里写清楚数据新不新、为什么）。
@@ -165,12 +168,13 @@ type HomeMarket struct {
 	onSnap   []func(*HomeMarketSnapshot)
 
 	// v4 P4：每分钟一点的价格缓冲与市值换算基数（只在扫描协程里读写，见 capBases）。
-	minutes  *MinuteBook
-	capsMu   sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
-	caps     map[string]store.MarketCapBase
-	capsFor  string    // 基数对应的扫描日
-	capsTry  time.Time // 最近一次加载尝试（要重取时隔 homeCapsRetry 再试）
-	capsMode int       // 基数里最常见的基数日
+	minutes      *MinuteBook
+	capsMu       sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
+	caps         map[string]store.MarketCapBase
+	capsFor      string    // 基数对应的扫描日
+	capsTry      time.Time // 最近一次加载尝试（要重取时隔 homeCapsRetry 再试）
+	capsShareGen uint64    // 上次加载基数时的股本版本
+	capsMode     int       // 基数里最常见的基数日
 	// capsSettled：上次重取没有再变多，不用再取，直到换了扫描日或又有估值写入（CapsUpdated）。
 	capsSettled atomic.Bool
 }
@@ -446,7 +450,7 @@ func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, al
 	snap.QuoteDay = h.quoteDay(ctx, snap.AsOf)
 	snap.Stocks, snap.Breadth = SummarizeMarket(all, names, snap.QuoteDay)
 	snap.named = len(names)
-	caps, capsDay := h.capBases(ctx, snap.Day)
+	caps, capsDay := h.capBases(ctx, snap.QuoteDay)
 	ApplyIntradayCaps(snap.Stocks, caps)
 	snap.CapsDay = capsDay
 	snap.capped = 0
@@ -464,7 +468,7 @@ func (h *HomeMarket) fillBases(ctx context.Context) {
 	h.mu.RLock()
 	snap := h.snap
 	h.mu.RUnlock()
-	if h.st == nil || snap == nil || !snap.lacksNames() && !(snap.LacksCaps() && h.capsDue(snap.Day)) {
+	if h.st == nil || snap == nil || !snap.lacksNames() && !h.capsDue(snap.QuoteDay) {
 		return
 	}
 	all := make([]tdx.ListQuote, 0, len(snap.Stocks))
@@ -473,9 +477,14 @@ func (h *HomeMarket) fillBases(ctx context.Context) {
 	}
 	next := *snap
 	h.summarize(ctx, &next, all)
-	if next.named <= snap.named && next.capped <= snap.capped && next.CapsDay == snap.CapsDay {
-		return
+	if next.named <= snap.named && next.capped == snap.capped && next.CapsDay == snap.CapsDay {
+		if maps.EqualFunc(next.Stocks, snap.Stocks, func(a, b HomeStock) bool {
+			return a.TotalMV == b.TotalMV && a.FloatMV == b.FloatMV && a.SharesPending == b.SharesPending
+		}) {
+			return
+		}
 	}
+	next.capRevision++
 	h.mu.Lock()
 	if h.snap != snap { // 这期间又扫了新的一轮
 		h.mu.Unlock()
@@ -505,7 +514,7 @@ func (h *HomeMarket) capsDue(day string) bool {
 }
 
 func (h *HomeMarket) capsDueLocked(day string) bool {
-	if h.capsFor != day {
+	if h.capsFor != day || h.st != nil && h.capsShareGen != h.st.ShareGeneration() {
 		return true
 	}
 	if len(h.caps) > 0 && h.capsSettled.Load() {
@@ -516,7 +525,7 @@ func (h *HomeMarket) capsDueLocked(day string) bool {
 
 // capBases 返回扫描日 day 的市值换算基数（扫描协程内，不在请求路径上）。换了扫描日就取；估值可能还在分批入库，
 // 取到的比上次多时隔 homeCapsRetry 再取一次，没有再变多就停，有新的估值写入（CapsUpdated）再接着取。
-// 加载失败或为空时也隔 homeCapsRetry 再试，期间沿用上一份。
+// 加载失败或为空时也隔 homeCapsRetry 再试，加载失败只沿用同一行情日的基数。
 func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store.MarketCapBase, int) {
 	if h.st == nil {
 		return nil, 0
@@ -530,10 +539,13 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 	if h.capsFor == day {
 		before, beforeMode = len(h.caps), h.capsMode
 	} else {
+		// 换行情日后不能把上一天的旧股本带进除权日。
+		h.caps, h.capsMode = nil, 0
 		h.capsSettled.Store(false)
 	}
 	h.capsTry = h.now()
 	h.capsFor = day
+	gen := h.st.ShareGeneration()
 	got, err := h.st.MarketCapBases(ctx, day)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -541,9 +553,11 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 		}
 		return h.caps, h.capsMode
 	}
+	h.capsShareGen = gen
 	if len(got) == 0 {
+		h.caps, h.capsMode = nil, 0
 		h.capsSettled.Store(true)
-		return h.caps, h.capsMode
+		return nil, 0
 	}
 	counts := map[int]int{}
 	for _, b := range got {
@@ -570,6 +584,7 @@ func ApplyIntradayCaps(stocks map[string]HomeStock, caps map[string]store.Market
 		if !ok {
 			continue
 		}
+		st.SharesPending = b.SharesPending(st.PreClose)
 		st.TotalMV, st.FloatMV = store.IntradayCaps(b, st.Price, st.PreClose)
 		stocks[code] = st
 	}

@@ -87,6 +87,9 @@ func (s *Server) aiPageFacts(ctx context.Context, c aiChatContext) string {
 		unavailable = "页面证券（服务端查得）：美股 " + code + "；报价暂时取不到（美股插件 3 秒内没有返回），需要时用 get_us_security 再查。"
 	case c.Symbol != "":
 		symbol := c.Symbol
+		if !s.opt.Modules.Crypto(ctx) {
+			return "页面交易对（服务端查得）：" + symbol + "；" + cryptoCollectionOff
+		}
 		key, compute = "crypto:"+symbol, func(ctx context.Context) (string, bool) { return s.aiCryptoFacts(ctx, symbol) }
 		unavailable = "页面交易对（服务端查得）：" + symbol + "；本地现价暂时取不到，需要时用 get_crypto_derivatives 再查。"
 	default:
@@ -120,19 +123,15 @@ func (s *Server) aiUSFacts(ctx context.Context, code string) (string, bool) {
 	if !ok || q.Price <= 0 {
 		return head + "；报价暂时取不到（" + usErrText(err, "插件没有返回报价") + "），需要时用 get_us_security 再查。", false
 	}
-	when := "常规时段实时"
-	if q.Session != "regular" {
-		when = "最近一次常规时段收盘"
+	when, stamp := usQuoteStatus(q)
+	if stamp != "" {
+		stamp = "，报价时间 " + stamp
 	}
-	stamp := ""
-	if q.TS > 0 {
-		stamp = "，报价时间北京 " + time.UnixMilli(q.TS).In(ds.Shanghai).Format("01-02 15:04")
+	change := usMissingPrev
+	if q.PrevClose > 0 {
+		change = fmt.Sprintf("涨跌 %+.2f%%", q.Pct)
 	}
-	delayed := ""
-	if q.Delayed {
-		delayed = "，插件标记为延迟报价"
-	}
-	return fmt.Sprintf("%s；现价 %.2f 美元，涨跌 %+.2f%%（%s，美东 %s%s%s；美股插件报价，非交易所授权）。", head, q.Price, q.Pct, when, q.Date, stamp, delayed), true
+	return fmt.Sprintf("%s；现价 %.2f 美元，%s（%s，美东 %s%s；美股插件报价，非交易所授权）。", head, q.Price, change, when, q.Date, stamp), true
 }
 
 func (s *Server) aiCryptoFacts(ctx context.Context, raw string) (string, bool) {

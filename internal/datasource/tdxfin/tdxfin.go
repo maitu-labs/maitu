@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -295,6 +296,9 @@ func (c *Client) List(ctx context.Context) ([]File, error) {
 	return ParseList(body)
 }
 
+// parseGate 让解压和解析一次只做一个文件（见 Fetch）。
+var parseGate sync.Mutex
+
 // Fetch 下载一个财务文件，校验 MD5 后解析。MD5 不符（清单与文件不同步，或续传拼错）时整文件重下一次。
 func (c *Client) Fetch(ctx context.Context, f File) ([]ds.FinReport, error) {
 	var lastErr error
@@ -310,7 +314,12 @@ func (c *Client) Fetch(ctx context.Context, f File) ([]ds.FinReport, error) {
 				continue
 			}
 		}
-		return Parse(body)
+		// 一次只解压一个：下载可以几个同时进行（压缩包约 6 MB），解压后的内容约 15 MB、上限 96 MB，
+		// 几个同时展开会把峰值内存乘上并发数。解析本身只要几十毫秒，排队不耽误什么。
+		parseGate.Lock()
+		reports, err := Parse(body)
+		parseGate.Unlock()
+		return reports, err
 	}
 	return nil, lastErr
 }

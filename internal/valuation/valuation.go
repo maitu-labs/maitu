@@ -51,27 +51,14 @@ type shareRec struct {
 // Compute 计算 bars（按日期升序）每一天的估值。shares、reports 不要求排序。
 func Compute(bars []Bar, shares []ds.ShareChange, reports []ds.FinReport) []Row {
 	reps := prepareReports(reports)
-	recs := prepareShares(shares)
+	capital := shareCursor{recs: prepareShares(shares)}
 	out := make([]Row, 0, len(bars))
-	si := 0
-	var total, float float64
 	byPeriod := map[int]report{}
 	var avail []report // 已可用的报告，按报告期升序
 	ri := 0
 	// reps 按 effective 升序，逐日推进
 	for _, b := range bars {
-		for si < len(recs) && recs[si].d <= b.D {
-			r := recs[si]
-			if r.bonus > 0 {
-				if !alreadyApplied(recs, si) {
-					total *= 1 + r.bonus
-					float *= 1 + r.bonus
-				}
-			} else {
-				total, float = r.total, r.float
-			}
-			si++
-		}
+		total, float := capital.at(b.D)
 		changed := false
 		for ri < len(reps) && reps[ri].effective < b.D {
 			byPeriod[reps[ri].period] = reps[ri]
@@ -112,6 +99,36 @@ func Compute(bars []Bar, shares []ds.ShareChange, reports []ds.FinReport) []Row 
 		out = append(out, row)
 	}
 	return out
+}
+
+type shareCursor struct {
+	recs         []shareRec
+	i            int
+	total, float float64
+}
+
+func (s *shareCursor) at(day int) (float64, float64) {
+	for s.i < len(s.recs) && s.recs[s.i].d <= day {
+		r := s.recs[s.i]
+		if r.bonus == 0 {
+			s.total, s.float = r.total, r.float
+		} else if !alreadyApplied(s.recs, s.i) {
+			s.total *= 1 + r.bonus
+			s.float *= 1 + r.bonus
+		}
+		s.i++
+	}
+	return s.total, s.float
+}
+
+// SharesFromBase 与日线估值共用送转与登记日去重规则。基数日收盘后只应用后续事件。
+func SharesFromBase(changes []ds.ShareChange, base, day int, total, float float64) (float64, float64) {
+	c := shareCursor{recs: prepareShares(changes)}
+	c.at(base)
+	if total > 0 {
+		c.total, c.float = total, float
+	}
+	return c.at(day)
 }
 
 func ptr(v float64) *float64 { return &v }
@@ -173,6 +190,9 @@ func prepareReports(in []ds.FinReport) []report {
 			continue
 		}
 		rep := report{period: p, effective: EffectiveDate(r.Period, r.Published)}
+		if r.KnownOn > 0 {
+			rep.effective = r.KnownOn
+		}
 		if r.NetProfitParent != nil {
 			rep.np, rep.hasNP = *r.NetProfitParent, true
 		}

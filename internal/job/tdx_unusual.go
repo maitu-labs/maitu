@@ -525,6 +525,45 @@ type TDXUnusualResult struct {
 // 最多占 limit 的一半（其余仍按时间，保证全市场最新异动可见）；mineOnly 时只返回 prefer 中的。
 // 首次调用会懒启动后台采集；尚无数据时最多等 1.5 秒。
 func (m *TDXMonitor) Unusual(ctx context.Context, limit int, prefer map[string]bool, mineOnly bool) TDXUnusualResult {
+	res, view := m.readUnusual(ctx)
+	if view != nil {
+		res.Items = pickUnusual(view, limit, prefer, mineOnly)
+	}
+	return res
+}
+
+// UnusualCount 是一只股票当日的盘中异动：总条数与最近一条。
+type UnusualCount struct {
+	N      int
+	Latest UnusualItem
+}
+
+// UnusualByCode 按股票汇总当日全部异动，不截断条数（结果的 Items 为空）。首页“我的”用它：自选和持仓合起来常超过几百条，
+// 先截断再数会让总数偏小、最近一条停在旧值。
+func (m *TDXMonitor) UnusualByCode(ctx context.Context, codes map[string]bool) (TDXUnusualResult, map[string]UnusualCount) {
+	res, view := m.readUnusual(ctx)
+	return res, CountUnusual(view, codes)
+}
+
+// CountUnusual 汇总 codes 里每只股票的条数和最近一条；view 按时间倒序，同一秒的取排在前面的。
+func CountUnusual(view []UnusualItem, codes map[string]bool) map[string]UnusualCount {
+	out := map[string]UnusualCount{}
+	for _, it := range view {
+		if !codes[it.Code] {
+			continue
+		}
+		c := out[it.Code]
+		if c.N == 0 || it.Time > c.Latest.Time {
+			c.Latest = it
+		}
+		c.N++
+		out[it.Code] = c
+	}
+	return out
+}
+
+// readUnusual 读取采集状态和当日全部异动（只读，不要改）；还没有数据时第二个返回值为 nil。
+func (m *TDXMonitor) readUnusual(ctx context.Context) (TDXUnusualResult, []UnusualItem) {
 	if m.autoStart {
 		m.StartUnusualCollector(context.Background())
 	}
@@ -553,15 +592,17 @@ func (m *TDXMonitor) Unusual(ctx context.Context, limit int, prefer map[string]b
 			elapsed = 0
 		}
 		if s.lastErr != "" && elapsed >= unusualFailAfter {
-			return res
+			return res, nil
 		}
 		res.Available, res.Warming, res.ElapsedSec = true, true, int(elapsed/time.Second)
-		return res
+		return res, nil
 	}
 	res.Available = true
 	res.Stale = s.lastErr != ""
-	res.Items = pickUnusual(s.view, limit, prefer, mineOnly)
-	return res
+	if s.view == nil {
+		return res, []UnusualItem{}
+	}
+	return res, s.view
 }
 
 // pickUnusual 按偏好挑选：相关的在前（最多占一半，mineOnly 时不限），其余按时间倒序补足。

@@ -37,6 +37,7 @@ import (
 )
 
 type Options struct {
+	DiagnosticLog      *DiagnosticLog
 	StockSource        string // 个股数据源名称（展示用）
 	PasswordHash       string
 	TrustProxy         bool                        // 是否信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP，用于登录限速）与 X-Forwarded-Proto；还要求 RemoteAddr 属于 TrustedProxies

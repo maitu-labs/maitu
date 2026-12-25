@@ -59,7 +59,7 @@ test('klineTooltipVol follows the fmtVol convention with and without unit', () =
 
 test('klineUpdateMode: live bar updates in place, a new bar appends, anything else resets', async () => {
   const { klineUpdateMode } = await import('./kline.ts')
-  const shape = (n, first, last, beforeLast, extra = 'MA5') => ({ n, first, last, beforeLast, extra })
+  const shape = (n, first, last, beforeLast, extra = 'MA5') => ({ n, first, last, beforeLast, extra, data: { dates: [..."abcd"].slice(0, n), close: [1, 2, 3, 4].slice(0, n), lines: [] } })
   const prev = shape(3, 'a', 'c', 'b')
   assert.equal(klineUpdateMode(null, prev), 'full')
   assert.equal(klineUpdateMode(prev, shape(3, 'a', 'c', 'b')), 'last')
@@ -69,4 +69,18 @@ test('klineUpdateMode: live bar updates in place, a new bar appends, anything el
   assert.equal(klineUpdateMode(prev, shape(4, 'a', 'e', 'd')), 'full', 'gap: more than one new bar')
   assert.equal(klineUpdateMode(prev, shape(3, 'a', 'd', 'c')), 'full', 'window shifted')
   assert.equal(klineUpdateMode(shape(0, '', '', ''), shape(1, 'a', 'a', '')), 'full')
+})
+
+test('history corrections force a redraw even if timestamps match, live updates stay incremental', async () => {
+  const { klineUpdateMode } = await import('./kline.ts')
+  const shape = (close, patch = {}) => ({
+    n: close.length, first: '1', last: String(close.length), beforeLast: String(close.length - 1), extra: 'MA',
+    data: { dates: close.map((_, i) => String(i + 1)), close, lines: [{ name: 'MA', data: close }], volume: close, ...patch },
+  })
+  const old = shape([10, 11])
+  assert.equal(klineUpdateMode(old, shape([10, 12, 13])), 'full')
+  assert.equal(klineUpdateMode(old, shape([10, 11], { volume: [20, 11] })), 'full')
+  assert.equal(klineUpdateMode(old, shape([10, 11], { lines: [{ name: 'MA', data: [9, 11] }] })), 'full')
+  assert.equal(klineUpdateMode(old, shape([10, 13])), 'last')
+  assert.equal(klineUpdateMode(old, shape([10, 11, 12])), 'append')
 })

@@ -1,6 +1,6 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
-import type { RebalanceScopeInfo, SimHoldingOwners, SimLiveRow, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
+import type { RebalanceScopeInfo, SimCheckStatus, SimHoldingOwners, SimLiveRow, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
 import type { HoldingRow } from './simHoldings.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
@@ -121,7 +121,7 @@ export function groupHoldingsBySource(rows: HoldingRow[], sources: Map<string, S
 // ---------- 今日待办 ----------
 
 /** 方案 4.4：提案对象加 strategyKey、strategyName（W1a / W1b）。合入前缺省，用 strategyId 查名字。 */
-export type SourcedProposal = SimProposal & { strategyKey?: string; strategyName?: string }
+export type SourcedProposal = SimProposal & { strategyKey?: string; strategyName?: string; checkStatus?: SimCheckStatus }
 
 export type TodayTodo = { proposals: SourcedProposal[]; pendingOrders: SimOrder[]; empty: boolean }
 
@@ -141,6 +141,17 @@ export function todayTodo(proposals: SourcedProposal[] | null | undefined, order
 export function proposalTitle(p: SourcedProposal, names: Record<number, string> = {}): string {
   const name = p.strategyName?.trim() || names[p.strategyId] || `策略 #${p.strategyId}`
   return `策略「${name}」`
+}
+
+/** 出这份提案时的体检情况：没过、没检、有疑点才写，只提醒，不拦人工批准。大盘择时不做体检、更早的提案没记，都不写。 */
+export function proposalCheckNote(status: SimCheckStatus | undefined): string {
+  switch (status) {
+    case 'fail': return '出这份提案时，这条策略体检没通过。仍可批准，由你决定。'
+    case 'caution': return '出这份提案时，这条策略体检有疑点。仍可批准，由你决定。'
+    case 'none': return '出这份提案时，这条策略还没体检。仍可批准，由你决定。'
+    case 'updating': return '出这份提案时，这条策略的体检还在重算。仍可批准，由你决定。'
+    default: return ''
+  }
 }
 
 // ---------- 持仓动态：事件 + 公告合并 ----------

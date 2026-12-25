@@ -148,6 +148,20 @@ func (fakeCloudScan) ListPage(start, count uint16) ([]tdx.ListQuote, error) {
 		{Market: tdx.MarketSZ, Code: "300750", Price: 210, PreClose: 200, High: 212, Low: 199, Amount: 40e8},
 	}, nil
 }
+
+// 普通回填不含除权，日线收盘必须和模拟行情的昨收一致。
+func cloudPreviousBar(t *testing.T, code, day string) ds.StockBar {
+	t.Helper()
+	quotes, _ := fakeCloudScan{}.ListPage(0, 100)
+	for _, q := range quotes {
+		if q.Code == code {
+			return ds.StockBar{Date: day, Close: q.PreClose, Mult: 1}
+		}
+	}
+	t.Fatalf("缺少模拟行情 %s", code)
+	return ds.StockBar{}
+}
+
 func (fakeCloudScan) IndustryBoards() ([]tdx.BoardQuote, error) {
 	return []tdx.BoardQuote{{Code: "881386", Name: "全国性银行", Price: 1010, PreClose: 1000}}, nil
 }
@@ -221,7 +235,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if counts["l1"] != 3.0 || counts["l2"] != 3.0 || counts["stocks"] != 4.0 {
 		t.Fatalf("层级计数：%v", counts)
 	}
-	if f, _ := resp["fields"].([]any); len(f) != 8 || f[0] != "code" || f[7] != "amp" {
+	if f, _ := resp["fields"].([]any); len(f) != 9 || f[0] != "code" || f[7] != "amp" || f[8] != "sharesPending" {
 		t.Fatalf("字段说明：%v", resp["fields"])
 	}
 	var bank map[string]any
@@ -238,7 +252,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 		t.Fatalf("二级全国性银行：%v", child)
 	}
 	row := child["stocks"].([]any)[0].([]any)
-	if len(row) != 8 || row[1] == "" {
+	if len(row) != len(cloudFields) || row[1] == "" {
 		t.Fatalf("个股数组带名称：%v", row)
 	}
 	summary := resp["summary"].(map[string]any)
@@ -264,7 +278,7 @@ func TestMarketCloudEndpoints(t *testing.T) {
 		t.Fatalf("top=0 应拒绝：%d", w.Code)
 	}
 	// 全图不受 top 请求的影响（两份分开缓存）
-	if again := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); len(again["fields"].([]any)) != 8 {
+	if again := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); len(again["fields"].([]any)) != len(cloudFields) {
 		t.Fatalf("全图字段：%v", again["fields"])
 	}
 	if _, ok := summary["amountCompare"]; !ok {
@@ -460,7 +474,7 @@ func TestMarketCloudRefreshesAfterBackfill(t *testing.T) {
 	mv := 1e12
 	bars, ext := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}
 	for _, code := range []string{"601398", "600036", "688981", "300750"} {
-		bars[code] = []ds.StockBar{{Date: day, Close: 10, Mult: 1}}
+		bars[code] = []ds.StockBar{cloudPreviousBar(t, code, day)}
 		ext[code] = []ds.StockExt{{Date: day, TotalMV: &mv, FloatMV: &mv}}
 	}
 	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"fixture": bars}, ext); err != nil {
@@ -514,7 +528,7 @@ func TestMarketCloudFollowsPartialBackfill(t *testing.T) {
 	land := func(code string) {
 		t.Helper()
 		mv := 1e12
-		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"fixture": {code: {{Date: day, Close: 10, Mult: 1}}}},
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"fixture": {code: {cloudPreviousBar(t, code, day)}}},
 			map[string][]ds.StockExt{code: {{Date: day, TotalMV: &mv, FloatMV: &mv}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -594,5 +608,17 @@ func TestMarketCloudCapsFillingWhilePaused(t *testing.T) {
 	in.Pause(ctx)
 	if got := filling(); got != true {
 		t.Fatalf("初始化暂停：%v，应为 true", got)
+	}
+}
+
+func TestCloudRowSharesPending(t *testing.T) {
+	stocks := map[string]job.HomeStock{"600000": {Price: 5, PreClose: 5, Amount: 1000}, "600001": {Price: 5, PreClose: 5, Amount: 1000}}
+	job.ApplyIntradayCaps(stocks, map[string]store.MarketCapBase{"600000": {PrevClose: 10, Close: 10, TotalMV: 1000}})
+	i := slices.Index(cloudFields, "sharesPending")
+	if i < 0 {
+		t.Fatal("缺少股本待核标志")
+	}
+	if cloudStockRow("600000", "", stocks["600000"])[i] != 1 || cloudStockRow("600001", "", stocks["600001"])[i] == 1 {
+		t.Fatal("缺估值与股本待核混淆")
 	}
 }

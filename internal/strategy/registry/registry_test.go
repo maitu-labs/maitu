@@ -67,7 +67,7 @@ func TestBuiltinCatalogIsFixedValidAndUnrecommended(t *testing.T) {
 	}
 }
 
-// 原来的 6 个自定义模板搬进内置目录后 slug 与 spec 不变（旧接口的 templates 字段在 v6-W7 删掉，这里锁内置目录本身）。
+// 六条条件模板保留原 slug，统一按下一交易日收盘成交。
 func TestCustomTemplatesKeepOldIDsAndShape(t *testing.T) {
 	var ids []string
 	var first Builtin
@@ -79,8 +79,8 @@ func TestCustomTemplatesKeepOldIDsAndShape(t *testing.T) {
 			first = b
 		}
 		ids = append(ids, b.Slug)
-		if b.Custom.Target.Code != "000300" || b.Custom.From != "2014-01-01" || b.Custom.Split != "2021-01-01" || b.Custom.CostBps != 5 || b.Custom.ExecLag != 0 {
-			t.Fatalf("模板 %s 的 spec 与原来不一致：%+v", b.Slug, b.Custom)
+		if b.Custom.Target.Code != "000300" || b.Custom.From != "2014-01-01" || b.Custom.Split != "2021-01-01" || b.Custom.CostBps != 5 || b.Custom.ExecLag != 1 {
+			t.Fatalf("模板 %s 的默认参数不对：%+v", b.Slug, b.Custom)
 		}
 	}
 	if !slices.Equal(ids, []string{"phased-dip", "turtle-breakout", "dual-ma", "rsi-dip", "thermo-val", "macd-boll"}) {
@@ -104,7 +104,7 @@ func TestSummariesAreDeterministicPlainText(t *testing.T) {
 	}
 	dip, _ := LookupBuiltin("builtin:phased-dip")
 	text := RuleSummary(*dip.Custom)
-	for _, want := range []string{"大盘温度不高于 30", "，或", "每次加仓 30%", "每次减仓 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%"} {
+	for _, want := range []string{"大盘温度不高于 30", "，或", "每次加仓 30%", "每次减仓 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%", "回撤 ≥ 12%"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("越跌越买的白话缺“%s”：%q", want, text)
 		}
@@ -191,7 +191,7 @@ func TestAlignUsesCommonRangeAndNormalizes(t *testing.T) {
 	if res.Series[1].MaxDD == nil || math.Abs(*res.Series[1].MaxDD+0.5) > 1e-9 || res.Series[0].TotalRet == nil || *res.Series[0].TotalRet != 3 {
 		t.Fatalf("对齐后重算指标：%+v %+v", res.Series[0], res.Series[1])
 	}
-	if res.Series[0].Excess == nil || res.Series[0].OwnFrom != "2020-01-01" {
+	if res.Series[0].Excess != nil || res.Series[0].OwnFrom != "2020-01-01" {
 		t.Fatalf("超额与自身区间：%+v", res.Series[0])
 	}
 	if !strings.Contains(res.Note, "2020-01-02 至 2020-01-06") || !strings.Contains(res.Note, "晚") {
