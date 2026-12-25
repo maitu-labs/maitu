@@ -93,7 +93,7 @@ func WithFreshMultiFactor(ctx context.Context) context.Context {
 // multiFactorResultKey 返回这次回测结果的键；空串表示不复用（方案依赖没有版本号的名单，或版本号读不出来）。
 // spec 须已通过 Validate。
 func (r *Runner) multiFactorResultKey(ctx context.Context, spec backtest.MultiFactorSpec) string {
-	if spec.Screen != nil && spec.Screen.UsesCurrentState() {
+	if r.store == nil || (spec.Screen != nil && spec.Screen.UsesCurrentState()) {
 		return ""
 	}
 	version, err := r.store.ScreenerBacktestVersion(ctx)
