@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverageText, domainReason, groupDomains, healthProgress, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
+import { coverageText, domainReason, groupDomains, healthProgress, healthSummary, healthTone, isProblem, totalReturnProgress } from './dataHealthModel.ts'
 
 const d = (domain, status, extra = {}) => ({ domain, label: domain, group: 'g', status, coverage: null, affects: [], ...extra })
 const health = (domains, extra = {}) => {
@@ -100,4 +100,11 @@ test('初始化、暂停、历史重算和后台补齐分别说明，不算异�
   assert.match(healthSummary({ ...h, initPaused: true }), /继续初始化/)
   assert.match(healthProgress(h, { state: 'running', phase: 'derived' }), /重算历史数据/)
   assert.equal(healthProgress(health([]), { state: 'done', phase: 'derived' }), '')
+})
+
+test('全收益自动补齐时显示中证实值覆盖率，价格外推说明进悬浮提示', () => {
+  const detail = '价格外推不计入对照，暂无其他实值来源'
+  const tr = d('core.hs300_tr', 'partial', { syncing: true, coverage: 0.004, note: '对照数据正在补，约 2 分钟', detail })
+  assert.deepEqual(totalReturnProgress([tr]), { text: '沪深300 全收益 · 中证实值 0.4% · 对照数据正在补，约 2 分钟', detail })
+  assert.equal(totalReturnProgress([]), null)
 })

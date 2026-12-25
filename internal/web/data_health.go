@@ -309,6 +309,9 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 		}
 		if p := s.runner.TotalReturnProgress(); p.Message != "" {
 			d.Detail += "。" + p.Message
+			if p.RetryAt.IsZero() {
+				d.Note = p.Message
+			}
 		} else if routed && s.runner.TotalReturnAuto() {
 			d.Detail += "。核心指标同步会自动补齐"
 		} else if !routed {

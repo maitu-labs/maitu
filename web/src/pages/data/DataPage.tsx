@@ -14,7 +14,7 @@ import { ErrorState, LoadingState, EmptyState } from '../../ui/StateViews'
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { resumeInit } from '../../hooks/useInitStatus'
 import { fetchDataHealth, notifyDataHealthChanged, startHealthFix } from '../../ui/HealthDot'
-import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthProgress, healthTone } from '../../dataHealthModel'
+import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthProgress, healthTone, totalReturnProgress } from '../../dataHealthModel'
 import { maintenanceKeys } from './maintenanceKeys'
 import { fixConfirmText } from './dataFixConfirm'
 import { anomalyBadge, anomalySections, type AnomalySection } from './dataAnomalyModel'
@@ -323,6 +323,7 @@ export default function DataPage() {
   const attention = [...groups.problems, ...groups.minor]
   const sections = anomalySections(attention)
   const progress = healthProgress(health, job)
+  const tr = totalReturnProgress(groups.syncing)
   const checked = healthCheckedText({ generatedAt: health?.generatedAt })
   const badge = anomalyBadge(groups.problems.length, !!health?.initializing, groups.minor.length)
   const queue = fixQueue(groups.problems)
@@ -378,8 +379,9 @@ export default function DataPage() {
       {fixAllSummary && <p className="m-0 text-xs text-[var(--ink-2)]" role="status">{fixAllSummary}</p>}
 
       {progress && (
-        <div className="panel panel-head" role="status">
+        <div className="panel panel-head flex-wrap" role="status">
           <strong title={groups.syncing.map((d) => d.label).join('、')}>{progress}</strong>
+          {tr && <span className="text-xs text-[var(--ink-2)]"><HoverTip tip={tr.detail}>{tr.text}</HoverTip></span>}
           {health?.initPaused && <button type="button" className="btn" disabled={resuming} onClick={() => void resume()}>继续初始化</button>}
         </div>
       )}
