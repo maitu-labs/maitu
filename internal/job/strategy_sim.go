@@ -116,7 +116,7 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 		}
 		slices.Sort(codes)
 		for _, code := range codes {
-			if ds.KindOf(code) != ds.KindFund {
+			if ds.TradingKind(code) != ds.KindFund {
 				return strategyTarget{}, fmt.Errorf("轮动目标 %s 为指数，请使用对应的场内 ETF 生成委托", code)
 			}
 			targets = append(targets, sim.Target{Code: code, Weight: result.Target[code]})
