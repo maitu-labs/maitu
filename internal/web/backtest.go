@@ -380,11 +380,11 @@ func (s *Server) runAblation(w http.ResponseWriter, r *http.Request) {
 		if err := cs.Params.Validate(); err != nil {
 			continue
 		}
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, cs.Params)
+		history, _, err := job.Run(ctx, s.store, s.hub, market.CN, cs.Params)
 		if err != nil {
 			continue
 		}
-		_, events := engine.RunSignals(days, cs.Params.SignalRules())
+		days, events := history.Days, history.Events
 		cAll := cfg
 		cAll.Position = cs.Params.Position
 		cIn := cAll
