@@ -122,8 +122,8 @@ func (s *Scheduler) SetInitGate(pending func(ctx context.Context) bool) { s.init
 
 // 每日同步默认 17:30 开始、22:00 截止（可在设置里改，见 scheduleWindow）。
 const (
-	defaultScheduleStart    = 17*time.Hour + 30*time.Minute
-	defaultScheduleDeadline = 22 * time.Hour
+	DefaultScheduleStart    = 17*time.Hour + 30*time.Minute
+	DefaultScheduleDeadline = 22 * time.Hour
 )
 
 const (
@@ -136,7 +136,7 @@ const (
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
-		Start: defaultScheduleStart, Deadline: defaultScheduleDeadline, Retry: 30 * time.Minute,
+		Start: DefaultScheduleStart, Deadline: DefaultScheduleDeadline, Retry: 30 * time.Minute,
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
 		firstBackfillTimeout: 30 * time.Minute,
 	}
@@ -503,14 +503,17 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 	if s.runner == nil || s.runner.store == nil {
 		return
 	}
-	return scheduleWindow(ctx, s.runner.store, start, deadline)
+	return ScheduleWindow(ctx, s.runner.store, start, deadline)
 }
 
 // Window 返回当前生效的每日同步开始与截止时间（HH:MM，北京时间），启动日志用。
 func (s *Scheduler) Window(ctx context.Context) (from, until string) {
 	start, deadline := s.window(ctx)
-	hhmm := func(d time.Duration) string { return fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60) }
-	return hhmm(start), hhmm(deadline)
+	return FormatHHMM(start), FormatHHMM(deadline)
+}
+
+func FormatHHMM(d time.Duration) string {
+	return fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60)
 }
 
 func (s *Scheduler) tick(ctx context.Context) {

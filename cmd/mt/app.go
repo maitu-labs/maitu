@@ -375,7 +375,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
 		log.Printf("Hub 热重载部分回退: %v", err)
 	}
-	if a.ai != nil {
+	if a.ai != nil && !cfg.AI.APIKeyReadFailed {
 		a.ai.Apply(cfg.AI, cfg.HTTPProxy)
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
@@ -415,7 +415,7 @@ func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) 
 	if cfg == nil || !proxy || cfg.HTTPProxy == "" {
 		return directTransport(), nil
 	}
-	u, err := url.Parse(cfg.HTTPProxy)
+	u, err := config.ParseProxy(cfg.HTTPProxy)
 	if err != nil {
 		return nil, errors.New("http_proxy: 代理地址格式不正确")
 	}
@@ -426,9 +426,12 @@ func buildNotifyEnv(httpProxy string) (notify.Env, error) {
 	direct := &http.Client{Timeout: 30 * time.Second, Transport: directTransport()}
 	proxied := direct
 	if httpProxy != "" {
-		u, err := url.Parse(httpProxy)
-		if err != nil || u.Host == "" {
-			return notify.Env{}, errors.New("代理地址格式不正确")
+		u, err := config.ParseProxy(httpProxy)
+		if err != nil {
+			// 旧库里的代理可能不合法。保留直连渠道，需代理的推送在发送前明确失败。
+			log.Print("海外代理地址无效，代理推送和使用代理的境外数据源不可用，请在网络设置中修正")
+			tr := &http.Transport{Proxy: func(*http.Request) (*url.URL, error) { return nil, err }}
+			return notify.Env{HTTP: direct, Proxy: &http.Client{Timeout: direct.Timeout, Transport: tr}}, nil
 		}
 		proxied = &http.Client{Timeout: 30 * time.Second, Transport: sharedTransport(u)}
 	}
