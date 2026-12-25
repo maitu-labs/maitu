@@ -163,6 +163,7 @@ export function manifestProblems(manifest: RoutePreloadManifest, modules: Record
   const scripts = (list: number[] = []) => list.filter((i) => manifest.f[i].endsWith('.js')).length
   for (const page of Object.keys(modules)) {
     if (!manifest.p[page]) problems.push(`${page} 页没有预加载清单：分块规则把页面入口并进了别的块`)
+    else if (manifest.p[page].some((i) => /\/echarts-[^/]*\.js$/.test(manifest.f[i]))) problems.push(`${page} 页首屏静态引用了图表库（约 220 kB）：画图用 EChart 组件，不要直接 import './echarts' 的值`)
     else if (1 + scripts(manifest.e) + scripts(manifest.p[page]) > MAX_PAGE_SCRIPTS) problems.push(`${page} 页首屏要下载 ${1 + scripts(manifest.e) + scripts(manifest.p[page])} 个脚本，上限 ${MAX_PAGE_SCRIPTS} 个`)
   }
   return problems

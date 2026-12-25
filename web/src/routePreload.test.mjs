@@ -54,6 +54,7 @@ test('the build fails when a page is missing from the table or needs too many sc
   assert.match(manifestProblems({ f: [], p: {}, r: {}, e: [] }, page)[0], /overview 页没有预加载清单/)
   const f = Array.from({ length: MAX_PAGE_SCRIPTS }, (_, i) => `/${i}.js`)
   assert.match(manifestProblems({ f, p: { overview: f.map((_, i) => i) }, r: {}, e: [] }, page)[0], /首屏要下载 21 个脚本/)
+  assert.match(manifestProblems({ f: ['/assets/echarts-B_x1.js'], p: { overview: [0] }, r: {}, e: [] }, page)[0], /静态引用了图表库/)
 })
 
 test('chart pages preload the chart library last and at low priority', () => {
