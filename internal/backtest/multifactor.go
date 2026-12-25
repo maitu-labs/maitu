@@ -588,7 +588,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			tradable := func(code string) bool { b, ok := bars[code][d]; return ok && b.Close > 0 }
 			// atLimit：成交日收盘涨停（买）或跌停（卖）。收盘在涨停价时最高价必然等于收盘，与 custom_execution.go 同口径。
 			atLimit := func(code, side string) bool {
-				if ds.KindOf(code) == "" {
+				if ds.TradingKind(code) == "" {
 					return false
 				}
 				prev := prevClose[code]

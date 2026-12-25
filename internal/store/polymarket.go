@@ -401,7 +401,7 @@ func (s *Store) UnwatchPM(ctx context.Context, slug string) error {
 }
 
 func (s *Store) PMWatched(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT slug FROM pm_watch ORDER BY added_at`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT slug FROM pm_watch ORDER BY added_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +418,7 @@ func (s *Store) PMWatched(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) PMEventBySlug(ctx context.Context, slug string) (ds.PMEvent, error) {
-	return pmSimDB{s.db}.PMEventBySlug(ctx, slug)
+	return pmSimDB{s.readDB}.PMEventBySlug(ctx, slug)
 }
 
 func (q pmSimDB) PMEventBySlug(ctx context.Context, slug string) (ds.PMEvent, error) {

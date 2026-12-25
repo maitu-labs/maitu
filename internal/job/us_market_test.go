@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -608,5 +609,48 @@ func TestUSIndexPrevCloseFromLocalBars(t *testing.T) {
 				t.Fatalf("缓存里也应是改过的：%+v", again[c.symbol])
 			}
 		})
+	}
+}
+
+// 收盘后 10 分钟内仍取全部在看的股票：页面一直开着才会从“盘中”变成“已收盘”，之后只给新主题补首帧。
+func TestUSQuotePollingAfterClose(t *testing.T) {
+	et := time.FixedZone("EST", -5*3600)
+	var clock atomic.Int64
+	set := func(h, m int) { clock.Store(time.Date(2026, 12, 24, h, m, 0, 0, et).UnixMilli()) } // 平安夜 13:00 收盘
+	set(12, 59)
+	u, src, _ := newUSTest(t, time.Now())
+	u.now = func() time.Time { return time.UnixMilli(clock.Load()) }
+	h := NewLiveQuoteHub(nil, func(context.Context, string, string) (any, error) { return nil, nil }, func() bool { return true })
+	t.Cleanup(h.Close)
+	h.SetUSMarket(u)
+	asked := func() []string {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return slices.Concat(src.quoteReqs...)
+	}
+	// 订阅新主题会叫醒轮询器：等它出现在请求里，返回这一轮请求了哪些
+	round := func(sym string) []string {
+		t.Helper()
+		before := len(asked())
+		_, stop := h.Subscribe(USQuoteTopicPrefix + sym)
+		t.Cleanup(stop)
+		for range 500 {
+			if got := asked()[before:]; slices.Contains(got, sym) {
+				time.Sleep(50 * time.Millisecond) // 分批请求的后几批
+				return asked()[before:]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s 没有请求", sym)
+		return nil
+	}
+	round("AAPL")
+	set(13, 2)
+	if got := round("NVDA"); !slices.Contains(got, "AAPL") {
+		t.Fatalf("刚收盘应再取已在看的：%v", got)
+	}
+	set(13, 20)
+	if got := round("TSLA"); slices.Contains(got, "AAPL") || slices.Contains(got, "NVDA") {
+		t.Fatalf("收盘 10 分钟后只补新主题：%v", got)
 	}
 }

@@ -64,7 +64,7 @@ func IsBuiltInClosure(date string) bool {
 
 func (s *Store) IsTradingDay(ctx context.Context, date string) (bool, error) {
 	var open int
-	err := s.db.QueryRowContext(ctx, `SELECT is_open FROM trade_calendar WHERE trade_date=?`, date).Scan(&open)
+	err := s.readDB.QueryRowContext(ctx, `SELECT is_open FROM trade_calendar WHERE trade_date=?`, date).Scan(&open)
 	if err == nil {
 		return open != 0, nil
 	}

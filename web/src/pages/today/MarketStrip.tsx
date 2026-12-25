@@ -31,6 +31,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
         const has = q.price > 0
         const idle = isPreOpenQuote(q.time)
         const tone = idle ? 'flat' : toneOf(q.pct)
+        const shown = idle && q.preClose > 0 ? q.preClose : q.price // 空报价里的“现价”和昨收可能差几分，写“昨收”就用昨收
         const day = q.time?.slice(0, 10) ?? ''
         return (
           <div key={q.code} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
@@ -38,7 +39,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
             <a className="idx-link" href={quoteHash({ kind: 'index', code: q.code })}>
               <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
               {has ? <>
-                <div className={`idx-val ${tone}`} data-live-price={q.price} data-live-sec={`index:${q.code}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                <div className={`idx-val ${tone}`} data-live-price={shown} data-live-sec={`index:${q.code}`}>{shown.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                 {/* 开盘前、休市日是上一交易日的涨跌，写明日期；9:15 前的空报价写“昨收” */}
                 <div className={`idx-chg ${tone}`}>{idle ? '昨收' : <>{arrow(q.pct)} {pctText(q.pct)}{day && today && day < today && <span className="ml-1.5 font-normal text-[var(--ink-3)]">{day.slice(5)}</span>}</>}</div>
                 <Sparkline points={q.spark} base={q.preClose} tone={tone} />

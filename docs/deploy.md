@@ -246,7 +246,7 @@ docker compose pull && docker compose up -d
 用 `deploy/` 脚本部署的机器，主动降级按这个顺序做（`--no-start` 不能省，否则新版本会先启动，把刚恢复的库又升级一遍）：
 
 ```bash
-sudo ls -lt /srv/mt/backup/                    # 找升级前的 predeploy-*（保留 5 份）或 daily-*（保留 14 天）
+sudo ls -lt /srv/mt/backup/                    # 找升级前的 predeploy-*（保留最近 2 份）或 daily-*（保留最近 3 份）
 sudo /srv/mt/restore.sh /srv/mt/backup/<升级前的备份>.tar.zst --no-start
 sudo /srv/mt/deploy.sh <旧版本的 digest 引用>    # 上一个版本记在 /srv/mt/deploy/previous
 ```

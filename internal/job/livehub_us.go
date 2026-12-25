@@ -9,7 +9,7 @@ import (
 // 美股报价推流（方案 U2）：主题 us:quote:{代码}，事件 us_quote（数据为 USQuote）。
 // 与 A 股行情完全分开：A 股主题 quote:{kind}:{code} 走行情引擎或 pollQuotes；美股主题只由这里的一个轮询器供数，
 // 按插件 maxBatch 合批调用 quotes.snapshot，间隔取插件建议的 pollHintSec（常规时段 15 秒、休市 300 秒，夹在 3–300 秒）。
-// 只在美股常规时段（按 market_calendar，含提前收盘的实际钟点）高频轮询；其余时间只给新订阅的主题补一帧。
+// 只在美股常规时段（按 market_calendar，含提前收盘的实际钟点）高频轮询；收盘后再取 10 分钟，其余时间只给新订阅的主题补一帧。
 // 有人订阅才轮询，最后一个美股主题退订后停止。
 // v8-G4：盯盘告警引擎也是订阅者——有美股告警规则时，它只在美股常规时段订阅对应主题，所以没人开美股页时轮询器照样在常规时段运行，收盘后随退订停止。
 
@@ -31,6 +31,7 @@ const (
 	usPollMax          = 300 * time.Second
 	usPollBackoffMax   = 2 * time.Minute
 	usPollIdleMax      = 60 * time.Second
+	usPollAfterClose   = 10 * time.Minute // 收盘后再取这么久，一直开着的页面才会拿到收盘价和“已收盘”
 )
 
 // IsUSQuoteTopic 判断是否为美股报价主题，返回代码。
@@ -107,9 +108,11 @@ func (h *LiveQuoteHub) pollUS(ctx context.Context, wake <-chan struct{}) {
 				delete(attempted, s)
 			}
 		}
-		trading := u.InRegularSession(ctx, u.now())
+		now := u.now()
+		trading := u.InRegularSession(ctx, now)
 		requests := symbols
-		if !trading {
+		// 刚收盘时照常取全部（间隔放慢到休市的 60 秒）：最后一次盘中报价还写着“盘中”，价格也不是收盘价。
+		if !trading && !u.InRegularSession(ctx, now.Add(-usPollAfterClose)) {
 			requests = requests[:0:0]
 			for _, s := range symbols {
 				if !attempted[s] {

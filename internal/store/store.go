@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS web_session (
 // marketReadConns 是普通版行情库的只读连接数。
 const marketReadConns = 8
 
+// metaReadConns 是元数据库的只读连接数：首屏一次并发读十几项，其中三项资讯查询较重，留够余量给登录检查。
+const metaReadConns = 8
+
 type Store struct {
 	db                *sql.DB    // SQLite 元数据小库（单连接，承载全部写入）
 	readDB            *sql.DB    // SQLite 只读连接池（WAL 并发读，不被长写事务阻塞）；:memory: 时与 db 相同
@@ -62,6 +65,7 @@ type Store struct {
 	tickRead          *sql.DB    // 盘口库读取，同上
 	scans             *scanGate  // 普通版全市场扫描的名额（sqlite_scan.go）
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
+	tickPruneGen      atomic.Uint64
 	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
 	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
 	cryptoSourceMu    sync.RWMutex
@@ -70,6 +74,7 @@ type Store struct {
 	cryptoPrimary     string   // X3 默认交易所（auto/okx/binance），空按 auto
 	path              string
 	duckPath          string
+	legacyTickPath    string      // 显式指定的旧 SQLite 盘口库
 	tickPath          string      // 高频盘口库路径
 	names             nameCache   // 证券名称进程内缓存（SecurityNames）
 	pinyin            pinyinIndex // 拼音首字母搜索索引（V7 键盘精灵）
@@ -77,7 +82,8 @@ type Store struct {
 	newsIndustry      []string
 	newsIndustryAt    time.Time
 	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
-	dataGen atomic.Uint64
+	dataGen        atomic.Uint64
+	factorFallback atomic.Pointer[factorResearchFallback]
 	// offDayStock：指数日线非交易日检查里“某天全市场个股日线有没有数据”的缓存（index_offdays.go）。
 	offDayStock offDayStockCache
 }
@@ -92,6 +98,16 @@ func (s *Store) bumpData() { s.dataGen.Add(1) }
 func (s *Store) HoldDuckWriteLock() func() {
 	s.duckWriteMu.Lock()
 	return s.duckWriteMu.Unlock
+}
+
+// HoldWriteConn 占用元数据库唯一的写连接并返回释放函数，供测试模拟“一次提交在等磁盘落盘”，
+// 验证首屏的只读查询不受影响。生产代码不应调用。
+func (s *Store) HoldWriteConn(ctx context.Context) (func(), error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = conn.Close() }, nil
 }
 
 // Open 打开（必要时创建）SQLite 元数据库、DuckDB 投研主库与 DuckDB 高频盘口库。
@@ -170,6 +186,18 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, err
 	}
 	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
+	legacyTick := explicitLegacyTick(tickOverride)
+	if legacyTick != "" {
+		legacyTick, err = filepath.Abs(legacyTick)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(legacyTick); os.IsNotExist(err) && legacyTickCompleted(path, legacyTick, tickPath) {
+			legacyTick = ""
+		} else if err != nil {
+			return nil, fmt.Errorf("请核对旧盘口库路径，迁移完成后可移除 -tick-db 配置: %w", err)
+		}
+	}
 	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
 		if !isMemoryPath(p) {
 			p = "file:" + filepath.ToSlash(p) + "?" + pragmas
@@ -207,7 +235,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
 	}
 	st := &Store{db: db, readDB: db, duck: duck, tick: tick, duckRead: duck, tickRead: tick,
-		scans: newScanGate(1), path: path, duckPath: duckPath, tickPath: tickPath}
+		scans: newScanGate(1), path: path, duckPath: duckPath, tickPath: tickPath, legacyTickPath: legacyTick}
 	closeAll := func() {
 		tick.Close()
 		duck.Close()
@@ -286,8 +314,8 @@ func openSQLiteReadPool(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
+	db.SetMaxOpenConns(metaReadConns)
+	db.SetMaxIdleConns(metaReadConns / 2)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, nil
 }

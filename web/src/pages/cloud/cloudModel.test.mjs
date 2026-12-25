@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudFixOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
-  layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
+  indexPctOf, layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
   sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
 
@@ -388,7 +388,9 @@ test('hover tooltip shows the day K without pinning; ranking and mini charts sti
   // 源码断言：浮窗按 tooltipParts 决定取数和渲染，日 K 的取数与区块都不能再挂在 pinned 上。
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./CloudTooltip.tsx', import.meta.url), 'utf8')
-  const klineEffect = src.slice(src.indexOf('useEffect(() => {'), src.indexOf('api.marketCloudKline(code)).then'))
+  const fetchAt = src.indexOf('api.marketCloudKline(code')
+  assert.ok(fetchAt >= 0, 'day K is requested for the hovered code')
+  const klineEffect = src.slice(src.lastIndexOf('useEffect(() => {', fetchAt), fetchAt)
   assert.match(klineEffect, /if \(!parts\.kline\) return/, 'day K fetch is gated by tooltipParts, not by pinned')
   assert.doesNotMatch(klineEffect, /pinned/, 'day K fetch must not wait for pinning')
   assert.match(src, /\{parts\.kline && \(\s*<div className="cloud-tip-k"/, 'day K block renders from tooltipParts')
@@ -405,7 +407,7 @@ test('polling: every minute while trading, every 10 s while the first scan runs,
   assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: true, ready: false } }), 10_000, 'the map appears by itself once industries are in')
   assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: false, ready: false } }), 30_000)
   assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: true }), 60_000, '收盘后市值只补到一部分：接着取')
-  assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: false }), null, '补完或不再变多就停')
+  assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: false }, Date.parse('2026-12-23T16:00:00+08:00')), 600_000, '补完或不再变多就不再每分钟取')
   assert.equal(cloudPollMs(null), null)
   assert.equal(cloudQueryKey('all', 'mv'), 'market-cloud:all:mv')
 })
@@ -512,4 +514,47 @@ test('scope row title: mine says ETFs are not in the cloud', async () => {
   assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: true, count: 13 }, '成分按流通市值加权'), '自选与持仓：13 只 · 涨跌口径：成分按流通市值加权；只含股票，场内基金（ETF 等）不在云图里')
   assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: false, count: 0 }), '还没有自选或持仓：先在看盘页加自选；只含股票，场内基金（ETF 等）不在云图里')
   assert.equal(scopeRowTitle({ key: 'hs300', name: '沪深300', available: true, count: 300 }, '指数实时涨跌'), '沪深300：300 只 · 涨跌口径：指数实时涨跌')
+})
+
+test('左栏指数涨跌：云图还是 12-24 的、指数已换到 12-25 时不混用', () => {
+  const idx = (time) => [{ code: '000001', name: '上证指数', price: 3577.83, preClose: 3583.72, pct: -0.0016, time }]
+  const sh = { key: 'sh', name: '上证A股', indexCode: '000001', available: true, count: 2300, pct: 0.0021 }
+  const change = (time, quoteDay) => scopeChange(sh, indexPctOf(idx(time), quoteDay))
+  assert.deepEqual(change('2026-12-25 09:11:00', '2026-12-24'), { pct: 0.0021, basis: '成分按流通市值加权' }, '9:10 的空报价不写成 12-24 的 0.00%')
+  assert.deepEqual(change('2026-12-25 09:25:48', '2026-12-24'), { pct: 0.0021, basis: '成分按流通市值加权' }, '9:25 撮合后、云图还没扫到今天')
+  assert.equal(change('2026-12-25 09:31:00', '2026-12-25').pct, -0.0016, '同一天照常用指数')
+  assert.equal(change('2026-12-24 16:14:09', '2026-12-24').pct, -0.0016, '盘前、周末都是上一交易日的')
+  assert.equal(change('2026-12-25 09:31:00', undefined).pct, -0.0016, '旧接口没有 quoteDay')
+})
+
+test('云图写的时间：午间休市不写成收盘，15:00 起写当天收盘，看上一交易日写上一交易日', () => {
+  const at = (phase, asOf, quoteDay, extra = {}) => { const d = { phase, asOf, quoteDay, ...extra }; return [compactAsOf(d), sideStatus(d).text, refreshText(d)] }
+  const day = '2026-12-25'
+  assert.deepEqual(at('trading', `${day}T11:29:40+08:00`, day), ['11:29', '盘中 11:29', '最近刷新 11:29 · 每分钟一次'])
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day), ['午间休市', '午间休市', '午间休市 · 上午收盘时的数据'], '今天 11:45')
+  assert.deepEqual(at('trading', `${day}T13:00:20+08:00`, day), ['13:00', '盘中 13:00', '最近刷新 13:00 · 每分钟一次'], '今天 13:00 刚开盘')
+  assert.deepEqual(at('trading', `${day}T15:03:10+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '15:00–15:05 后端还算交易时段')
+  assert.deepEqual(at('closed', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '今天 15:00 之后')
+  assert.deepEqual(at('offhours', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '过了零点、还没重新扫描')
+  assert.deepEqual(at('offhours', '2026-12-26T12:10:00+08:00', day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '周末中午扫到的是周五的')
+  assert.deepEqual(at('offhours', `${day}T05:31:12+08:00`, '2026-12-24'), ['12-24 收盘', '12-24 收盘', '非交易时段 · 12-24 收盘定格'], '开盘前')
+  assert.deepEqual(at('trading', `${day}T05:31:12+08:00`, '2026-12-24', { note: '今天还没开盘' }), ['12-24 收盘', '12-24 收盘', '今天还没开盘 · 12-24 收盘定格'], '集合竞价')
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day, { stale: true })[1], '11:45 未更新')
+})
+
+test('页面一直开着：午休、盘前停下的云图到点自己接着刷新', async () => {
+  const { cloudPollMs, resumeDelay } = await import('./cloudModel.ts')
+  const at = (t) => Date.parse(`2026-12-25T${t}+08:00`)
+  const off = { phase: 'offhours', available: true, fix: '', asOf: 'x' }
+  assert.equal(cloudPollMs(off, at('11:33:00')), 600_000, '午休：10 分钟看一次')
+  assert.equal(cloudPollMs(off, at('12:55:00')), 200_000, '12:58:20 那一次拿到的就是交易时段')
+  assert.equal(cloudPollMs(off, at('09:10:00')), 320_000, '9:15:20')
+  assert.equal(cloudPollMs({ ...off, phase: 'closed' }, at('18:00:00')), 600_000)
+  assert.equal(cloudPollMs({ ...off, phase: 'trading' }, at('13:00:00')), 60_000)
+  // 从午休任意时刻开始，按返回的间隔一直等，12:58–12:59 之间必有一次
+  for (let start = at('11:33:00'); start < at('12:57:59'); start += 97_000) {
+    let t = start
+    while (t < at('12:58:00')) t += resumeDelay(t)
+    assert.ok(t < at('12:59:00'), new Date(t).toISOString())
+  }
 })

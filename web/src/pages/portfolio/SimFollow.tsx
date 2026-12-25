@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
+import { STRATEGY_UPDATING } from '../../strategyStatus'
 import { money, pct, signedPct } from '../../fmt'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import { AIScreenButton } from '../../ui/AIWorkflowButtons'
@@ -25,7 +26,7 @@ export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: strin
   switch (l.verdict) {
     case 'win':
     case 'lose':
-      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次）`
+      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次${l.estimated ? `，其中 ${l.estimated} 次按等权估算` : ''}）`
     case 'unknown':
       return `上线以来到期 ${l.matured} 次，算不出可比的超额`
     case 'collecting':
@@ -37,6 +38,7 @@ export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: strin
 /** 体检标记：只对需要体检的策略（条件择时、轮动）显示。 */
 export function bindingCheckTag(b: Pick<SimBindingInfo, 'checkStatus'>): { text: string; tone: string } | null {
   switch (b.checkStatus) {
+    case 'updating': return { text: STRATEGY_UPDATING, tone: 'tag-muted' }
     case 'fail': return { text: '未通过体检', tone: 'tag-bad' }
     case 'caution': return { text: '体检谨慎', tone: 'tag-warn' }
     case 'none': return { text: '未体检', tone: 'tag-muted' }
