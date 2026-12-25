@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type NewsItem } from '../../api'
 import { strategyApi } from '../../api/endpoints'
-import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
+import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -51,14 +51,14 @@ const PHASE_NOTE: Record<string, string> = {
 
 /** 首屏 bundle 取到的、只在挂载时用一次的数据（之后各面板自己刷新）。 */
 type Primed = { brief?: AIInsight | null }
-/** 第二个 bundle（?part=lower）取到的右栏与涨跌榜数据。 */
-type LowerPrimed = { rank?: TdxTopBoardResp; unusual?: TdxUnusualResp; watch?: Watchworthy; news?: NewsItem[]; situations?: Situations }
+/** 第二个 bundle（?part=lower）取到的右栏数据。 */
+type LowerPrimed = { unusual?: TdxUnusualResp; watch?: Watchworthy; news?: NewsItem[]; situations?: Situations }
 
 /**
  * v5 首页“今日”（方案 6.1、D3）：按“我的 / 市场 / 该做什么”三栏，1440×900 首屏不滚动回答三问——
  * 哪些股票有情况（左栏）、哪些数据不对（顶部横幅，有问题才出现）、今天该看什么（右栏：仓位建议、本周事件、重要资讯等标签）。
  * 取数沿用两个 bundle：/api/home/bundle（市场带、速览、我的、云图小图、仓位与它在用的策略、数据健康）和 ?part=lower
- * （涨跌榜、异动、值得关注、重要资讯、涨停连板）；本周事件取自“我的”里的事件原因，不另发请求。
+ * （异动、值得关注、重要资讯、涨停连板）；本周事件取自“我的”里的事件原因，不另发请求。
  * 数据健康和顶栏状态胶囊共用一份缓存（QUERY_KEYS.dataHealth），bundle 回来时直接填进去，横幅不再单独请求。
  */
 export default function TodayPage() {
@@ -223,14 +223,14 @@ export default function TodayPage() {
     else location.hash = pageHref('data')
   }, [health, fixDomain])
 
-  // 右栏与涨跌榜：首屏数据回来之后用 /api/home/bundle?part=lower 一次取齐（右栏在首屏，默认标签就是重要资讯）；失败时各标签自己取。
+  // 右栏：首屏数据回来之后用 /api/home/bundle?part=lower 一次取齐（右栏在首屏，默认标签就是重要资讯）；失败时各标签自己取。
   const ready = primed !== null
   useEffect(() => {
     if (!ready) return
     const ctrl = new AbortController()
     let alive = true
     api.homeBundleLower(ctrl.signal).then((b) => {
-      if (alive) setLower({ rank: bundleData(b.items?.rank), unusual: bundleData(b.items?.unusual), watch: bundleData(b.items?.watchworthy), news: bundleData(b.items?.news), situations: bundleData(b.items?.situations) })
+      if (alive) setLower({ unusual: bundleData(b.items?.unusual), watch: bundleData(b.items?.watchworthy), news: bundleData(b.items?.news), situations: bundleData(b.items?.situations) })
     }, () => { if (alive) setLower({}) })
     return () => { alive = false; ctrl.abort() }
   }, [ready])
@@ -298,7 +298,7 @@ export default function TodayPage() {
             </Panel>
           ) : primed ? <CloudMapCompact className="today-cloud" />
             : <section className="panel today-cloud" aria-label="行业云图" aria-busy="true"><LoadingState rows={4} label="正在加载行业云图…" className="p-3" /></section>}
-          {modules?.tdxTopBoard !== false && lower && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} initial={lower.rank} />}
+          {modules?.tdxTopBoard !== false && lower && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} />}
         </div>
         <div className="today-col today-todo">
           <ProposalTodo items={myday?.proposals ?? []} onChanged={() => void loadMyDay()} />
