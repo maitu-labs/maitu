@@ -2,6 +2,7 @@
 /* v5 W1：看盘三栏骨架、左栏列表与跳价闪烁（ui/TerminalLayout、ui/MarketList、ui/FlashCell）。在这里引入而不是在组件里 import，
    这样组件仍能在 node --test 里直接渲染。 */
 @import "./ui/terminal.css";
+@import "./ui/verdict.css";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* v5 视觉 token（v5 方案 4.1，方向 A“锐度交易台”）：变量名不变，只改取值；新增 --up / --down 两个别名（见下方 :root）。

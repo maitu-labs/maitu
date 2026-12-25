@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
+  acceptChartTick, applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice,
   hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
 } from './cryptoVenue.ts'
@@ -228,4 +228,33 @@ test('a merely delayed exchange keeps the old live anchor without reporting a pe
     { now: () => 420, wait: async () => {} })
   assert.equal(result.historyGap, false)
   assert.equal(result.nextAnchor, 100)
+})
+
+test('永续报价头整笔选取，不能混用现货、其他交易所或过期推流', () => {
+  const now = Date.UTC(2026, 11, 25, 9)
+  const data = { symbol: 'BTCUSDT', market: 'perp', meta: { venue: 'okx' }, now, bar: { c: 222, t: now - 60_000 } }
+  const tick = { symbol: data.symbol, time: new Date(now).toISOString(), price: 223, market: 'perp', venue: 'okx' }
+  for (const other of [null, { ...tick, market: 'spot' }, { ...tick, venue: 'binance' }, { ...tick, symbol: 'ETHUSDT' }]) {
+    const q = chartQuote({ ...data, tick: other })
+    assert.equal(q.price, 222)
+    assert.equal(q.lastT, data.bar.t)
+    assert.equal(q.pct24h, undefined)
+    assert.equal(q.tickTime, undefined)
+  }
+  assert.equal(chartQuote({ ...data, meta: null, tick }).price, null)
+  const live = chartQuote({ ...data, tick })
+  assert.equal(live.price, 223)
+  assert.equal(live.pct24h, undefined)
+  assert.equal(live.tickTime, tick.time)
+  assert.equal(chartQuote({ ...data, tick, now: now + 60_000 }).stale, true)
+})
+
+test('同一 5 分钟桶的旧 tick 不能更新报价、可用状态或本根收盘价', () => {
+  const meta = { venue: 'okx' }
+  const tick = { venue: 'okx', market: 'perp', symbol: 'BTCUSDT', time: '2026-12-25T02:02:00Z', price: 101 }
+  const older = { ...tick, time: '2026-12-25T02:01:00Z', price: 99 }
+  assert.ok(acceptChartTick(tick, null, meta, 'perp', tick.symbol))
+  assert.equal(acceptChartTick(older, tick, meta, 'perp', tick.symbol), false)
+  assert.equal(acceptChartTick(tick, null, meta, 'spot', tick.symbol), false)
+  assert.ok(acceptChartTick(older, { ...tick, venue: 'binance' }, meta, 'perp', tick.symbol))
 })

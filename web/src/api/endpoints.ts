@@ -628,7 +628,7 @@ export const api = {
   pmSim: () => request<{ accounts: PMAccountView[]; readOnly: boolean; globalHalt: boolean; defaults: PMSimParams }>('GET', '/api/pm/sim'),
   pmSimCreate: (name: string, cash: number, params?: PMSimParams) => request<{ id: number }>('POST', '/api/pm/sim/accounts', { name, cash, params }),
   pmSimAccount: (id: number) => request<PMAccountView & { readOnly: boolean }>('GET', `/api/pm/sim/accounts/${id}`),
-  pmSimParams: (id: number, p: PMSimParams) => request<{ ok: boolean }>('PUT', `/api/pm/sim/accounts/${id}/params`, p),
+  pmSimParams: (id: number, p: Partial<PMSimParams>) => request<{ ok: boolean; params: PMSimParams }>('PATCH', `/api/pm/sim/accounts/${id}/params`, p),
   pmSimDelete: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pm/sim/accounts/${id}`),
   pmSimOrder: (o: PMOrderReq) => request<PMOrder>('POST', '/api/pm/sim/orders', o),
   pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),
@@ -733,6 +733,8 @@ export const strategyApi = {
   list: (hidden = false, signal?: AbortSignal) =>
     request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
   get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
+  /** 首页在用的那条；没有对应的策略时 404。 */
+  home: (signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', '/api/strategies/home', undefined, signal),
   create: (body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('POST', '/api/strategies', body),
   update: (key: string, body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('PUT', strategyPath(key), body),
   remove: (key: string) => request<{ ok: boolean }>('DELETE', strategyPath(key)),

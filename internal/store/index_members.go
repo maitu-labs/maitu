@@ -78,12 +78,12 @@ func (s *Store) RecordIndexMemberFailure(ctx context.Context, indexCode, reason 
 // IndexMembers 返回一个指数的成分名单（集合）与状态；从未尝试过时 meta.UpdatedAt 与 LastTry 都为 0。
 func (s *Store) IndexMembers(ctx context.Context, indexCode string) (map[string]bool, IndexMemberMeta, error) {
 	meta := IndexMemberMeta{IndexCode: indexCode}
-	err := s.db.QueryRowContext(ctx, `SELECT source, count, updated_at, last_try, last_error FROM index_member_meta WHERE index_code=?`, indexCode).
+	err := s.readDB.QueryRowContext(ctx, `SELECT source, count, updated_at, last_try, last_error FROM index_member_meta WHERE index_code=?`, indexCode).
 		Scan(&meta.Source, &meta.Count, &meta.UpdatedAt, &meta.LastTry, &meta.LastError)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, meta, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT stock_code FROM index_member WHERE index_code=?`, indexCode)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT stock_code FROM index_member WHERE index_code=?`, indexCode)
 	if err != nil {
 		return nil, meta, err
 	}
