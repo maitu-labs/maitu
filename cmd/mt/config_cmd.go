@@ -59,7 +59,7 @@ func cmdConfig(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := cfg.ValidateNetwork(); err != nil {
+		if err := cfg.ValidateNetwork(nil); err != nil {
 			return err
 		}
 		st, err := store.Open(*dbPath)

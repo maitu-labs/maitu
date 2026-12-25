@@ -132,3 +132,50 @@ func TestSaveConfigUnreadableKey(t *testing.T) {
 		t.Fatal("lost unreadable row")
 	}
 }
+
+func TestNetworkSnapshotKeepsBrokenKeyAndLegacyPort(t *testing.T) {
+	h, c, st := newConfigTestServer(t, nil)
+	cfg := getConfig(t, h, c).Config
+	cfg.Listen = "localhost:70000"
+	cfg.AI.Model = "preserve"
+	if err := st.SaveAppConfig(t.Context(), &cfg, "db", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	settingsSQL(t, st, `INSERT INTO app_config(key,value_json,updated_at) VALUES('ai_secret','{','')`)
+	snapshot := func() map[string]any {
+		rec := do(h, "GET", "/api/config", "", []*http.Cookie{c}, "http://localhost")
+		var resp struct {
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != 200 || resp.Config["ai"] == nil {
+			t.Fatal("GET failed")
+		}
+		delete(resp.Config, "ai")
+		return resp.Config
+	}
+	req := snapshot()
+	req["httpProxy"] = "http://localhost"
+	putConfig(t, h, c, req)
+	req = snapshot()
+	if req["listen"] != cfg.Listen || req["httpProxy"] != "http://localhost" {
+		t.Fatal("unchanged legacy port blocked proxy update")
+	}
+	req["listen"] = "localhost:9001"
+	if !putConfig(t, h, c, req).RestartRequired {
+		t.Error("corrected port needs restart")
+	}
+	got, _, _, ok, err := st.LoadAppConfig(t.Context())
+	if err != nil || !ok || got.Listen != req["listen"] || got.AI.Model != cfg.AI.Model || !got.AI.APIKeyReadFailed {
+		t.Fatal("network save did not preserve AI settings")
+	}
+	path, _ := st.Paths()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var raw string
+	if err = db.QueryRow(`SELECT value_json FROM app_config WHERE key='ai_secret'`).Scan(&raw); err != nil || raw != "{" {
+		t.Fatal("changed broken secret row")
+	}
+}

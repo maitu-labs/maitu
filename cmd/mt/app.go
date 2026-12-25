@@ -63,8 +63,7 @@ func defaultDBPath() string {
 	return "data/mt.db"
 }
 
-// startupListen 是库还没打开时就能知道的监听地址，优先级与 setup 里一致：命令行、MT_LISTEN、YAML、库里的设置、默认值。
-func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) string {
+func listenOverride(flagValue string, yamlCfg *config.Config) string {
 	for _, v := range []string{flagValue, os.Getenv("MT_LISTEN")} {
 		if v = strings.TrimSpace(v); v != "" {
 			return v
@@ -73,10 +72,27 @@ func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) stri
 	if yamlCfg != nil {
 		return yamlCfg.Listen
 	}
-	if v := store.PeekListen(context.Background(), dbPath); v != "" {
+	return ""
+}
+
+// 只替换运行时地址，保留库中原值供用户在设置页修正。
+func storedListen(addr string) string {
+	if addr != "" && config.ValidateListen(addr) == nil {
+		return addr
+	}
+	fallback := config.Default().Listen
+	if addr != "" {
+		log.Printf("已保存的监听端口无效，临时使用 %s，请在网络设置中修正", fallback)
+	}
+	return fallback
+}
+
+// 转换期间数据库还未打开，监听地址与正式服务使用相同的优先级和回退规则。
+func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) string {
+	if v := listenOverride(flagValue, yamlCfg); v != "" {
 		return v
 	}
-	return config.Default().Listen
+	return storedListen(store.PeekListen(context.Background(), dbPath))
 }
 
 func setup(fs *flag.FlagSet, args []string) (*app, error) {
@@ -118,8 +134,14 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	if dir := filepath.Dir(dbPath); dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o755)
 	}
+	override := listenOverride(*listenFlag, yamlCfg)
 	stopConverting := func() {}
 	if fs.Name() == "serve" {
+		if override != "" {
+			if err := config.ValidateListen(override); err != nil {
+				return nil, err
+			}
+		}
 		store.BeforeConvert = func() error {
 			stop, err := serveConverting(startupListen(*listenFlag, yamlCfg, dbPath))
 			if err == nil {
@@ -184,10 +206,10 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 			log.Printf("零配置启动：已初始化内置默认配置到 %s", dbPath)
 		}
 	}
-	if *listenFlag != "" {
-		cfg.Listen = *listenFlag
-	} else if v := strings.TrimSpace(os.Getenv("MT_LISTEN")); v != "" {
-		cfg.Listen = v
+	if override != "" {
+		cfg.Listen = override
+	} else if fs.Name() == "serve" {
+		cfg.Listen = storedListen(cfg.Listen)
 	}
 	allowedHosts := strings.TrimSpace(os.Getenv("MT_ALLOWED_HOSTS"))
 	if strings.TrimSpace(*allowedHostsFlag) != "" {

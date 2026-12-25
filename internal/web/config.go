@@ -283,7 +283,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 	// 前端原样回传的掩码值（代理凭据、options 密钥字段）还原为库内真实值。
 	next.RestoreMasked(prev)
-	if err := next.ValidateNetwork(); err != nil {
+	if err := next.ValidateNetwork(prev); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -399,12 +399,22 @@ func validPort(s string) bool {
 	return err == nil && n > 0
 }
 
-// ValidateNetwork 用于写入新配置。旧库允许读取，便于在设置页修正。
-func (c *Config) ValidateNetwork() error {
-	if _, port, err := net.SplitHostPort(c.Listen); err != nil || !validPort(port) {
+// ValidateListen 检查监听地址和端口，供启动与保存共用。
+func ValidateListen(addr string) error {
+	if _, port, err := net.SplitHostPort(addr); err != nil || !validPort(port) {
 		return errors.New("监听端口须为 1 到 65535 的整数")
 	}
-	if c.HTTPProxy != "" {
+	return nil
+}
+
+// ValidateNetwork 只校验本次修改的网络字段，允许逐项修正旧库。导入时传 nil 全量校验。
+func (c *Config) ValidateNetwork(prev *Config) error {
+	if prev == nil || c.Listen != prev.Listen {
+		if err := ValidateListen(c.Listen); err != nil {
+			return err
+		}
+	}
+	if c.HTTPProxy != "" && (prev == nil || c.HTTPProxy != prev.HTTPProxy) {
 		_, err := ParseProxy(c.HTTPProxy)
 		return err
 	}
