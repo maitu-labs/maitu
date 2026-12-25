@@ -1,6 +1,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -260,13 +261,17 @@ func (e *extStocks) Bars(ctx context.Context, code, from, to string) ([]ds.Stock
 	if e.ext == nil {
 		e.ext = map[string][]ds.StockExt{}
 	}
+	var rows []ds.StockExt
 	for _, b := range bars {
 		row := ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1}
 		if !e.noValuation {
 			pe, pb := 10*b.Close, b.Close
 			row.PETTM, row.PB = &pe, &pb
 		}
-		e.ext[code] = append(e.ext[code], row)
+		rows = append(rows, row)
+	}
+	if !ds.ReturnRequestExt(ctx, rows) {
+		e.ext[code] = append(e.ext[code], rows...)
 	}
 	return bars, err
 }
@@ -363,5 +368,67 @@ func TestExtBackfillUsesValuationSource(t *testing.T) {
 	sdb.calls = nil
 	if _, err := r.RunExtBackfill(ctx, "2026-01-01"); err != nil || len(sdb.calls) != 0 {
 		t.Fatalf("rerun after valuation backfill: calls=%v err=%v", sdb.calls, err)
+	}
+}
+
+func TestGapFillIsolatesExt(t *testing.T) {
+	r, st, _ := newValuationRunner(t)
+	ctx := t.Context()
+	src := &extStocks{srcStocks: srcStocks{name: "ref", bars: map[string][]ds.StockBar{}}}
+	for i, c := range []string{"600000", "600001"} {
+		src.bars[c] = []ds.StockBar{{Date: "2024-10-29", Close: 1, Mult: 1}, {Date: "2024-10-30", Close: 2, Mult: float64(2 - i)}, {Date: "2024-10-31", Close: 3, Mult: 1}}
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"local": {c: {src.bars[c][0], src.bars[c][2]}}},
+			map[string][]ds.StockExt{c: {{Date: "2024-10-29", Open: 7, Volume: 111}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src.ext = map[string][]ds.StockExt{"600519": {{Date: "2024-11-01", Open: 42}}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if n, err := r.gapFill(ctx, src, []string{"600000", "600001"}); err != nil || n != 1 {
+		t.Fatalf("gapFill %d %v", n, err)
+	}
+	if pending := src.TakeExt(); len(pending) != 1 || len(pending["600519"]) != 1 {
+		t.Errorf("补缺污染了并发详情的扩展行 %v", pending)
+	}
+	for i, c := range []string{"600000", "600001"} {
+		e, err := st.StockExt(ctx, c)
+		if err != nil || len(e) != i+1 || e[0].Open != 7 || e[0].Volume != 111 || e[0].PB != nil || i == 1 && e[1].Open != 2 {
+			t.Errorf("%s %v %v", c, e, err)
+		}
+	}
+}
+
+func TestAuditBarsPreviewApply(t *testing.T) {
+	r, st, _ := newValuationRunner(t)
+	ctx := t.Context()
+	const code, from, to = "600000", "2024-10-30", "2024-10-31"
+	src := &refExtStocks{srcStocks: srcStocks{name: "tdx", bars: map[string][]ds.StockBar{code: {{Date: from, Close: 5, Mult: 2}, {Date: to, Close: 7, Mult: 1.1}}}},
+		ext: map[string][]ds.StockExt{code: {{Date: from, Open: 5, High: 6, Low: 4, Volume: 123}, {Date: to, Open: 7, High: 7, Low: 7, Volume: 234}}}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	pe := 25.0
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tencent": {code: {{Date: from, Close: 5, Mult: 1}, {Date: to, Close: 6, Mult: 1}}}},
+		map[string][]ds.StockExt{code: {{Date: from, Open: 7, High: 8, Low: 4, Volume: 1, PETTM: &pe}, {Date: to, Open: 6, High: 6, Low: 6, Volume: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, apply := range []bool{false, true, true} {
+		var out bytes.Buffer
+		if err := r.AuditBars(ctx, []string{code}, from, to, BarAuditOptions{Apply: apply}, &out); err != nil {
+			t.Fatal(err)
+		}
+		bars, err := st.StockBars(ctx, code, "")
+		e, extErr := st.StockExt(ctx, code)
+		if err != nil || extErr != nil || len(bars) != 2 || len(e) != 2 || bars[1].Mult != 1 || e[1].Open != 6 || e[0].PETTM == nil || *e[0].PETTM != pe || bars[0].Close != 5 {
+			t.Fatalf("%v %v %v %v", bars, e, err, extErr)
+		}
+		if !apply && (bars[0].Mult != 1 || e[0].Volume != 1 || !bytes.Contains(out.Bytes(), []byte("乘数"))) || apply && (bars[0].Mult != 2 || e[0].Volume != 1 || e[0].Open != 7) {
+			t.Fatalf("%v %v %s", bars, e, out.String())
+		}
+	}
+	var report bytes.Buffer
+	if err := r.AuditBars(ctx, []string{code}, from, to, BarAuditOptions{Apply: true, WithOHLCV: true}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := st.StockExt(ctx, code); err != nil || len(e) != 2 || e[0].Open != 5 || e[0].Volume != 123 || e[1].Volume != 2 {
+		t.Fatalf("单独修复开高低和成交 %v %v", e, err)
 	}
 }
