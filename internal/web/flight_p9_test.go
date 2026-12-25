@@ -78,8 +78,11 @@ func TestLoadScreenerWaiterHonorsContextWhileBuilding(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{store: st, now: time.Now}
-	// 占住投研写锁：首个构建会卡在写入快照阶段（模拟冷启动长时间扫描）。
-	unlock := st.HoldDuckWriteLock()
+	// 阻塞构建必需的元数据查询。可选的快照写入遇行情写锁时会跳过。
+	unlock, err := st.HoldWriteConn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var once sync.Once
 	releaseLock := func() { once.Do(unlock) }
 	defer releaseLock()
@@ -136,7 +139,10 @@ func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{store: st, now: time.Now}
-	unlock := st.HoldDuckWriteLock()
+	unlock, err := st.HoldWriteConn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	waiter := &screenerWaitContext{Context: ctx, ready: make(chan struct{})}
 	var rows []store.ScreenerRow

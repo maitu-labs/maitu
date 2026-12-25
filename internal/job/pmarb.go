@@ -149,11 +149,13 @@ func (m *PMArbMonitor) Scan(ctx context.Context, targetShares float64, discover 
 			bookMap[b.Token] = b
 		}
 	}
+	// 分批请求盘口可能跨过子市场的截止时间，按取完盘口的时间复核。
+	now = m.now()
 	opps := []pmarb.Opportunity{}
 	pos := 0
 	for _, e := range events {
 		if e.NegRisk && len(e.Markets) >= 2 {
-			if opp, ok := pmarb.ScanNegRisk(e, bookMap, targetShares); ok {
+			if opp, ok := pmarb.ScanNegRisk(e, bookMap, targetShares, now); ok {
 				opps = append(opps, opp)
 				if opp.NetProfit > 0 {
 					pos++

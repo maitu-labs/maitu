@@ -1,0 +1,3 @@
+# 旧盘口迁移诊断 SQL 中的两个 meta 键名被误判为密钥。只登记引入它们的旧提交，当前查询改用绑定参数。
+4608cf1469f45af82317b71f2a8b307e759a488a:internal/store/doctor.go:generic-api-key:56
+4608cf1469f45af82317b71f2a8b307e759a488a:internal/store/doctor.go:generic-api-key:57

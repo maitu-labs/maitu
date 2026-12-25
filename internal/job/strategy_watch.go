@@ -162,7 +162,7 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 		return "", "", err
 	}
 	weight, mark := res.CloseIntent()
-	if mark.Side == "" || mark.Date != date {
+	if mark.Date != date || (mark.Side != "buy" && mark.Side != "sell") {
 		return "", "", nil
 	}
 	previous := 0.0

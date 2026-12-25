@@ -384,7 +384,7 @@ export default function DraftPage() {
           {concl && (
             <section className="panel p-3 draft-conclusion" data-ux-block="conclusion" data-evidence="backtest" aria-label="回测结论">
               <span className="draft-evidence">回测 {concl.range}</span>
-              <span>年化 <b className="mono">{concl.cagr}</b>（基准 {concl.bench}，{concl.beat ? '多' : '少'} {concl.excessPP} 个百分点）</span>
+              <span>年化 <b className="mono">{concl.cagr}</b>（基准 {concl.bench}{concl.excessPP != null && <>，{concl.beat ? '多' : '少'} {concl.excessPP} 个百分点</>}）</span>
               {concl.oos && <span>样本外（{concl.oos.split} 起）<b className="mono">{concl.oos.cagr}</b> / 基准 {concl.oos.bench}</span>}
               <span>最大回撤 <b className="mono">{concl.maxDD}</b>（基准 {concl.benchMaxDD}）</span>
               <span>交易 <b className="mono">{concl.trades}</b></span>
@@ -431,7 +431,7 @@ export default function DraftPage() {
                   {benchCheck?.backtest && (
                     <tr className="draft-bench-row">
                       <td>基准</td><td>买入持有</td>
-                      <td className="mono">{(benchCheck.backtest.benchCagr * 100).toFixed(1)}%</td>
+                      <td className="mono">{benchCheck.backtest.benchCagr == null ? '—' : `${(benchCheck.backtest.benchCagr * 100).toFixed(1)}%`}</td>
                       <td className="mono">{benchCheck.backtest.oosBenchCagr == null ? '—' : `${(benchCheck.backtest.oosBenchCagr * 100).toFixed(1)}%`}</td>
                       <td className="mono">{(benchCheck.backtest.benchMaxDD * 100).toFixed(1)}%</td>
                       <td /><td /><td />
