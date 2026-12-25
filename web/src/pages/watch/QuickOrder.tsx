@@ -1,9 +1,8 @@
 // V10 右栏：快捷下单——只下模拟单。提交走 /api/sim/accounts/{id}/orders，由核心 sim.Checkers 强制风控校验（不可绕过）；
 // 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type SimAccount, type SimView } from '../../api'
-import { simLiveApi } from '../../api/endpoints'
-import { useQuery } from '../../hooks/useQuery'
+import { api, type SimAccount, type SimLive, type SimView } from '../../api'
+import { openOrderPanel, quickOrderInput } from './orderPanel'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { beijingDate } from '../../tdxView'
 import { matchSentence } from '../portfolio/portfolioModel'
@@ -78,25 +77,30 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
   const [qty, setQty] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { setQty(''); setError('') }, [sec.code, side, sim.view?.account.id])
+  useEffect(() => { setQty(''); setError('') }, [sec.code, side, sim.view?.account.id, open])
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
-  // v7-W7：成交日写具体日期（服务端 GET /api/sim/accounts/{id}/live 的 nextMatchDate，与持仓页同一字段与写法）；
-  // 还没取到时写“下一交易日收盘成交”，含义不变。成交日按天变，一分钟内复用。
-  const liveId = sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
+  // 展开后先核对本次取到的回放版本。收起、换账户或重放后不复用旧可卖量。
+  const liveId = open && sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
   const version = sim.view?.replayVersion
-  const quote = useQuery(liveId !== null ? `sim-live:${liveId}:${version}` : null, () => simLiveApi.get(liveId as number),
-    { staleMs: 60_000, intervalMs: open ? 60_000 : null })
-  const valuation = !quote.error && quote.data?.replayVersion === version ? quote.data : null
+  const [quote, setQuote] = useState<SimLive | null>(null)
   const mismatched = useRef('')
   const { reload } = sim
   useEffect(() => {
-    if (!version || !quote.data || quote.error) return
-    if (quote.data.replayVersion === version) mismatched.current = ''
-    else if (mismatched.current !== quote.data.replayVersion) {
-      mismatched.current = quote.data.replayVersion
-      reload()
-    }
-  }, [version, quote.data, quote.error, reload])
+    if (liveId === null) { setQuote(null); return }
+    return openOrderPanel(liveId, data => {
+      if (!data || !version || data.replayVersion !== version) {
+        setQuote(null)
+        if (data?.replayVersion && data.replayVersion !== mismatched.current) {
+          mismatched.current = data.replayVersion
+          reload()
+        }
+        return
+      }
+      mismatched.current = ''
+      setQuote(data)
+    })
+  }, [liveId, version, reload])
+  const valuation = liveId !== null && quote?.replayVersion === version ? quote : null
   const sellable = valuation ? valuation.rows.find(r => r.code === sec.code)?.sellable ?? 0 : undefined
   const matchDate = valuation?.nextMatchDate ?? ''
   // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
@@ -127,7 +131,8 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
   const pos = positionCost(view, sec.kind, sec.code)
   const digits = sec.kind === 'fund' ? 3 : 2
   const costText = pos ? costLine(pos.avg, price, digits) : ''
-  const n = Math.max(0, Math.floor(Number(qty) || 0))
+  const order = quickOrderInput(sec.code, side, qty)
+  const n = order.qty
   const est = n * price
   if (!open) {
     return (
@@ -143,7 +148,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
     if (!(n > 0) || busy) return
     setBusy(true)
     setError('')
-    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(({ ids }) => {
+    api.placeSimOrders(view.account.id, 'manual', [order]).then(({ ids }) => {
       toast.success(simOrderPlacedMessage({ ids: ids ?? [], code: sec.code, name: sec.name, side, qty: n, matchDate }))
       setQty('')
       sim.reload()
