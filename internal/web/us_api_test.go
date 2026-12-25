@@ -174,6 +174,50 @@ func TestUSWithPluginSecurityAndBadge(t *testing.T) {
 	}
 }
 
+// 两个插件请求均已发出才允许返回，避免靠一次运行的耗时判断是否并发。
+type parallelWebUS struct {
+	webFakeUS
+	searching, quoting chan struct{}
+}
+
+func (f parallelWebUS) SearchSecurities(ctx context.Context, market, q string, limit int) ([]ds.Security, error) {
+	close(f.searching)
+	select {
+	case <-f.quoting:
+		return f.webFakeUS.SearchSecurities(ctx, market, q, limit)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (f parallelWebUS) Quotes(ctx context.Context, market string, symbols []string) (ds.QuoteSnapshot, error) {
+	close(f.quoting)
+	select {
+	case <-f.searching:
+		return f.webFakeUS.Quotes(ctx, market, symbols)
+	case <-ctx.Done():
+		return ds.QuoteSnapshot{}, ctx.Err()
+	}
+}
+
+func TestUSSecurityParallel(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	f := parallelWebUS{searching: make(chan struct{}), quoting: make(chan struct{})}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	if err := st.WatchStock(t.Context(), store.SecUS, "BABA", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/securities/us/BABA", "", cookies, "")
+	body := usDecode(t, w.Body.String())
+	sec, _ := body["security"].(map[string]any)
+	quote, _ := body["quote"].(map[string]any)
+	if w.Code != http.StatusOK || sec["name"] != "阿里巴巴" || body["watched"] != true || quote["price"] != 202.0 {
+		t.Fatalf("missing concurrent result: %s", w.Body)
+	}
+}
+
 func TestUSDelayedBadge(t *testing.T) {
 	_, h, _ := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)

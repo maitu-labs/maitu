@@ -21,6 +21,7 @@ type fakeUSSource struct {
 	ds.MarketSource
 	mu        sync.Mutex
 	batch     int
+	skipFirst string
 	quoteReqs [][]string
 	barReqs   []string // symbol|from|to
 	noCal     bool
@@ -63,6 +64,9 @@ func (f *fakeUSSource) ListSecurities(_ context.Context, _, cursor string) ([]ds
 
 func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds.QuoteSnapshot, error) {
 	f.mu.Lock()
+	if len(f.quoteReqs) == 0 && f.skipFirst != "" {
+		symbols = slices.DeleteFunc(slices.Clone(symbols), func(sym string) bool { return sym == f.skipFirst })
+	}
 	f.quoteReqs = append(f.quoteReqs, slices.Clone(symbols))
 	f.mu.Unlock()
 	items := make([]ds.Quote, 0, len(symbols))
@@ -652,5 +656,79 @@ func TestUSQuotePollingAfterClose(t *testing.T) {
 	set(13, 20)
 	if got := round("TSLA"); slices.Contains(got, "AAPL") || slices.Contains(got, "NVDA") {
 		t.Fatalf("收盘 10 分钟后只补新主题：%v", got)
+	}
+}
+
+func TestUSMissingFirstFrameAndResubscribe(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 12, 17, 23, 0, 0, 0, time.UTC).UnixMilli())
+	u, src, _ := newUSTest(t, time.Now())
+	u.now = func() time.Time { return time.UnixMilli(clock.Load()) }
+	// 首批 NVDA 缺失，另一只股票能正常返回。
+	src.skipFirst = "NVDA"
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer h.Close()
+	h.SetUSMarket(u)
+	next := func(ch <-chan LiveEvent, symbol string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-ch:
+				if q, ok := ev.Data.(USQuote); ok && q.Symbol == symbol {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("%s 没有首帧", symbol)
+			}
+		}
+	}
+	ch, stop := h.Subscribe("us:quote:AAPL", "us:quote:NVDA")
+	defer stop()
+	next(ch, "AAPL")
+	// 让 AAPL 缓存失效，唤醒轮询。只应再请求 NVDA 和新订阅的 TSLA。
+	clock.Add((3 * time.Minute).Milliseconds())
+	_, keep := h.Subscribe("us:quote:TSLA")
+	defer keep()
+	next(ch, "NVDA")
+	src.mu.Lock()
+	for _, batch := range src.quoteReqs[1:] {
+		if slices.Contains(batch, "AAPL") {
+			t.Errorf("不应重复取成功项: %v", batch)
+		}
+	}
+	src.mu.Unlock()
+	stop()
+	again, cancel := h.Subscribe("us:quote:NVDA")
+	defer cancel()
+	next(again, "NVDA")
+}
+
+func TestUSBarsRequirePublishedFinal(t *testing.T) {
+	u, src, st := newUSTest(t, time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai))
+	src.vols = map[string]float64{}
+	ctx := t.Context()
+	u.RunOnce(ctx)
+	if done, err := st.Setting(ctx, settingUSBarsDone); err != nil || done != "" {
+		t.Errorf("empty response marked done %q %v", done, err)
+	}
+	src.vols["2026-12-16"] = 1
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil {
+		t.Error("overlap alone counted as success")
+	}
+	src.vols["2026-12-17"] = 1
+	now := u.now()
+	u.now = func() time.Time { return now }
+	now = now.Add(usEnsureFailRetry)
+	requests := len(src.barReqs)
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil || len(src.barReqs) != requests {
+		t.Error("retried unpublished data too soon")
+	}
+	now = now.Add(usEnsureRetry)
+	if err := u.EnsureBars(ctx, "NVDA"); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(ctx, USMarketID, "NVDA"); last != "2026-12-17" {
+		t.Errorf("last=%q", last)
 	}
 }

@@ -30,7 +30,7 @@ func TestCoreInputsStatuses(t *testing.T) {
 		{Metric: ds.CNBondY10, Source: "eastmoney", First: "2026-12-03", Last: "2026-12-09", Count: 5},
 		{Metric: ds.CNMarketFloatMV, Source: "eastmoney", First: "2010-01-04", Last: "2026-12-08", Count: 4000},
 	}
-	inputs := coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)
+	inputs := HealthCalendar{}.coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)
 	if len(inputs) != len(market.CN.Roles) {
 		t.Fatalf("inputs: %+v", inputs)
 	}
@@ -64,7 +64,7 @@ func TestCoreInputsPEFallbackIsNotHistory(t *testing.T) {
 		{Metric: ds.CNHS300Close, Source: "tencent", First: "2005-01-04", Last: "2026-12-10", Count: 5267},
 		{Metric: ds.CNHS300PE, Source: ds.HS300PEFallbackSource, First: "2026-12-10", Last: "2026-12-10", Count: 1},
 	}
-	inputs := coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, true)
+	inputs := HealthCalendar{}.coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, true)
 	pe := inputByRole(inputs, market.RolePE)
 	if pe.Status != InputShort || pe.Count != 0 || pe.Latest != "2026-12-10" {
 		t.Fatalf("PE estimated from constituents is not history: %+v", pe)
@@ -151,7 +151,7 @@ func TestCoreHistoryNotReadyWhenFarBehind(t *testing.T) {
 		{Metric: ds.CNHS300Close, Source: "csindex", First: "2005-01-04", Last: "2026-12-10", Count: 5300},
 		{Metric: ds.CNHS300PE, Source: "csindex", First: "2005-01-04", Last: "2020-12-31", Count: 3900},
 	}
-	inputs := coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)
+	inputs := HealthCalendar{}.coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)
 	if pe := inputByRole(inputs, market.RolePE); pe.Status != InputStale || pe.Lag <= coreMaxLag {
 		t.Fatalf("pe: %+v", pe)
 	}
@@ -159,7 +159,7 @@ func TestCoreHistoryNotReadyWhenFarBehind(t *testing.T) {
 		t.Fatal("PE six years behind must not count as ready history")
 	}
 	cov[1].Last = "2026-12-04" // 只差几天：正常的增量同步就能补上
-	if !CoreHistoryReady(coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)) {
+	if !CoreHistoryReady(HealthCalendar{}.coreInputs(cov, nil, market.CN, engine.DefaultParams(), now, false)) {
 		t.Fatal("a few days behind is ready history")
 	}
 }

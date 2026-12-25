@@ -40,3 +40,22 @@ func TestCryptoHealthAllowsNextSyncRound(t *testing.T) {
 		}
 	}
 }
+
+func TestCryptoFreshnessConcurrentClose(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	srv.opt.Crypto = job.NewCryptoSyncer(st, []ds.KlineSource{perpTestSpotSource{}}, []string{"BTCUSDT"}, map[string]int{"1h": 7}, 15*time.Minute)
+	closed := time.Date(2026, 12, 25, 10, 0, 0, 0, ds.Shanghai)
+	k := ds.Kline{T: closed.Add(-time.Hour).UnixMilli(), Open: 1, High: 1, Low: 1, Close: 1, Volume: 1, Quote: 1}
+	if err := st.SaveKlinesMarket(t.Context(), perpTestSpotSource{}.Name(), "spot", "BTCUSDT", "1h", []ds.Kline{k}); err != nil {
+		t.Fatal(err)
+	}
+	start := closed.Add(-time.Second)
+	srv.now = func() time.Time { return closed.Add(time.Second) }
+	if f, err := srv.cryptoFreshness(t.Context(), start); err != nil || f.Current != 1 {
+		t.Fatalf("freshness=%+v err=%v", f, err)
+	}
+	srv.now = func() time.Time { return start }
+	if f, err := srv.cryptoFreshness(t.Context(), start); err != nil || f.Current != 0 {
+		t.Fatalf("future close accepted: %+v err=%v", f, err)
+	}
+}

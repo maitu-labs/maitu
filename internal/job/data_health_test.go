@@ -34,7 +34,7 @@ func TestCoreHealthDomainsMapInputStatuses(t *testing.T) {
 		{Role: market.RoleAmount, Metric: ds.CNCSIAllAmount, Label: "全市场成交额", Status: InputMissing, Note: "本地还没有这项数据"},
 		{Role: market.RoleBreadth, Metric: ds.CNBreadthMA200, Label: "市场广度", Status: InputDisabled, Note: "未配置个股数据源"},
 	}
-	domains := CoreHealthDomains(inputs)
+	domains := HealthCalendar{}.CoreHealthDomains(inputs)
 	if d := domainByKey(t, domains, "core.hs300_close"); d.Status != HealthOK || d.Fix != nil || d.Coverage == nil || *d.Coverage != 1 {
 		t.Fatalf("ok close: %+v", d)
 	}
@@ -259,11 +259,11 @@ func TestHealthExpectedDateWaitsForEveningSync(t *testing.T) {
 		time.Date(2026, 10, 8, 10, 0, 0, 0, ds.Shanghai):  "2026-09-30", // 国庆长假后第一天开盘前
 	}
 	for now, want := range cases {
-		if got := HealthExpectedDate(now); got != want {
+		if got := (HealthCalendar{}).HealthExpectedDate(now); got != want {
 			t.Errorf("%s: got %s want %s", now, got, want)
 		}
 	}
-	if got := PrevTradingDate("2026-12-14"); got != "2026-12-11" {
+	if got := (HealthCalendar{}).Previous("2026-12-14"); got != "2026-12-11" {
 		t.Fatalf("prev trading date over weekend: %s", got)
 	}
 }
@@ -327,7 +327,7 @@ func TestNoteDomainResultRecordsAndClears(t *testing.T) {
 
 // v7 H2：两融、流通市值（T+1 发布）按“应到日期”报：应到前一交易日；缺几天、什么时候自动补、按钮“立即补数”。
 func TestCoreHealthLaggedInputsReportDueDate(t *testing.T) {
-	out := CoreHealthDomains([]CoreInput{
+	out := HealthCalendar{}.CoreHealthDomains([]CoreInput{
 		{Role: market.RoleMarginBuy, Metric: ds.CNMarginBuy, Label: "两融融资买入额", Status: InputStale, Count: 4000, Latest: "2026-12-17", Expected: "2026-12-21", Lag: 2},
 		{Role: market.RoleFloatMV, Metric: ds.CNMarketFloatMV, Label: "A股总流通市值", Status: InputOK, Count: 4000, Latest: "2026-12-18", Expected: "2026-12-21", Lag: 1},
 		{Role: market.RoleBondY10, Metric: ds.CNBondY10, Label: "10 年国债", Status: InputStale, Count: 4000, Latest: "2026-12-10", Expected: "2026-12-21", Lag: 7},
