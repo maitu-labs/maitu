@@ -649,3 +649,87 @@ func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
 		t.Fatalf("取全之后的按需增量不该把它标回只有近期一段：%+v", list)
 	}
 }
+
+// R2-18：阶段已经选好、还没占到任务槽时点了暂停，这个阶段不能再启动。
+func TestInitializerPauseBeforePhaseBegins(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, _, fake := newTestInitializer(t, &clock)
+	in.Start(t.Context(), "测试")
+	in.beforeBegin = func() { in.Pause(t.Context()) }
+	in.step(t.Context())
+	if calls := fake.calls(); len(calls) != 0 {
+		t.Fatalf("暂停之后阶段仍然启动了：%v", calls)
+	}
+	if cur := r.Current(); cur != nil && cur.State == "running" {
+		t.Fatalf("暂停之后还有任务在跑：%+v", cur)
+	}
+	st := in.Status(t.Context())
+	if st.State != InitPaused || phaseState(st, "core").State != PhasePending {
+		t.Fatalf("状态：%+v", st)
+	}
+	// 继续之后照常从这个阶段做起
+	in.beforeBegin = nil
+	in.Resume(t.Context())
+	in.step(t.Context())
+	if calls := fake.calls(); len(calls) != 1 || calls[0] != "core" {
+		t.Fatalf("继续之后：%v", calls)
+	}
+}
+
+// R2-18：暂停后马上点继续，被取消的旧阶段晚一步收尾，不能把“进行中”改回“已暂停”。
+func TestInitializerResumeWhileCanceledPhaseFinishes(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, _, _, fake := newTestInitializer(t, &clock)
+	started, release := make(chan struct{}), make(chan struct{})
+	first := true
+	in.run = func(ctx context.Context, key string) phaseResult {
+		if first {
+			first = false
+			close(started)
+			<-ctx.Done() // 被暂停取消
+			<-release    // 收尾慢了一步：这期间用户点了继续
+			return phaseResult{state: "partial", detail: "已取消"}
+		}
+		return fake.run(ctx, key)
+	}
+	in.Start(t.Context(), "测试")
+	done := make(chan struct{})
+	go func() { in.step(t.Context()); close(done) }()
+	<-started
+	if st := in.Pause(t.Context()); st.State != InitPaused {
+		t.Fatalf("暂停：%+v", st)
+	}
+	if st := in.Resume(t.Context()); st.State != InitRunning {
+		t.Fatalf("继续：%+v", st)
+	}
+	close(release)
+	<-done
+	st := in.Status(t.Context())
+	if st.State != InitRunning || phaseState(st, "core").State != PhasePending {
+		t.Fatalf("旧阶段收尾后应仍在进行、核心阶段重新排队：%+v", st)
+	}
+	stepUntilDone(t, in, 20)
+}
+
+// 没有点过继续时，取消仍然让整体暂停（在任务进度里点取消也是这条路）。
+func TestInitializerCancelFromTasksStillPauses(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in2, r2, _, fake2 := newTestInitializer(t, &clock)
+	fake2.block["core"] = true
+	in2.Start(t.Context(), "测试")
+	done2 := make(chan struct{})
+	go func() { in2.step(t.Context()); close(done2) }()
+	for range 5000 {
+		if cur := r2.Current(); cur != nil && cur.State == "running" {
+			if err := r2.Cancel(cur.ID); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	<-done2
+	if st := in2.Status(t.Context()); st.State != InitPaused {
+		t.Fatalf("在任务进度里取消后应暂停：%+v", st)
+	}
+}
