@@ -346,3 +346,21 @@ func TestCoreHealthLaggedInputsReportDueDate(t *testing.T) {
 		t.Fatalf("当天就该有的输入不按滞后口径：%+v", bond)
 	}
 }
+
+// 首次初始化第一遍之后：当天的日线是齐的（按“到没到最新”看是 100%），但多数股票只有最近一年多。
+// 数据健康不能把它显示成“正常”。
+func TestStockHealthDomainFlagsShallowHistory(t *testing.T) {
+	in := StockHealthInput{Expected: "2026-12-10", Latest: "2026-12-10", Listed: 5200, Covered: 5200, Current: 5200, HasSource: true}
+	if d := StockHealthDomain(in); d.Status != HealthOK {
+		t.Fatalf("历史完整时：%+v", d)
+	}
+	in.Shallow = 5200
+	d := StockHealthDomain(in)
+	if d.Status != HealthPartial || !strings.Contains(d.Detail, "只有最近一年多的日线") || d.Fix == nil || d.Fix.Action != "sync.stocks" {
+		t.Fatalf("只有近期一段时应是部分完成并写明原因：%+v", d)
+	}
+	in.Shallow = 200 // 不到 5%：个别当晚才补的股票不算
+	if d := StockHealthDomain(in); d.Status != HealthOK {
+		t.Fatalf("个别股票只有近期一段：%+v", d)
+	}
+}

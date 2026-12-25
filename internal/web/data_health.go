@@ -319,6 +319,9 @@ func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks boo
 		return readFailure(job.HealthDomainStocks, "全市场日线", job.HealthGroupStocks, err)
 	}
 	in := job.StockHealthInput{Expected: expected, Latest: cov.Latest, Listed: cov.Total, Covered: cov.Covered, Current: cov.Current, HasSource: hasStocks}
+	if shallow, _, err := s.store.HistoryCoverage(ctx, false); err == nil {
+		in.Shallow = shallow
+	}
 	if cov.Covered > 0 {
 		prev := job.PrevTradingDate(expected)
 		dayKey := fmt.Sprintf("%s|%s|%d|%d", expected, cov.Latest, cov.Covered, cov.Current)
