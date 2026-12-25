@@ -104,7 +104,7 @@ func TestSummariesAreDeterministicPlainText(t *testing.T) {
 	}
 	dip, _ := LookupBuiltin("builtin:phased-dip")
 	text := RuleSummary(*dip.Custom)
-	for _, want := range []string{"大盘温度不高于 30", "，或", "每次加仓 30%", "每次减仓 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%"} {
+	for _, want := range []string{"大盘温度不高于 30", "，或", "每次加仓 30%", "每次减仓 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%", "回撤 ≥ 12%"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("越跌越买的白话缺“%s”：%q", want, text)
 		}

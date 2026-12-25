@@ -378,21 +378,24 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 	)
 }
 
-const ruleTypes = `"ma_cross","price_ma","rsi","macd","boll","roc","bias","kdj","drawdown","breakout","vol_ratio","atr_pct","thermo","valuation","pe","pb","roe","div_yield","profit_yoy","debt_ratio"`
-
 func customBacktestTool(b Backend) Tool {
-	rule := `{"type":"object","properties":{"type":{"type":"string","enum":[` + ruleTypes + `]},"op":{"type":"string","enum":["gt","gte","lt","lte","cross_up","cross_down"]},"param1":{"type":"integer"},"param2":{"type":"integer"},"value":{"type":"number"}},"required":["type","op"],"additionalProperties":false}`
+	types, _ := json.Marshal(backtest.DraftRuleTypes)
+	ops, _ := json.Marshal(backtest.DraftRuleOps)
+	guide, _ := json.Marshal(backtest.DraftRuleGuide())
+	rule := `{"type":"object","description":` + string(guide) + `,"properties":{"type":{"type":"string","enum":` + string(types) + `},"op":{"type":"string","enum":` + string(ops) + `},"param1":{"type":"integer"},"param2":{"type":"integer"},"value":{"type":"number"}},"required":["type","op"],"additionalProperties":false}`
+	risk := `{"type":"number","minimum":0,"maximum":300,"description":"百分数，8 表示 8%，0 关闭（默认）"}`
 	return Tool{
 		Name:        "run_custom_backtest_preview",
-		Description: "只读试算单标的自定义规则策略（A 股/ETF/宽基指数/加密，仅用本地数据，不落库、不联网刷新），返回收益、回撤、夏普、样本内外与年度表现及最近交易。",
+		Description: "只读试算单标的自定义规则策略（A 股/ETF/宽基指数/加密，仅用本地数据，不落库、不联网刷新），返回收益、回撤、夏普、样本内外与年度表现及最近交易，assumptions 是实际试算参数。",
 		Timeout:     90 * time.Second,
 		Parameters: schema(`{"type":"object","properties":{
 "target":{"type":"object","properties":{"kind":{"type":"string","enum":["stock","fund","index","crypto"]},"code":{"type":"string","description":"6 位代码 / 指数代码 / 加密如 BTC-USDT"},"venue":{"type":"string","enum":["okx","binance"]},"market":{"type":"string","enum":["spot","perp"]}},"required":["kind","code"],"additionalProperties":false},
 "from":{"type":"string","description":"YYYY-MM-DD"},"to":{"type":"string"},"split":{"type":"string","description":"样本内外分界日，可选"},
 "buyLogic":{"type":"string","enum":["and","or"]},"buyRules":{"type":"array","maxItems":6,"items":` + rule + `},
 "sellLogic":{"type":"string","enum":["and","or"]},"sellRules":{"type":"array","maxItems":6,"items":` + rule + `},
-"positionPct":{"type":"number"},"stopLossPct":{"type":"number"},"takeProfitPct":{"type":"number"},"trailingPct":{"type":"number"},
-"costBps":{"type":"number","description":"单边交易成本（基点），默认 10"},"execLag":{"type":"integer","enum":[0,1],"description":"成交时点：1 下一交易日收盘成交（默认）；0 信号当日收盘成交，存在前视偏差、结果偏乐观"}},"required":["target","from","buyRules"],"additionalProperties":false}`),
+"positionPct":{"type":"number","exclusiveMinimum":0,"maximum":1,"default":1,"description":"最大仓位，大于 0 且不超过 1，三成填 0.3，默认 1（满仓）"},
+"stopLossPct":` + risk + `,"takeProfitPct":` + risk + `,"trailingPct":` + risk + `,
+"costBps":{"type":"number","minimum":0,"maximum":200,"description":"单边交易成本（基点），默认 10"},"execLag":{"type":"integer","enum":[0,1],"description":"成交时点：1 下一交易日收盘成交（默认）；0 信号当日收盘成交，存在前视偏差、结果偏乐观"}},"required":["target","from","buyRules"],"additionalProperties":false}`),
 		Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 			var in struct {
 				Target        backtest.CustomTarget `json:"target"`
@@ -403,7 +406,7 @@ func customBacktestTool(b Backend) Tool {
 				BuyRules      []backtest.CustomRule `json:"buyRules"`
 				SellLogic     string                `json:"sellLogic"`
 				SellRules     []backtest.CustomRule `json:"sellRules"`
-				PositionPct   float64               `json:"positionPct"`
+				PositionPct   json.RawMessage       `json:"positionPct"`
 				StopLossPct   float64               `json:"stopLossPct"`
 				TakeProfitPct float64               `json:"takeProfitPct"`
 				TrailingPct   float64               `json:"trailingPct"`
@@ -419,13 +422,29 @@ func customBacktestTool(b Backend) Tool {
 			spec := backtest.CustomSpec{
 				Target: in.Target, From: in.From, To: in.To, Split: in.Split,
 				BuyLogic: defaultLogic(in.BuyLogic), BuyRules: in.BuyRules, SellLogic: defaultLogic(in.SellLogic), SellRules: in.SellRules,
-				PositionPct: in.PositionPct, StopLossPct: in.StopLossPct, TakeProfitPct: in.TakeProfitPct, TrailingPct: in.TrailingPct,
+				PositionPct: 1, StopLossPct: in.StopLossPct, TakeProfitPct: in.TakeProfitPct, TrailingPct: in.TrailingPct,
 				CostBps: 10, ExecLag: 1,
+			}
+			if in.PositionPct != nil {
+				var pct float64
+				if json.Unmarshal(in.PositionPct, &pct) != nil || pct <= 0 || pct > 1 {
+					return nil, &ArgError{Msg: "positionPct 须大于 0 且不超过 1，三成填 0.3"}
+				}
+				spec.PositionPct = pct
+			}
+			if err := backtest.ValidateStrategyDraft(backtest.StrategyDraft{
+				BuyLogic: spec.BuyLogic, BuyRules: spec.BuyRules, SellLogic: spec.SellLogic, SellRules: spec.SellRules,
+				StopLossPct: spec.StopLossPct, TakeProfitPct: spec.TakeProfitPct, TrailingPct: spec.TrailingPct,
+			}); err != nil {
+				return nil, &ArgError{Msg: err.Error()}
 			}
 			if spec.SellRules == nil {
 				spec.SellRules = []backtest.CustomRule{}
 			}
 			if in.CostBps != nil {
+				if *in.CostBps < 0 || *in.CostBps > 200 {
+					return nil, &ArgError{Msg: "costBps 须在 0–200 之间"}
+				}
 				spec.CostBps = *in.CostBps
 			}
 			if in.ExecLag != nil {

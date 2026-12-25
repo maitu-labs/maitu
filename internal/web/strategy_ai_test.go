@@ -208,7 +208,7 @@ func TestStrategyDraftModelPath(t *testing.T) {
 	}
 
 	// 4 种坏输出：前三种（以及加密标的）整份拒绝并退回规则解析；注入只作为纯文本 note。
-	for key, reason := range map[string]string{"未知字段": "含未知字段 leverage", "越界": "buyRules[0].param1=9999 超出 1–500", "插件": "含不允许的 plugin 字段", "加密": "不支持加密标的"} {
+	for key, reason := range map[string]string{"未知字段": "含未知字段 leverage", "越界": "buyRules[0].param1=9999 超出 2–500", "插件": "含不允许的 plugin 字段", "加密": "不支持加密标的"} {
 		out := postDraft(t, h, cookies, map[string]any{"text": "神秘" + key + "，止损8%", "mode": "auto"})
 		if out.Via != "rules" || !strings.Contains(out.Fallback, "已整份拒绝") || !strings.Contains(out.Fallback, reason) || out.Note != "" || len(out.Ignored) != 1 {
 			t.Fatalf("%s: %+v", key, out)
@@ -279,14 +279,16 @@ func TestDecodeModelDraftStrict(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{
-		"prose":      "以下是策略：" + good,
-		"array":      "[" + good + "]",
-		"two":        good + good,
-		"nested":     strings.Replace(good, `"param1":120}`, `"param1":120,"code":"x"}`, 1),
-		"float int":  strings.Replace(good, `"param1":120`, `"param1":12.5`, 1),
-		"settings":   strings.Replace(good, `"kind":"rule",`, `"kind":"rule","pluginSettings":{"a":1},`, 1),
-		"huge int":   strings.Replace(good, `"param1":120`, `"param1":1e30`, 1),
-		"empty text": "",
+		"prose":         "以下是策略：" + good,
+		"array":         "[" + good + "]",
+		"two":           good + good,
+		"nested":        strings.Replace(good, `"param1":120}`, `"param1":120,"code":"x"}`, 1),
+		"float int":     strings.Replace(good, `"param1":120`, `"param1":12.5`, 1),
+		"settings":      strings.Replace(good, `"kind":"rule",`, `"kind":"rule","pluginSettings":{"a":1},`, 1),
+		"huge int":      strings.Replace(good, `"param1":120`, `"param1":1e30`, 1),
+		"zero position": strings.Replace(good, `"kind":"rule",`, `"kind":"rule","positionPct":0,`, 1),
+		"null position": strings.Replace(good, `"kind":"rule",`, `"kind":"rule","positionPct":null,`, 1),
+		"empty text":    "",
 	} {
 		if _, err := decodeModelDraft(text); err == nil {
 			t.Fatalf("%s should be rejected", name)
@@ -307,7 +309,7 @@ func TestDecodeModelDraftStrict(t *testing.T) {
 		t.Fatal("NaN should be rejected")
 	}
 	// 用到周期的规则不能是周期 0（引擎会换成默认周期，白话说明就对不上了）。
-	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "price_ma", Op: "gt"}}}); err == nil || !strings.Contains(err.Error(), "param1=0 超出 1–500") {
+	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "price_ma", Op: "gt"}}}); err == nil || !strings.Contains(err.Error(), "param1=0 超出 2–500") {
 		t.Fatalf("period 0 err = %v", err)
 	}
 	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "ma_cross", Op: "cross_up", Param1: 20}}}); err == nil || !strings.Contains(err.Error(), "param2=0") {
@@ -563,6 +565,30 @@ func TestDraftDataToIsTradingDay(t *testing.T) {
 	} {
 		if got := draftDataTo(t.Context(), st, at(when)); got != want {
 			t.Errorf("%s: dataTo = %s, want %s", when, got, want)
+		}
+	}
+}
+
+func TestDraftIndicatorPeriodsMatchEngine(t *testing.T) {
+	var res strategyDraftResult
+	s := &Server{}
+	s.applyDraftParse(t.Context(), &res, backtest.ParseStrategyText("RSI1 低于 30 买入，高于 70 卖出", nil), nil)
+	if res.Complete || !strings.Contains(res.Missing, "param1=1") {
+		t.Errorf("本地解析 RSI1 应拒绝：%+v", res)
+	}
+
+	for typ, minimum := range map[string]int{"rsi": 2, "ma_cross": 2, "price_ma": 2, "bias": 2, "drawdown": 2, "kdj": 3, "boll": 5, "breakout": 2, "roc": 1, "vol_ratio": 2, "atr_pct": 2} {
+		r := backtest.CustomRule{Type: typ, Op: "gt", Param1: minimum}
+		if typ == "ma_cross" {
+			r.Param2 = 60
+		}
+		out := draftModelOut{BuyRules: []backtest.CustomRule{r}}
+		if err := validateDraftNumbers(out); err != nil {
+			t.Errorf("%s 最小周期 %d 被拒：%v", typ, minimum, err)
+		}
+		out.BuyRules[0].Param1--
+		if err := validateDraftNumbers(out); err == nil {
+			t.Errorf("%s 的周期 %d 会被引擎改写", typ, minimum-1)
 		}
 	}
 }

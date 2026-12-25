@@ -102,3 +102,31 @@ func TestMultiFactorPreviewAcceptsScreen(t *testing.T) {
 		t.Fatalf("empty screen: %v %+v", err, b.spec)
 	}
 }
+
+func TestPreviewRejectsInvalidAssumptions(t *testing.T) {
+	b := &previewBackend{}
+	tool := customBacktestTool(b)
+	const base = `{"target":{"kind":"index","code":"000300"},"from":"2020-01-01","buyRules":[{"type":"rsi","op":"lt","param1":14,"value":30}],"stopLossPct":10`
+	for _, extra := range []string{
+		`"positionPct":30`, `"positionPct":0`, `"positionPct":null`, `"positionPct":-1`, `"buyLogic":"xor"`,
+		`"costBps":201`, `"trailingPct":-1`, `"takeProfitPct":301`,
+		`"sellRules":[{"type":"breakout","op":"bad","param1":20}]`,
+		`"sellRules":[{"type":"unknown","op":"lt"}]`,
+		`"sellRules":[{"type":"rsi","op":"gt","param1":1,"value":70}]`,
+		`"sellRules":[{"type":"thermo","op":"gt","value":101}]`,
+		`"sellRules":[{"type":"ma_cross","op":"cross_up","param1":10}]`,
+	} {
+		b.spec = backtest.CustomSpec{}
+		if _, err := tool.Execute(t.Context(), json.RawMessage(base+","+extra+"}")); err == nil || b.spec.From != "" {
+			t.Errorf("错误参数进入了回测：%s", extra)
+		}
+	}
+	for extra, want := range map[string]float64{"": 1, `,"positionPct":0.3`: 0.3} {
+		if _, err := tool.Execute(t.Context(), json.RawMessage(base+extra+"}")); err != nil || b.spec.PositionPct != want {
+			t.Fatalf("仓位 %s 得到 %v, %v", extra, b.spec.PositionPct, err)
+		}
+	}
+	if !strings.Contains(string(tool.Parameters), "0.3") || !strings.Contains(string(tool.Parameters), "回撤 ≥") {
+		t.Fatal("缺少仓位或回撤方向说明")
+	}
+}
