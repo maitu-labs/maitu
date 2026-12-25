@@ -107,7 +107,8 @@ func (Plugin) Compute(ctx context.Context, env derived.Env, full bool) error {
 		return err
 	}
 	pts := breadth.Percent(dates, all)
-	if _, err := env.Store.UpsertPoints(ctx, ds.CNBreadthMA200, Source, pts, env.Now()); err != nil {
+	// 增量和全量都从完整计数生成整段序列，删掉这次覆盖不足的旧点。
+	if err := env.Store.ReplacePoints(ctx, ds.CNBreadthMA200, Source, pts, env.Now()); err != nil {
 		return err
 	}
 	rangeText := "无数据"

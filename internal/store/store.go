@@ -338,7 +338,17 @@ func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // ---- raw_metric (DuckDB) ----
 
 func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time) (int, error) {
-	if len(pts) == 0 {
+	return s.writePoints(ctx, metric, source, pts, fetchedAt, false)
+}
+
+// ReplacePoints 在同一事务中替换指定来源的整段指标，包括重算后没有有效点的情况。
+func (s *Store) ReplacePoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time) error {
+	_, err := s.writePoints(ctx, metric, source, pts, fetchedAt, true)
+	return err
+}
+
+func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time, replace bool) (int, error) {
+	if !replace && len(pts) == 0 {
 		return 0, nil
 	}
 	defer s.bumpData()
@@ -365,6 +375,11 @@ func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source str
 
 	f := ts(fetchedAt)
 	mStr := string(metric)
+	if replace {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM raw_metric WHERE metric=? AND source=?`, mStr, source); err != nil {
+			return 0, err
+		}
+	}
 	const chunk = 500
 	for i := 0; i < len(dedup); i += chunk {
 		part := dedup[i:min(i+chunk, len(dedup))]
