@@ -17,6 +17,11 @@ type StockExt struct {
 	FloatMV *float64 `json:"floatMv"` // 元
 }
 
+// VolumeKnown 区分有行情但零成交的交易日和仅有估值等扩展数据的日期。
+func (e StockExt) VolumeKnown() bool {
+	return e.Open > 0 || e.Volume > 0 || e.Amount > 0
+}
+
 // ExtCollector 是个股数据源的可选能力：拉取日线（Bars）时顺带记下扩展字段，由核心取走保存，
 // 不为扩展字段额外发请求。
 type ExtCollector interface {

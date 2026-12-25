@@ -152,6 +152,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	var risk perf.Config
 	cash, benchCash := 1.0, 1.0
 	benchmarkCount := 0
+	benchmarkPending := false
 	var lastBucket string
 	for _, date := range calendar {
 		for i := range assets {
@@ -165,8 +166,8 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			continue
 		}
 		day := len(res.Dates)
-		if day == 0 || pending != nil {
-			benchCash, benchmarkCount = rebalanceRotationBenchmark(assets[:len(spec.Universe)], benchCash, benchmarkCount)
+		if day == 0 || pending != nil || benchmarkPending {
+			benchCash, benchmarkCount, benchmarkPending = rebalanceRotationBenchmark(assets[:len(spec.Universe)], date, benchCash, benchmarkCount)
 		}
 		var turnover float64
 		if pending != nil {
@@ -226,17 +227,22 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	return res
 }
 
-// 首日对有行情的标的等权建仓，之后仅在调仓日纳入新上市标的。
-func rebalanceRotationBenchmark(assets []rotationAsset, cash float64, previousCount int) (float64, int) {
+// 首日对有行情的标的等权建仓，之后在调仓日纳入新上市标的。遇停牌整组顺延。
+func rebalanceRotationBenchmark(assets []rotationAsset, date string, cash float64, previousCount int) (float64, int, bool) {
+	blocked := false
 	count, equity := 0, cash
 	for _, asset := range assets {
 		if asset.last > 0 {
 			count++
+			blocked = blocked || !asset.tradable(date)
 			equity += asset.benchShares * asset.last
 		}
 	}
 	if count <= previousCount {
-		return cash, previousCount
+		return cash, previousCount, false
+	}
+	if blocked {
+		return cash, previousCount, true
 	}
 	allocation := equity / float64(count)
 	for i := range assets {
@@ -244,7 +250,7 @@ func rebalanceRotationBenchmark(assets []rotationAsset, cash float64, previousCo
 			assets[i].benchShares = allocation / assets[i].last
 		}
 	}
-	return 0, count
+	return 0, count, false
 }
 
 func rotationAllocationChanged(previous, next map[string]float64) bool {
@@ -298,7 +304,12 @@ func rotationTargets(spec RotationSpec, assets []rotationAsset, date string) map
 		}
 		ranks = append(ranks, rankedRotation{a.code, score, vol})
 	}
-	sort.SliceStable(ranks, func(i, j int) bool { return ranks[i].score > ranks[j].score })
+	sort.Slice(ranks, func(i, j int) bool {
+		if ranks[i].score == ranks[j].score {
+			return ranks[i].code < ranks[j].code
+		}
+		return ranks[i].score > ranks[j].score
+	})
 	weights := map[string]float64{}
 	if len(ranks) == 0 {
 		if spec.SafeAsset != "" && assets[len(assets)-1].bars[date] > 0 {
@@ -355,6 +366,11 @@ func rotationSlope(window []float64) float64 {
 	return cov / varX * cov * cov / (varX * varY)
 }
 
+func (a *rotationAsset) tradable(date string) bool {
+	p := a.points[date]
+	return a.bars[date] > 0 && (!p.VolumeKnown || p.Volume > 0)
+}
+
 // limitBlocked 判断场内标的在 date 收盘是否涨停（买）/ 跌停（卖）。只对带不复权收盘的 A 股 / 场内基金生效，
 // 指数等不受涨跌停约束；与自定义回测同口径。
 func (a *rotationAsset) limitBlocked(date, side string) bool {
@@ -395,7 +411,7 @@ func executeRotation(assets []rotationAsset, target map[string]float64, date str
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.bars[date] <= 0 {
+		if !a.tradable(date) {
 			continue
 		}
 		delta := equity*target[a.code] - a.shares*a.last

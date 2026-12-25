@@ -84,3 +84,36 @@ func TestRotationBenchmarkInvestsFullyAndAddsNewListingAtRebalance(t *testing.T)
 		}
 	}
 }
+
+func TestRotationTiedScoresUseCode(t *testing.T) {
+	prices := map[string][]CustomSeriesPoint{"510300": rotationSeries(10, 10, 10, 10, 11), "510500": rotationSeries(10, 10, 10, 10, 9)}
+	for _, codes := range [][]string{{"510300", "510500"}, {"510500", "510300"}} {
+		spec := rotationLimitSpec()
+		spec.Universe = codes
+		res := RunRotation(spec, prices)
+		if len(res.Equity) != 5 || !same(res.Equity[4], 1.1) {
+			t.Errorf("codes=%v equity=%v", codes, res.Equity)
+		}
+	}
+}
+
+func TestRotationBenchmarkWaitsForResume(t *testing.T) {
+	spec := rotationLimitSpec()
+	spec.Universe = []string{"510300", "510500"}
+	prices := map[string][]CustomSeriesPoint{"510300": rotationSeries(10, 0, 9, 9), "510500": rotationSeries(0, 10, 10, 12)}
+	res := RunRotation(spec, prices)
+	if len(res.BenchEquity) != 4 || !same(res.BenchEquity[2], .9) || !same(res.BenchEquity[3], .99) {
+		t.Fatalf("benchmark=%v", res.BenchEquity)
+	}
+}
+
+func TestRotationZeroVolumeBlocksTrades(t *testing.T) {
+	spec := rotationLimitSpec()
+	a := rotationSeries(10, 11, 12, 12, 12, 12)
+	b := rotationSeries(12, 11, 10, 10, 10, 10)
+	a[3].VolumeKnown = true
+	res := RunRotation(spec, map[string][]CustomSeriesPoint{"510300": a, "159915": b})
+	if len(res.Dates) != 6 || res.Weights["cash"][3] != 1 || !same(res.Weights["510300"][4], 1) {
+		t.Fatalf("weights=%v", res.Weights)
+	}
+}

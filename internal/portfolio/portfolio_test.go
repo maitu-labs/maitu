@@ -101,3 +101,24 @@ func TestPortfolioSuspendedRebalance(t *testing.T) {
 		t.Errorf("stale first fill: %s", out.From)
 	}
 }
+
+func TestDCAWaitsForTradableDay(t *testing.T) {
+	d := []string{"2026-01-30", "2026-02-02", "2026-02-03", "2026-03-02", "2026-03-03"}
+	in := Input{Calendar: d, Bench: map[string]float64{d[0]: 1, d[1]: 1, d[2]: 1, d[3]: 1, d[4]: 1}, DCA: 100, Assets: []Asset{
+		{Key: "A", Weight: 1, Prices: map[string]float64{d[0]: 10, d[2]: 9, d[4]: 9}},
+		{Key: "B", Weight: 1, Prices: map[string]float64{d[0]: 10, d[1]: 12, d[2]: 12, d[3]: 12, d[4]: 12}},
+	}}
+	in.Calendar = d[:3]
+	if out := Analyze(in); out.DCA == nil || out.DCA.FinalValue != 205 || out.DCA.Invested != 200 {
+		t.Errorf("resumed: %+v", out.DCA)
+	}
+	delete(in.Assets[0].Prices, d[2])
+	in.Calendar = d[:4]
+	if out := Analyze(in); out.DCA == nil || out.DCA.FinalValue != 310 || out.DCA.Invested != 300 {
+		t.Errorf("pending: %+v", out.DCA)
+	}
+	in.Calendar = d
+	if out := Analyze(in); out.DCA == nil || out.DCA.FinalValue != 305 || out.DCA.Invested != 300 || out.DCA.BenchValue != 300 {
+		t.Errorf("two deposits: %+v", out.DCA)
+	}
+}
