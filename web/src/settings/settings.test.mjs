@@ -298,3 +298,8 @@ test('v5 W11：通知设置的每一行（含 7 个分类阈值行）都是“�
   assert.doesNotMatch(src, /className="setting-note"/)
   assert.doesNotMatch(src, /右下角|铃铛/, 'v5: notices drop under the top bar and fold into the message center')
 })
+
+test('模拟盘缺价暂停记录展示账户与原因', () => {
+  const text = auditPhrase({ action: 'pm.execution_paused', target: '7', detail: { reason: '持仓缺价，无法计算账户权益' } })
+  assert.match(text, /账户 7.*持仓缺价/)
+})

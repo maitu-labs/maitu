@@ -1,7 +1,7 @@
 // Package ext 是外部进程插件的宿主：插件是独立程序（任意语言），通过标准输入输出上按行分隔的
 // JSON-RPC 2.0 通信（协议见 docs/plugin-protocol.md）。核心负责启动、超时、重启与隔离：
 //   - 懒启动：第一次调用时启动进程，并发送 initialize（下发配置）；
-//   - 每个进程同一时间只处理一个请求；调用超时即结束进程，下次调用时重启；
+//   - 每个进程同一时间只处理一个请求（清单声明 maxConcurrency 的除外，见 process_mux.go）；调用超时即结束进程，下次调用时重启；
 //   - 结束插件时连同它派生的子孙进程一起结束（Unix 进程组 / Windows Job Object）；
 //   - 10 分钟内最多启动 5 次，超过后暂停调用，避免崩溃循环；调用方主动取消导致的结束与重启不计数；
 //   - 插件的 stderr 保留最近 50 行，供管理页查看；返回的数据一律按不可信输入校验。
@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"os"
 	"os/exec"
@@ -58,6 +59,7 @@ type Process struct {
 	spec     Spec
 	manifest plugin.Manifest
 	workers  []*processWorker
+	mux      *processMux // 清单声明能同时处理多个请求时非空：只有一个进程，不走下面的借还
 
 	mu       sync.RWMutex // 让配置、启停和关闭在所有执行中的请求结束后统一生效
 	config   map[string]string
@@ -148,6 +150,15 @@ func load(spec Spec, sourcePoolSize int) (*Process, error) {
 		p.workers = append(p.workers, &processWorker{Process: p})
 	}
 	p.idle = append(p.idle, p.workers...)
+	if n := m.Concurrency(); n > 1 {
+		if spec.PoolSize == 1 {
+			p.mux = newProcessMux(p.workers[0], n)
+		} else {
+			msg := fmt.Sprintf("pool_size 设为 %d，清单的 maxConcurrency %d 不生效：每个进程一次只处理一个请求", spec.PoolSize, n)
+			log.Printf("插件 %s：%s", m.Name, msg)
+			p.logStderr("[宿主] " + msg)
+		}
+	}
 	return p, nil
 }
 
@@ -187,6 +198,15 @@ func (p *Process) setConfigLocked(cfg map[string]string) {
 		worker.starts = nil // 主动重启不计入崩溃重启次数
 	}
 	p.infoMu.Unlock()
+	p.stopAll()
+}
+
+// stopAll 结束全部进程。调用方持有 mu 的写锁。
+func (p *Process) stopAll() {
+	if p.mux != nil {
+		p.mux.stop()
+		return
+	}
 	for _, worker := range p.workers {
 		worker.stop()
 	}
@@ -200,14 +220,25 @@ func (p *Process) Call(ctx context.Context, method string, params, result any) e
 
 // callOnce 借一个 worker 发一次请求，不做 v2 错误码处理。
 func (p *Process) callOnce(ctx context.Context, method string, params, result any) error {
-	worker, err := p.borrow(ctx)
-	if err != nil {
-		return err
+	var worker *processWorker
+	if p.mux == nil {
+		var err error
+		if worker, err = p.borrow(ctx); err != nil {
+			return err
+		}
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	defer p.release(worker)
-	err = worker.call(ctx, method, params, result)
+	var err error
+	switch {
+	case worker != nil:
+		defer p.release(worker)
+		err = worker.call(ctx, method, params, result)
+	case p.disabled:
+		err = ErrDisabled
+	default:
+		err = p.mux.call(ctx, method, params, result)
+	}
 	var re *rpcError
 	switch {
 	case err == nil || errors.As(err, &re):
@@ -286,9 +317,7 @@ func (p *Process) SetEnabled(on bool) {
 	defer p.mu.Unlock()
 	p.disabled = !on
 	if !on {
-		for _, worker := range p.workers {
-			worker.stop()
-		}
+		p.stopAll()
 	}
 	p.setInfo(func(s *Status) { s.Disabled = !on })
 }
@@ -565,11 +594,7 @@ func (p *processWorker) roundTrip(ctx context.Context, method string, params, re
 				p.stop()
 				return fmt.Errorf("插件进程在调用 %s 时退出", method)
 			}
-			var resp struct {
-				ID     *int64          `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  *rpcError       `json:"error"`
-			}
+			var resp rpcResponse
 			if err := json.Unmarshal(line, &resp); err != nil || resp.ID == nil {
 				p.logStderr("[宿主] 忽略非协议输出：" + truncate(string(line), 200)) // 插件误把日志打到了 stdout
 				continue
@@ -578,21 +603,33 @@ func (p *processWorker) roundTrip(ctx context.Context, method string, params, re
 				p.stop()
 				return fmt.Errorf("响应 id %d 与请求 %d 不匹配，已结束插件进程", *resp.ID, id)
 			}
-			if resp.Error != nil {
-				return resp.Error
-			}
-			if raw, ok := result.(*json.RawMessage); ok {
-				*raw = append(json.RawMessage(nil), resp.Result...) // 原样交给调用方解析（v2 握手回包可能为空）
-				return nil
-			}
-			if result != nil {
-				if err := json.Unmarshal(resp.Result, result); err != nil {
-					return fmt.Errorf("%s 返回格式错误：%w", method, err)
-				}
-			}
-			return nil
+			return resp.decode(method, result)
 		}
 	}
+}
+
+// rpcResponse 是插件的一条响应。
+type rpcResponse struct {
+	ID     *int64          `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Error  *rpcError       `json:"error"`
+}
+
+// decode 把响应交给调用方：业务错误原样返回，结果解析到 result（nil 时忽略）。
+func (r *rpcResponse) decode(method string, result any) error {
+	if r.Error != nil {
+		return r.Error
+	}
+	if raw, ok := result.(*json.RawMessage); ok {
+		*raw = append(json.RawMessage(nil), r.Result...) // 原样交给调用方解析（v2 握手回包可能为空）
+		return nil
+	}
+	if result != nil {
+		if err := json.Unmarshal(r.Result, result); err != nil {
+			return fmt.Errorf("%s 返回格式错误：%w", method, err)
+		}
+	}
+	return nil
 }
 
 func (p *processWorker) stop() {
@@ -631,6 +668,13 @@ func (p *Process) Close() {
 	defer p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	if p.mux != nil {
+		if p.mux.running() {
+			_ = p.mux.call(ctx, "shutdown", nil, nil)
+		}
+		p.mux.stop()
+		return
+	}
 	var pending sync.WaitGroup
 	for _, worker := range p.workers {
 		if worker.cmd == nil {

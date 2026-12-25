@@ -78,7 +78,7 @@ export function TrackRecordChip({ kind, subject = '', horizon = 20, compact = fa
   if (!data) {
     return (
       <div data-ux-block="track-record" aria-label="信号表现" className={`text-xs text-[var(--ink-3)] ${className}`}>
-        {failed ? (compact ? '战绩读不到' : '战绩暂时读不到，稍后刷新再看') : (compact ? '战绩读取中…' : '正在读取历史战绩…')}
+        {failed ? (compact ? '表现读不到' : '信号表现暂时读不到，稍后刷新再看') : (compact ? '读取中…' : '正在读取信号表现…')}
       </div>
     )
   }

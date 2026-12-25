@@ -28,55 +28,53 @@ acquire_lock
 [[ -d "$DATA_DIR" ]] || die "数据目录 $DATA_DIR 不存在"
 install -d -m 700 "$BACKUP_DIR"
 
-ts="$(date +%Y%m%d-%H%M%S)"
-stage="$BACKUP_DIR/.staging-$kind-$ts"
-archive="$BACKUP_DIR/$kind-$ts.tar.zst"
-
-restart_needed=0
-cleanup() {
-	if [[ $restart_needed == 1 ]]; then
-		log "重新启动容器 $CONTAINER"
-		docker start "$CONTAINER" >/dev/null || log "WARN: 容器重新启动失败，请手动检查"
-		restart_needed=0
+# 连续部署可能落在同一秒。持锁等到文件名可用，避免覆盖前一次快照。
+while true; do
+	ts="$(date +%Y%m%d-%H%M%S)"
+	archive="$BACKUP_DIR/$kind-$ts.tar.zst"
+	[[ ! -e "$archive" && ! -L "$archive" ]] && break
+	sleep 1
+done
+command -v sqlite3 >/dev/null || die "需要 sqlite3 才能检查备份"
+stage="$(mktemp -d "$BACKUP_DIR/.staging-$kind-$ts.XXXXXX")"
+restart_image=""
+restart_failed=0
+restart_container() {
+	if [[ -n "$restart_image" ]]; then
+		start_healthy "$restart_image" || restart_failed=1
+		restart_image=""
 	fi
+}
+cleanup() {
+	restart_container
 	rm -rf "$stage" "$archive.part"
 }
 trap cleanup EXIT
 
-if container_running; then
-	restart_needed=1
+load_health_config
+restart_image="$(running_image)"
+if [[ -n "$restart_image" ]]; then
 	stop_container
 fi
 
 log "复制 $DATA_DIR → 暂存目录"
-mkdir -m 700 "$stage"
 # 插件下载缓存与日志不备份。
 tar -C "$DATA_DIR" --exclude=./plugin-cache --exclude='./*.log' --exclude='./*.log.*' -cf - . | tar -C "$stage" -xpf -
 
-if [[ $restart_needed == 1 ]]; then
-	log "重新启动容器 $CONTAINER"
-	docker start "$CONTAINER" >/dev/null || log "WARN: 容器重新启动失败，请手动检查"
-	restart_needed=0
-fi
-
-if [[ -f "$stage/mt.db" ]] && command -v sqlite3 >/dev/null 2>&1; then
-	check="$(sqlite3 "$stage/mt.db" 'PRAGMA quick_check;' 2>&1 || true)"
-	[[ "$check" == "ok" ]] || die "mt.db 完整性检查失败：$check"
-	# 数据结构升级到一半的库（internal/store/schema_version.go）：备份本身完整，但旧版本程序打不开。
-	upgrading="$(sqlite3 "$stage/mt.db" "SELECT value FROM meta WHERE key='schema_upgrading_to';" 2>/dev/null || true)"
-	if [[ -n "$upgrading" ]]; then
-		log "WARN: 这份备份里的数据正升级到结构版本 ${upgrading//[^0-9]/}、还没做完，只有认识该版本的程序能打开，不能用来退回旧版本：$archive"
-	fi
-fi
+restart_container
+check_backup_data "$stage"
 
 log "压缩为 $archive"
 tar -C "$stage" -cf - . | zstd -q -T0 -3 -o "$archive.part"
+zstd -q -t "$archive.part"
 chmod 600 "$archive.part"
-mv -f "$archive.part" "$archive"
-rm -rf "$stage"
+mv "$archive.part" "$archive"
+if [[ $restart_failed == 1 ]]; then
+	die "已保留归档 $archive，服务重启失败，未轮换旧备份"
+fi
 
 # 新备份已经写好，才删同类里多出来的旧备份。文件名带时间戳，按名字倒序即按时间倒序。
-find "$BACKUP_DIR" -maxdepth 1 -name "$kind-*.tar.zst" | sort -r | tail -n +"$((keep + 1))" | xargs -r rm -f --
+find "$BACKUP_DIR" -maxdepth 1 -type f -name "$kind-*.tar.zst" -print0 | sort -zr | tail -z -n +"$((keep + 1))" | xargs -0 -r rm -f --
 
 log "备份完成：$archive（$(du -h "$archive" | cut -f1)）"
 printf '%s\n' "$archive"

@@ -157,18 +157,19 @@ type Market struct {
 
 // Position 是一个结果代币的持仓。
 type Position struct {
-	Cond        string    `json:"conditionId"`
-	Slug        string    `json:"slug"`
-	Question    string    `json:"question"`
-	Token       string    `json:"token"`
-	Outcome     int       `json:"outcome"`
-	OutcomeName string    `json:"outcomeName"`
-	Shares      float64   `json:"shares"`
-	Cost        float64   `json:"cost"` // 剩余持仓的成本（含买入手续费）
-	End         time.Time `json:"end"`
-	Settled     bool      `json:"settled"`
-	Payout      float64   `json:"payout,omitempty"` // 结算兑付
-	Mark        float64   `json:"mark,omitempty"`   // 估值价（买一），由调用方填
+	Cond        string     `json:"conditionId"`
+	Slug        string     `json:"slug"`
+	Question    string     `json:"question"`
+	Token       string     `json:"token"`
+	Outcome     int        `json:"outcome"`
+	OutcomeName string     `json:"outcomeName"`
+	Shares      float64    `json:"shares"`
+	Cost        float64    `json:"cost"` // 剩余持仓的成本（含买入手续费）
+	End         time.Time  `json:"end"`
+	Settled     bool       `json:"settled"`
+	Payout      float64    `json:"payout,omitempty"`   // 结算兑付
+	Mark        *float64   `json:"mark"`               // nil 表示缺价，零表示已取到空买盘
+	MarkTime    *time.Time `json:"markTime,omitempty"` // 盘口时间
 }
 
 // State 是账户回放结果。
@@ -272,6 +273,7 @@ func (p Params) Validate() error {
 type CheckInput struct {
 	Side        Side
 	Amount      float64 // 买入时预计成交金额（不含手续费）
+	Fee         float64 // 本笔买入手续费
 	Shares      float64 // 卖出股数
 	DailyBought float64 // 今日已买入金额
 	MarketCost  float64 // 该市场现有持仓成本（两个结果合计）
@@ -295,17 +297,18 @@ func Check(p Params, in CheckInput) error {
 		}
 		return nil
 	}
+	cost := in.Amount + in.Fee
 	switch {
 	case in.Amount > p.MaxOrderUSD+1e-9:
 		return fmt.Errorf("超过单笔上限 %.2f 美元", p.MaxOrderUSD)
 	case in.DailyBought+in.Amount > p.MaxDailyUSD+1e-9:
 		return fmt.Errorf("超过单日上限 %.2f 美元（今日已买 %.2f）", p.MaxDailyUSD, in.DailyBought)
-	case in.MarketCost+in.Amount > p.MaxMarketUSD+1e-9:
+	case in.MarketCost+cost > p.MaxMarketUSD+1e-9:
 		return fmt.Errorf("超过单市场上限 %.2f 美元（已持有成本 %.2f）", p.MaxMarketUSD, in.MarketCost)
-	case p.MaxAssetUSD > 0 && in.AssetCost+in.Amount > p.MaxAssetUSD+1e-9:
+	case p.MaxAssetUSD > 0 && in.AssetCost+cost > p.MaxAssetUSD+1e-9:
 		return fmt.Errorf("超过单资产跨周期上限 %.2f 美元（同资产已持有 %.2f）", p.MaxAssetUSD, in.AssetCost)
-	case in.Amount > in.Cash+1e-9:
-		return fmt.Errorf("现金不足：%.2f 美元", in.Cash)
+	case cost > in.Cash+1e-9:
+		return fmt.Errorf("现金不足：需要 %.2f（含手续费），现金 %.2f", cost, in.Cash)
 	}
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
 
@@ -318,13 +319,15 @@ func adjustedSeries(bars []ds.StockBar) trackSeries {
 
 // trackSpec 是一条信号的评估方式。
 type trackSpec struct {
-	codes       []string // 空表示标的就是沪深300
-	exposure    float64  // 仓位或方向（±1）
-	neutral     float64  // 命中判定的中性仓位（仓位建议 0.5，方向信号 0）
-	directional bool     // 是否计命中率
-	excess      bool     // 是否有超额
-	vsHold      bool     // 超额 = 收益 − 满仓沪深300（仓位建议）
-	vsSubject   bool     // v6-W1b 我的策略：超额 = 收益 − 满仓持有标的自身（与策略库“相对标的买入持有”同一口径）
+	weights       map[string]float64 // 轮动、多因子的绝对目标权重，空 map 表示现金
+	equalEstimate bool               // 缺少权重的历史信号
+	codes         []string           // 空表示标的就是沪深300
+	exposure      float64            // 仓位或方向（±1）
+	neutral       float64            // 命中判定的中性仓位（仓位建议 0.5，方向信号 0）
+	directional   bool               // 是否计命中率
+	excess        bool               // 是否有超额
+	vsHold        bool               // 超额 = 收益 − 完整基准收益
+	vsSubject     bool               // v6-W1b 我的策略：超额 = 收益 − 满仓持有标的自身（与策略库“相对标的买入持有”同一口径）
 
 	// v4 P10 资讯 AI 方向判断（news_ai）用：
 	board       string   // 标的是这个行业板块的等权成分（codes 由 evaluateBatch 按成分抽样填入）
@@ -336,14 +339,15 @@ type trackSpec struct {
 
 func specOf(rec store.SignalRecord) (trackSpec, bool) {
 	var p struct {
-		Weight     *float64 `json:"weight"`
-		Side       int      `json:"side"`
-		Dir        int      `json:"dir"`
-		Codes      []string `json:"codes"`
-		TargetType string   `json:"targetType"`
-		Bench      string   `json:"bench"`
-		Kind       string   `json:"kind"` // strategy：策略引擎种类
-		Pool       []string `json:"pool"` // strategy（轮动）：标的池
+		Targets    []sim.Target `json:"targets"`
+		Weight     *float64     `json:"weight"`
+		Side       int          `json:"side"`
+		Dir        int          `json:"dir"`
+		Codes      []string     `json:"codes"`
+		TargetType string       `json:"targetType"`
+		Bench      string       `json:"bench"`
+		Kind       string       `json:"kind"` // strategy：策略引擎种类
+		Pool       []string     `json:"pool"` // strategy（轮动）：标的池
 	}
 	_ = json.Unmarshal(rec.Payload, &p)
 	switch rec.Kind {
@@ -370,29 +374,28 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		}
 		return trackSpec{exposure: *p.Weight, neutral: 0.5, directional: true, excess: true, vsHold: true}, true
 	case store.SignalStrategy:
-		// 策略目标仓位变化：按新的目标仓位持有标的（篮子等权），超额相对满仓持有同一篮子；仓位高于 / 低于 50% 时看标的是否同向。
+		if p.Weight == nil || *p.Weight < 0 || *p.Weight > 1+1e-6 {
+			return trackSpec{}, false
+		}
+		if p.Kind == "rotation" || p.Kind == "multifactor" {
+			spec, ok := portfolioTrackSpec(*p.Weight, p.Targets, p.Codes)
+			if p.Kind == "rotation" {
+				for _, code := range p.Pool {
+					if isAShareCode(code) {
+						spec.benchCodes = append(spec.benchCodes, code)
+					}
+				}
+			}
+			return spec, ok
+		}
+		// 单标的转空仓时仍用上期标的作为满仓基准。
 		var codes []string
 		for _, c := range p.Codes {
 			if isAShareCode(c) {
 				codes = append(codes, c)
 			}
 		}
-		if p.Weight == nil || len(codes) == 0 {
-			return trackSpec{}, false
-		}
-		switch p.Kind {
-		case "rotation": // 相对标的池等权（池子取不到时退回沪深300）
-			var pool []string
-			for _, c := range p.Pool {
-				if isAShareCode(c) {
-					pool = append(pool, c)
-				}
-			}
-			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true, benchCodes: pool}, true
-		case "multifactor": // 相对沪深300
-			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true}, true
-		}
-		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, true
+		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, len(codes) > 0
 	case store.SignalTiming:
 		if p.Side == 0 {
 			return trackSpec{}, false
@@ -519,23 +522,33 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 	}
 	// 标的净值路径（相对入场 = 1）
 	path := make([]float64, 0, x-e+1)
-	if len(spec.codes) == 0 {
+	if spec.weights != nil && len(spec.codes) == 0 {
+		path = append(path, 1) // 全现金，不依赖已卖出证券的行情。
+	} else if len(spec.codes) == 0 {
 		for i := e; i <= x; i++ {
 			b, _ := in.bench.asOf(in.cal[i])
 			path = append(path, b/b0)
 		}
 	} else {
 		legs, ok := basketLegs(spec.codes, spec.lenient, in, e, x)
-		if !ok {
+		if !ok || (spec.weights != nil && len(legs) != len(spec.codes)) {
 			return store.SignalOutcome{}, false
 		}
 		for i := e; i <= x; i++ {
 			sum := 0.0
-			for _, l := range legs {
+			for j, l := range legs {
 				p, _ := l.s.asOf(in.cal[i])
-				sum += p / l.p0
+				if spec.weights != nil {
+					sum += spec.weights[spec.codes[j]] * (p/l.p0 - 1)
+				} else {
+					sum += p / l.p0
+				}
 			}
-			path = append(path, sum/float64(len(legs))) // 等权买入持有
+			if spec.weights != nil {
+				path = append(path, 1+sum) // 未分配的现金收益为零。
+			} else {
+				path = append(path, sum/float64(len(legs)))
+			}
 		}
 	}
 	bx, _ := in.bench.asOf(exit)
@@ -555,7 +568,7 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 	}
 	subjectRet := path[len(path)-1] - 1
 
-	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
+	o := store.SignalOutcome{EqualEstimate: spec.equalEstimate, EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
 	case spec.vsSubject:
 		// 目标是满仓时，按满仓持有标的的收益和基线一模一样，超额恒为 0：不计入平均超额（只计命中率），免得把平均值拉向 0。
@@ -772,6 +785,7 @@ func shiftDate(date string, days int) string {
 
 // TrackLive 是上线后的真实跟踪战绩。样本不足 TrackMinSamples 时比率为 nil，只给次数。
 type TrackLive struct {
+	Estimated int      `json:"estimated,omitempty"`
 	Count     int      `json:"count"` // 已累计次数（含未到期）
 	N         int      `json:"n"`     // 该期限已到期、已评估的次数
 	Since     string   `json:"since,omitempty"`
@@ -802,7 +816,7 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	if err != nil {
 		return TrackLive{}, false, err
 	}
-	live := TrackLive{Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
 	if stats.Count > 0 {
 		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
 			return TrackLive{}, false, err
@@ -825,12 +839,15 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	return live, sufficient, nil
 }
 
+// TimingExcess 以无条件买入为基线。顶部信号只反转标的收益的方向。
+func TimingExcess(directionalMean, base float64) float64 { return directionalMean - base }
+
 // TrackLiveAgainst 给没有超额的信号（择时：标的就是沪深300）补上相对基线的平均超额：方向化平均收益减去 base。
 // 择时信号的回测超额是“方向化收益 − 任意一天买入的平均收益”，上线一段用同一个 base（回测的 BaseRate）才是同一口径（v6 评审第 1 条）。
 // base 为 nil（回测不可用）时不补，TrackLiveVerdict 给 unknown。
 func TrackLiveAgainst(live TrackLive, base *float64) TrackLive {
 	if live.AvgExcess == nil && live.AvgRet != nil && base != nil {
-		v := *live.AvgRet - *base
+		v := TimingExcess(*live.AvgRet, *base)
 		live.AvgExcess = &v
 	}
 	return live
