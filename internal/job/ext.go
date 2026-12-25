@@ -257,3 +257,15 @@ func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from strin
 	r.logf("✓ 扩展字段回填：%d 只，耗时 %v；失败 %d 只（下次重试）", len(codes)-len(failed), r.now().Sub(began).Round(time.Second), len(failed))
 	return nil
 }
+
+func (r *Runner) stockExtByDate(ctx context.Context, code string) (map[string]ds.StockExt, error) {
+	exts, err := r.store.StockExt(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	byDate := make(map[string]ds.StockExt, len(exts))
+	for _, e := range exts {
+		byDate[e.Date] = e
+	}
+	return byDate, nil
+}
