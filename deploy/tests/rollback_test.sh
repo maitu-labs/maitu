@@ -105,6 +105,7 @@ cat >"$sbx/bin/sudo" <<'EOS'
 exec env -u MT_HEALTH_TIMEOUT "$@"
 EOS
 printf '#!/bin/sh\nexit 0\n' >"$sbx/bin/logger"
+cp "$sbx/bin/logger" "$sbx/bin/cosign" # 本组模拟验签通过，拒绝路径在 scripts_test.sh
 chmod 755 "$sbx"/bin/*
 export PATH="$sbx/bin:$PATH"
 # 脚本里的容器名是主实例的真名，绝不能误用真 docker。
@@ -143,7 +144,12 @@ new_case() {
 
 # deploy <ref>：和 Actions 一样经 SSH 强制命令进入。
 deploy() {
-	SSH_ORIGINAL_COMMAND="deploy $1" bash "$sbx/home/deploy-wrapper.sh" >"$sbx/out.log" 2>&1
+	if [[ "$1" == "$old" ]]; then
+		# 迁移前的无签名镜像只能由管理员直接恢复。
+		bash "$sbx/home/deploy.sh" "$1" >"$sbx/out.log" 2>&1
+	else
+		SSH_ORIGINAL_COMMAND="deploy $1" bash "$sbx/home/deploy-wrapper.sh" main >"$sbx/out.log" 2>&1
+	fi
 	echo $?
 }
 
@@ -193,7 +199,7 @@ expect "主动降级" "$old" 1
 # 5. SSH 在刚开始恢复快照时断开：输出没人读了、前台进程也被杀，仍要恢复完并启动旧版本（否则停在恢复到一半，服务不可用）。
 new_case fail-after
 touch "$sbx/state/slow_stop"
-SSH_ORIGINAL_COMMAND="deploy $new" bash "$sbx/home/deploy-wrapper.sh" > >(sed '/恢复部署前快照/q' >/dev/null; touch "$sbx/state/cut") 2>&1 &
+SSH_ORIGINAL_COMMAND="deploy $new" bash "$sbx/home/deploy-wrapper.sh" main > >(sed '/恢复部署前快照/q' >/dev/null; touch "$sbx/state/cut") 2>&1 &
 fg=$!
 for _ in {1..60}; do
 	[[ -e "$sbx/state/cut" ]] && break
