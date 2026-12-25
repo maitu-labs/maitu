@@ -776,10 +776,14 @@ func (p *nlParser) leftovers() []string {
 	return out
 }
 
+func newNLResult(text string) *screenerNLResult {
+	return &screenerNLResult{Text: text, Filters: map[string]string{}, Sources: map[string]string{}, Phrases: map[string]string{},
+		Notes: map[string]string{}, Boards: map[string]nlBoard{}, Ignored: []nlIgnored{}, Mode: "rule"}
+}
+
 // nlParseRules 用规则解析一句话。boards 为本地板块表（为空时不识别行业）。
 func nlParseRules(text string, boards []store.BoardWithCount) (*screenerNLResult, []string) {
-	res := &screenerNLResult{Text: text, Filters: map[string]string{}, Sources: map[string]string{}, Phrases: map[string]string{},
-		Notes: map[string]string{}, Boards: map[string]nlBoard{}, Ignored: []nlIgnored{}, Mode: "rule"}
+	res := newNLResult(text)
 	p := &nlParser{text: nlNormalize(text), res: res, boards: boards}
 	p.parseUnsupported()
 	p.parseListing()
@@ -877,7 +881,7 @@ func nlUnderstood(res *screenerNLResult) string {
 // ---- 模型兜底 ----
 
 const nlModelSystem = `你是 A 股选股条件解析器。用户的一句话里有一部分规则解析不了，请把这部分翻译成选股条件。
-数值条件必须引用待解析片段中的原话，phrase 保留完整数字与单位。没有数字依据的条件放进 unsupported。
+数值条件必须引用待解析片段中的原话，phrase 保留指标、方向、完整数字与单位。没有数字依据的条件放进 unsupported。
 只能使用下列条件键（数值一律是 JSON 数字，不带单位，不得用字符串或 null）：
 peMin/peMax 市盈率 PE(TTM) 倍数；pbMin/pbMax 市净率；pePctMax/pbPctMax PE/PB 在自己近 5 年的分位上限（0–100）；
 industryPePctMax 行业内 PE 分位上限（0–100）；mvMin/mvMax 总市值（亿元）；amtMin/amtMax 最近交易日成交额（万元）；
@@ -958,42 +962,34 @@ func nlValidValue(key string, raw json.RawMessage) (string, bool) {
 	return "", false
 }
 
-var nlModelNumber = regexp.MustCompile(nlNum + nlUnit)
+// 只对模型补充的说法做同义词归一，指标、方向、区间和单位都按本地规则解析。
+// 在整个待解析片段上匹配，防止截掉指标、比较方向或单位后拼出另一条条件。
+var nlModelMetricWords = strings.NewReplacer("成交规模", "成交额", "回落", "下跌")
 
-// 在待解析原文上取完整的数字和单位，避免模型只引用“1500 亿”中的“500 亿”或截掉“万元”。
-// 复用规则解析的换算口径，模型只负责理解说法。
 func nlNumberSupported(key, value, phrase string, segments []string) bool {
 	phrase = nlNormalize(phrase)
 	if phrase == "" {
 		return false
 	}
-	for _, m := range nlMetrics {
-		if key != m.min && key != m.max {
+	for _, seg := range segments {
+		seg = nlNormalize(seg)
+		if !strings.Contains(seg, phrase) {
 			continue
 		}
-		for _, seg := range segments {
-			seg = nlNormalize(seg)
-			start := strings.Index(seg, phrase)
-			if start < 0 {
+		text := nlModelMetricWords.Replace(seg)
+		p := nlParser{text: text, res: newNLResult(text)}
+		p.parseMetrics()
+		matched := p.res.Phrases[key]
+		if matched == "" || p.res.Filters[key] != value || !strings.Contains(nlModelMetricWords.Replace(phrase), matched) {
+			continue
+		}
+		switch key {
+		case "amtMin", "amtMax", "mvMin", "mvMax":
+			if !strings.ContainsAny(matched, "万亿元块") {
 				continue
 			}
-			for _, loc := range nlModelNumber.FindAllStringSubmatchIndex(seg, -1) {
-				if loc[0] < start || loc[1] > start+len(phrase) {
-					continue
-				}
-				num, ok := nlParseFloat(seg[loc[2]:loc[3]])
-				if !ok {
-					continue
-				}
-				unit := seg[loc[3]:loc[1]]
-				if unit == "" && (m.min == "mvMin" || m.min == "amtMin") {
-					continue
-				}
-				if v, ok := m.convert(num, unit); ok && nlFormat(v) == value {
-					return true
-				}
-			}
 		}
+		return true
 	}
 	return false
 }
@@ -1069,7 +1065,7 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 			continue
 		}
 		if _, numeric := nlNumberKeys[c.Key]; numeric && p.res.Filters[c.Key] == "" && !nlNumberSupported(c.Key, v, phrase, segments) {
-			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "原话里没有匹配的数值和单位，已忽略"})
+			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "原话中的指标、范围或单位与条件不符，已忽略"})
 		} else if !p.set(c.Key, v, "ai", phrase) {
 			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: nlKeyLabel[c.Key] + "已按前面的说法设置，已忽略"})
 		}
@@ -1142,7 +1138,7 @@ func nlParseModelOutput(text string) (nlModelOut, error) {
 func nlCacheKey(text string, segments []string) (subject, hash string) {
 	sum := sha256.Sum256([]byte(nlNormalize(text)))
 	subject = "t" + hex.EncodeToString(sum[:8])
-	h := sha256.Sum256([]byte("v2|" + strings.Join(segments, "|")))
+	h := sha256.Sum256([]byte("v3|" + strings.Join(segments, "|")))
 	return subject, hex.EncodeToString(h[:12])
 }
 

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -477,6 +478,19 @@ func TestNLRulesUnitMismatch(t *testing.T) {
 
 func TestNLModelNumberEvidence(t *testing.T) {
 	for _, tc := range []struct{ text, phrase, key, value, want string }{
+		{"成交规模至少5亿元", "成交规模至少5亿元", "amtMax", "50000", ""},
+		{"成交规模至少5亿元", "成交规模至少5亿元", "mvMin", "5", ""},
+		{"成交规模至少5亿元", "5亿元", "amtMax", "50000", ""},
+		{"成交规模至少5亿元", "成交规模至少5亿元", "amtMin", "50000", "50000"},
+		{"今日回落超过3%", "今日回落超过3%", "chgMax", "-3", "-3"},
+		{"今日回落超过3%", "今日回落超过3%", "chgMin", "3", ""},
+		{"今日回落超过3%", "今日回落超过3%", "ret20Max", "-3", ""},
+		{"今日回落不超过3%", "今日回落不超过3%", "chgMin", "-3", "-3"},
+		{"成交规模3到5亿元", "成交规模3到5亿元", "amtMin", "30000", "30000"},
+		{"成交规模3-5亿元", "成交规模3-5亿元", "amtMax", "50000", "50000"},
+		{"成交规模3-5亿元", "成交规模3-5亿元", "amtMin", "50000", ""},
+		{"今日涨跌幅-5%到-3%", "今日涨跌幅-5%到-3%", "chgMin", "-5", "-5"},
+		{"今日涨跌幅-5%到-3%", "今日涨跌幅-5%到-3%", "chgMax", "-3", "-3"},
 		{"价格0元", "价格0元", "priceMax", "null", ""},
 		{"价格0元", "价格0元", "priceMax", "0", "0"},
 		{"价格0元", "价格0元", "priceMax", `"0"`, ""},
@@ -502,5 +516,14 @@ func TestNLModelNumberEvidence(t *testing.T) {
 		if res.Filters[tc.key] != tc.want || tc.want == "" && len(p.ignored) == 0 {
 			t.Errorf("%+v: filters=%v ignored=%v", tc, res.Filters, p.ignored)
 		}
+	}
+}
+
+func TestNLScreenerDoesNotReuseV2Cache(t *testing.T) {
+	const segment = "成交规模至少5亿元"
+	_, hash := nlCacheKey(segment, []string{segment})
+	old := sha256.Sum256([]byte("v2|" + segment))
+	if hash == fmt.Sprintf("%x", old[:12]) {
+		t.Fatal("新版提示词仍会复用 v2 缓存")
 	}
 }
