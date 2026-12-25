@@ -6,7 +6,7 @@
 listen: 127.0.0.1:8080        # 公网部署时放在 Caddy/Nginx 之后，由反代负责 HTTPS
 allowed_hosts: []             # 允许用来访问的域名，如 [research.example.com]；IP 地址自动允许
 db_path: data/mt.db
-# tick_db_path: data/mt-tick.db # 只在从旧版迁移时用：旧的盘口 SQLite 库路径，启动时自动迁进 tick.duckdb
+# tick_db_path: data/mt-tick.db # 旧盘口 SQLite 来源，迁移后保留原件，可撤下配置；.duckdb 后缀指定新库目标
 admin_password_hash: ""       # 运行 `mt hashpw` 生成
 http_proxy: ""                # 只用于境外的推送、资讯、加密行情、AI 和插件下载；A 股数据源直连
 backfill_start: 2005-01-01    # 全量回填起点
