@@ -142,6 +142,9 @@ test('v4 P8: temperature computed without a dimension says so (empty-db breadth 
   // 温度本身没算出来时不注明（由“暂时算不出”说明缺什么）。
   assert.deepEqual(temperatureMissingDims(day([40, 50, null, 60], null), w), [])
   assert.equal(temperatureDimsNote([]), '')
+  assert.equal(temperatureDimsNote(['市场广度'], true), '按三维计算（广度还在补历史）', 'first install: older bars are still being fetched')
+  assert.equal(temperatureDimsNote(['两融杠杆', '市场广度'], true), '按二维计算（广度还在补历史，另缺两融杠杆）')
+  assert.equal(temperatureDimsNote(['两融杠杆'], true), '按三维计算（缺两融杠杆）')
   assert.equal(temperatureDimsNote(['两融杠杆', '市场广度']), '按二维计算（缺两融杠杆、市场广度）')
 })
 

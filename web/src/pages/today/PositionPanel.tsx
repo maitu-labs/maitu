@@ -14,8 +14,10 @@ import { blockedRemedy, temperatureDimsNote, temperatureMissingDims } from './to
  * 估值依据、仓位构成、规则说明放进悬停（L1）和 ⓘ（L2），不常驻；估值缺失时不给仓位（不按“合理”档冒充 50%），写清缺什么、一键补齐。
  * “按此调模拟盘”只打开模拟盘的调仓预览，确认后才下单，所有委托经核心风控。
  */
-export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }: {
+export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track, historyFilling }: {
   data: Overview | undefined
+  /** 首次安装的第二遍（更早的历史日线）还没做完：缺广度时写“广度还在补历史”。 */
+  historyFilling?: boolean
   /** 首页 bundle 里已取到的仓位战绩（有就直接画，不再单独请求）。 */
   track?: TrackRecord
   error: string
@@ -35,7 +37,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
   const overlay = pos ? Math.round(pos.overlay * 100) : 0
   const ruleNote = positionRuleNote(pos?.rule)
   // 空库初期缺全市场日线时广度算不出，温度按其余三维算：注明（数据异常，常驻），不让人以为四维都在。
-  const dimsNote = temperatureDimsNote(temperatureMissingDims(d, p?.weights))
+  const dimsNote = temperatureDimsNote(temperatureMissingDims(d, p?.weights), historyFilling)
   const win = valuationWindowLabel(Number(p?.valuationWindow ?? 2520))
   const basis = d && d.v != null && mode === 'erp' && d.erp != null
     ? `股债利差 ${(d.erp * 100).toFixed(2)}%，高于${win} ${Math.round(100 - d.v)}% 的时间（越高越便宜）`
@@ -59,7 +61,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
                 ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热"><Term k="temperature">温度</Term> <span className="mono">{d.tS.toFixed(1)}°</span> {zone?.label ?? ''}</span>
                 : <span className="text-xs text-[var(--warn)]" data-temperature-missing="" title={tempMissing?.title}>{tempMissing?.text}</span>}
             </div>
-            {dimsNote && <p className="today-warn m-0 p-0" title="温度计有四个维度；缺数的维度不参与，数据补齐后自动按四维重算">{dimsNote}</p>}
+            {dimsNote && <p className="today-warn m-0 p-0" title={historyFilling ? '市场广度要用每只股票多年的日线，现在只取了最近一年多；更早的历史补完后自动按四维重算' : '温度计有四个维度；缺数的维度不参与，数据补齐后自动按四维重算'}>{dimsNote}</p>}
             <HoverTip tip={<><span className="mt-tip-label">{split}</span>{ruleNote}</>} className="today-alloc-tip">
               <span className="alloc" role="img" aria-label={split}>
                 <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />

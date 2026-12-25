@@ -343,11 +343,18 @@ export function temperatureMissingDims(d: DayScore | undefined, weights: readonl
   return (d.t ?? []).flatMap((v, i) => ((weights?.[i] ?? 0) > 0 && (v == null || !Number.isFinite(v)) ? [TEMPERATURE_DIMS[i]] : []))
 }
 
-/** “按三维计算（缺市场广度）”；不缺时为空串。 */
-export function temperatureDimsNote(missing: string[]): string {
+/**
+ * “按三维计算（缺市场广度）”；不缺时为空串。historyFilling：首次安装的第二遍（更早的历史日线）还没做完，
+ * 这时缺广度是因为它要多年日线，写明“广度还在补历史”，不让人以为是出了错。
+ */
+export function temperatureDimsNote(missing: string[], historyFilling = false): string {
   if (!missing.length) return ''
   const used = TEMPERATURE_DIMS.length - missing.length
   const n = ['零', '一', '二', '三', '四'][used] ?? String(used)
+  if (historyFilling && missing.includes('市场广度')) {
+    const rest = missing.filter((m) => m !== '市场广度')
+    return `按${n}维计算（广度还在补历史${rest.length ? `，另缺${rest.join('、')}` : ''}）`
+  }
   return `按${n}维计算（缺${missing.join('、')}）`
 }
 

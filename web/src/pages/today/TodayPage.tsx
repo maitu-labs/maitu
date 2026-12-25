@@ -7,7 +7,7 @@ import { useLiveStream } from '../../hooks/useLiveStream'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useInitStatus } from '../../hooks/useInitStatus'
-import { initSettledSignature } from '../../initModel'
+import { initHistoryPending, initSettledSignature } from '../../initModel'
 import { InitProgress } from './InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
 import { pageHref } from '../../navigationModel'
@@ -278,7 +278,7 @@ export default function TodayPage() {
           {modules?.tdxTopBoard !== false && lower && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} initial={lower.rank} />}
         </div>
         <div className="today-col today-todo">
-          <PositionPanel data={overview} error={overviewError} track={primed?.track} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
+          <PositionPanel data={overview} error={overviewError} track={primed?.track} historyFilling={!!initHistoryPending(init)} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
           <WeekEventsBlock events={events} />
           <TodoTabs tabs={tabs} render={renderTab} picked={todoTab} onPick={setTodoTab} />
         </div>
