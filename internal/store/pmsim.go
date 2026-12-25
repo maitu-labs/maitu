@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -90,17 +92,60 @@ func (s *Store) CreatePMSimAccount(ctx context.Context, a PMSimAccount, now time
 	return r.LastInsertId()
 }
 
-// SetPMSimParams 更新账户风控参数（含账户熔断）。
-func (s *Store) SetPMSimParams(ctx context.Context, id int64, p pmsim.Params) error {
-	js, _ := json.Marshal(p)
-	r, err := s.db.ExecContext(ctx, `UPDATE pm_sim_account SET params_json=? WHERE id=?`, string(js), id)
-	if err != nil {
+// PMSimParamsPatch 只更新明确提交的字段，零限额和解除熔断与未提交不同。
+type PMSimParamsPatch struct {
+	MaxOrderUSD  *float64 `json:"maxOrderUsd"`
+	MaxDailyUSD  *float64 `json:"maxDailyUsd"`
+	MaxMarketUSD *float64 `json:"maxMarketUsd"`
+	MaxAssetUSD  *float64 `json:"maxAssetUsd"`
+	Halted       *bool    `json:"halted"`
+}
+
+var (
+	ErrInvalidPMSimParams = errors.New("风控参数无效")
+	ErrPMSimHaltConflict  = errors.New("全量保存不能改变熔断状态")
+)
+
+// UpdatePMSimParams 与下单共用立即写事务，读取最新值、合并、校验、写回在同一把写锁下。
+func (s *Store) UpdatePMSimParams(ctx context.Context, id int64, patch PMSimParamsPatch, replace bool) (p pmsim.Params, err error) {
+	err = s.WithPMSimOrderTx(ctx, func(tx *PMSimOrderTx) error {
+		account, err := tx.PMSimAccountByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		// 旧页面全量保存从零值开始，缺省字段不会保留；仅部分更新才合并最新值。
+		if !replace {
+			p = account.Params
+		}
+		if patch.MaxOrderUSD != nil {
+			p.MaxOrderUSD = *patch.MaxOrderUSD
+		}
+		if patch.MaxDailyUSD != nil {
+			p.MaxDailyUSD = *patch.MaxDailyUSD
+		}
+		if patch.MaxMarketUSD != nil {
+			p.MaxMarketUSD = *patch.MaxMarketUSD
+		}
+		if patch.MaxAssetUSD != nil {
+			p.MaxAssetUSD = *patch.MaxAssetUSD
+		}
+		if patch.Halted != nil {
+			p.Halted = *patch.Halted
+		}
+		if replace && p.Halted != account.Params.Halted {
+			return ErrPMSimHaltConflict
+		}
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidPMSimParams, err)
+		}
+		js, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		_, err = tx.db.ExecContext(ctx, `UPDATE pm_sim_account SET params_json=? WHERE id=?`, string(js), id)
 		return err
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	})
+	return p, err
 }
 
 func (s *Store) DeletePMSimAccount(ctx context.Context, id int64) error {
