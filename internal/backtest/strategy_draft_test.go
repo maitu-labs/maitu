@@ -206,3 +206,22 @@ func TestDraftSummaries(t *testing.T) {
 		t.Fatalf("rotation summary = %s", got)
 	}
 }
+
+func TestDrawdownMagnitudeMatchesExecution(t *testing.T) {
+	cache := newIndicatorCache([]CustomSeriesPoint{{Close: 100}, {Close: 95, High: 100}, {Close: 80}})
+	for op, want := range map[string]string{"lte": "≥", "lt": ">", "gte": "≤", "gt": "<", "cross_up": "下穿", "cross_down": "上穿"} {
+		for _, value := range []float64{12.25, -12.25} {
+			r := CustomRule{Type: "drawdown", Op: op, Param1: 2, Value: value}
+			text := "距2日高点回撤 " + want + " 12.25%"
+			if describeRule(r) != text || plainRule(r) != text {
+				t.Errorf("%s %v: %q / %q, want %q", op, value, describeRule(r), plainRule(r), text)
+			}
+			if op == "lte" {
+				hit, reason := evalGroup(cache, []CustomRule{r}, "and", 2)
+				if evalRule(cache, r, 1) || !hit || reason != text {
+					t.Errorf("5%% 应跳过，20%% 应命中：%v %q", hit, reason)
+				}
+			}
+		}
+	}
+}

@@ -726,6 +726,11 @@ func (s *Store) CurrentStrategyStats(ctx context.Context, versions map[string]st
 	current := make(map[string]StrategyStat, len(keys))
 	err := s.readStrategyStats(ctx, keys, func(st StrategyStat) {
 		if versions[st.Key] != st.SpecVersion {
+			// 内置模板升级会同时改变参数版本。只保留“算过旧版”的标记，
+			// 不带出旧成绩，也不覆盖已找到的当前版本。
+			if _, ok := current[st.Key]; !ok && strings.HasPrefix(st.Key, StrategyKeyBuiltin) {
+				current[st.Key] = StrategyStat{Key: st.Key, Outdated: true}
+			}
 			return
 		}
 		if _, ok := current[st.Key]; !st.Outdated || !ok {

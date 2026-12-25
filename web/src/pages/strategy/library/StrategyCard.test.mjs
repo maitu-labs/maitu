@@ -38,3 +38,10 @@ test('还没有回测：写暂无结论和原因，没有数字区', () => {
   assert.match(m, /回测正在后台计算/)
   assert.doesNotMatch(m, /<details/)
 })
+
+test('内置策略重算时不展示旧年化、旧体检或数据日期', () => {
+  const m = html({ kind: 'rule', pending: true, pendingNote: '规则更新，正在重算', check: { status: 'fail' } })
+  assert.match(m, /data-verdict="none"/)
+  assert.match(m, /规则更新，正在重算/)
+  assert.doesNotMatch(m, /<details|未通过体检|数据截至|data-evidence="backtest"/)
+})
