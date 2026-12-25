@@ -54,7 +54,7 @@ func TestInitAPI(t *testing.T) {
 		t.Fatalf("unknown action: %d", w.Code)
 	}
 	w := do(h, "GET", "/api/init", "", ck, "")
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Phases[0].Key != "core" || status.Phases[4].Key != "stocks" {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Phases[0].Key != "core" || status.Phases[4].Key != "prep" || status.Phases[5].Key != "stocks" {
 		t.Fatalf("status: %d %s", w.Code, w.Body)
 	}
 }

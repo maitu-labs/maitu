@@ -37,9 +37,17 @@ func newInitWithScheduler(t *testing.T, clock *time.Time) (in *Initializer, s *S
 		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "done", more: true})
 	}
 	in.Start(t.Context(), "测试")
-	for range 5 {
-		in.step(t.Context()) // core、names、watchlist、indices、prep
+	for range 4 {
+		in.step(t.Context()) // core、names、watchlist、indices
 	}
+	// 这组用例验的是全市场日线分片与每日同步的让路：选股预备（同样分片、同样让路）直接记成跳过。
+	in.mu.Lock()
+	for i := range in.status.Phases {
+		if in.status.Phases[i].Key == "prep" {
+			in.status.Phases[i].State = PhaseSkipped
+		}
+	}
+	in.mu.Unlock()
 	return in, s, pr, func() int {
 		n := 0
 		for _, key := range fake.calls() {

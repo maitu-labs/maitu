@@ -325,6 +325,9 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 		}
 		switch st.Phases[i].Key {
 		case "prep": // 选股预备正在跑时带上它的进度与剩余时间
+			if in.runner == nil {
+				break
+			}
 			if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-prep" && cur.planned > 0 {
 				st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = cur.Done, cur.Total, cur.EtaSec
 			}
