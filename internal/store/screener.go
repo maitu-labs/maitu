@@ -72,20 +72,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 // buildScreenerSnapshot 同 BuildScreenerSnapshotAt；withPct 为 false 时普通版不算近 5 年 PE / PB 分位（占大半时间），
 // 只给筛选条件用不到分位的历史截面用。
 func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, withPct bool) ([]ScreenerRow, string, error) {
-	return s.buildScreenerSnapshotFrom(ctx, asOfOverride, withPct, false)
-}
-
-// buildScreenerSnapshotFrom：prep 为 true 时日线、成交与当天估值取自选股预备的临时表（见 screener_prep.go），
-// 只用于选股页“最新一天”的截面，不读也不写快照缓存；其余和正式快照是同一段代码。
-func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride string, withPct, prep bool) ([]ScreenerRow, string, error) {
-	var prepBars map[string][]screenerBar
-	prepLast := 0
-	if prep {
-		var err error
-		if prepBars, prepLast, err = s.prepScreenerBars(ctx); err != nil || prepLast == 0 {
-			return []ScreenerRow{}, "", err
-		}
-	} else if asOfOverride == "" {
+	if asOfOverride == "" {
 		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
 			return rows, asOf, err
 		}
@@ -108,8 +95,6 @@ func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride stri
 			return []ScreenerRow{}, asOfOverride, nil
 		}
 		asOfInt = snapD
-	} else if prep {
-		asOfInt = prepLast
 	} else {
 		var maxD sql.NullInt64
 		if err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE delisted=0 AND last_date IS NOT NULL`).Scan(&maxD); err != nil {
@@ -127,7 +112,7 @@ func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride stri
 	qList := `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
 		FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
 		WHERE l.delisted=0 AND l.last_date IS NOT NULL ORDER BY l.code`
-	if asOfOverride != "" || prep { // 预备：正式的 last_date 还是空的，有没有日线看临时表
+	if asOfOverride != "" {
 		// 历史截面回测包含后来退市的股票，杜绝幸存者偏差
 		qList = `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
 			FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
@@ -162,12 +147,11 @@ func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride stri
 	for i, m := range metas {
 		codes[i] = m.code
 	}
-	barsByCode, extByCode := prepBars, map[string]screenerExt(nil)
-	if prep {
-		extByCode, err = s.prepScreenerExts(ctx)
-	} else if barsByCode, err = s.screenerBars(ctx, codes, asOfInt); err == nil {
-		extByCode, err = s.screenerExts(ctx, codes, asOfInt, withPct || asOfOverride == "")
+	barsByCode, err := s.screenerBars(ctx, codes, asOfInt)
+	if err != nil {
+		return nil, "", err
 	}
+	extByCode, err := s.screenerExts(ctx, codes, asOfInt, withPct || asOfOverride == "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -185,66 +169,15 @@ func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride stri
 	for _, m := range metas {
 		buf := barsByCode[m.code]
 		n := len(buf)
-		if n == 0 {
+		row, ok := screenerBaseRow(m.code, m.kind, m.name, buf, asOfTime)
+		if !ok {
 			continue
 		}
-		hfq := make([]float64, n)
-		for i := range n {
-			b := buf[i]
-			if i == 0 {
-				hfq[i] = b.c
-			} else {
-				prevC := buf[i-1].c
-				if prevC > 0 && b.m > 0 {
-					hfq[i] = hfq[i-1] * b.c * b.m / prevC
-				} else {
-					hfq[i] = hfq[i-1]
-				}
-			}
-		}
-		// 跳过在截面日之前已长期停牌/退市（离截面日超过 45 个自然日无日线）的标的；
-		// 按真实日历天数计算，避免 20250102-20241231 这类跨年整数相减误杀。
-		if staleDays(asOfTime, buf[n-1].d) > screenerMaxStaleDays {
-			continue
-		}
-		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
 		if f, ok := fundamentals[m.code]; ok {
 			row.ROE, row.ProfitYoY, row.DebtRatio, row.DivYieldTTM = f.ROE, f.ProfitYoY, f.DebtRatio, f.DivYieldTTM
 		}
 		if cash := actions.CashTTM(m.code, asOf); cash > 0 && row.Close > 0 {
 			row.DivYieldTTM = new(round4(100 * cash / row.Close))
-		}
-		lastH := hfq[n-1]
-		if n > 1 && hfq[n-2] > 0 {
-			row.Ret1 = new(round4(lastH/hfq[n-2] - 1))
-		}
-		if n > 20 && hfq[n-1-20] > 0 {
-			v := round4(lastH/hfq[n-1-20] - 1)
-			row.Ret20 = &v
-			sum, squares := 0.0, 0.0
-			for i := n - 20; i < n; i++ {
-				daily := hfq[i]/hfq[i-1] - 1
-				sum += daily
-				squares += daily * daily
-			}
-			row.Vol20 = new(round4(math.Sqrt(max(0, squares/20-(sum/20)*(sum/20))*242) * 100))
-		}
-		if n > 60 && hfq[n-1-60] > 0 {
-			v := round4(lastH/hfq[n-1-60] - 1)
-			row.Ret60 = &v
-		}
-		if n >= 200 {
-			sum := 0.0
-			for i := n - 200; i < n; i++ {
-				sum += hfq[i]
-			}
-			ma200 := sum / 200
-			if ma200 > 0 {
-				ab := lastH > ma200
-				dist := round4(lastH/ma200 - 1)
-				row.AboveMA200 = &ab
-				row.DistMA200 = &dist
-			}
 		}
 		if ea, ok := extByCode[m.code]; ok {
 			if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
@@ -288,10 +221,73 @@ func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride stri
 		}
 		out = append(out, row)
 	}
-	if asOfOverride == "" && !prep && len(out) > 0 {
+	if asOfOverride == "" && len(out) > 0 {
 		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil
+}
+
+// screenerBaseRow 由一只证券截至截面日的最近若干根日线（升序）算出只依赖日线的那部分：收盘、链式复权后的
+// 涨跌、波动与 200 日均线。没有日线、或在截面日之前已长期停牌的返回 ok=false。
+// 正式快照和新装时的选股预备（screener_prep.go）共用这一段，两边同一只股票的这些列逐项相同。
+func screenerBaseRow(code, kind, name string, buf []screenerBar, asOfTime time.Time) (row ScreenerRow, ok bool) {
+	n := len(buf)
+	if n == 0 {
+		return row, false
+	}
+	hfq := make([]float64, n)
+	for i := range n {
+		b := buf[i]
+		if i == 0 {
+			hfq[i] = b.c
+		} else {
+			prevC := buf[i-1].c
+			if prevC > 0 && b.m > 0 {
+				hfq[i] = hfq[i-1] * b.c * b.m / prevC
+			} else {
+				hfq[i] = hfq[i-1]
+			}
+		}
+	}
+	// 跳过在截面日之前已长期停牌/退市（离截面日超过 45 个自然日无日线）的标的；
+	// 按真实日历天数计算，避免 20250102-20241231 这类跨年整数相减误杀。
+	if staleDays(asOfTime, buf[n-1].d) > screenerMaxStaleDays {
+		return row, false
+	}
+	row = ScreenerRow{Code: code, Kind: kind, Name: name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
+	lastH := hfq[n-1]
+	if n > 1 && hfq[n-2] > 0 {
+		row.Ret1 = new(round4(lastH/hfq[n-2] - 1))
+	}
+	if n > 20 && hfq[n-1-20] > 0 {
+		v := round4(lastH/hfq[n-1-20] - 1)
+		row.Ret20 = &v
+		sum, squares := 0.0, 0.0
+		for i := n - 20; i < n; i++ {
+			daily := hfq[i]/hfq[i-1] - 1
+			sum += daily
+			squares += daily * daily
+		}
+		row.Vol20 = new(round4(math.Sqrt(max(0, squares/20-(sum/20)*(sum/20))*242) * 100))
+	}
+	if n > 60 && hfq[n-1-60] > 0 {
+		v := round4(lastH/hfq[n-1-60] - 1)
+		row.Ret60 = &v
+	}
+	if n >= 200 {
+		sum := 0.0
+		for i := n - 200; i < n; i++ {
+			sum += hfq[i]
+		}
+		ma200 := sum / 200
+		if ma200 > 0 {
+			ab := lastH > ma200
+			dist := round4(lastH/ma200 - 1)
+			row.AboveMA200 = &ab
+			row.DistMA200 = &dist
+		}
+	}
+	return row, true
 }
 
 // maxBarDay 返回 stock_bar 里不晚于 upTo 的最大交易日；没有时为 0。
@@ -420,7 +416,7 @@ func (s *Store) screenerExtsSQL(ctx context.Context, asOf int) (map[string]scree
 
 func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
 	var asOf sql.NullString
-	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
 		return nil, "", false, err
 	}
 	version, err := s.screenerDataVersion(ctx)
@@ -503,7 +499,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 	}
 	defer tx.Rollback()
 	// 只保留一份完整快照。同日重算也可能缩小或替换股票池。
-	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`); err != nil {
 		return err
 	}
 	if err := bulkUpsert(ctx, tx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES `,
@@ -516,7 +512,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot`)
+	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`)
 	return err
 }
 

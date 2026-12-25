@@ -40,9 +40,6 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
 	s.screenerCache.mu.Unlock()
-	s.screenerPrep.mu.Lock()
-	s.screenerPrep.rows = nil // 选股预备的截面也重建
-	s.screenerPrep.mu.Unlock()
 	// 清理持久化快照需要投研写锁，放在缓存锁之外，避免长写期间拖住所有读请求。
 	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
@@ -91,7 +88,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.runScreen(ctx, filter, asOfReq, refresh, true)
+	res, err := s.runScreen(ctx, filter, asOfReq, refresh, &screenPage{sort: q.Get("sort"), ranked: weights != nil})
 	if err != nil {
 		var notFound *store.BoardNotFoundError
 		var unknown *store.ExcludeNotFoundError
@@ -101,6 +98,9 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		}
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
+	}
+	if res.HistoryLacking != "" {
+		res.Matched = nil // 不出名单：没有名次可排，也没有东西可以批量加自选
 	}
 	rows, matched, asOf, elapsedMs := res.Rows, res.Matched, res.AsOf, res.ElapsedMs
 
@@ -179,7 +179,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
 	}
-	// 选股预备：这次用的是每只股票最近一年多的日线。页面据此写“历史还在补”，近 5 年分位这类列不出数。
+	// 预备截面：股票行是新装时先用最近一年多的日线算的。页面据此写“历史还在补”，近 5 年分位、股息率不出数。
 	if res.Prep {
 		response["prep"] = true
 	}

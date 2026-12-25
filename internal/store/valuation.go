@@ -321,11 +321,6 @@ type ValuationInputs struct {
 
 // LoadValuationInputs 读取一批股票 from（YYYYMMDD）起的不复权收盘价、全部股本记录与财报摘要。
 func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from map[string]int) (*ValuationInputs, error) {
-	return s.loadValuationInputs(ctx, "stock_bar", codes, from)
-}
-
-// loadValuationInputs：barTable 是取收盘价的表（正式的 stock_bar，或选股预备的临时表）。
-func (s *Store) loadValuationInputs(ctx context.Context, barTable string, codes []string, from map[string]int) (*ValuationInputs, error) {
 	out := &ValuationInputs{Bars: map[string][]valuation.Bar{}, Reports: map[string][]ds.FinReport{}}
 	if len(codes) == 0 {
 		return out, nil
@@ -339,7 +334,7 @@ func (s *Store) loadValuationInputs(ctx context.Context, barTable string, codes 
 		}
 	}
 	in := `code IN (` + placeholders(len(codes)) + `)`
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, close FROM `+barTable+` WHERE `+in+` AND d >= ? ORDER BY code, d`, append(slices.Clone(args), minFrom)...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, close FROM stock_bar WHERE `+in+` AND d >= ? ORDER BY code, d`, append(slices.Clone(args), minFrom)...)
 	if err != nil {
 		return nil, err
 	}

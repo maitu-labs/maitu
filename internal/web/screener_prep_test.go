@@ -3,68 +3,104 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"market-thermometer/internal/ai/tools"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
-// 选股预备的临时表只有选股页“最新一天”的截面读：历史截面、AI / MCP 的 query_screener 都不读，和没有预备时一样。
-// 预备期间条件用到近 5 年分位时写明原因；临时表删掉后选股页回到正式数据。
-func TestScreenerPagePrefersPrepOnlyForLatestSection(t *testing.T) {
+// 新装时发布的预备截面只有选股页“最新一天”的截面用，并且只在它的日期仍是最新一个交易日、正式数据还建不出
+// 同一天的完整截面时才用；同一天的场内基金从正式数据并进来。用到留空的列（近 5 年分位、股息率、综合排名）时
+// 不给名单并说明原因。历史截面、AI / MCP 的 query_screener 不读它。过了日期或正式数据够全之后删掉。
+func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)
 	ctx := t.Context()
-	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}}, time.Now()); err != nil {
+	latest := ds.LatestFinalDate(time.Now())
+	at, _ := time.Parse(time.DateOnly, latest)
+	day, err := st.PrevTradingDay(ctx, at.AddDate(0, 0, 1).Format(time.DateOnly))
+	if err != nil {
 		t.Fatal(err)
 	}
-	bars := map[string][]ds.StockBar{}
-	for _, code := range []string{"600001", "600002"} {
-		for _, d := range []string{"2026-12-08", "2026-12-09", "2026-12-10"} {
-			bars[code] = append(bars[code], ds.StockBar{Date: d, Close: 10, Mult: 1})
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// 正式数据里只有一只场内基金（核心 ETF 在预备之前就取了）
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"510300": {{Date: day, Close: 4, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	mv := 500.0
+	prep := []store.ScreenerRow{{Code: "600001", Kind: ds.KindStock, Date: day, Close: 10, TotalMV: &mv}, {Code: "600002", Kind: ds.KindStock, Date: day, Close: 20, TotalMV: &mv}}
+	cookies := do(h, http.MethodPost, "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
+	get := func(query string) map[string]any {
+		t.Helper()
+		w := do(h, http.MethodGet, "/api/screener?refresh=1&"+query, "", cookies, "")
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s：%d %s", query, w.Code, w.Body)
+		}
+		return out
+	}
+	if out := get("limit=9"); out["prep"] != nil || out["total"] != float64(1) {
+		t.Fatalf("没发布预备截面时只有正式的那只基金：%v", out)
+	}
+	if err := st.PublishPrepScreener(ctx, day, prep); err != nil {
+		t.Fatal(err)
+	}
+	// 选股页最新一天：两只股票来自预备截面，同一天的基金来自正式数据
+	if out := get("limit=9"); out["prep"] != true || out["total"] != float64(3) || out["asOf"] != day || out["historyLacking"] != nil {
+		t.Fatalf("预备截面加正式的基金：%v", out)
+	}
+	if out := get("limit=9&kind=fund"); out["total"] != float64(1) {
+		t.Fatalf("只看基金：%v", out)
+	}
+	// 用到留空的列：不给名单，说明原因
+	for name, query := range map[string]string{
+		"PE 分位条件": "pePctMax=50", "PB 分位条件": "pbPctMax=50", "按 PE 分位排序": "sort=pePct", "按 PB 分位排序": "sort=pbPct",
+		"股息率条件": "divYieldMin=3", "按股息率排序": "sort=divYieldTtm", "综合排名": "factorWeights=" + url.QueryEscape(`{"momentum":100}`),
+	} {
+		out := get("limit=9&" + query)
+		items, _ := out["items"].([]any)
+		if lacking, _ := out["historyLacking"].(string); out["prep"] != true || lacking == "" || out["total"] != float64(0) || len(items) != 0 {
+			t.Fatalf("%s：应不给名单并说明原因：%v", name, out)
 		}
 	}
-	cookies := do(h, http.MethodPost, "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
-	get := func(query string) (int, map[string]any) {
-		t.Helper()
-		w := do(h, http.MethodGet, "/api/screener?"+query, "", cookies, "")
-		var out map[string]any
-		_ = json.Unmarshal(w.Body.Bytes(), &out)
-		return w.Code, out
+	// 历史截面、AI / MCP 的 query_screener：不读预备截面
+	if out := get("limit=9&asOf=" + day); out["prep"] != nil || out["total"] != float64(1) {
+		t.Fatalf("历史截面不该读预备截面：%v", out)
 	}
-	if code, out := get("limit=5"); code != http.StatusOK || out["prep"] != nil || out["total"] != float64(0) {
-		t.Fatalf("没有预备、也没有正式日线：%d %v", code, out)
-	}
-	if err := st.SaveScreenerPrepBars(ctx, bars, nil, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	// 选股页的最新一天：读临时表
-	code, out := get("limit=5&refresh=1")
-	if code != http.StatusOK || out["prep"] != true || out["total"] != float64(2) || out["asOf"] != "2026-12-10" || out["historyLacking"] != nil {
-		t.Fatalf("预备期间的选股页：%d %v", code, out)
-	}
-	// 条件用到近 5 年分位：说明原因，不把空结果当结论
-	code, out = get("limit=5&pePctMax=50")
-	if lacking, _ := out["historyLacking"].(string); code != http.StatusOK || out["prep"] != true || !strings.Contains(lacking, "近 5 年估值分位") || out["total"] != float64(0) {
-		t.Fatalf("预备期间的分位条件：%d %v", code, out)
-	}
-	// 历史截面：不读临时表，走正式数据（正式数据是空的）
-	if code, out := get("limit=5&asOf=2026-12-10"); code != http.StatusOK || out["prep"] != nil || out["total"] != float64(0) {
-		t.Fatalf("历史截面不该读临时表：%d %v", code, out)
-	}
-	// AI / MCP 的 query_screener：不读临时表
 	res, err := (aiToolBackend{s: srv}).QueryScreener(ctx, tools.ScreenerQuery{Limit: 10})
-	raw, _ := json.Marshal(res)
-	if err != nil || !strings.Contains(string(raw), `"total":0`) {
-		t.Fatalf("AI 工具不该读临时表：%s %v", raw, err)
+	if raw, _ := json.Marshal(res); err != nil || !strings.Contains(string(raw), `"total":1`) {
+		t.Fatalf("AI 工具不该读预备截面：%s %v", raw, err)
 	}
-	// 临时表删掉：选股页回到正式数据
-	if err := st.DropScreenerPrep(ctx); err != nil {
+	// 正式数据建得出同一天、够全的截面（两只股票都有日线和市值）：用正式的，预备截面删掉
+	bars, ext := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}
+	total := 5e10
+	for _, code := range []string{"600001", "600002"} {
+		bars[code] = []ds.StockBar{{Date: day, Close: 11, Mult: 1}}
+		ext[code] = []ds.StockExt{{Date: day, Open: 11, High: 11, Low: 11, Volume: 1, Amount: 1, TotalMV: &total}}
+	}
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tdx": bars}, ext); err != nil {
 		t.Fatal(err)
 	}
 	srv.invalidateScreenerCache()
-	if code, out := get("limit=5&refresh=1"); code != http.StatusOK || out["prep"] != nil || out["total"] != float64(0) {
-		t.Fatalf("删掉临时表之后：%d %v", code, out)
+	if out := get("limit=9"); out["prep"] != nil || out["total"] != float64(3) {
+		t.Fatalf("正式数据够全之后应用正式的：%v", out)
+	}
+	if _, _, ok, _ := st.LoadPrepScreener(ctx); ok {
+		t.Fatal("正式数据够全之后预备截面应删掉")
+	}
+	// 过了日期的预备截面：不用，删掉
+	if err := st.PublishPrepScreener(ctx, "2020-01-02", prep); err != nil {
+		t.Fatal(err)
+	}
+	if out := get("limit=9"); out["prep"] != nil {
+		t.Fatalf("过了日期的预备截面不该用：%v", out)
+	}
+	if _, _, ok, _ := st.LoadPrepScreener(ctx); ok {
+		t.Fatal("过了日期的预备截面应删掉")
 	}
 }

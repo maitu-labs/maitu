@@ -10,115 +10,132 @@ import (
 	"market-thermometer/internal/valuation"
 )
 
-func prepDays(n int) []string {
-	var out []string
-	for d := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC); len(out) < n; d = d.AddDate(0, 0, 1) {
-		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
-			out = append(out, d.Format(time.DateOnly))
+func prepFixture(n int) (bars []ds.StockBar, ext []ds.StockExt) {
+	for d, j := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), 0; len(bars) < n; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
 		}
+		c, mult := 10+float64(j%17)*0.1, 1.0
+		if j == 100 {
+			mult = 2 // 窗口里有一次除权
+		}
+		day := d.Format(time.DateOnly)
+		bars = append(bars, ds.StockBar{Date: day, Close: c, Mult: mult})
+		ext = append(ext, ds.StockExt{Date: day, Open: c, High: c, Low: c, Volume: 5e6, Amount: 1e8 + float64(j)})
+		j++
 	}
-	return out
+	return bars, ext
 }
 
-// 选股预备的临时表只给选股页“最新一天”的截面用：正式的日线表、证券清单的日期、正式快照一行都不受影响；
-// 截面里每一行的算法和正式快照相同；近 5 年分位为空；删掉之后什么也不剩。
-func TestScreenerPrepIsIsolatedFromFormalData(t *testing.T) {
+// 预备截面的一行由内存里的一页日线直接算出，不落日线；它和正式快照对同一只股票、同一天算出的近期指标
+// （收盘、涨跌、波动、200 日均线、成交额、估值、换手率）逐项相同，近 5 年分位和股息率留空。
+func TestPrepScreenerRowMatchesFormalSnapshot(t *testing.T) {
 	ctx := t.Context()
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "p.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, time.Now()); err != nil {
+	bars, ext := prepFixture(230)
+	last := bars[len(bars)-1].Date
+	row, volume, ok := PrepScreenerRow("600001", bars, ext, last)
+	if !ok || row.Date != last || row.Kind != ds.KindStock || row.Ret20 == nil || row.AboveMA200 == nil || row.Amount == nil || volume != 5e6 {
+		t.Fatalf("预备行：%+v volume=%v ok=%v", row, volume, ok)
+	}
+	mv, fmv, pe, pb := 5e10, 2e10, 12.345, 1.234
+	ApplyPrepValuation(&row, valuation.Row{D: dateInt(last), TotalMV: &mv, FloatMV: &fmv, PETTM: &pe, PB: &pb}, volume)
+	if row.PEPct5Y != nil || row.PBPct5Y != nil || row.DivYieldTTM != nil {
+		t.Fatalf("分位和股息率应留空：%+v", row)
+	}
+	// 截止日早于最后一根：之后的日线不算进去；不是这一天的估值不填
+	early, _, ok := PrepScreenerRow("600001", bars, ext, bars[len(bars)-3].Date)
+	ApplyPrepValuation(&early, valuation.Row{D: dateInt(last), TotalMV: &mv}, volume)
+	if !ok || early.Date != bars[len(bars)-3].Date || early.Close != bars[len(bars)-3].Close || early.TotalMV != nil {
+		t.Fatalf("截止日早于最后一根：%+v", early)
+	}
+	// 截止日当天没有日线（停牌）：行还在，日期是它最后一根，没有当天成交额；停得太久的不要
+	if r, v, ok := PrepScreenerRow("600001", bars, ext, "2026-12-01"); !ok || r.Date != last || r.Amount != nil || v != 0 {
+		t.Fatalf("停牌：%+v %v %v", r, v, ok)
+	}
+	if _, _, ok := PrepScreenerRow("600001", bars, ext, "2027-06-01"); ok {
+		t.Fatal("停了半年以上的不进截面")
+	}
+	if _, _, ok := PrepScreenerRow("600001", nil, nil, last); ok {
+		t.Fatal("没有日线的不进截面")
+	}
+	// 同样的数据按正式路径写进去：正式快照里同一只股票逐项相同
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	days := prepDays(230)
-	last := days[len(days)-1]
-	bars := map[string][]ds.StockBar{}
-	ext := map[string][]ds.StockExt{}
-	for i, code := range []string{"600001", "600002"} {
-		for j, d := range days {
-			c := 10 + float64(i) + float64(j%17)*0.1
-			mult := 1.0
-			if j == 100 {
-				mult = 2 // 窗口里有一次除权
-			}
-			bars[code] = append(bars[code], ds.StockBar{Date: d, Close: c, Mult: mult})
-			ext[code] = append(ext[code], ds.StockExt{Date: d, Open: c, High: c, Low: c, Volume: 1000, Amount: 1e8 + float64(j)})
-		}
-	}
-	if st.ScreenerPrepActive(ctx) {
-		t.Fatal("还没做预备时不该有临时表")
-	}
-	if _, _, ok, err := st.BuildScreenerPrepSnapshot(ctx); ok || err != nil {
-		t.Fatalf("没有临时表时：%v %v", ok, err)
-	}
-	if err := st.SaveScreenerPrepBars(ctx, bars, ext, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	mv, pe := 5e10, 12.5
-	if err := st.SaveScreenerPrepValuation(ctx, map[string]valuation.Row{"600001": {D: dateInt(last), TotalMV: &mv, FloatMV: &mv, PETTM: &pe, PB: &pe}}); err != nil {
-		t.Fatal(err)
-	}
-	// 正式数据一行没动
-	if stats, _ := st.StockStats(ctx); stats.WithBars != 0 || stats.Last != "" {
-		t.Fatalf("预备不该动证券清单的日期：%+v", stats)
-	}
-	if b, _ := st.StockBars(ctx, "600001", ""); len(b) != 0 {
-		t.Fatalf("预备不该写正式日线：%d 根", len(b))
-	}
-	if rows, _, err := st.BuildScreenerSnapshot(ctx); err != nil || len(rows) != 0 {
-		t.Fatalf("正式快照应仍是空的：%d 行 %v", len(rows), err)
-	}
-	if _, _, err := st.BuildScreenerSnapshotAt(ctx, last); err != nil {
-		t.Fatalf("历史截面照旧走正式数据：%v", err)
-	}
-	lastDays, err := st.ScreenerPrepLast(ctx)
-	if err != nil || len(lastDays) != 2 || lastDays["600001"] != dateInt(last) {
-		t.Fatalf("临时表里每只的最后一天：%v %v", lastDays, err)
-	}
-	// 预备截面
-	prep, asOf, ok, err := st.BuildScreenerPrepSnapshot(ctx)
-	if err != nil || !ok || asOf != last || len(prep) != 2 {
-		t.Fatalf("预备截面：%d 行 asOf=%s ok=%v %v", len(prep), asOf, ok, err)
-	}
-	byCode := map[string]ScreenerRow{}
-	for _, r := range prep {
-		byCode[r.Code] = r
-	}
-	a, b := byCode["600001"], byCode["600002"]
-	if a.TotalMV == nil || *a.TotalMV != 500 || a.PETTM == nil || *a.PETTM != 12.5 || a.Amount == nil || a.Ret20 == nil || a.AboveMA200 == nil {
-		t.Fatalf("有当天估值的一只：%+v", a)
-	}
-	if b.TotalMV != nil || b.PETTM != nil || b.Ret20 == nil || b.Amount == nil {
-		t.Fatalf("没算出估值的一只：涨跌、成交照常有，市值为空：%+v", b)
-	}
-	if a.PEPct5Y != nil || a.PBPct5Y != nil {
-		t.Fatalf("预备截面不出近 5 年分位：%+v", a)
-	}
-	// 删掉临时表，再把同样的数据按正式的路径写进去：正式快照的同一只股票，近期指标逐项相同
-	if err := st.DropScreenerPrep(ctx); err != nil || st.ScreenerPrepActive(ctx) {
-		t.Fatalf("删除：%v", err)
-	}
-	if _, _, ok, _ := st.BuildScreenerPrepSnapshot(ctx); ok {
-		t.Fatal("删掉之后不该还有预备截面")
-	}
-	if err := st.SaveScreenerPrepBars(ctx, map[string][]ds.StockBar{}, nil, time.Now()); err != nil || st.ScreenerPrepActive(ctx) {
-		t.Fatalf("空写入不建表：%v", err)
-	}
-	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tdx": bars}, ext); err != nil {
+	ext[len(ext)-1].TotalMV, ext[len(ext)-1].FloatMV, ext[len(ext)-1].PETTM, ext[len(ext)-1].PB = &mv, &fmv, &pe, &pb
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tdx": {"600001": bars}}, map[string][]ds.StockExt{"600001": ext}); err != nil {
 		t.Fatal(err)
 	}
 	formal, _, err := st.BuildScreenerSnapshot(ctx)
-	if err != nil || len(formal) != 2 {
+	if err != nil || len(formal) != 1 {
 		t.Fatalf("正式快照：%d 行 %v", len(formal), err)
 	}
+	f := formal[0]
 	same := func(x, y *float64) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	for _, f := range formal {
-		p := byCode[f.Code]
-		if f.Close != p.Close || f.Date != p.Date || !same(f.Ret1, p.Ret1) || !same(f.Ret20, p.Ret20) || !same(f.Ret60, p.Ret60) || !same(f.Vol20, p.Vol20) || !same(f.Amount, p.Amount) ||
-			(f.AboveMA200 == nil) != (p.AboveMA200 == nil) || (f.AboveMA200 != nil && *f.AboveMA200 != *p.AboveMA200) {
-			t.Fatalf("%s 预备截面和正式快照的近期指标不同：\n预备 %+v\n正式 %+v", f.Code, p, f)
-		}
+	if f.Close != row.Close || f.Date != row.Date || !same(f.Ret1, row.Ret1) || !same(f.Ret20, row.Ret20) || !same(f.Ret60, row.Ret60) || !same(f.Vol20, row.Vol20) ||
+		!same(f.DistMA200, row.DistMA200) || *f.AboveMA200 != *row.AboveMA200 || !same(f.Amount, row.Amount) ||
+		!same(f.PETTM, row.PETTM) || !same(f.PB, row.PB) || !same(f.TotalMV, row.TotalMV) || !same(f.Turnover, row.Turnover) || row.Turnover == nil {
+		t.Fatalf("预备行和正式快照不同：\n预备 %+v\n正式 %+v", row, f)
+	}
+}
+
+// 预备截面和正式快照存在同一张表里、互不干扰：正式快照的读、写、清空都看不到它；它整份发布、整份替换、整份删除。
+func TestPrepScreenerPublishIsSeparateFromFormalSnapshot(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "p.db"), Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, _, ok, err := st.LoadPrepScreener(ctx); ok || err != nil {
+		t.Fatalf("没发布过：%v %v", ok, err)
+	}
+	div, pct := 3.3, 10.0
+	prep := []ScreenerRow{{Code: "600001", Kind: ds.KindStock, Date: "2026-12-25", Close: 10, DivYieldTTM: &div, PEPct5Y: &pct}, {Code: "600002", Kind: ds.KindStock, Date: "2026-12-25", Close: 20}}
+	if err := st.PublishPrepScreener(ctx, "2026-12-25", prep); err != nil {
+		t.Fatal(err)
+	}
+	rows, day, ok, err := st.LoadPrepScreener(ctx)
+	if err != nil || !ok || day != "2026-12-25" || len(rows) != 2 || rows[0].Code != "600001" || rows[0].DivYieldTTM != nil || rows[0].PEPct5Y != nil {
+		t.Fatalf("发布后：%+v %s %v %v", rows, day, ok, err)
+	}
+	// 正式快照看不到它
+	if _, _, ok, err := st.LoadScreenerSnapshot(ctx); ok || err != nil {
+		t.Fatalf("正式快照不该读到预备截面：%v %v", ok, err)
+	}
+	// 正式快照写入、清空都不动它
+	if err := st.SaveScreenerSnapshot(ctx, "2026-12-24", []ScreenerRow{{Code: "510300", Kind: ds.KindFund, Date: "2026-12-24", Close: 4}}); err != nil {
+		t.Fatal(err)
+	}
+	if f, asOf, ok, _ := st.LoadScreenerSnapshot(ctx); !ok || asOf != "2026-12-24" || len(f) != 1 {
+		t.Fatalf("正式快照：%+v %s %v", f, asOf, ok)
+	}
+	if err := st.ClearScreenerSnapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, ok, _ := st.LoadPrepScreener(ctx); !ok || len(rows) != 2 {
+		t.Fatalf("清空正式快照不该删预备截面：%d %v", len(rows), ok)
+	}
+	// 再发布：整份替换；删除：只删它
+	if err := st.PublishPrepScreener(ctx, "2026-12-28", prep[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if rows, day, _, _ := st.LoadPrepScreener(ctx); day != "2026-12-28" || len(rows) != 1 {
+		t.Fatalf("整份替换：%d %s", len(rows), day)
+	}
+	_ = st.SaveScreenerSnapshot(ctx, "2026-12-24", []ScreenerRow{{Code: "510300", Kind: ds.KindFund, Date: "2026-12-24", Close: 4}})
+	if err := st.ClearPrepScreener(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, _ := st.LoadPrepScreener(ctx); ok {
+		t.Fatal("删掉之后不该还有预备截面")
+	}
+	if _, _, ok, _ := st.LoadScreenerSnapshot(ctx); !ok {
+		t.Fatal("删预备截面不该动正式快照")
 	}
 }

@@ -408,7 +408,7 @@ export default function Screener() {
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   // 选股预备期间（新装时全市场日线还没取完）：结果用的是最近一年多的日线，近 5 年分位这类列写“历史还在补”。
   const initStatus = useInitStatus(!!data?.prep)
-  const prepNote = data?.prep ? (initPrepNote(initStatus) || '现在用的是每只股票最近一年多的日线，完整历史取完后才有近 5 年分位') : undefined
+  const prepNote = data?.prep ? (initPrepNote(initStatus) || '现在用的是每只股票最近一年多的日线，完整历史取完后才有近 5 年分位和股息率') : undefined
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
@@ -457,7 +457,7 @@ export default function Screener() {
           { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
         if (showFundamentalColumns) {
-          columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
+          columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? (key === 'divYieldTtm' && prepNote ? <span className="muted text-xs" title={prepNote}>历史还在补</span> : '—') : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
         }
       }
       columns.push({ key: 'ret20', label: '近20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
@@ -959,11 +959,11 @@ export default function Screener() {
             {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           </div>
         ) : data?.historyLacking ? (
-          // 预备期间条件用到了要多年历史的字段：和“缺估值”分开显示。
+          // 预备期间条件、排序或综合排名用到了要完整历史的列（近 5 年分位、股息率）：不出名单，和“缺估值”分开显示。
           <div className="grid gap-1.5 p-3">
-            <InsufficientState title={`历史还在补，${activeDef || activeCustom ? '这个方案' : '这些条件'}暂时选不出股票`}
+            <InsufficientState title={`历史还在补，${activeDef || activeCustom ? '这个方案' : '这样筛或这样排'}暂时给不出结果`}
               missing={data.historyLacking}
-              impact="结果为空不代表没有符合条件的股票；不用多年历史的条件（涨跌幅、均线、成交额、市值、市盈率等）现在就能筛"
+              impact="没有名单不代表没有符合条件的股票；不用完整历史的条件和排序（涨跌幅、均线、成交额、市值、市盈率等）现在就能用"
               remedy="不用操作，完整历史取完后自动可用"
               secondary={{ label: '查看进度', href: '#/today' }} />
           </div>

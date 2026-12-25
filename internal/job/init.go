@@ -453,7 +453,6 @@ func (in *Initializer) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		delay := in.step(ctx)
-		in.dropScreenerPrepIfDone(ctx)
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
@@ -650,16 +649,17 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	return 0
 }
 
-// dropScreenerPrepIfDone：正式的全市场日线和个股估值都有了结果（或初始化已经结束）就删掉选股预备的临时表，
-// 选股切回正式数据。调用方不持有 in.mu。
-func (in *Initializer) dropScreenerPrepIfDone(ctx context.Context) {
+// phaseStarted 返回某个阶段第一次开始的时间（没开始过为零值）。
+func (in *Initializer) phaseStarted(key string) time.Time {
 	in.mu.Lock()
-	in.load(ctx)
-	done := in.status.State == InitDone || (in.phaseSettled("stocks") && in.phaseSettled("valuation"))
-	in.mu.Unlock()
-	if done {
-		in.runner.dropScreenerPrep(ctx)
+	defer in.mu.Unlock()
+	for _, p := range in.status.Phases {
+		if p.Key == key {
+			at, _ := time.Parse(time.RFC3339, p.StartedAt)
+			return at
+		}
 	}
+	return time.Time{}
 }
 
 func (in *Initializer) setWaiting(reason string) {
@@ -722,7 +722,7 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		case <-in.yield:
 		default:
 		}
-		return r.initScreenerPrep(ctx, slice, in.yield)
+		return r.initScreenerPrep(ctx, slice, in.yield, in.phaseStarted("prep"))
 	case "stocks":
 		in.mu.Lock()
 		slice := in.slice

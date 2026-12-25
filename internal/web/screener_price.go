@@ -129,56 +129,83 @@ type screenResult struct {
 	NoIndustry    int           // 有排除条件时，命中的股票里没有行业信息、因此保留的只数
 	Pricing       screenPricing
 	NoData        []string // 条件选了、但本地一只都没有的上市板块名称（例如还没有北交所日线）
-	// Prep：这次的截面来自选股预备的临时表（新装时全市场日线还没取完）。HistoryLacking 不为空表示条件用到了
-	// 要多年历史的字段，这次的空结果不能当成“没有符合条件的”。
+	// Prep：股票行来自新装时的预备截面。HistoryLacking 不为空：这次的条件、排序或综合排名用到了预备截面里
+	// 算不准、留空的列，结果不给（不能把空结果当成“没有符合条件的”，也不能在一列空值上排名次）。
 	Prep           bool
 	HistoryLacking string
 }
 
-// loadScreenerPrep 取选股预备的截面（缓存一分钟：预备和正式回填期间临时表只在预备阶段变）。没有临时表时 ok=false。
-func (s *Server) loadScreenerPrep(ctx context.Context) ([]store.ScreenerRow, string, bool) {
-	c := &s.screenerPrep
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !s.store.ScreenerPrepActive(ctx) {
-		c.rows = nil
-		return nil, "", false
-	}
-	if c.rows != nil && time.Since(c.at) < time.Minute {
-		return c.rows, c.asOf, true
-	}
-	rows, asOf, ok, err := s.store.BuildScreenerPrepSnapshot(ctx)
+// screenPage 是选股页这次请求的排序键和是否按因子权重综合排名。
+type screenPage struct {
+	sort   string
+	ranked bool
+}
+
+// usePrepScreener：正式数据还建不出最新一个交易日的完整截面、而新装时发布的预备截面正是这一天的，就用它的股票行，
+// 同一天的场内基金仍取正式数据并进来。预备截面只对它自己的日期有效：过了这一天、或正式截面已经够全（股票数和
+// 有市值的股票数都达到预备截面的 95%）就不再用，顺手删掉。
+func (s *Server) usePrepScreener(ctx context.Context, res *screenResult, filter screen.Filter, page screenPage) {
+	prep, day, ok, err := s.store.LoadPrepScreener(ctx)
 	if err != nil || !ok {
-		return nil, "", false
+		return
 	}
-	c.rows, c.asOf, c.at = rows, asOf, time.Now()
-	return rows, asOf, true
+	latest := ds.LatestFinalDate(s.now())
+	if t, perr := time.Parse(time.DateOnly, latest); perr == nil {
+		if open, oerr := s.store.PrevTradingDay(ctx, t.AddDate(0, 0, 1).Format(time.DateOnly)); oerr == nil {
+			latest = open
+		}
+	}
+	count := func(rows []store.ScreenerRow) (stocks, valued int) {
+		for _, r := range rows {
+			if r.Kind == store.SecStock {
+				stocks++
+				if r.TotalMV != nil {
+					valued++
+				}
+			}
+		}
+		return stocks, valued
+	}
+	prepStocks, prepValued := count(prep)
+	stocks, valued := count(res.Rows)
+	if day != latest || (res.AsOf >= day && stocks*100 >= prepStocks*95 && valued*100 >= prepValued*95) {
+		_ = s.store.ClearPrepScreener(ctx)
+		return
+	}
+	rows := slices.Clone(prep)
+	for _, r := range res.Rows {
+		if r.Kind != store.SecStock && r.Date == day {
+			rows = append(rows, r)
+		}
+	}
+	res.Rows, res.AsOf, res.Prep = rows, day, true
+	switch {
+	case filter.PEPctMax != nil || filter.PBPctMax != nil || page.sort == "pePct" || page.sort == "pbPct":
+		res.HistoryLacking = "用到了近 5 年估值分位。现在的结果是新装时先用每只股票最近一年多的日线算的，完整的历史还在取，取完后才有分位"
+	case filter.DivYieldMin != nil || page.sort == "divYieldTtm":
+		res.HistoryLacking = "用到了股息率。送转之后的每股分红要用完整的历史日线折算，完整的历史还在取，取完后才有股息率"
+	case page.ranked:
+		res.HistoryLacking = "综合排名要用到估值分位、股息率这些还没有的指标，完整的历史取完后才能排"
+	}
 }
 
 // runScreen 执行筛选（未排序）：选股页与 AI / MCP 的 query_screener 共用。asOf 非空时看历史截面，价格就是那天的收盘价。
 // 行业 / 板块不存在时返回 *store.BoardNotFoundError。
-// prep 为 true（只有选股页传）并且是最新一天的截面时，新装的全市场日线还没取完就先读选股预备的临时表
-// （见 store/screener_prep.go）。AI / MCP 的 query_screener、历史截面都不读它，和没有这一步时一样。
-func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh, prep bool) (*screenResult, error) {
+// page 不为 nil 表示这次是选股页在查（带着它的排序和是否综合排名）：只有它、并且是最新一天的截面，才会用到
+// 新装时的预备截面（usePrepScreener）。AI / MCP 的 query_screener 传 nil，历史截面也不用，和没有预备时一样。
+func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh bool, page *screenPage) (*screenResult, error) {
 	res := &screenResult{}
 	var err error
-	if asOf == "" && prep {
-		began := time.Now()
-		if res.Rows, res.AsOf, res.Prep = s.loadScreenerPrep(ctx); res.Prep {
-			res.ElapsedMs = time.Since(began).Milliseconds()
-			if filter.PEPctMax != nil || filter.PBPctMax != nil {
-				res.HistoryLacking = "条件用到了近 5 年估值分位。现在用的是每只股票最近一年多的日线，完整的历史还在取，取完后才有分位"
-			}
-		}
-	}
-	if res.Prep {
-	} else if asOf != "" {
+	if asOf != "" {
 		began := time.Now()
 		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
 		res.ElapsedMs = time.Since(began).Milliseconds()
 	} else {
 		s.promoteWarmup()
 		res.Rows, res.AsOf, res.ElapsedMs, err = s.loadScreener(ctx, refresh)
+		if err == nil && page != nil {
+			s.usePrepScreener(ctx, res, filter, *page)
+		}
 	}
 	if err != nil {
 		return nil, err

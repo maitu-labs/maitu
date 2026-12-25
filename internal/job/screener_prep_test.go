@@ -2,143 +2,194 @@ package job
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
-// 选股预备：每只股票只取最近一段日线、写进临时表；正式的日线表和证券清单的日期一行不动，
-// 之后的全市场回填照旧一只一次取全。中途分片结束后接着做，不重取已经取过的。
-func TestScreenerPrepLeavesFormalBackfillUntouched(t *testing.T) {
-	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	in, r, st, _ := newTestInitializer(t, &clock)
-	src := &histStockSource{froms: map[string][]string{}}
-	r.SetStocks([]ds.StockSource{src}, 1)
-	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, clock); err != nil {
-		t.Fatal(err)
-	}
-	recentFrom := clock.AddDate(0, 0, -screenerPrepDays).Format(time.DateOnly)
-	res := r.initScreenerPrep(t.Context(), time.Minute, nil)
-	if res.state != "done" || res.more || !strings.Contains(res.detail, "已取最近日线 2 / 2 只") {
-		t.Fatalf("预备：%+v", res)
-	}
-	for _, code := range []string{"600001", "600002"} {
-		if got := src.froms[code]; len(got) != 1 || got[0] != recentFrom {
-			t.Fatalf("%s 预备应只请求一次、从 %s 起：%v", code, recentFrom, got)
-		}
-	}
-	if len(src.froms["510300"]) != 0 {
-		t.Fatalf("预备不取场内基金：%v", src.froms)
-	}
-	last, err := st.ScreenerPrepLast(t.Context())
-	if err != nil || len(last) != 2 || last["600001"] != 20261210 {
-		t.Fatalf("临时表：%v %v", last, err)
-	}
-	// 正式数据没动：清单里还是“没有日线”，正式日线表是空的
-	stats, _ := st.StockStats(t.Context())
-	if bars, _ := st.StockBars(t.Context(), "600001", ""); stats.WithBars != 0 || len(bars) != 0 {
-		t.Fatalf("预备不该动正式数据：%+v，正式日线 %d 根", stats, len(bars))
-	}
-	if rows, _, ok, err := st.BuildScreenerPrepSnapshot(t.Context()); err != nil || !ok || len(rows) != 2 {
-		t.Fatalf("预备截面：%d 行 %v %v", len(rows), ok, err)
-	}
-	// 再跑一片：都取过了，不再请求
-	if res := r.initScreenerPrep(t.Context(), time.Minute, nil); res.state != "done" || len(src.froms["600001"]) != 1 {
-		t.Fatalf("重复跑：%+v %v", res, src.froms)
-	}
-	// 之后的全市场回填和没有预备时一样：每只从头取全（含基金）
-	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || res.more {
-		t.Fatalf("全市场回填：%+v", res)
-	}
-	for _, code := range []string{"600001", "600002", "510300"} {
-		bars, _ := st.StockBars(t.Context(), code, "")
-		got := src.froms[code]
-		if len(bars) != 6 || bars[0].Date != "2010-01-04" || got[len(got)-1] != stockFetchFrom {
-			t.Fatalf("%s 正式回填应从 %s 取全：%d 根，请求 %v", code, stockFetchFrom, len(bars), got)
-		}
-	}
-	// 正式的日线和估值阶段都有结果之前临时表留着；都有了才删
-	in.Start(t.Context(), "测试")
-	in.dropScreenerPrepIfDone(t.Context())
-	if !st.ScreenerPrepActive(t.Context()) {
-		t.Fatal("正式的日线、估值阶段还没做完，临时表不该删")
-	}
-	in.mu.Lock()
-	for i := range in.status.Phases {
-		if k := in.status.Phases[i].Key; k == "stocks" || k == "valuation" {
-			in.status.Phases[i].State = PhaseDone
-		}
-	}
-	in.mu.Unlock()
-	in.dropScreenerPrepIfDone(t.Context())
-	if st.ScreenerPrepActive(t.Context()) {
-		t.Fatal("正式的日线和估值都做完后应删掉临时表")
-	}
-	if bars, _ := st.StockBars(t.Context(), "600001", ""); len(bars) != 6 {
-		t.Fatalf("删临时表不影响正式日线：%d 根", len(bars))
-	}
+// prepSource 在 valSource（日线、股本、财报都有）外面包一层：记下日线请求，可以让它在答复几只之后挂住或报错。
+type prepSource struct {
+	*valSource
+	mu      sync.Mutex
+	froms   map[string][]string
+	hangAt  int // 答复这么多只之后挂到 ctx 结束（0 为不挂）
+	failing bool
+	onHang  func()
 }
 
-// 预备被分片打断：已经取到的留在临时表，下一片只取剩下的；正式数据始终不动。
-func TestScreenerPrepResumesAfterSliceEnds(t *testing.T) {
-	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	_, r, st, _ := newTestInitializer(t, &clock)
-	src := &roundStockSource{last: "2026-12-10", perSlice: 2, calls: map[string]int{}}
-	r.SetStocks([]ds.StockSource{src}, 1)
-	list, _ := src.ListStocks(t.Context())
-	if err := st.UpsertStockList(t.Context(), list, clock); err != nil {
+func (p *prepSource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
+	p.mu.Lock()
+	n := 0
+	for _, f := range p.froms {
+		n += len(f)
+	}
+	hang, fail, hook := p.hangAt > 0 && n >= p.hangAt, p.failing, p.onHang
+	if !hang {
+		p.froms[code] = append(p.froms[code], from)
+	}
+	p.mu.Unlock()
+	switch {
+	case hang:
+		if hook != nil {
+			hook()
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case fail:
+		return nil, errors.New("timeout")
+	}
+	return p.valSource.Bars(ctx, code, from, to)
+}
+
+func (p *prepSource) requests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, f := range p.froms {
+		n += len(f)
+	}
+	return n
+}
+
+// newPrepRunner：两只股票，日线到 2024-11-01（周五），现在是当天收盘后；股本在取日线时顺带拿到。
+func newPrepRunner(t *testing.T) (*Runner, *store.Store, *prepSource, *time.Time) {
+	t.Helper()
+	r, st, val := newValuationRunner(t)
+	now := time.Date(2024, 11, 1, 20, 0, 0, 0, ds.Shanghai)
+	r.now = func() time.Time { return now }
+	src := &prepSource{valSource: val, froms: map[string][]string{}}
+	val.collected = val.shares
+	r.SetStocks([]ds.StockSource{src}, 2)
+	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, now); err != nil {
 		t.Fatal(err)
 	}
-	res := r.initScreenerPrep(t.Context(), 300*time.Millisecond, nil)
+	return r, st, src, &now
+}
+
+func prepPublished(t *testing.T, st *store.Store) ([]store.ScreenerRow, string, bool) {
+	t.Helper()
+	rows, day, ok, err := st.LoadPrepScreener(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, day, ok
+}
+
+// 选股预备：每只股票取一页日线、当场算成一行，全部取完、估值算完才一次性发布；没发布之前什么也读不到。
+// 正式的日线表和证券清单的日期一行不动，场内基金不取。
+func TestScreenerPrepPublishesOnlyWhenComplete(t *testing.T) {
+	r, st, src, now := newPrepRunner(t)
+	ctx := r.withRuntime(t.Context())
+	before, _ := st.StockBars(ctx, "600519", "")
+	// 第一片：答复 1 只之后分片到时。还没取完：不发布
+	src.hangAt = 1
+	res := r.initScreenerPrep(ctx, 300*time.Millisecond, nil, *now)
 	if !res.more || res.state != "done" {
 		t.Fatalf("第一片应是“稍后继续”：%+v", res)
 	}
-	if last, _ := st.ScreenerPrepLast(t.Context()); len(last) != 2 {
-		t.Fatalf("第一片取到的 2 只要留在临时表：%v", last)
+	if _, _, ok := prepPublished(t, st); ok {
+		t.Fatal("没取完之前不该发布任何东西")
 	}
-	src.nextSlice()
-	if res := r.initScreenerPrep(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+	// 第二片：接着这一轮取剩下的，算估值，发布
+	src.mu.Lock()
+	src.hangAt = 0
+	src.mu.Unlock()
+	res = r.initScreenerPrep(ctx, time.Minute, nil, *now)
+	if res.state != "done" || res.more || !strings.Contains(res.detail, "2024-11-01") {
 		t.Fatalf("第二片：%+v", res)
 	}
-	if last, _ := st.ScreenerPrepLast(t.Context()); len(last) != 4 {
-		t.Fatalf("两片之后 4 只都在：%v", last)
+	rows, day, ok := prepPublished(t, st)
+	if !ok || day != "2024-11-01" || len(rows) != 2 {
+		t.Fatalf("发布的截面：%+v %s %v", rows, day, ok)
 	}
-	codes := []string{"600001", "600002", "600003", "600004"}
-	if slices.ContainsFunc(codes, func(c string) bool { return src.calls[c] != 1 }) {
-		t.Fatalf("每只只该取一次：%v", src.calls)
+	for _, row := range rows {
+		if row.Kind != ds.KindStock || row.Date != day || row.PETTM == nil && row.PB == nil || row.TotalMV == nil || row.DivYieldTTM != nil || row.PEPct5Y != nil {
+			t.Fatalf("截面里的一行：%+v", row)
+		}
 	}
-	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 0 {
-		t.Fatalf("正式数据不该动：%+v", stats)
+	from := now.AddDate(0, 0, -screenerPrepDays).Format(time.DateOnly)
+	if got := src.froms; len(got["600519"]) != 1 || len(got["000001"]) != 1 || got["600519"][0] != from || len(got["510300"]) != 0 {
+		t.Fatalf("每只股票只请求一次、从 %s 起，不取基金：%v", from, got)
+	}
+	// 正式数据没动
+	stats, _ := st.StockStats(ctx)
+	if after, _ := st.StockBars(ctx, "600519", ""); stats.WithBars != 0 || len(after) != len(before) {
+		t.Fatalf("预备不该动正式数据：%+v，正式日线 %d → %d 根", stats, len(before), len(after))
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); len(ext) > 0 && ext[len(ext)-1].TotalMV != nil {
+		t.Fatalf("预备的估值不该写进正式的扩展表：%+v", ext[len(ext)-1])
+	}
+	if r.prep != nil {
+		t.Fatal("发布后内存里的进度应清掉")
 	}
 }
 
-// 全市场日线已经取了一多半（旧版本回填到一半时升级）：不做预备。升级前的初始化状态里没有这一阶段时直接记成跳过。
-func TestScreenerPrepSkippedWhenBackfillAlreadyUnderway(t *testing.T) {
-	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	in, r, st, _ := newTestInitializer(t, &clock)
-	src := &histStockSource{froms: map[string][]string{}}
-	r.SetStocks([]ds.StockSource{src}, 1)
-	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}}, clock); err != nil {
-		t.Fatal(err)
+// 中途过了收盘（截止日变了）：整份作废重来；重来之后还不够数（这里数据源没有新一天的日线）就放弃，不发布。
+func TestScreenerPrepRestartsOnceThenGivesUp(t *testing.T) {
+	r, st, src, now := newPrepRunner(t)
+	ctx := r.withRuntime(t.Context())
+	src.hangAt = 1
+	if res := r.initScreenerPrep(ctx, 300*time.Millisecond, nil, *now); !res.more {
+		t.Fatalf("第一片：%+v", res)
 	}
-	if err := st.SaveStockBars(t.Context(), "tdx", map[string][]ds.StockBar{"600001": {{Date: "2026-12-10", Close: 10, Mult: 1}}, "600002": {{Date: "2026-12-10", Close: 10, Mult: 1}}}); err != nil {
-		t.Fatal(err)
+	started := *now
+	*now = time.Date(2024, 11, 4, 16, 0, 0, 0, ds.Shanghai) // 周一收盘后：截止日变成 11-04
+	src.mu.Lock()
+	src.hangAt = 0
+	src.mu.Unlock()
+	// 截止日变了：之前取的 1 只作废、2 只按新的截止日重新取（第一次重来）；数据源没有 11-04 的日线，不够数，
+	// 再重来就超过次数了：放弃。
+	res := r.initScreenerPrep(ctx, time.Minute, nil, started)
+	if res.state != PhaseSkipped || !strings.Contains(res.detail, "放弃") || src.requests() != 3 {
+		t.Fatalf("应重来一次后放弃：%+v，请求 %d 次", res, src.requests())
 	}
-	if res := r.initScreenerPrep(t.Context(), time.Minute, nil); res.state != PhaseSkipped || len(src.froms) != 0 || st.ScreenerPrepActive(t.Context()) {
-		t.Fatalf("已有正式日线时不做预备：%+v %v", res, src.froms)
+	if _, _, ok := prepPublished(t, st); ok || r.prep != nil {
+		t.Fatal("放弃时不该发布，内存里的进度应清掉")
 	}
-	old := InitStatus{State: InitRunning, StartedAt: "2026-12-10T03:00:00Z"}
-	for _, key := range []string{"core", "names", "watchlist", "indices"} {
-		old.Phases = append(old.Phases, InitPhase{Key: key, State: PhaseDone})
-	}
-	old.Phases = append(old.Phases, InitPhase{Key: "stocks", State: PhaseRunning, StartedAt: "2026-12-10T03:05:00Z"})
-	if err := st.SaveJSON(context.Background(), SettingInitState, old); err != nil {
-		t.Fatal(err)
-	}
-	if p := phaseState(in.Status(t.Context()), "prep"); p.State != PhaseSkipped {
-		t.Fatalf("升级时全市场日线已经在取：预备应记成跳过：%+v", p)
-	}
+}
+
+// 超过总时限、数据源取不到、已有一多半正式日线：都放弃或跳过，正式回填照常进行；被暂停打断的这一轮作废。
+func TestScreenerPrepGivesUpInsteadOfBlockingBackfill(t *testing.T) {
+	t.Run("超过 60 分钟", func(t *testing.T) {
+		r, st, src, now := newPrepRunner(t)
+		res := r.initScreenerPrep(r.withRuntime(t.Context()), time.Minute, nil, now.Add(-screenerPrepLimit-time.Minute))
+		if _, _, ok := prepPublished(t, st); res.state != PhaseSkipped || src.requests() != 0 || ok {
+			t.Fatalf("超时应直接放弃：%+v，请求 %d 次", res, src.requests())
+		}
+	})
+	t.Run("数据源取不到", func(t *testing.T) {
+		r, st, src, now := newPrepRunner(t)
+		ctx := r.withRuntime(t.Context())
+		src.failing = true
+		if res := r.initScreenerPrep(ctx, time.Minute, nil, *now); !res.more {
+			t.Fatalf("第一次失败应重来：%+v", res)
+		}
+		res := r.initScreenerPrep(ctx, time.Minute, nil, *now)
+		if _, _, ok := prepPublished(t, st); res.state != PhaseSkipped || ok {
+			t.Fatalf("第二次失败应放弃：%+v", res)
+		}
+	})
+	t.Run("已有一多半正式日线", func(t *testing.T) {
+		r, st, src, now := newPrepRunner(t)
+		if err := st.SaveStockBars(t.Context(), "tdx", src.bars); err != nil { // 清单已在：登记最后日期
+			t.Fatal(err)
+		}
+		if res := r.initScreenerPrep(r.withRuntime(t.Context()), time.Minute, nil, *now); res.state != PhaseSkipped || src.requests() != 0 {
+			t.Fatalf("已有正式日线时不做预备：%+v", res)
+		}
+	})
+	t.Run("被暂停打断", func(t *testing.T) {
+		r, st, src, now := newPrepRunner(t)
+		ctx, cancel := context.WithCancel(r.withRuntime(t.Context()))
+		src.hangAt, src.onHang = 1, cancel
+		res := r.initScreenerPrep(ctx, time.Minute, nil, *now)
+		if _, _, ok := prepPublished(t, st); res.more || ok || r.prep == nil || len(r.prep.asked) != 0 || r.prep.tries != 1 {
+			t.Fatalf("被打断：这一轮作废、记一次重来：%+v %+v", res, r.prep)
+		}
+	})
 }
