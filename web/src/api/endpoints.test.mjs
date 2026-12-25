@@ -88,3 +88,29 @@ test('thermometer backtest bodies keep explicit rule and anchor, and omit params
   assert.equal(withParams.params.valuationMode, 'pe')
   assert.equal('params' in active, false, 'null params still means “use the active set”')
 })
+
+test('切股时日线、成交、资讯、公司事件与异动请求均可取消', async () => {
+  const requests = []
+  globalThis.fetch = (url, { signal }) => new Promise((_, reject) => {
+    requests.push({ url, signal })
+    signal.addEventListener('abort', () => reject(signal.reason))
+  })
+  const controller = new AbortController()
+  const { signal } = controller
+  const pending = [
+    api.securitySeries('stock', '600519', { local: true, signal }),
+    api.securitySeries('stock', '600519', { before: '2020-01-01', signal }),
+    api.securityFills('stock', '600519', signal),
+    api.securityNews('stock', '600519', 100, signal),
+    api.holdingEvents(['600519'], signal),
+    api.stockSituations('600519', signal),
+  ]
+  assert.equal(requests.length, 6)
+  const settled = Promise.allSettled(pending)
+  controller.abort()
+  assert.deepEqual(requests.filter((r) => !r.signal.aborted).map((r) => r.url), [])
+  for (const result of await settled) {
+    assert.equal(result.status, 'rejected')
+    assert.equal(result.reason.name, 'AbortError')
+  }
+})
