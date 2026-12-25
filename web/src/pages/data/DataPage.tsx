@@ -1,17 +1,20 @@
 import { refreshCurrentJob, useJobFinishedTransition, useSharedJob } from '../../hooks/jobStatus'
 import { bjClock, bjDateTime, fmtNumber } from '../../fmt'
-import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from '../../jobLabels'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Check, Database, Download, RefreshCw, Settings2, Wrench } from 'lucide-react'
-import { api, ApiError, type DataHealth, type DataHealthDomain, type JobStatus, type Metric, type Series, type SourceHealth } from '../../api'
+import { JOB_TEXT, jobETA, jobLogView, jobProgress } from '../../jobLabels'
+import { useMemo, useState } from 'react'
+import { ArrowRight, Check, ChevronDown, Database, Download, RefreshCw, Settings2, Wrench } from 'lucide-react'
+import { api, ApiError, type DataHealthDomain, type JobStatus, type Metric } from '../../api'
 import EChart from '../../EChart'
 import { metricLine } from '../../charts'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import { Modal } from '../../ui/Modal'
 import { ErrorState, LoadingState, EmptyState } from '../../ui/StateViews'
-import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from '../../ui/HealthDot'
-import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthTone } from '../../dataHealthModel'
+import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
+import { resumeInit } from '../../hooks/useInitStatus'
+import { fetchDataHealth, notifyDataHealthChanged, startHealthFix } from '../../ui/HealthDot'
+import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthProgress, healthTone } from '../../dataHealthModel'
+import { maintenanceKeys } from './maintenanceKeys'
 import { fixConfirmText } from './dataFixConfirm'
 import { anomalyBadge, anomalySections, type AnomalySection } from './dataAnomalyModel'
 import { fixQueue, fixSummary, runFixQueue } from '../../ui/dataBannerModel'
@@ -83,7 +86,7 @@ function AnomalyTable({ sections, fixing, notes, onFix }: {
                         : <span>{row.reason}</span>)}
                     </td>
                     <td className="muted">{row.affects}</td>
-                    <td className="num nowrap">
+                    <td className="num data-anomaly-actions">
                       {row.fix && (
                         <button type="button" className="btn h-7 px-2.5 text-xs" disabled={fixing === row.key} onClick={() => onFix(row.key)}
                           title={row.fix.estimate ? `预计${row.fix.estimate}` : undefined}>
@@ -130,11 +133,11 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
 
 /**
  * 数据健康（V4，方案 11.3；v5 W10 按设计稿 06 重排）：首屏是异常表（每项一个修复，页头“修复全部”按顺序修），
- * 正常的数据域折叠成一行；当前任务一行，日志默认折叠；同步工具、指标来源、请求统计与多源核对收进底部“高级维护”。
+ * 正常的数据域折叠成一行；当前任务一行，日志默认折叠；同步工具、指标来源、请求统计与多源核对收进页头“高级维护”。
  */
 export default function DataPage() {
-  const [health, setHealth] = useState<DataHealth | null>(null)
-  const [healthError, setHealthError] = useState('')
+  const { data: health, error: healthError, refetch: loadHealth } = useQuery(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 5_000 })
+  const [resuming, setResuming] = useState(false)
   const [fixing, setFixing] = useState('')
   const [fixNotes, setFixNotes] = useState<Record<string, { ok: boolean; text: string }>>({})
   const [qualityOpen, setQualityOpen] = useState(false)
@@ -142,9 +145,17 @@ export default function DataPage() {
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [fixAllProgress, setFixAllProgress] = useState<{ done: number; total: number } | null>(null)
   const [fixAllSummary, setFixAllSummary] = useState('')
-  const [metrics, setMetrics] = useState<Metric[]>([])
-  const [selected, setSelected] = useState<string>('')
-  const [series, setSeries] = useState<Series | null>(null)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [picked, setSelected] = useState('')
+  const keys = maintenanceKeys(advancedOpen, metricsOpen, sourcesOpen)
+  const { data: stocks } = useQuery(keys.stocks, api.stockStats)
+  const sources = useQuery(keys.sources, api.sourceHealth)
+  const sourceHealth = sources.data?.items ?? []
+  const metricQuery = useQuery(keys.metrics, api.metrics)
+  const metrics = metricQuery.data
+  const selected = picked || metrics?.find((m) => m.days > 0)?.id || metrics?.[0]?.id || ''
+  const history = useQuery(keys.metrics && selected ? `maintenance:series:${selected}` : null, () => api.series(selected))
+  const series = history.data
   // v4 P18（复评 P2-6）：任务状态读共享缓存（外壳经推送更新），本页不再每 1.2–2.5 秒请求 /api/jobs/current。
   const [job, setJob, rawJob] = useSharedJob()
   const [canceling, setCanceling] = useState(false)
@@ -154,60 +165,26 @@ export default function DataPage() {
   const [savingRoute, setSavingRoute] = useState(false)
   const [routeError, setRouteError] = useState('')
   const [error, setError] = useState('')
-  const [stocks, setStocks] = useState<Awaited<ReturnType<typeof api.stockStats>> | null>(null)
-  const [sourceHealth, setSourceHealth] = useState<SourceHealth[]>([])
   const confirm = useConfirm()
   const toast = useToast()
 
-  const loadStocks = useCallback(() => api.stockStats().then(setStocks, () => {}), [])
-  const loadHealth = useCallback(() => api.dataHealth().then((next) => { setHealth(next); setHealthError('') },
-    (e) => setHealthError(e instanceof Error ? e.message : String(e))), [])
-
-  useEffect(() => {
-    void loadHealth()
-    const onChange = () => void loadHealth()
-    window.addEventListener(DATA_HEALTH_EVENT, onChange)
-    return () => window.removeEventListener(DATA_HEALTH_EVENT, onChange)
-  }, [loadHealth])
-
-  const loadMetrics = useCallback(() => {
-    api.metrics().then(
-      (ms) => {
-        setMetrics(ms)
-        setSelected((cur) => cur || ms.find((m) => m.days > 0)?.id || ms[0]?.id || '')
-      },
-      (e) => setError(e.message),
-    )
-  }, [])
-
-  useEffect(() => {
-    loadMetrics()
-    loadStocks()
-    api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})
-  }, [loadMetrics, loadStocks])
-
-  useEffect(() => {
-    if (!selected) return
-    let stale = false
-    api.series(selected).then(
-      (s) => !stale && setSeries(s),
-      (e) => setError(e.message),
-    )
-    return () => {
-      stale = true
+  async function resume() {
+    setResuming(true)
+    try {
+      await resumeInit()
+      notifyDataHealthChanged()
+    } catch {
+      toast.warn('没能继续初始化，请稍后重试')
+    } finally {
+      setResuming(false)
     }
-  }, [selected])
+  }
 
   const running = job?.state === 'running'
-  // 任务结束：刷新指标、个股统计、数据健康与当前选中的序列。
+  // 关闭的面板没有订阅者，任务结束只标记过期，下次展开时才加载。
   useJobFinishedTransition(rawJob, () => {
-    loadMetrics()
-    loadStocks()
     notifyDataHealthChanged()
-    setSelected((cur) => {
-      if (cur) api.series(cur).then(setSeries, () => {})
-      return cur
-    })
+    queryCache.invalidate((key) => key.startsWith('maintenance:'))
   })
 
   async function fixDomain(domain: DataHealthDomain) {
@@ -263,10 +240,8 @@ export default function DataPage() {
       await api.saveMetricRoute(editingMetric.id, nextRoute)
       toast.success(`已更新「${editingMetric.name}」的数据来源`)
       setEditingMetric(null)
-      loadMetrics()
-      if (selected === editingMetric.id) {
-        api.series(editingMetric.id).then(setSeries, () => {})
-      }
+      queryCache.invalidate('maintenance:metrics')
+      queryCache.invalidate(`maintenance:series:${editingMetric.id}`)
     } catch (e) {
       setRouteError(e instanceof ApiError ? e.message : String(e))
     } finally {
@@ -334,7 +309,7 @@ export default function DataPage() {
     }
   }
 
-  const current = metrics.find((m) => m.id === selected)
+  const current = metrics?.find((m) => m.id === selected)
   const format = useMemo(() => formatter(current?.unit ?? ''), [current?.unit])
   const chartTheme = useChartTheme()
   const currentName = current?.name
@@ -343,8 +318,10 @@ export default function DataPage() {
     [series, currentName, format, chartTheme],
   )
   const groups = groupDomains(health?.domains)
-  const attention = [...groups.problems, ...groups.minor, ...groups.syncing]
-  const sections = anomalySections([...groups.problems, ...groups.minor], groups.syncing)
+  const attention = [...groups.problems, ...groups.minor]
+  const sections = anomalySections(attention)
+  const progress = healthProgress(health, job)
+  const checked = healthCheckedText({ generatedAt: health?.generatedAt })
   const badge = anomalyBadge(groups.problems.length, !!health?.initializing, groups.minor.length)
   const queue = fixQueue(groups.problems)
 
@@ -367,13 +344,13 @@ export default function DataPage() {
     if (!job?.current) return ''
     if (job.current === 'score') return '正在重算市场温度与信号'
     if (job.current === 'stocks') return job.phase === 'watchlist' ? '正在更新自选、持仓与核心 ETF' : '正在同步全市场日线'
-    return metrics.find((x) => x.id === job.current)?.name ?? job.current
+    return metrics?.find((x) => x.id === job.current)?.name ?? job.current
   }, [job, metrics])
 
   return (
     <div className="page">
       <PageHeader title="数据健康" page="data"
-        badge={health && <span className={`tag tag-${badge.tone}`} data-anomaly-count={groups.problems.length}>{badge.text}</span>}
+        badge={attention.length > 0 && <span className={`tag tag-${badge.tone}`} data-anomaly-count={groups.problems.length}>{badge.text}</span>}
         actions={<>
           {queue.length > 0 && (
             <button type="button" className="btn btn-primary" disabled={!!fixAllProgress} onClick={() => void fixAll()}>
@@ -381,6 +358,13 @@ export default function DataPage() {
               {fixAllProgress ? `修复中 ${fixAllProgress.done}/${fixAllProgress.total}` : '修复全部'}
             </button>
           )}
+          <button type="button" className="btn" aria-expanded={advancedOpen} aria-controls="data-maintenance"
+            title="查看最近任务、手动同步、切换来源或核对数据" onClick={() => {
+              setAdvancedOpen(!advancedOpen)
+              setSourcesOpen(false)
+              setMetricsOpen(false)
+              setQualityOpen(false)
+            }}>高级维护</button>
           <button type="button" className="btn" onClick={() => void loadHealth()}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             重新检查
@@ -388,9 +372,15 @@ export default function DataPage() {
         </>} />
 
       {!health && !healthError && <LoadingState rows={2} label="正在检查各项数据…" />}
-      {healthError && !health && <ErrorState error={healthError} onRetry={() => void loadHealth()} />}
+      {healthError !== undefined && <ErrorState error={healthError} onRetry={() => void loadHealth()} />}
       {fixAllSummary && <p className="m-0 text-xs text-[var(--ink-2)]" role="status">{fixAllSummary}</p>}
 
+      {progress && (
+        <div className="panel panel-head" role="status">
+          <strong title={groups.syncing.map((d) => d.label).join('、')}>{progress}</strong>
+          {health?.initPaused && <button type="button" className="btn" disabled={resuming} onClick={() => void resume()}>继续初始化</button>}
+        </div>
+      )}
       {sections.length > 0 && (
         <AnomalyTable sections={sections} fixing={fixing} notes={fixNotes} onFix={(key) => {
           const domain = attention.find((d) => d.domain === key)
@@ -399,11 +389,12 @@ export default function DataPage() {
       )}
 
       {groups.healthy.length > 0 && (
-        <details className="panel overflow-hidden" open={attention.length === 0}>
-          <summary className="panel-head cursor-pointer">
+        <details className="panel overflow-hidden group" data-health-summary="">
+          <summary className="panel-head cursor-pointer" title={healthCheckedText(health)}>
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--ok)]" aria-hidden />
-            <strong>{attention.length ? `其余 ${groups.healthy.length} 项正常` : `全部 ${groups.healthy.length} 项正常`}</strong>
-            {health && <span className="muted mono text-xs">{healthCheckedText(health)}</span>}
+            <strong>{attention.length || progress ? `其余 ${groups.healthy.length} 项正常` : `${groups.healthy.length} 项全部正常`}</strong>
+            {checked && <span className="muted mono">· {checked}</span>}
+            <ChevronDown className="ml-auto h-4 w-4 group-open:rotate-180" aria-hidden />
           </summary>
           <div className="table-scroll">
             <table className="table static">
@@ -430,28 +421,27 @@ export default function DataPage() {
         </div>
       )}
 
-      {job && (
+      {job && (running || advancedOpen) && (
         <section className="panel job data-job overflow-hidden" aria-label="当前同步任务" data-ux-block="job-log">
           <div className="job-head">
             <span className={`tag tag-${job.state === 'done' ? 'ok' : job.state === 'running' ? 'muted' : job.state === 'partial' ? 'warn' : 'bad'}`}>
               {job.cancelRequested ? '正在取消' : STATE_TEXT[job.state]}
             </span>
             <strong>
-              {JOB_TEXT[job.kind] ?? job.kind} #{job.id}
+              {JOB_TEXT[job.kind] ?? '数据同步'}
             </strong>
             <HelpTip helpKey="job-log" label="当前同步任务" />
-            <span className="muted mono">{job.done}/{job.total}</span>
+            {jobProgress(job) && <span className="muted mono">{jobProgress(job)}</span>}
             {running && (
               <span className="muted">
-                {jobPhaseLabel(job)}
-                {currentJobLabel && ` · ${currentJobLabel}`}
+                {currentJobLabel}
                 {jobETA(job) && ` · 剩余 ${jobETA(job)}`}
               </span>
             )}
             {job.startedAt && <time className="muted small mono" dateTime={job.startedAt}>{bjClock(job.startedAt)}</time>}
             {job.cancelable && job.state === 'running' && <button type="button" className="btn" disabled={canceling} onClick={() => void cancelCurrentJob(job.id)}>{canceling ? '正在取消…' : '取消任务'}</button>}
           </div>
-          {running && (
+          {running && job.total > 0 && (
             <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.done}>
               <div style={{ width: `${job.total ? (job.done / job.total) * 100 : 0}%` }} />
             </div>
@@ -465,18 +455,7 @@ export default function DataPage() {
         </section>
       )}
 
-      {/* v5 W10（设计稿 06）：维护工具、指标来源、请求统计与多源核对都收进底部默认折叠的“高级维护”，日常不用打开。 */}
-      <details className="panel overflow-hidden" data-ux-block="advanced-maint" data-help-key="advanced-maint" onToggle={(e) => {
-        const open = e.currentTarget.open
-        setAdvancedOpen(open)
-        if (!open) { setMetricsOpen(false); setQualityOpen(false) }
-      }}>
-        <summary className="panel-head cursor-pointer">
-          <Wrench className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
-          <strong>高级维护</strong>
-          <span className="muted text-xs">手动回填 · 来源切换 · 多源核对</span>
-        </summary>
-        {advancedOpen && <div className="grid gap-3 border-t border-[var(--line)] p-3">
+      {advancedOpen && <section id="data-maintenance" className="panel grid gap-3 p-3" aria-label="高级维护" data-ux-block="advanced-maint" data-help-key="advanced-maint">
       <section className="data-maint-block" aria-label="同步与回填工具">
         <h3 className="data-maint-title">同步与回填工具</h3>
         <div className="grid gap-3">
@@ -513,6 +492,9 @@ export default function DataPage() {
 
       <details className="data-maint-block" onToggle={(e) => setMetricsOpen(e.currentTarget.open)}>
         <summary className="data-maint-title cursor-pointer">核心指标来源与历史</summary>
+      {metricQuery.loading && <LoadingState inline label="正在读取指标…" />}
+      {metricQuery.error !== undefined && <ErrorState error={metricQuery.error} onRetry={() => void metricQuery.refetch()} />}
+      {history.error !== undefined && <ErrorState error={history.error} onRetry={() => void history.refetch()} />}
       {/* 核心指标列表（隐藏一切内部英文代码标识，支持可视化修改数据来源） */}
       <section className="mt-2 overflow-hidden">
         <div className="table-scroll">
@@ -528,7 +510,7 @@ export default function DataPage() {
               </tr>
             </thead>
             <tbody>
-              {metrics.map((m) => {
+              {metrics?.map((m) => {
                 const primary = m.sources.find((source) => source.source === m.route[0])
                 const shortPrimary = !m.derived && !!m.route[0] && m.days > 0 && (primary?.days ?? 0) / m.days < 0.05
                 const labels = m.routeLabels ?? m.route ?? []
@@ -601,7 +583,8 @@ export default function DataPage() {
         </div>
       </section>
 
-      {metricsOpen && current && (
+      {history.loading && <LoadingState inline label="正在读取历史数据…" />}
+      {metricsOpen && current && series && (
         <section className="panel mt-3">
           <div className="chart-head">
             <strong>{current.name} · 历史数据预览</strong>
@@ -621,18 +604,19 @@ export default function DataPage() {
 
       </details>
 
-      <details className="data-maint-block">
+      <details className="data-maint-block" onToggle={(e) => setSourcesOpen(e.currentTarget.open)}>
         <summary className="data-maint-title cursor-pointer">数据源请求统计</summary>
-        <div className="flex justify-end px-1"><button type="button" className="btn btn-ghost text-xs" onClick={() => api.sourceHealth().then((report) => setSourceHealth(report.items), () => {})}>刷新</button></div>
-        {sourceHealth.length === 0 ? <p className="muted m-0 px-1 pb-2 text-xs">还没有请求样本</p> : <div className="table-scroll"><table className="table static"><thead><tr><th>主机</th><th className="num">请求</th><th className="num">成功率</th><th className="num">403 / 501</th><th className="num">最近延迟</th><th>最近状态</th></tr></thead><tbody>{sourceHealth.map((item) => <tr key={item.host}><td className="mono text-xs">{item.host}</td><td className="num mono">{item.requests}</td><td className="num mono">{item.requests ? `${fmtNumber(item.successes / item.requests * 100, 1)}%` : ''}</td><td className="num mono">{item.forbidden} / {item.notImplemented}</td><td className="num mono">{item.lastMs} ms</td><td><span className={`tag ${item.lastStatus >= 200 && item.lastStatus < 300 ? 'tag-ok' : 'tag-warn'}`}>{item.lastStatus || '网络错误'}</span></td></tr>)}</tbody></table></div>}
+        <div className="flex justify-end px-1"><button type="button" className="btn btn-ghost text-xs" onClick={() => void sources.refetch()}>刷新</button></div>
+        {sources.error !== undefined ? <ErrorState error={sources.error} onRetry={() => void sources.refetch()} />
+          : sources.loading ? <LoadingState inline label="正在读取请求统计…" />
+          : sourceHealth.length === 0 ? <p className="muted m-0 px-1 pb-2 text-xs">还没有请求样本</p> : <div className="table-scroll"><table className="table static"><thead><tr><th>主机</th><th className="num">请求</th><th className="num">成功率</th><th className="num">403 / 501</th><th className="num">最近延迟</th><th>最近状态</th></tr></thead><tbody>{sourceHealth.map((item) => <tr key={item.host}><td className="mono text-xs">{item.host}</td><td className="num mono">{item.requests}</td><td className="num mono">{item.requests ? `${fmtNumber(item.successes / item.requests * 100, 1)}%` : ''}</td><td className="num mono">{item.forbidden} / {item.notImplemented}</td><td className="num mono">{item.lastMs} ms</td><td><span className={`tag ${item.lastStatus >= 200 && item.lastStatus < 300 ? 'tag-ok' : 'tag-warn'}`}>{item.lastStatus || '网络错误'}</span></td></tr>)}</tbody></table></div>}
       </details>
 
       <details className="data-maint-block" onToggle={(e) => setQualityOpen(e.currentTarget.open)}>
         <summary className="data-maint-title cursor-pointer">日线缺口与多源核对<span className="muted ml-2 text-xs font-normal">展开时扫描，约 1–3 秒</span></summary>
         {qualityOpen && <div className="pt-2"><QualityDetails job={job} onJob={setJob} /></div>}
       </details>
-        </div>}
-      </details>
+      </section>}
 
       {/* 可视化切换指标数据来源弹窗 */}
       {editingMetric && (

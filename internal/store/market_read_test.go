@@ -100,7 +100,7 @@ func TestBarDaysFollowWrites(t *testing.T) {
 	check("更晚的一天")
 	save("600000", "2020-01-02")
 	check("更早的一天")
-	if _, err := s.InsertMissingBars(ctx, "600001", "t", []ds.StockBar{{Date: "2019-01-02", Close: 1, Mult: 1}, {Date: "2025-07-01", Close: 1, Mult: 1}}); err != nil {
+	if _, err := s.InsertMissingBars(ctx, "600001", "t", []ds.StockBar{{Date: "2019-01-02", Close: 1, Mult: 1}, {Date: "2025-07-01", Close: 1, Mult: 1}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("补缺")

@@ -154,7 +154,7 @@ func (p *Pusher) expiry(ctx context.Context, out Outgoing, now time.Time) time.T
 		return end
 	}
 	local := now.In(ds.Shanghai)
-	_, deadline := scheduleWindow(ctx, p.store, 17*time.Hour+30*time.Minute, 22*time.Hour)
+	_, deadline := ScheduleWindow(ctx, p.store, DefaultScheduleStart, DefaultScheduleDeadline)
 	limit := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, ds.Shanghai).Add(deadline)
 	if grace := now.Add(dailyGrace); grace.After(limit) {
 		limit = grace

@@ -188,7 +188,7 @@ func (s *Server) configPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pinProtectedConfig(next, prev)
-	// PATCH 不碰 AI 分区与代理：密钥按“空则保留库内已有”写、不重建 AI 客户端，避免读取密钥失败时误删。
+	// PATCH 不碰 AI 分区与代理：不写独立密钥行、不重建 AI 客户端，避免读取密钥失败时误删。
 	hotApplied, warnings, err := s.commitConfig(r.Context(), next, "config.patch", false)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)

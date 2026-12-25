@@ -54,3 +54,19 @@ func TestMultiFactorPriceLimitBlocksTrades(t *testing.T) {
 		t.Fatalf("600002 should still be held after limit-down: NAV %v", res.Equity[22])
 	}
 }
+
+func TestMultiFactorBeijingLimit(t *testing.T) {
+	days := mfDays(30)
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}}
+	f.cross[days[0]] = []MFStock{stock("920001", .3), stock("920002", .2), stock("600001", .1)}
+	f.bars["920001"] = flatBars(days, map[int]float64{1: 13}, 10)
+	f.bars["920002"] = flatBars(days, map[int]float64{1: 11}, 10)
+	f.bars["600001"] = flatBars(days, nil, 10)
+	res, err := RunMultiFactor(t.Context(), f, mfSpec(), days, benchOf(days))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rebalances) == 0 || !slices.Equal(res.Rebalances[0].LimitBuys, []string{"920001"}) {
+		t.Fatalf("rebalances: %+v", res.Rebalances)
+	}
+}

@@ -2,9 +2,13 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
+	"maps"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -82,6 +86,18 @@ type mydayResponse struct {
 	Rows     []mydayRow     `json:"rows"`   // 有情况的在前，没情况的在后
 	Holdings mydayHoldings  `json:"holdings"`
 	Sources  map[string]any `json:"sources"` // 各原因来源是否可用（异动采集中、报价失败等），前端写进页脚
+	// Proposals：等主人处理的调仓提案，最新的在前；没有时不带这个字段。不进缓存，批准或忽略后马上就变。
+	Proposals []mydayProposal `json:"proposals,omitempty"`
+}
+
+// mydayProposal 是首页提醒用的一份待处理提案；清单在点开预览时再取。
+type mydayProposal struct {
+	ID          int64  `json:"id"`
+	AccountID   int64  `json:"accountId"`
+	AccountName string `json:"accountName"`
+	Strategy    string `json:"strategy"`
+	SignalDate  string `json:"signalDate"`
+	Orders      int    `json:"orders"`
 }
 
 // mydaySec 是一只“我的”证券。
@@ -281,7 +297,50 @@ func (s *Server) homeMyDay(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	out := *resp // 缓存里的那份是共用的，不改它
+	if out.Proposals, err = s.mydayProposals(r.Context()); err != nil {
+		log.Printf("web: my-day proposals: %v", err)
+		out.Sources = maps.Clone(out.Sources)
+		out.Sources["proposals"] = map[string]any{"available": false, "reason": "待处理提案暂时读不到，请到持仓页看"}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// mydayProposals 列出全部模拟账户里待审批的提案。
+func (s *Server) mydayProposals(ctx context.Context) ([]mydayProposal, error) {
+	items, err := s.store.PendingSimProposals(ctx)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	keys := make([]string, 0, len(items))
+	for _, p := range items {
+		if p.StrategyKey != "" {
+			keys = append(keys, p.StrategyKey)
+		}
+	}
+	names, err := job.StrategyKeyNames(ctx, s.store, keys)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := s.store.SimAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accountNames := map[int64]string{}
+	for _, a := range accounts {
+		accountNames[a.ID] = a.Name
+	}
+	out := make([]mydayProposal, 0, len(items))
+	for _, p := range items {
+		var plan struct {
+			Orders []json.RawMessage `json:"orders"`
+		}
+		if err := json.Unmarshal(p.Plan, &plan); err != nil {
+			return nil, fmt.Errorf("提案 %d 的清单读不出来：%w", p.ID, err)
+		}
+		out = append(out, mydayProposal{ID: p.ID, AccountID: p.AccountID, AccountName: accountNames[p.AccountID], Strategy: names[p.StrategyKey], SignalDate: p.SignalDate, Orders: len(plan.Orders)})
+	}
+	return out, nil
 }
 
 func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
@@ -484,9 +543,9 @@ func dayStartMS(local time.Time) int64 {
 // funds 是自选与持仓里的场内基金（代码 → 名称），资讯只认标题里点了它名字或代码的（newsReasons）。
 func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[string]bool, funds map[string]string, local time.Time, sources map[string]any) map[string][]mydayReason {
 	out := map[string][]mydayReason{}
-	// 盘中异动（V2 采集缓冲，按代码合并成“异动 ×N · 最新一条”）。
+	// 盘中异动（V2 采集缓冲，按代码合并成“14:09 大单卖出 1159 手 等 23 条”）。
 	if s.tdxMonitor != nil {
-		res := s.tdxMonitor.Unusual(ctx, 200, mine, true)
+		res, unusual := s.tdxMonitor.UnusualByCode(ctx, mine)
 		switch {
 		case !res.Available:
 			sources["unusual"] = map[string]any{"available": false, "reason": res.Reason}
@@ -494,7 +553,12 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 			sources["unusual"] = map[string]any{"available": false, "reason": fmt.Sprintf("盘中异动采集中（已用 %d 秒）", res.ElapsedSec)}
 		default:
 			sources["unusual"] = map[string]any{"available": true}
-			out = mergeReasons(out, unusualReasons(res.Items))
+			// 开盘前拿到的还是上一交易日的异动：写上日期，“14:09”才不会被当成今天的。
+			day := ""
+			if len(res.Day) == 10 && res.Day != local.Format(time.DateOnly) {
+				day = res.Day[5:]
+			}
+			out = mergeReasons(out, unusualReasons(unusual, day))
 		}
 	}
 	since := dayStartMS(local)
@@ -546,47 +610,38 @@ func moveReasons(code, name, day string, price, pre float64) []mydayReason {
 	return nil
 }
 
-// unusualReasons 把同一只股票的多条异动合成一条：“异动 ×N · 最新一条的白话”。
-func unusualReasons(items []job.UnusualItem) map[string][]mydayReason {
-	type agg struct {
-		n      int
-		latest job.UnusualItem
-	}
-	by := map[string]*agg{}
-	for _, it := range items {
-		a := by[it.Code]
-		if a == nil {
-			a = &agg{latest: it}
-			by[it.Code] = a
-		}
-		a.n++
-		if it.Time > a.latest.Time {
-			a.latest = it
-		}
-	}
+// unusualPrice 是异动白话开头的成交价（“8.98 元大单卖出 1.8 万手”），标签里去掉，悬停里保留。
+var unusualPrice = regexp.MustCompile(`^[\d.]+ 元`)
+
+// unusualReasons 把每只股票的异动写成一条：标签写最近一条的时间、内容和总条数（“14:09 大单卖出 1159 手 等 23 条”），
+// 带价格的原句放悬停。day 是异动所在的日期（MM-DD），今天的为空。
+func unusualReasons(by map[string]job.UnusualCount, day string) map[string][]mydayReason {
 	out := map[string][]mydayReason{}
 	for code, a := range by {
-		text := strings.TrimSpace(a.latest.Text)
+		text := strings.TrimSpace(a.Latest.Text)
 		if text == "" {
-			text = strings.TrimSpace(a.latest.Desc)
+			text = strings.TrimSpace(a.Latest.Desc)
 		}
-		label := "异动"
-		if a.n > 1 {
-			label = fmt.Sprintf("异动 ×%d", a.n)
+		clock := strings.TrimSpace(day + " " + shortClock(a.Latest.Time))
+		label := strings.TrimSpace(clock + " " + clipRunes(unusualPrice.ReplaceAllString(text, ""), 20))
+		detail := clipRunes(text, 40)
+		if a.N > 1 {
+			label += fmt.Sprintf(" 等 %d 条", a.N)
+			detail += fmt.Sprintf("（共 %d 条盘中异动）", a.N)
 		}
 		tone := ""
 		switch {
-		case a.latest.Dir > 0:
+		case a.Latest.Dir > 0:
 			tone = "up"
-		case a.latest.Dir < 0:
+		case a.Latest.Dir < 0:
 			tone = "down"
 		}
 		// 大盘股每天都有几条大单异动，10 条以上才算“需要看”。
 		sev := 1
-		if a.n >= 10 {
+		if a.N >= 10 {
 			sev = 2
 		}
-		out[code] = append(out[code], mydayReason{Kind: "unusual", Tone: tone, Text: label, Detail: clipRunes(text, 40), Sev: sev, Time: shortClock(a.latest.Time)})
+		out[code] = append(out[code], mydayReason{Kind: "unusual", Tone: tone, Text: label, Detail: detail, Sev: sev, Time: clock})
 	}
 	return out
 }
@@ -936,7 +991,12 @@ func sortReasons(rs []mydayReason) {
 	sort.SliceStable(rs, func(i, j int) bool { return rs[i].Sev > rs[j].Sev })
 }
 
-// sortMyDayRows：严重度高的在前；同级按原因条数、涨跌幅绝对值，持仓先于自选。
+// atLimit 报告这一行现在是不是涨停或跌停（moveReasons 只给涨跌停 3 级）。
+func atLimit(row mydayRow) bool {
+	return slices.ContainsFunc(row.Reasons, func(r mydayReason) bool { return r.Kind == "move" && r.Sev >= 3 })
+}
+
+// sortMyDayRows：涨停、跌停的在最前；其余严重度高的在前，同级按原因条数、涨跌幅绝对值，持仓先于自选。
 func sortMyDayRows(rows []mydayRow) {
 	abs := func(p *float64) float64 {
 		if p == nil {
@@ -946,6 +1006,9 @@ func sortMyDayRows(rows []mydayRow) {
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
+		if la, lb := atLimit(a), atLimit(b); la != lb {
+			return la
+		}
 		if a.Sev != b.Sev {
 			return a.Sev > b.Sev
 		}
@@ -1012,7 +1075,7 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	return out
 }
 
-// mydaySignature 是“我的今天”原因来源的指纹（异动条数、最新相关资讯、最新告警），变化时通知前端重取。
+// mydaySignature 是“我的今天”原因来源的指纹（每只股票的异动条数和最近一条、最新相关资讯、最新告警、待处理提案），变化时通知前端重取。
 func (s *Server) mydaySignature(ctx context.Context) string {
 	mine, _, _ := s.loadMine(ctx)
 	codes := make([]string, 0, len(mine))
@@ -1024,8 +1087,12 @@ func (s *Server) mydaySignature(ctx context.Context) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "n%d", len(mine))
 	if s.tdxMonitor != nil && len(mineCodes) > 0 {
-		res := s.tdxMonitor.Unusual(ctx, 200, mineCodes, true)
-		fmt.Fprintf(&b, "|u%d", len(res.Items))
+		res, unusual := s.tdxMonitor.UnusualByCode(ctx, mineCodes)
+		fmt.Fprintf(&b, "|u%s", res.Day)
+		for _, code := range slices.Sorted(maps.Keys(unusual)) {
+			c := unusual[code]
+			fmt.Fprintf(&b, ";%s:%d:%s:%s", code, c.N, c.Latest.Time, c.Latest.Text)
+		}
 	}
 	if len(codes) > 0 {
 		if news, err := s.store.News(ctx, store.NewsQuery{Codes: codes, SinceTS: dayStartMS(s.now().In(ds.Shanghai)), Limit: 1}); err == nil && len(news) > 0 {
@@ -1034,6 +1101,11 @@ func (s *Server) mydaySignature(ctx context.Context) string {
 	}
 	if logs, err := s.store.PriceAlertLogs(ctx, 1); err == nil && len(logs) > 0 {
 		fmt.Fprintf(&b, "|a%d", logs[0].ID)
+	}
+	if items, err := s.store.PendingSimProposals(ctx); err == nil {
+		for _, p := range items {
+			fmt.Fprintf(&b, "|p%d", p.ID)
+		}
 	}
 	return b.String()
 }

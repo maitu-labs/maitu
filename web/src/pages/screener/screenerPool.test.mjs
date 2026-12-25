@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SCREENER_MIN_POOL, screenerEmptyKind, screenerPoolTooThin } from './screenerPool.ts'
+import { currentResult, priceDigits, SCREENER_MIN_POOL, screenerEmptyKind, screenerPoolTooThin } from './screenerPool.ts'
 
 test('a pool of a few watched stocks is too thin; empty and full pools are handled elsewhere', () => {
   assert.equal(screenerPoolTooThin(4, false), true)
@@ -21,4 +21,21 @@ test('an empty result table says loading while the query is in flight, not "no m
   assert.equal(screenerEmptyKind(false, false, ''), 'loading')
   assert.equal(screenerEmptyKind(false, false, '请求超时'), 'failed')
   assert.equal(screenerEmptyKind(false, true, ''), 'empty')
+})
+
+test('日期、条件或排序变化立即隐藏旧结果，只有匹配当前条件的响应可供导出', () => {
+  const filters = { asOf: '', sort: 'mv', mvMin: '50' }
+  const result = { filters, items: [{ code: '510300' }] }
+  assert.equal(currentResult(result, filters), result)
+  for (const change of [{ asOf: '2025-01-03' }, { mvMin: '100' }, { sort: 'ret20' }]) {
+    const next = { ...filters, ...change }
+    assert.equal(currentResult(result, next), null)
+    assert.equal(currentResult(null, next), null)
+    assert.equal(currentResult({ ...result, filters: next }, next).items.length, 1)
+  }
+})
+
+test('混合导出逐行使用表格价格精度', () => {
+  assert.equal((1.234).toFixed(priceDigits('fund')), '1.234')
+  assert.equal((12.3).toFixed(priceDigits('stock')), '12.30')
 })
