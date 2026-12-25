@@ -399,7 +399,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 			outExt = append(outExt, ext[i])
 		}
 	}
-	if len(outExt) > 0 {
+	if len(outExt) > 0 && !ds.ReturnRequestExt(ctx, outExt) {
 		s.mu.Lock()
 		if s.ext == nil {
 			s.ext = map[string][]ds.StockExt{}
