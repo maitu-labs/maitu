@@ -139,24 +139,13 @@ func (r *Runner) runValuationJob(ctx context.Context, id int64, full bool) *Stat
 
 // valuationAfterSync 在日常全市场日线同步之后顺带更新估值（限时；首次回填没做完时下次接着做）。失败只记日志。
 func (r *Runner) valuationAfterSync(ctx context.Context) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || r.valuationSource(ctx) == nil {
 		return
-	}
-	// 没有联网源时也能用本地原料补最新日。完全没有原料时保持全市场任务的原阶段。
-	if r.valuationSource(ctx) == nil {
-		have, err := r.store.ShareCodes(ctx)
-		if err != nil {
-			r.logf("读取本地股本失败：%v", err)
-			return
-		}
-		if len(have) == 0 {
-			return
-		}
 	}
 	r.update(func(s *Status) { s.Phase = "valuation" })
 	budget, cancel := context.WithTimeout(ctx, valuationDailyBudget)
 	defer cancel()
-	res, err := r.syncValuation(budget, ctx, valuationOpts{daily: true})
+	res, err := r.syncValuation(budget, ctx, valuationOpts{})
 	switch {
 	case err != nil && ctx.Err() == nil && budget.Err() == nil:
 		r.logf("✗ 个股估值：%v", err)
@@ -169,15 +158,13 @@ func (r *Runner) valuationAfterSync(ctx context.Context) {
 }
 
 type valuationOpts struct {
-	full  bool
-	daily bool
+	full bool
 }
 
 type valuationResult struct {
 	complete             bool
 	files, filesFailed   int
 	shares, sharesFailed int
-	latest               int   // 单独先算最新截面的股票数
 	codes                int   // 本次计算的股票数
 	rows                 int64 // 写入的行数
 	pending              int   // 还没算到最新日线的股票数
@@ -188,9 +175,6 @@ type valuationResult struct {
 
 func (v valuationResult) summary() string {
 	s := fmt.Sprintf("财报文件更新 %d 个、股本补齐 %d 只、估值计算 %d 只（%d 行）", v.files, v.shares, v.codes, v.rows)
-	if v.latest > 0 {
-		s += fmt.Sprintf("，优先更新最新截面 %d 只", v.latest)
-	}
 	if v.filesFailed > 0 || v.sharesFailed > 0 {
 		s += fmt.Sprintf("；失败：财报文件 %d 个、股本 %d 只（下次重试）", v.filesFailed, v.sharesFailed)
 	}
@@ -202,29 +186,11 @@ func (v valuationResult) summary() string {
 
 // syncValuation 执行三步；ctx 结束（分片到时、限时或取消）时停止拉取与计算，已写入的保留。落库用 saveCtx。
 func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts) (res valuationResult, err error) {
-	began := r.now()
-	// 先算当日，再访问网络。已经完成历史重算的股票也要跟上新交易日。
-	if opts.daily {
-		targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
-		if err != nil {
-			return res, err
-		}
-		have, err := r.store.ShareCodes(saveCtx)
-		if err != nil {
-			return res, err
-		}
-		if err := r.refreshLatest(ctx, saveCtx, targets, have, true, &res); err != nil || ctx.Err() != nil {
-			return res, err
-		}
-	}
 	src := r.valuationSource(ctx)
 	if src == nil {
-		if opts.daily {
-			res.complete = true
-			return res, nil
-		}
 		return res, ErrNoValuationInputs
 	}
+	began := r.now()
 	finOK, err := r.syncFinFiles(ctx, saveCtx, src, &res)
 	if err != nil {
 		return res, err
@@ -244,7 +210,7 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 	if ctx.Err() != nil {
 		return res, nil
 	}
-	if err := r.computeValuation(ctx, saveCtx, targets, opts, finOK, &res); err != nil {
+	if err := r.computeValuation(ctx, saveCtx, targets, opts.full, finOK, &res); err != nil {
 		return res, err
 	}
 	res.complete = ctx.Err() == nil && res.pending == 0 && res.filesFailed == 0 && res.sharesFailed == 0
@@ -494,12 +460,9 @@ func (r *Runner) syncShares(ctx, saveCtx context.Context, src ds.ValuationSource
 }
 
 // computeValuation 逐批计算并写入。finOK=false（财报文件没下全）时不做首次计算，只续算已有估值的股票。
-func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.ValuationTarget, opts valuationOpts, finOK bool, res *valuationResult) error {
+func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.ValuationTarget, full, finOK bool, res *valuationResult) error {
 	have, err := r.store.ShareCodes(saveCtx)
 	if err != nil {
-		return err
-	}
-	if err := r.refreshLatest(ctx, saveCtx, targets, have, false, res); err != nil || ctx.Err() != nil {
 		return err
 	}
 	start := dateInt(ValuationFrom)
@@ -512,73 +475,32 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		}
 		f := start
 		switch {
-		case opts.daily && upgradeValuationTarget(t):
-			// 新财报可能已使刚才的最新截面失效，refreshLatest 已按新版本重算。历史留给后台分片。
+		case t.LastVal == 0 && !finOK:
 			continue
-		case opts.full:
-		case t.LastVal == 0:
-			if !finOK {
-				continue
-			}
-		case t.LastVal >= t.LastBar && (t.Revision == 0 || t.DirtyAfter >= t.LastBar):
+		case full, t.LastVal == 0:
+		case t.LastVal >= t.LastBar && (t.DirtyAfter == 0 || t.DirtyAfter >= t.LastBar):
 			continue
 		default:
 			f = max(start, addDaysInt(t.LastVal, -valuationRevisitDays))
 		}
-		if t.Revision != 0 {
+		// 日常增量保留升级订正任务（DirtyAfter=0），只有整段重算才能清掉。
+		if t.Revision != 0 && (full || t.DirtyAfter != 0) {
 			versions[t.Code] = t.Revision
-			if t.DirtyAfter == 0 {
-				f = start
-			} else {
-				f = max(start, min(f, addDaysInt(t.DirtyAfter, 1)))
+			if t.DirtyAfter != 0 {
+				f = min(f, max(start, addDaysInt(t.DirtyAfter, 1)))
 			}
 		}
 		from[t.Code] = f
 		codes = append(codes, t.Code)
 	}
-	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, nil, res)
-}
-
-// refreshLatest 先只读取每只股票的最后一根日线。每批单独提交，重启或切片后跳过已完成的版本。
-func (r *Runner) refreshLatest(ctx, saveCtx context.Context, targets []store.ValuationTarget, have map[string]bool, fillMissing bool, res *valuationResult) error {
-	resume := map[string]int{}
-	var codes []string
-	from := map[string]int{}
-	versions := map[string]int64{}
-	for _, t := range targets {
-		if !have[t.Code] {
-			continue
-		}
-		upgrade := upgradeValuationTarget(t)
-		missing := fillMissing && t.LastVal < t.LastBar
-		if (upgrade && t.LatestDay < t.LastBar) || missing {
-			// 最新截面会推进 LastVal。记住原来的增量起点，避免联网超时后把中间缺口当作已算。
-			if missing && !upgrade {
-				after := addDaysInt(dateInt(ValuationFrom), -1)
-				if t.LastVal > 0 {
-					after = max(after, addDaysInt(t.LastVal, -valuationRevisitDays-1))
-				}
-				resume[t.Code] = after
-			}
-
-			codes = append(codes, t.Code)
-			from[t.Code], versions[t.Code] = t.LastBar, t.Revision
-		}
-	}
-	return r.runValuationBatches(ctx, saveCtx, codes, from, versions, resume, res)
-}
-
-func (r *Runner) runValuationBatches(ctx, saveCtx context.Context, codes []string, from map[string]int, versions map[string]int64, resume map[string]int, res *valuationResult) error {
-	latest := resume != nil
 	res.pending = len(codes)
 	if len(codes) == 0 {
 		return nil
 	}
 	r.logf("个股估值：%d 只股票需要计算", len(codes))
 	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, computeCurrent })
-	before := res.rows
 	defer func() {
-		if res.rows > before {
+		if res.rows > 0 {
 			r.stocksUpdated()
 			r.mu.Lock()
 			callbacks := slices.Clone(r.onValuationUpdated)
@@ -602,21 +524,12 @@ func (r *Runner) runValuationBatches(ctx, saveCtx context.Context, codes []strin
 				out[code] = stockval.Compute(bars, in.Shares[code], in.Reports[code])
 			}
 		}
-		var n int64
-		if latest {
-			n, err = r.store.SaveLatestValuation(saveCtx, out, versions, resume)
-		} else {
-			n, err = r.store.SaveComputedValuation(saveCtx, out, versions)
-		}
+		n, err := r.store.SaveComputedValuation(saveCtx, out, versions)
 		if err != nil {
 			return err
 		}
 		res.rows += n
-		if latest {
-			res.latest += len(part)
-		} else {
-			res.codes += len(part)
-		}
+		res.codes += len(part)
 		res.pending -= len(part)
 		r.update(func(s *Status) { s.Done += len(part) })
 	}
@@ -689,25 +602,4 @@ func finFileDue(f ds.FinFile, known store.FinFileState, now time.Time) bool {
 		return age >= finOpenRefresh
 	}
 	return age >= finClosedRefresh
-}
-
-func upgradeValuationTarget(t store.ValuationTarget) bool {
-	return t.Revision != 0 && t.DirtyAfter == 0
-}
-
-// valuationHistorySlice 只用本地原料。每批提交时清理对应版本，片间释放任务槽。
-func (r *Runner) valuationHistorySlice(ctx context.Context) (res valuationResult, err error) {
-	slice, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	targets, err := r.store.ValuationTargets(ctx, ValuationFrom)
-	if err != nil {
-		return res, err
-	}
-	targets = slices.DeleteFunc(targets, func(v store.ValuationTarget) bool { return !upgradeValuationTarget(v) })
-	if err = r.computeValuation(slice, ctx, targets, valuationOpts{}, true, &res); err != nil {
-		return res, err
-	}
-	pending, err := r.store.ValuationHistoryPending(ctx)
-	res.complete = err == nil && !pending
-	return res, err
 }

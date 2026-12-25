@@ -229,7 +229,7 @@ func TestValuationPendingSurvivesRestartAndStaleBatch(t *testing.T) {
 	}
 }
 
-func TestPendingValuationBlocksRank(t *testing.T) {
+func TestPendingValuationKeepsRank(t *testing.T) {
 	ctx := t.Context()
 	st := openOHLCStore(t)
 	day := "2025-05-06"
@@ -245,11 +245,8 @@ func TestPendingValuationBlocksRank(t *testing.T) {
 	if err := st.SaveFactorRanks(ctx, day, map[string]float64{"600000": 55}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := st.BuildFactorRanks(ctx, day); n != 0 || err == nil {
-		t.Errorf("历史重算中仍生成排名 %d %v", n, err)
-	}
 	date, _ := time.Parse(time.DateOnly, day)
-	if rank, err := st.StockFactorRank(ctx, "600000", date); err != nil || rank != nil {
-		t.Fatalf("历史重算中仍读出旧排名 %v %v", rank, err)
+	if rank, err := st.StockFactorRank(ctx, "600000", date); err != nil || rank == nil || *rank != 55 {
+		t.Fatalf("订正前应继续使用当日排名 %v %v", rank, err)
 	}
 }

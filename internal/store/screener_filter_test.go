@@ -4,9 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
@@ -294,64 +292,5 @@ func TestMultiFactorScreenCodesUseOnlyDataUpToDecisionDate(t *testing.T) {
 	}
 	if _, err := src.ScreenCodes(ctx, "", f); err == nil {
 		t.Fatal("空决策日会落到最新快照，必须拒绝")
-	}
-}
-
-func TestScreenerPendingValuationPercentiles(t *testing.T) {
-	ctx := t.Context()
-	s := openFactorStore(t)
-	upsertKinds(t, s, map[string]string{"000001": "stock", "000002": "stock"})
-	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	var bars []ds.StockBar
-	var ext []ds.StockExt
-	for i := range 80 {
-		day := start.AddDate(0, 0, i).Format(time.DateOnly)
-		bars = append(bars, ds.StockBar{Date: day, Close: 10, Mult: 1})
-		ext = append(ext, ds.StockExt{Date: day, PETTM: new(10.0), PB: new(2.0), TotalMV: new(1e9)})
-	}
-	if err := s.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"000001": bars, "000002": bars}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SaveStockExt(ctx, map[string][]ds.StockExt{"000001": ext, "000002": ext}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SaveShareChanges(ctx, map[string][]ds.ShareChange{"000001": {{Date: "2020-01-01", Total: 10}}}); err != nil {
-		t.Fatal(err)
-	}
-	rows, _, err := s.BuildScreenerSnapshot(ctx)
-	if err != nil || len(rows) != 2 || rows[0].PEPct5Y == nil {
-		t.Fatalf("预热旧快照 %+v %v", rows, err)
-	}
-	preset := screen.Filter{PEPctMax: new(100.0)}
-	source := s.MultiFactorSource("2025-01-01", "2025-03-31")
-	source.SaveScreens([]screen.Filter{preset})
-	if _, err := source.ScreenCodes(ctx, bars[70].Date, preset); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.duck.Exec("INSERT INTO valuation_pending(code,after_day,revision) VALUES ('000001',0,1)"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := source.ScreenCodes(ctx, bars[70].Date, preset); err != ErrValuationPercentilesPending {
-		t.Errorf("沿用了旧的分位筛选结果 %v", err)
-	}
-	for _, day := range []string{"", bars[70].Date} {
-		rows, _, err := s.BuildScreenerSnapshotAt(ctx, day)
-		if err != nil || len(rows) != 2 || rows[0].PEPct5Y != nil || rows[0].PBPct5Y != nil || rows[0].PETTM == nil || rows[1].PBPct5Y == nil || rows[1].PEPct5Y == nil {
-			t.Errorf("%q 未按重算进度遮住分位 %+v %v", day, rows, err)
-		}
-	}
-	for _, filter := range []screen.Filter{{PEPctMax: new(10.0)}, {PBPctMax: new(30.0)}} {
-		if _, err := s.NewScreenerMatcher(ctx, filter, nil); err == nil || !strings.Contains(err.Error(), "历史重算中") {
-			t.Errorf("未暂缓分位筛选 %v", err)
-		}
-	}
-	if _, err := s.NewScreenerMatcher(ctx, screen.Filter{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.duck.Exec("DELETE FROM valuation_pending"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.NewScreenerMatcher(ctx, preset, nil); err != nil {
-		t.Fatal(err)
 	}
 }

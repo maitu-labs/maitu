@@ -683,9 +683,6 @@ func ValuationHealthDomain(in ValuationHealthInput) HealthDomain {
 		d.Coverage = ratio(min(cov.MV, cov.PB), cov.Stocks)
 	}
 	switch {
-	case cov.Rebuilding:
-		d.Status, d.Detail, d.Fix = HealthPartial, store.ErrValuationRebuilding.Error(), fix
-		return d
 	case !in.HasSource && cov.Latest == "":
 		d.Status, d.Detail = HealthDisabled, "未配置估值数据源（启用通达信 tdx 后由股本与财报推算）"
 		return d

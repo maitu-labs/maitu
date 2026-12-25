@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS stock_fin_revision (
 );
 
 CREATE TABLE IF NOT EXISTS valuation_pending (
-  code TEXT PRIMARY KEY, after_day INTEGER NOT NULL, revision BIGINT NOT NULL, latest_day INTEGER DEFAULT 0
+  code TEXT PRIMARY KEY, after_day INTEGER NOT NULL, revision BIGINT NOT NULL
 );
 
 -- 升级前的估值无法判断是否漏算了旧财报，首次按股票排入重算，不在启动时改行情。
@@ -137,6 +137,7 @@ INSERT INTO valuation_pending(code,after_day,revision)
   SELECT code,0,1 FROM (SELECT DISTINCT code FROM stock_fin_report) f
   WHERE NOT EXISTS (SELECT 1 FROM analytical_migration WHERE name='valuation_pending_v1')
     AND EXISTS (SELECT 1 FROM stock_share h WHERE h.code=f.code)
+    AND EXISTS (SELECT 1 FROM stock_daily_ext e WHERE e.code=f.code AND e.total_mv IS NOT NULL)
     AND EXISTS (SELECT 1 FROM stock_bar b WHERE b.code=f.code AND b.d>=20150101)
   ON CONFLICT DO NOTHING;
 INSERT INTO analytical_migration(name) VALUES ('valuation_pending_v1') ON CONFLICT DO NOTHING;

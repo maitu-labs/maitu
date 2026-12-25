@@ -127,7 +127,6 @@ func (st *Store) migrations() []migrationStep {
 		{"scores", st.migrateScores},
 		{"index-ohlc", st.migrateIndexOHLC},
 		{"fundamental-source", st.migrateFundamentalSource},
-		{"valuation-latest-day", st.migrateValuationLatestDay},
 		{"breadth", st.migrateBreadth},
 		{"funds", st.migrateFunds},
 		{"notify", st.migrateNotify},

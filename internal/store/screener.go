@@ -72,24 +72,8 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 // buildScreenerSnapshot 同 BuildScreenerSnapshotAt；withPct 为 false 时普通版不算近 5 年 PE / PB 分位（占大半时间），
 // 只给筛选条件用不到分位的历史截面用。
 func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, withPct bool) ([]ScreenerRow, string, error) {
-	// 先取待算集合，再读快照。并发重算完成时至多暂时少显示，不会把旧分位当成已重算。
-	pending, err := s.pendingValuationCodes(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	mask := func(rows []ScreenerRow) {
-		if len(pending) == 0 {
-			return
-		}
-		for i, r := range rows {
-			if pending[r.Code] {
-				rows[i].PEPct5Y, rows[i].PBPct5Y = nil, nil
-			}
-		}
-	}
 	if asOfOverride == "" {
 		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
-			mask(rows)
 			return rows, asOf, err
 		}
 	}
@@ -288,8 +272,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 		}
 		out = append(out, row)
 	}
-	mask(out)
-	if asOfOverride == "" && len(out) > 0 && len(pending) == 0 {
+	if asOfOverride == "" && len(out) > 0 {
 		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil

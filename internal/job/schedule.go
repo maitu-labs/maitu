@@ -273,45 +273,46 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	}
 }
 
-// tickValuationHistory 只接在当天全市场同步成功之后。升级不修改初始化状态，重启按已提交的进度继续。
+// 每日同步、当日全市场任务和核心重试全部收尾后才订正。每片重新检查，其他任务先占用时让路。
 func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
 	now := s.now().In(ds.Shanghai)
-	if ctx.Err() != nil || now.Format(time.DateOnly) != today || now.Before(s.nextValuation) || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-5*time.Minute)) {
-		return
-	}
-	st := s.runner.store
-	if ok, err := st.Setting(ctx, settingStocksSuccess); err != nil || ok != today {
-		return
-	}
-	pending, err := st.ValuationHistoryPending(ctx)
-	if err != nil {
-		s.logf("读取估值历史重算进度失败：%v", err)
-		s.nextValuation = now.Add(time.Minute)
-		return
-	}
-	if !pending {
-		s.nextValuation = atShanghai(today, 24*time.Hour)
+	if now.Before(s.nextValuation) || now.Format(time.DateOnly) != today || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-time.Minute)) {
 		return
 	}
 	r := s.runner
+	for _, key := range []string{SettingScheduleDone, settingStocksSuccess} {
+		if got, err := r.store.Setting(ctx, key); err != nil || got != today {
+			return
+		}
+	}
+	if due, err := r.store.Setting(ctx, settingCoreRetryDue); err != nil || due != "" || InitInProgress(ctx, r.store) {
+		return
+	}
+	targets, err := r.store.ValuationHistoryTargets(ctx)
+	if err != nil {
+		s.logf("读取估值订正任务失败：%v", err)
+		s.nextValuation = now.Add(time.Minute)
+		return
+	}
+	if len(targets) == 0 {
+		s.nextValuation = atShanghai(today, 24*time.Hour)
+		return
+	}
 	jobCtx, id, err := r.begin(ctx, "valuation")
 	if err != nil {
 		return
 	}
+	slice, cancel := context.WithTimeout(jobCtx, time.Minute)
+	defer cancel()
 	r.update(func(st *Status) { st.Phase = "valuation" })
-	res, err := r.valuationHistorySlice(jobCtx)
-	state, detail := "done", "个股估值历史重算中，"+res.summary()
+	var res valuationResult
+	err = r.computeValuation(slice, slice, targets, true, true, &res)
+	state, detail := "done", res.summary()
 	s.nextValuation = s.now().Add(15 * time.Second)
-	if err != nil {
+	if err != nil && slice.Err() == nil {
 		state, detail = "failed", err.Error()
 		s.nextValuation = s.now().Add(5 * time.Minute)
-	} else if res.complete {
-		detail = "个股估值历史重算完成，" + res.summary()
-		if _, e := st.BuildFactorRanks(jobCtx, today); e != nil {
-			r.logf("估值重算后生成排名失败：%v", e)
-		}
 	}
-	r.noteDomainResult(jobCtx, HealthDomainValuation, err)
 	if r.finish(id, state, detail).State == "canceled" {
 		s.nextValuation = atShanghai(today, 24*time.Hour)
 	}
@@ -832,15 +833,14 @@ func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
 	if errors.Is(err, ErrBusy) || ctx.Err() != nil {
 		return // 有别的任务在跑：下一分钟再看
 	}
+	if errors.Is(err, ErrSyncPartial) {
+		if n, ok := s.nextFastPartialRetry(ctx, today); ok {
+			s.queueCoreRetry(ctx, now, n) // 直接更新到下次重试，不留可启动订正的空档。
+			return
+		}
+		s.logf("调度：%s 核心指标后台重试 %d 次后仍%v，等下一个交易日的例行同步", today, FastPartialMaxRetries, err)
+	}
 	_ = st.SetSetting(ctx, settingCoreRetryDue, "")
-	if !errors.Is(err, ErrSyncPartial) {
-		return
-	}
-	if n, ok := s.nextFastPartialRetry(ctx, today); ok {
-		s.queueCoreRetry(ctx, now, n)
-		return
-	}
-	s.logf("调度：%s 核心指标后台重试 %d 次后仍%v，等下一个交易日的例行同步", today, FastPartialMaxRetries, err)
 }
 
 // fastPartialRetries：今天因极速同步部分失败已经重试了几次。

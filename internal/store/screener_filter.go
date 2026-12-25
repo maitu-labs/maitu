@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -100,18 +99,9 @@ type ScreenerMatcher struct {
 	markets                         []string
 }
 
-var ErrValuationPercentilesPending = errors.New("个股估值历史重算中，暂不能按五年 PE 或 PB 分位筛选")
-
 // NewScreenerMatcher 解析筛选条件；watched 为自选集合（键为 kind:code），nil 表示没有自选。
 // 行业 / 板块不存在时返回 *BoardNotFoundError。
 func (s *Store) NewScreenerMatcher(ctx context.Context, f screen.Filter, watched map[string]bool) (*ScreenerMatcher, error) {
-	if f.UsesValuationPercentiles() {
-		if pending, err := s.ValuationHistoryPending(ctx); err != nil {
-			return nil, err
-		} else if pending {
-			return nil, ErrValuationPercentilesPending
-		}
-	}
 	m := &ScreenerMatcher{f: f, kind: f.Kind, keyword: strings.ToLower(strings.TrimSpace(f.Q)), watched: watched,
 		prefixes: screen.SplitList(f.Prefix), markets: screen.SplitList(f.Market)}
 	if m.kind == "" {
