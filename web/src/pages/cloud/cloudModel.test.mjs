@@ -388,7 +388,9 @@ test('hover tooltip shows the day K without pinning; ranking and mini charts sti
   // 源码断言：浮窗按 tooltipParts 决定取数和渲染，日 K 的取数与区块都不能再挂在 pinned 上。
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./CloudTooltip.tsx', import.meta.url), 'utf8')
-  const klineEffect = src.slice(src.indexOf('useEffect(() => {'), src.indexOf('api.marketCloudKline(code)).then'))
+  const fetchAt = src.indexOf('api.marketCloudKline(code')
+  assert.ok(fetchAt >= 0, 'day K is requested for the hovered code')
+  const klineEffect = src.slice(src.lastIndexOf('useEffect(() => {', fetchAt), fetchAt)
   assert.match(klineEffect, /if \(!parts\.kline\) return/, 'day K fetch is gated by tooltipParts, not by pinned')
   assert.doesNotMatch(klineEffect, /pinned/, 'day K fetch must not wait for pinning')
   assert.match(src, /\{parts\.kline && \(\s*<div className="cloud-tip-k"/, 'day K block renders from tooltipParts')

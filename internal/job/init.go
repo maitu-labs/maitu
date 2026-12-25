@@ -121,12 +121,15 @@ type Initializer struct {
 	stockETA int64         // 最近一次估出的全市场日线剩余秒数：两片之间沿用
 	valuing  string        // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
+	control  int           // 每次开始、暂停、继续加 1：正在收尾的旧阶段据此知道之后又有过操作，不覆盖它
 	wake     chan struct{}
 	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
 
+	// beforeBegin 在选好阶段之后、占任务槽之前调用（只给测试用，模拟这时点了暂停）。
+	beforeBegin func()
 	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
 	run func(ctx context.Context, key string) phaseResult
 	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
@@ -369,6 +372,7 @@ func (in *Initializer) Start(ctx context.Context, reason string) InitStatus {
 			}
 		}
 		in.status.State, in.status.Reason = InitRunning, reason
+		in.control++
 		if in.status.StartedAt == "" {
 			in.status.StartedAt = in.ts()
 		}
@@ -386,9 +390,11 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 	in.load(ctx)
 	if in.status.State == InitRunning {
 		in.status.State = InitPaused
+		in.control++
 		in.save(ctx)
 	}
 	in.mu.Unlock()
+	// step 在持有 in.mu 时占任务槽：到这里，要么它看到了“已暂停”没有启动，要么任务已经登记、下面取消得到。
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
 		_ = in.runner.Cancel(job.ID)
 	}
@@ -521,23 +527,34 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		in.slice = in.stockSliceLimit(ctx, idx)
 		in.mu.Unlock()
 	}
+	if in.beforeBegin != nil {
+		in.beforeBegin()
+	}
 	parent := in.runner.life.Context()
+	// 核对状态和占任务槽在同一把锁里做：选好阶段之后才点的暂停，要么在这之前生效（不启动），
+	// 要么在任务登记之后生效（Pause 取消得到它），不会出现“已暂停、任务却启动了”。
+	in.mu.Lock()
+	if in.status.State != InitRunning || idx >= len(in.status.Phases) || in.status.Phases[idx].Key != key {
+		in.mu.Unlock()
+		return 0
+	}
 	jobCtx, id, err := in.runner.begin(parent, "init-"+key)
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
-			in.setWaiting("其他后台任务正在运行，结束后自动继续")
+			in.waiting = "其他后台任务正在运行，结束后自动继续"
 		} else if !errors.Is(err, ErrShuttingDown) {
-			in.setWaiting(err.Error())
+			in.waiting = err.Error()
 		}
+		in.mu.Unlock()
 		return 0
 	}
-	in.mu.Lock()
 	phase := &in.status.Phases[idx]
 	phase.State, phase.RetryAt = PhaseRunning, ""
 	if phase.StartedAt == "" {
 		phase.StartedAt = in.ts()
 	}
 	in.current, in.waiting = key, ""
+	control := in.control
 	in.save(ctx)
 	in.mu.Unlock()
 
@@ -560,11 +577,16 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		phase.Detail = "服务重启，启动后接着做，已写入的数据保留"
 	case finished.State == "canceled":
 		// 用户在任务进度里取消，或点了暂停：整体暂停，等用户继续。
+		// 这个阶段启动之后又有过暂停、继续（control 变了）：整体状态以那次操作为准，这里只把自己的阶段放回排队。
+		// 否则“暂停后马上点继续”会被这里晚到的收尾改回暂停。
 		phase.State = PhasePending
-		if in.status.State == InitRunning {
+		if in.status.State == InitRunning && in.control == control {
 			in.status.State = InitPaused
 		}
 		phase.Detail = "已暂停，已写入的数据保留"
+		if in.status.State == InitRunning {
+			phase.Detail = "已写入的数据保留，接着做"
+		}
 	case res.more:
 		phase.State, phase.Attempts = PhaseRunning, 0
 		in.save(ctx)

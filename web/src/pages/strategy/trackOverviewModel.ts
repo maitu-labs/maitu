@@ -98,7 +98,8 @@ export function collectingTip(row: SignalRow, horizon: number, now: Date = new D
 /** 记录 / 到期格：“记录 563 · 到期 0/30”；择时有观察事件时下一行小字“另有观察事件 n 次，不计入”。 */
 export function liveRecordCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
-  const sub = lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
+  const sub = lv.estimated ? `其中 ${group(lv.estimated)} 次按等权估算`
+    : lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录', sub }
   return { text: `记录 ${group(lv.recorded)} · 到期 ${group(lv.matured)}/${lv.minSamples}`, tip: collectingTip(row, horizon, now), sub }
 }

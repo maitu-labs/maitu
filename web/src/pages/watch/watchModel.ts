@@ -1,3 +1,4 @@
+import { sellFraction } from '../../sellFraction.ts'
 import type { GlossaryKey } from '../../glossary'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { blankBefore, changeValue, clockOf, noTrade } from '../../quoteChange.ts'
@@ -246,15 +247,13 @@ export function stepIndex(len: number, current: number, delta: number): number {
 }
 
 /** 快捷下单的数量：买入按可用资金 × 比例 ÷ 参考价，卖出按可卖数量 × 比例；买入向下取整到整手，卖出全部时允许零股。 */
-export function quickQty(o: { side: 'buy' | 'sell'; fraction: number; cash: number; price: number; position: number; lot: number }): number {
+export function quickQty(o: { side: 'buy' | 'sell'; fraction: number; cash: number; price: number; sellable?: number; lot: number }): number {
   const lot = o.lot > 0 ? o.lot : 100
   if (o.side === 'buy') {
     if (!(o.price > 0) || !(o.cash > 0)) return 0
     return Math.floor((o.cash * o.fraction) / o.price / lot) * lot
   }
-  if (!(o.position > 0)) return 0
-  if (o.fraction >= 1) return o.position
-  return Math.floor((o.position * o.fraction) / lot) * lot
+  return sellFraction(o.sellable ?? 0, o.fraction, lot)
 }
 
 // ---- 多标的标签页 ----

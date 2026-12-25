@@ -92,9 +92,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 	if in.Params.CheckPriceLimit {
 		var items []store.Security
 		for code := range in.Bars {
-			if simSecurityKind(code) == ds.KindStock {
-				items = append(items, store.Security{Kind: store.SecStock, Code: code})
-			}
+			items = append(items, store.Security{Kind: simSecurityKind(code), Code: code})
 		}
 		names, err := st.SecurityNames(ctx, items)
 		if err != nil {
