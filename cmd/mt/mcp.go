@@ -46,6 +46,7 @@ func runMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 		Config:       a.cfg,
 		ConfigSource: a.cfgSource,
 		Crypto:       a.crypto,
+		Modules:      job.NewModuleGate(a.store, a.currentCfg),
 		TDXMonitor:   a.tdxMonitor,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
