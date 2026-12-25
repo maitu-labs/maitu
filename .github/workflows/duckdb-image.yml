@@ -1,7 +1,7 @@
 name: DuckDB image (reusable)
 
 # DuckDB 版（CGO_ENABLED=1）多架构镜像的构建、冒烟和发布，由两处调用：
-#   - image.yml：push main、PR、手动，出 :main / :sha-<7 位> / :pr-<编号>；
+#   - image.yml：push main、PR、手动，出 :main / :sha-<7 位>，PR 只做冒烟；
 #   - build-release.yml：正式发版，出 :vX.Y.Z-duckdb（:latest-duckdb 由它最后统一移动）。
 # 步骤：
 #   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上原生构建（Dockerfile.duckdb），不交叉编译、不用 QEMU；
@@ -89,6 +89,22 @@ jobs:
 
       - name: Smoke test (healthz, engine, setup-token, mcp tools/list)
         run: bash .github/scripts/image-smoke.sh "mt-smoke:${{ matrix.arch }}" duckdb
+
+      - name: Export preview for trusted publisher
+        if: >-
+          github.event_name == 'pull_request' && matrix.arch == 'arm64' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.labels.*.name, 'preview')
+        id: preview
+        run: docker save mt-smoke:arm64 -o "$RUNNER_TEMP/preview.tar"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.preview.outcome == 'success'
+        with:
+          name: preview-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/preview.tar
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Login to GHCR
         if: inputs.push
@@ -216,8 +232,8 @@ jobs:
           [[ ${#sources[@]} -eq 2 ]] || { echo "::error::需要 2 个架构的 digest，实际 ${#sources[@]} 个"; exit 1; }
           args=()
           for t in "${tags[@]}"; do args+=(-t "$t"); done
-          docker buildx imagetools create "${args[@]}" "${sources[@]}"
-          digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r .digest)"
+          docker buildx imagetools create --metadata-file "$RUNNER_TEMP/index.json" "${args[@]}" "${sources[@]}"
+          digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/index.json")"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法解析 manifest digest: $digest"; exit 1; }
           docker buildx imagetools inspect "$image@$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

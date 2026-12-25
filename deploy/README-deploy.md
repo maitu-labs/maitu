@@ -26,7 +26,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 | `backup.sh` | `/srv/mt/backup.sh` | `backup.sh [daily\|predeploy]`，冷备 + zstd 压缩 |
 | `restore.sh` | `/srv/mt/restore.sh` | `restore.sh <归档> [--no-start]` |
 | `preview.sh` | `/srv/mt/preview.sh` | `preview.sh up <PR> <digest> \| down <PR> \| list`，PR 预览实例 |
-| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本项目镜像（新旧两个地址）的 digest |
+| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，分主部署和预览两种角色，主部署先校验镜像签名 |
 | `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 05:30（Asia/Shanghai）备份 |
 
 除 `env.example` 和 `systemd/` 外，上表的文件都打进了 DuckDB 镜像的 `/app/deploy`，**首次放置之后不用再手动更新**：`deploy.sh` 部署成功后会从新镜像里取出并替换服务器副本（见“二、部署”）。
@@ -89,44 +89,37 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
    sudo chmod 440 /etc/sudoers.d/mtdeploy && sudo visudo -cf /etc/sudoers.d/mtdeploy
    ```
 
-   在**自己电脑的临时目录**生成专用密钥（不要复用个人密钥）：
+   先在宿主机安装 [Cosign 3](https://docs.sigstore.dev/cosign/system_config/installation/)，确保部署用户能执行 `cosign verify` 并访问签名服务和公开镜像。不要把部署用户加入 docker 组。
+
+   在自己电脑的私有临时目录生成两对独立密钥。升级时先撤销旧部署公钥、删除仓库或组织中原来的部署 secrets，并从审过的 main 提交手工安装新版 wrapper。旧 wrapper 会忽略角色，绝不能把预览公钥配给它。
 
    ```bash
-   ssh-keygen -t ed25519 -N '' -C mt-deploy@github-actions -f ./mt_deploy_key
+   ssh-keygen -t ed25519 -N '' -f ./mt_deploy_key
+   ssh-keygen -t ed25519 -N '' -f ./mt_preview_key
    ```
 
-   把公钥加到服务器 `/home/mtdeploy/.ssh/authorized_keys`（目录 700、文件 600、属主 mtdeploy），整行写成：
+   在部署用户的 `.ssh/authorized_keys` 写两行，分别换成对应公钥。强制命令里的参数决定权限，省略参数也会拒绝。
 
    ```
-   command="/srv/mt/deploy-wrapper.sh",restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… mt-deploy@github-actions
+   command="/srv/mt/deploy-wrapper.sh main",restrict ssh-ed25519 <主部署公钥>
+   command="/srv/mt/deploy-wrapper.sh preview",restrict ssh-ed25519 <预览公钥>
    ```
 
-   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行三种格式（单个空格分隔，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`，其他地址一律拒绝；PR 编号不以 0 开头、最多 6 位）：
+6. **GitHub Environments**。在 Settings → Environments 创建下表的环境，各自选择只允许 main 分支，不放行标签或 PR 合并引用。只在对应环境保存这些 secrets，不能留同名的仓库或组织级副本。
 
-   | SSH 命令 | 实际执行 |
-   |---|---|
-   | `deploy <ref>`（旧写法：只传 `<ref>`，仍然接受） | `sudo deploy.sh <ref>` |
-   | `preview-up <PR> <ref>` | `sudo deploy.sh preview-up <PR> <ref>` → `preview.sh up` |
-   | `preview-down <PR>` | `sudo deploy.sh preview-down <PR>` → `preview.sh down` |
+   | 环境 | 私钥 | 连接信息 |
+   |---|---|---|
+   | `deployment` | `MAIN_DEPLOY_SSH_KEY` | `MAIN_DEPLOY_HOST`、`MAIN_DEPLOY_PORT`、`MAIN_DEPLOY_USER`、`MAIN_DEPLOY_KNOWN_HOSTS` |
+   | `preview` | `PREVIEW_SSH_KEY` | `PREVIEW_HOST`、`PREVIEW_PORT`、`PREVIEW_USER`、`PREVIEW_KNOWN_HOSTS` |
 
-6. **GitHub Secrets**（仓库 Settings → Secrets and variables → Actions，或 `gh secret set <名字> < 文件`，不要用 `--body` 把值留在 shell 历史里）：
-
-   | Secret | 内容 |
-   |---|---|
-   | `DEPLOY_SSH_KEY` | 上一步生成的私钥全文 |
-   | `DEPLOY_HOST` | 服务器地址 |
-   | `DEPLOY_PORT` | SSH 端口 |
-   | `DEPLOY_USER` | `mtdeploy` |
-   | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -p <端口> <服务器>` 的输出，先和自己 `~/.ssh/known_hosts` 里的指纹核对 |
-
-   写完 secret 后删除本地私钥文件。
+   连接信息依次为服务器地址、SSH 端口、部署用户、经独立渠道核对过指纹的 known_hosts 内容。录入后删除临时私钥。缺少新密钥会导致对应的 SSH 操作失败。保留旧凭据或不限制环境分支会让未合并的工作流仍能申请部署权限。保护 main 及工作流变更，尤其要审查可写包、签名或引用上述环境的任务。
 
 7. **GHCR**：镜像包是公开的，服务器不用登录。若改成私有，在服务器上用只有 `read:packages` 权限的 token 执行 `sudo docker login ghcr.io`（root 的 docker 凭据，token 不进仓库）。
 
 ## 二、部署
 
 - **自动**：合入 main → image.yml 成功 → deploy.yml 部署该次构建的 manifest digest。
-- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。镜像包不随仓库转移，回滚到迁移前的版本时，“镜像地址”选 `ghcr.io/mistquay/market-thermometer`。
+- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。只能使用有 main 签名的原始摘要。更早的无签名版本只能由管理员独立核验后在主机上恢复，注意保持新版 wrapper 和授权配置。
 - **手动（服务器）**：
 
   ```bash
@@ -156,9 +149,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 - 镜像里没有 `/app/deploy`（本功能之前的镜像、CGO=0 的 `:nightly` / `:latest`）时保持现有脚本不变。回滚到这类旧 digest 不会把脚本退回旧版。
 - 只有主实例的 `deploy` 会同步。预览实例跑的是未合入的 PR 代码，**绝不**从预览镜像同步。
 
-> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本项目两个 GHCR 地址（新地址和迁移前的旧地址）的 digest，部署密钥只在 GitHub Secrets 里；同仓库 PR 的 `:pr-<N>` 镜像也在同一个仓库下，所以**不要手动把 PR 镜像 `deploy` 到主实例**，除非你审过它的 `deploy/` 改动。
-
-**旧服务器第一次启用**（WP-4 时放置的脚本还没有同步功能，也不认识 `deploy <ref>` / `preview-*` 格式）：按“一、3”把 `deploy/` 下的文件再 `install` 一遍即可（`.env` 不用动），之后由部署自动保持最新。
+> 主实例的镜像会更新宿主机 root 脚本。主密钥只接受本仓库镜像摘要，强制命令会验证 GitHub Actions 签发、身份为 main 上 image.yml 的 Cosign 签名。不要用管理员权限绕过检查部署 PR 镜像。
 
 ## 三、访问与首次初始化
 
@@ -213,7 +204,7 @@ journalctl -u mt-backup.service --since today  # 每日备份
 
 给同仓库的 PR 打上 `preview` 标签，就会在测试机上起一个独立实例 `mt-pr-<PR 编号>`：
 
-- **触发**：打标签时 `preview.yml` 找该 PR 头提交上已成功的 `image.yml` 运行，部署它产出的 digest；镜像还在构建时，`image.yml` 构建完会实时检查标签再部署。之后每次 push 都由 `image.yml` 用新 digest 更新。去掉标签或关闭 PR 时 `preview.yml` 自动销毁。fork 来的 PR 一律不触发（拿不到 secrets，也没有推送的镜像）。
+- **触发**。打标签或推送新提交时，image.yml 跑双架构冒烟，只读构建把预览用的 ARM 镜像保存一天。默认分支的 preview.yml 核对来源、PR 编号、头提交和标签后，只复制镜像到预览标签。独立任务复核 PR 状态，按复制所得摘要用预览密钥部署。撤标签或关闭时由默认分支工作流销毁。仅支持本仓库向 main 提交的 PR。
 - **隔离**：独立 compose 项目和容器名 `mt-pr-<N>`，数据在 `/srv/mt/preview/pr-<N>/data`，**空库**，不复制主库任何数据和密钥（预览跑的是未合入的代码）。启动参数固定 `serve -schedule=false -news=off`，不和主实例一起轮询东财 / 腾讯 / 中证，避免触发 WAF。
 - **端口**：只绑 `127.0.0.1`，从 `MT_PREVIEW_PORT_BASE`（默认 18181）起找 `ss -ltn` 里没被监听、也不是主实例端口的第一个端口。更新时沿用原端口。成功后 Actions 日志会打印端口。
 - **数量与内存**：同时最多 `MT_PREVIEW_MAX`（默认 2）个，超出时拒绝创建。新建时内存上限 = `min(MT_PREVIEW_MEM_MAX_MIB, (MemAvailable − MT_PREVIEW_MEM_RESERVE_MIB) ÷ 剩余名额)`，按 256 MiB 取整，低于 `MT_PREVIEW_MEM_MIN_MIB` 时拒绝（默认 2048 / 4096 / 768）。CPU 上限 `MT_PREVIEW_CPUS`（默认 1）。这些都可以写进 `/srv/mt/.env`，见 `env.example`。

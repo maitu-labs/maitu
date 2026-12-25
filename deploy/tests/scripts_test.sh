@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker；有 root 或免密 sudo 时顺带跑 sync_test.sh 与 rollback_test.sh）：
-#   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（<ref> 为本项目新旧两个镜像地址的 digest），
+#   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（按密钥角色区分，主实例要验签），
 #     其余（空、tag、别的仓库、拼接命令、换行、多余空格、大写、前导 0 的编号）一律拒绝；
 #   - 放行时把各字段作为独立参数交给 sudo -n /srv/mt/deploy.sh（用 PATH 里的假 sudo 捕获）；
 #   - deploy.sh / preview.sh / backup.sh / restore.sh 在参数错误时以 64 退出，且不需要 root 就能判定。
@@ -19,7 +19,11 @@ cat >"$tmp/bin/logger" <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
-chmod +x "$tmp/bin/sudo" "$tmp/bin/logger"
+cat >"$tmp/bin/cosign" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == verify && "$*" == *image.yml@refs/heads/main* && "${!#}" == "$SIGNED_REF" ]]
+EOF
+chmod +x "$tmp/bin/cosign" "$tmp/bin/sudo" "$tmp/bin/logger"
 export FAKE_SUDO_LOG="$tmp/sudo.log"
 
 fail=0
@@ -40,21 +44,24 @@ old="ghcr.io/mistquay/market-thermometer@$digest"
 
 run_wrapper() {
 	rm -f "$FAKE_SUDO_LOG"
-	SSH_ORIGINAL_COMMAND="$1" PATH="$tmp/bin:$PATH" bash "$here/deploy-wrapper.sh" >/dev/null 2>&1
+	SIGNED_REF="$good" SSH_ORIGINAL_COMMAND="$1" PATH="$tmp/bin:$PATH" bash "$here/deploy-wrapper.sh" "${2-main}" >/dev/null 2>&1
 	echo $?
 }
 
-# 放行：新旧两个地址、每种写法都核对传给 sudo 的参数
-for ref in "$good" "$old"; do
-	check "合法 digest 退出码 [$ref]" 0 "$(run_wrapper "$ref")"
-	check "合法 digest 原样传给 sudo [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
-	check "deploy <ref> 退出码 [$ref]" 0 "$(run_wrapper "deploy $ref")"
-	check "deploy <ref> 只把 ref 传给 deploy.sh [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
-	check "preview-up 退出码 [$ref]" 0 "$(run_wrapper "preview-up 17 $ref")"
-	check "preview-up 参数 [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-up 17 "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+for cmd in "$good" "deploy $good"; do
+	check "签名通过 [$cmd]" 0 "$(run_wrapper "$cmd")"
+	check "只传 ref" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+	check "预览密钥不能部署主实例" 64 "$(run_wrapper "$cmd" preview)"
 done
-check "preview-up 6 位编号" 0 "$(run_wrapper "preview-up 999999 $good")"
-check "preview-down 退出码" 0 "$(run_wrapper "preview-down 17")"
+check "无签名" 1 "$(run_wrapper "deploy ${good%?}b")"
+check "无签名未调用 sudo" no "$([[ -e "$FAKE_SUDO_LOG" ]] && echo yes || echo no)"
+check "不接受旧地址" 64 "$(run_wrapper "$old")"
+check "未指定角色" 64 "$(run_wrapper "$good" '')"
+check "主密钥不能开预览" 64 "$(run_wrapper "preview-up 17 $good")"
+check "主密钥不能关预览" 64 "$(run_wrapper "preview-down 17")"
+check "preview-up" 0 "$(run_wrapper "preview-up 999999 $good" preview)"
+check "preview-up 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-up 999999 "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+check "preview-down" 0 "$(run_wrapper "preview-down 17" preview)"
 check "preview-down 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-down 17)" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
 
 # 拒绝
@@ -137,6 +144,7 @@ for repo in maitu-labs/maitu mistquay/market-thermometer; do
 	)
 done
 for r in "${rejects[@]}"; do
+	check "预览拒绝 [$r]" 64 "$(run_wrapper "$r" preview)"
 	check "拒绝 [${r//$'\n'/\\n}]" 64 "$(run_wrapper "$r")"
 	check "拒绝 [${r//$'\n'/\\n}] 未调用 sudo" "no" "$([[ -e "$FAKE_SUDO_LOG" ]] && echo yes || echo no)"
 done

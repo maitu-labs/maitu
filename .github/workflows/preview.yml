@@ -1,110 +1,109 @@
 name: Preview (test server)
 
-# PR 预览环境：PR 打上 preview 标签时，在测试机上部署 mt-pr-<编号>（127.0.0.1 独立端口、空库、
-# -schedule=false -news=off，同时最多 2 个，见 deploy/README-deploy.md 第六节）；去掉标签或关闭 PR 时销毁。
-#   - 打标签：找本 PR 头提交上已成功的 image.yml 运行，取它的 deploy-image artifact（manifest digest）部署；
-#     镜像还没构建完时什么也不做，image.yml 的 preview job 构建完会实时检查标签并部署。
-#   - 之后每次 push：由 image.yml 的 preview job 用新 digest 更新（避免 :pr-<编号> 标签还指向旧构建的竞态）。
-#   - 去掉 preview 标签 / 关闭 PR：preview-down（幂等）。
-# 只处理同仓库 PR：fork PR 拿不到 secrets，image.yml 也不会为它推送镜像。不使用 pull_request_target。
-# 部署连接与 deploy.yml 相同（.github/scripts/deploy-ssh.sh），服务器上的强制命令只接受
-# deploy / preview-up / preview-down 三种严格格式。
+# 创建和更新只接收已完成的只读 PR 构建。销毁也只运行默认分支的代码。
 on:
-  pull_request:
-    types: [labeled, unlabeled, closed]
+  workflow_run:
+    workflows: ["Image (DuckDB)"]
+    types: [completed]
+  pull_request_target:
+    branches: [main]
+    types: [unlabeled, closed]
 
 permissions:
   contents: read
-  actions: read
+  pull-requests: read
 
-# 与 image.yml 的 preview job 共用并发组：同一个 PR 的创建、更新、销毁按顺序执行。
-concurrency:
-  group: preview-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+env:
+  PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number || github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
-  up:
-    name: Create PR preview
+  publish:
     if: >-
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'preview' &&
-      github.event.pull_request.state == 'open' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/image.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      pull-requests: read
+      packages: write
+    outputs:
+      digest: ${{ steps.copy.outputs.digest }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,5}$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if jq -e '.head.repo.full_name == env.GITHUB_REPOSITORY and .head.sha == env.HEAD_SHA and
+            .state == "open" and any(.labels[]; .name == "preview")' <<<"$pr" >/dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" |
+              jq -r '.artifacts[] | select(.name == ("preview-" + env.PR_NUMBER + "-" + env.HEAD_SHA)) | "found=true"' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.gate.outputs.found == 'true'
+        with:
+          name: preview-${{ env.PR_NUMBER }}-${{ env.HEAD_SHA }}
+          path: ${{ runner.temp }}/preview
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # 把归档当数据复制，不加载、不执行。只写预览标签，摘要由推送端计算。
+      - id: copy
+        if: steps.gate.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v skopeo || sudo apt-get install -y skopeo
+          echo "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          skopeo copy --digestfile "$RUNNER_TEMP/digest" "docker-archive:$RUNNER_TEMP/preview/preview.tar" \
+            "docker://ghcr.io/${GITHUB_REPOSITORY,,}:pr-$PR_NUMBER"
+          digest="$(cat "$RUNNER_TEMP/digest")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  reconcile:
+    needs: publish
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.publish.outputs.digest != '' ||
+       (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.event.label.name == 'preview' || contains(github.event.pull_request.labels.*.name, 'preview'))))
+    concurrency:
+      group: preview-pr-${{ github.event.workflow_run.pull_requests[0].number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    environment: preview
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Find image for head commit
-        id: image
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Recheck live PR before SSH
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          DEPLOY_SSH_KEY: ${{ secrets.PREVIEW_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.PREVIEW_HOST }}
+          DEPLOY_PORT: ${{ secrets.PREVIEW_PORT }}
+          DEPLOY_USER: ${{ secrets.PREVIEW_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
         run: |
-          set -euo pipefail
-          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/image.yml/runs?head_sha=$HEAD_SHA&event=pull_request&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
-          if [[ -z "$run_id" ]]; then
-            echo "::notice::头提交 ${HEAD_SHA::7} 的镜像还没构建成功；image.yml 完成后会自动部署预览。"
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]] || exit 1
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          jq -e '.head.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "main"' <<<"$pr" >/dev/null
+          if ! jq -e '.state == "open" and any(.labels[]; .name == "preview")' <<<"$pr" >/dev/null; then
+            bash .github/scripts/deploy-ssh.sh preview-down "$PR_NUMBER"
+          elif [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$(jq -r .head.sha <<<"$pr")" == "$HEAD_SHA" ]]; then
+            bash .github/scripts/deploy-ssh.sh preview-up "$PR_NUMBER" "ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
           fi
-          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n deploy-image -D "$RUNNER_TEMP/deploy-image"
-          digest="$(tr -d '[:space:]' < "$RUNNER_TEMP/deploy-image/digest")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::非法 digest: $digest"; exit 1; }
-          echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}@$digest" >> "$GITHUB_OUTPUT"
-          echo "found=true" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository
-        if: steps.image.outputs.found == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # PR 关闭后 refs/pull/<编号>/merge 可能不存在，按头提交签出（同仓库 PR，只取部署脚本）。
-          ref: ${{ github.event.pull_request.head.sha }}
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-
-      - name: Deploy preview over SSH
-        if: steps.image.outputs.found == 'true'
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REF: ${{ steps.image.outputs.ref }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          bash .github/scripts/deploy-ssh.sh preview-up "$PR_NUMBER" "$REF"
-          {
-            echo "### PR 预览已部署：mt-pr-$PR_NUMBER"
-            echo ""
-            echo "\`$REF\`"
-            echo ""
-            echo "端口只绑测试机回环地址，用 SSH 隧道访问（端口见上面的日志，或在服务器上 \`sudo /srv/mt/preview.sh list\`）。"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  down:
-    name: Remove PR preview
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.event.action == 'unlabeled' && github.event.label.name == 'preview') ||
-       (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')))
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # PR 关闭后 refs/pull/<编号>/merge 可能不存在，按头提交签出（同仓库 PR，只取部署脚本）。
-          ref: ${{ github.event.pull_request.head.sha }}
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-
-      - name: Remove preview over SSH
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: bash .github/scripts/deploy-ssh.sh preview-down "$PR_NUMBER"
