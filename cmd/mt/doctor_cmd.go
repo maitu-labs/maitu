@@ -47,7 +47,7 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 MT_DB 或 data/mt.db）")
-	tickFlag := fs.String("tick-db", "", "可选：高频盘口库路径（默认 MT_TICK_DB 或与主库同目录的 tick.duckdb）")
+	tickFlag := fs.String("tick-db", "", "可选：旧盘口 SQLite 来源或 .duckdb 目标（默认 MT_TICK_DB）")
 	jsonOut := fs.Bool("json", false, "输出 JSON（stdout 只有 JSON）")
 	offline := fs.Bool("offline", false, "只检查本地存储与配置，不探测上游")
 	timeout := fs.Duration("timeout", 20*time.Second, "每个上游探测的超时时间")
@@ -114,7 +114,7 @@ func engineCheck() doctor.Check {
 	return doctor.Check{Group: doctor.GroupStorage, Name: "分析引擎", Status: doctor.OK, Detail: detail}
 }
 
-var fileRoleNames = map[string]string{"meta": "主库", "market": "投研主库", "tick": "高频盘口库"}
+var fileRoleNames = map[string]string{"meta": "主库", "market": "投研主库", "tick": "高频盘口库", "legacy-tick": "旧盘口库"}
 
 func fileCheck(f store.FileDiagnosis, meta store.MetaDiagnosis, metaErr error) doctor.Check {
 	c := doctor.Check{Group: doctor.GroupStorage, Name: filepath.Base(f.Path) + " " + fileRoleNames[f.Role], Status: doctor.Status(f.Status), Detail: f.Detail}
