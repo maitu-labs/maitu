@@ -191,7 +191,9 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := os.Stat(legacyTick); err != nil {
+		if _, err := os.Stat(legacyTick); os.IsNotExist(err) && legacyTickCompleted(path, legacyTick, tickPath) {
+			legacyTick = ""
+		} else if err != nil {
 			return nil, fmt.Errorf("请核对旧盘口库路径，迁移完成后可移除 -tick-db 配置: %w", err)
 		}
 	}

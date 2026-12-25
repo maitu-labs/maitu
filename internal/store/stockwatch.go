@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"log"
 	"time"
 )
 
@@ -26,10 +27,31 @@ func (s *Store) migrateStockWatch() error {
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS stock_watch_code ON stock_watch(code)`); err != nil {
 		return err
 	}
-	// 自动把历史 fund_watch 中的自选场外基金同步进统一自选表
-	_, err := s.db.Exec(`INSERT INTO stock_watch(kind, code, added_at)
-		SELECT 'ofund', code, added_at FROM fund_watch WHERE TRUE ON CONFLICT(kind, code) DO NOTHING`)
-	return err
+	// 旧版写两张表可能只成功一半。只补一次，之后以统一自选表为准。
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('stock_watch.fund_backfill_v1','1') ON CONFLICT(key) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	result, err = tx.Exec(`INSERT INTO stock_watch(kind, code, added_at)
+ SELECT 'ofund', code, added_at FROM fund_watch WHERE TRUE ON CONFLICT(kind, code) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		log.Printf("从旧自选表补入 %d 只场外基金，旧版删除未同步的记录无法区分，请核对自选", n)
+	}
+	return nil
 }
 
 // StockWatched 返回 A 股自选（stock、fund、ofund）。美股自选（kind=us）不在这里：选股、广度、因子、首页“我的今天”、

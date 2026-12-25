@@ -475,15 +475,6 @@ func sqliteHasTable(ctx context.Context, db *sql.DB, name string) bool {
 	return n > 0
 }
 
-func duckHasTable(ctx context.Context, db *sql.DB, name string) bool {
-	if AnalyticalEngine != "duckdb" {
-		return sqliteHasTable(ctx, db, name)
-	}
-	var n int
-	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='main' AND table_name=?`, name).Scan(&n)
-	return n > 0
-}
-
 // copyTableStream 使用显式大事务分块复制（每 40,000 行提交一次事务，较逐批自动提交提速 20~50 倍），并实时输出百分比进度日志。
 func copyTableStream(ctx context.Context, src, dst *sql.DB, dstLabel, table, selectCols, insertSQL string, colCount, batchRows int) (int, error) {
 	var cnt int
@@ -603,17 +594,14 @@ func copyTableStream(ctx context.Context, src, dst *sql.DB, dstLabel, table, sel
 	return copied, nil
 }
 
-// migrateLegacyToDuckDB 自动将旧版主库（mt.db）及旧版高频库（mt-tick.db）中的时序表无损分层迁入 market.duckdb 与 tick.duckdb。
+// migrateLegacyToDuckDB 将旧版主库中的时序表迁入市场库。盘口三表统一由 migrateTickSplitV1 处理。
 func (s *Store) migrateLegacyToDuckDB() error {
 	ctx := context.Background()
 	done, err := s.Setting(ctx, "duckdb.migrated_v1")
-	if err != nil {
+	if err != nil || done == "1" {
 		return err
 	}
-	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
-		if done == "1" {
-			return nil
-		}
+	if isMemoryPath(s.path) {
 		_ = s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
 		_ = s.SetSetting(ctx, "sqlite.vacuum_after_duck_v1", "1")
 		return s.SetSetting(ctx, "duckdb.migrated_v1", "1")
@@ -623,8 +611,6 @@ func (s *Store) migrateLegacyToDuckDB() error {
 	totalMigrated := 0
 
 	s.duckWriteMu.Lock()
-	s.tickWriteMu.Lock()
-	defer s.tickWriteMu.Unlock()
 	defer s.duckWriteMu.Unlock()
 
 	type migSpec struct {
@@ -642,67 +628,29 @@ func (s *Store) migrateLegacyToDuckDB() error {
 		{s.duck, s.duckPath, "fund_nav", "code, d, nav, acc_nav, source", "INSERT INTO fund_nav(code,d,nav,acc_nav,source)", 5, 1000},
 		{s.duck, s.duckPath, "crypto_bar", "symbol, interval, t, open, high, low, close, volume, quote, source", "INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source)", 10, 800},
 		{s.duck, s.duckPath, "pm_price", "token, t, p", "INSERT INTO pm_price(token,t,p)", 3, 1500},
-		{s.tick, s.tickPath, "pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000},
-		{s.tick, s.tickPath, "pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000},
-		{s.tick, s.tickPath, "pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500},
 	}
-
-	if done != "1" {
-		for _, sp := range specs {
-			if !sqliteHasTable(ctx, s.db, sp.table) {
-				continue
-			}
-			var n int
-			if sp.table == "crypto_bar" && cryptoBarHasVenue(ctx, sp.dst) {
-				n, err = copyLegacyCryptoBar(ctx, s.db, sp.dst)
-			} else {
-				n, err = copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
-			}
-			if err != nil {
-				return err
-			}
-			totalMigrated += n
-			if _, err := s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table); err != nil {
-				return fmt.Errorf("删除已迁移的旧表 %s: %w", sp.table, err)
-			}
+	for _, sp := range specs {
+		if !sqliteHasTable(ctx, s.db, sp.table) {
+			continue
+		}
+		var n int
+		if sp.table == "crypto_bar" && cryptoBarHasVenue(ctx, sp.dst) {
+			n, err = copyLegacyCryptoBar(ctx, s.db, sp.dst)
+		} else {
+			n, err = copyTableStream(ctx, s.db, sp.dst, sp.dstLabel, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
+		}
+		if err != nil {
+			return err
+		}
+		totalMigrated += n
+		if _, err := s.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table); err != nil {
+			return fmt.Errorf("删除已迁移的旧表 %s: %w", sp.table, err)
 		}
 	}
-	source, err := s.Setting(ctx, "duckdb.legacy_tick_source")
-	if err != nil {
-		return err
-	}
-	legacyTick := s.legacyTickPath
-	if legacyTick == "" {
-		legacyTick = DefaultLegacyTickSQLitePath(s.path)
-	}
-	// 显式来源迁完后，即使撤下配置，也不要再把默认路径的另一份库混进来。
-	if source != "" && (s.legacyTickPath == "" || legacyTick == source) {
-		return nil
-	}
-	n, err := s.migrateLegacyTick(ctx, legacyTick)
-	if err != nil {
-		log.Printf("store/duckdb: 旧高频库迁移未完成，下次启动重试：%v", err)
-		return s.SetSetting(ctx, "duckdb.legacy_tick_pending", "1")
-	}
-	totalMigrated += n
-
 	if totalMigrated > 0 {
 		log.Printf("store/duckdb: 历史时序数据无损迁移完成，共 %d 行，耗时 %v", totalMigrated, time.Since(began).Round(time.Millisecond))
 	}
-	if done == "1" && n == 0 && s.legacyTickPath == "" {
-		pending, err := s.Setting(ctx, "duckdb.legacy_tick_pending")
-		if err != nil || pending != "1" {
-			return err
-		}
-	}
-	settings := map[string]string{"duckdb.migrated_v1": "1", "duckdb.legacy_tick_pending": "0"}
-	if s.legacyTickPath != "" {
-		settings["duckdb.legacy_tick_source"] = legacyTick
-	}
-	if done != "1" {
-		settings["duckdb.tick_split_v1"] = "1"
-	}
-	return s.SetSettings(ctx, settings)
+	return s.SetSettings(ctx, map[string]string{"duckdb.migrated_v1": "1", "duckdb.tick_split_v1": "0"})
 }
 
 func cryptoBarHasVenue(ctx context.Context, db *sql.DB) bool {
@@ -753,83 +701,168 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, source, "spot", symbol
 	return count, tx.Commit()
 }
 
-func (s *Store) migrateLegacyTick(ctx context.Context, legacyTick string) (int, error) {
-	if legacyTick == "" || legacyTick == s.tickPath {
-		return 0, nil
+// migrateTickSplitV1 将元库、市场库和独立旧库的盘口合并到同一目标。早期版本有可能
+// 只把元库迁完就写了 split 标记，因此升级后还要检查一次两个库中的残留表。
+func (s *Store) migrateTickSplitV1() error {
+	if isMemoryPath(s.path) {
+		return nil
 	}
-	if _, err := os.Stat(legacyTick); os.IsNotExist(err) && s.legacyTickPath == "" {
-		return 0, nil
-	} else if err != nil {
-		return 0, err
-	}
-	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(legacyTick)+"?mode=ro")
+	ctx := context.Background()
+	done, err := s.Setting(ctx, "duckdb.tick_split_v1")
 	if err != nil {
-		return 0, err
+		return err
 	}
-	defer old.Close()
-	src, err := old.BeginTx(ctx, nil)
+	merged, err := s.Setting(ctx, "duckdb.tick_merge_v2")
 	if err != nil {
-		return 0, err
+		return err
+	}
+	source, err := s.Setting(ctx, "duckdb.legacy_tick_source")
+	if err != nil {
+		return err
+	}
+	legacy := s.legacyTickPath
+	if legacy == "" && source == "" {
+		legacy = DefaultLegacyTickSQLitePath(s.path)
+		if _, err := os.Stat(legacy); os.IsNotExist(err) {
+			legacy = ""
+		} else if err != nil {
+			return err
+		}
+	} else if legacy == source {
+		legacy = ""
+	}
+	if legacy == "" && done == "1" && merged == "1" {
+		return nil
+	}
+	if err := s.mergeTickSources(ctx, legacy); err != nil {
+		log.Printf("store/duckdb: 跳过未完成的旧盘口迁移，请核对旧库，下次启动重试：%v", err)
+		return s.SetSettings(ctx, map[string]string{"duckdb.legacy_tick_pending": "1", "duckdb.tick_merge_v2": "0"})
+	}
+	settings := map[string]string{"duckdb.tick_split_v1": "1", "duckdb.tick_merge_v2": "1", "duckdb.legacy_tick_pending": "0"}
+	if s.legacyTickPath != "" {
+		settings["duckdb.legacy_tick_source"] = s.legacyTickPath
+	}
+	return s.SetSettings(ctx, settings)
+}
+
+// 所有来源共用一个写事务，各自独立解析短键。目标提交前不清源。若提交后清源中断，
+// 重试只接受内容完全一致的重复记录，有冲突就保留来源。
+func (s *Store) mergeTickSources(ctx context.Context, legacy string) error {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	s.tickWriteMu.Lock()
+	defer s.tickWriteMu.Unlock()
+	meta, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer meta.Rollback()
+	market, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer market.Rollback()
+	dst, err := s.tick.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer dst.Rollback()
+	if err := copyLegacyTicks(ctx, meta, dst, false, false); err != nil {
+		return fmt.Errorf("元库: %w", err)
+	}
+	if err := copyLegacyTicks(ctx, market, dst, AnalyticalEngine == "duckdb", false); err != nil {
+		return fmt.Errorf("市场库: %w", err)
+	}
+	if legacy != "" {
+		if s.legacyTickPath == "" {
+			if _, err := os.Lstat(legacy + ".migrated.bak"); !os.IsNotExist(err) {
+				return fmt.Errorf("不能覆盖旧盘口备份 %s.migrated.bak", legacy)
+			}
+		}
+		if err := copyExternalTicks(ctx, legacy, dst); err != nil {
+			return fmt.Errorf("独立旧库: %w", err)
+		}
+	}
+	if err := dst.Commit(); err != nil {
+		return err
+	}
+	for _, src := range []*sql.Tx{meta, market} {
+		for _, table := range []string{"pm_book", "pm_book_token", "pm_spot"} {
+			if _, err := src.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
+				return err
+			}
+		}
+	}
+	if err := market.Commit(); err != nil {
+		return err
+	}
+	if err := meta.Commit(); err != nil {
+		return err
+	}
+	if legacy != "" && s.legacyTickPath == "" {
+		return os.Rename(legacy, legacy+".migrated.bak")
+	}
+	return nil
+}
+
+func copyExternalTicks(ctx context.Context, path string, dst *sql.Tx) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	src, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
 	defer src.Rollback()
-	tx, err := s.tick.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
+	if err := copyLegacyTicks(ctx, src, dst, false, true); err != nil {
+		return err
 	}
-	defer tx.Rollback()
-	n, err := copyLegacyTicks(ctx, src, tx)
-	if err != nil {
-		return 0, err
-	}
-	if err := src.Commit(); err != nil {
-		return 0, err
-	}
-	if err := old.Close(); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	// 自定义路径只读，可能不在数据目录内。
-	if s.legacyTickPath != "" {
-		return n, nil
-	}
-	return n, os.Rename(legacyTick, legacyTick+".migrated.bak")
+	return src.Commit()
 }
 
 // copyLegacyTicks 在一个事务中迁移三表。已有采集数据时，旧库中的短键可能已被不同合约占用。
-func copyLegacyTicks(ctx context.Context, src, tx *sql.Tx) (int, error) {
+func copyLegacyTicks(ctx context.Context, src, tx *sql.Tx, duck, required bool) error {
 	keys := map[int64]int64{}
 	var next int64
+	if err := tx.QueryRowContext(ctx, nextBookKey).Scan(&next); err != nil {
+		return err
+	}
+	existsSQL := "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)"
+	if duck {
+		existsSQL = "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema='main' AND table_name=?)"
+	}
 	ids := map[string]int64{}
 	existing, err := tx.QueryContext(ctx, "SELECT id,token FROM pm_book_token")
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer existing.Close()
 	for existing.Next() {
 		var id int64
 		var token string
 		if err := existing.Scan(&id, &token); err != nil {
-			return 0, err
+			return err
 		}
 		ids[token] = id
-		next = max(next, id)
 	}
 	if err := existing.Err(); err != nil {
-		return 0, err
+		return err
 	}
-	total := 0
+
 	found := false
 	for _, sp := range []struct {
-		table, cols string
-		width       int
+		table, cols, match string
+		width              int
 	}{
-		{"pm_book_token", "id,token", 2}, {"pm_book", "k,t,bids,asks", 4}, {"pm_spot", "symbol,t,p", 3},
+		{"pm_book_token", "id,token", "", 2},
+		{"pm_book", "k,t,bids,asks", "i.k=d.k AND i.t=d.t AND i.bids=d.bids AND i.asks=d.asks", 4},
+		{"pm_spot", "symbol,t,p", "i.symbol=d.symbol AND i.t=d.t AND i.p=d.p", 3},
 	} {
 		var present bool
-		if err := src.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", sp.table).Scan(&present); err != nil {
-			return 0, err
+		if err := src.QueryRowContext(ctx, existsSQL, sp.table).Scan(&present); err != nil {
+			return err
 		}
 		if !present {
 			continue
@@ -837,12 +870,24 @@ func copyLegacyTicks(ctx context.Context, src, tx *sql.Tx) (int, error) {
 		found = true
 		rows, err := src.QueryContext(ctx, "SELECT "+sp.cols+" FROM "+sp.table)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		defer rows.Close()
+		// 空表直接插入，避免对大批首次导入的盘口逐批自连接。已有数据只跳过完全一致的行，
+		// 同一主键的不同数据必须触发冲突，使整个目标事务回滚。
+		prefix := "INSERT INTO " + sp.table + "(" + sp.cols + ") VALUES "
+		suffix := ""
+		var existingRows bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+sp.table+")").Scan(&existingRows); err != nil {
+			return err
+		}
+		if existingRows && sp.match != "" {
+			prefix = "WITH incoming(" + sp.cols + ") AS (VALUES "
+			suffix = ") INSERT INTO " + sp.table + "(" + sp.cols + ") SELECT * FROM incoming i WHERE NOT EXISTS (SELECT 1 FROM " + sp.table + " d WHERE " + sp.match + ")"
+		}
 		batch := make([][]any, 0, duckBulkChunk)
 		flush := func() error {
-			err := bulkUpsert(ctx, tx, "INSERT INTO "+sp.table+"("+sp.cols+") VALUES ", " ON CONFLICT DO NOTHING", sp.width, batch, duckBulkChunk)
+			err := bulkUpsert(ctx, tx, prefix, suffix, sp.width, batch, duckBulkChunk)
 			batch = batch[:0]
 			return err
 		}
@@ -853,96 +898,54 @@ func copyLegacyTicks(ctx context.Context, src, tx *sql.Tx) (int, error) {
 				var old int64
 				var token string
 				if err := rows.Scan(&old, &token); err != nil {
-					return 0, err
+					return err
+				}
+				if _, dup := keys[old]; dup || token == "" {
+					return fmt.Errorf("旧盘口合约映射无效，短键 %d", old)
 				}
 				if id, ok := ids[token]; ok {
 					keys[old] = id
 					continue
 				}
-				next++
+
 				ids[token] = next
 				keys[old] = next
 				row[0], row[1] = next, token
+				next++
 			case "pm_book":
 				var old int64
 				if err := rows.Scan(&old, &row[1], &row[2], &row[3]); err != nil {
-					return 0, err
+					return err
 				}
 				id, ok := keys[old]
 				if !ok {
-					return 0, fmt.Errorf("旧盘口缺少短键 %d 对应的合约", old)
+					return fmt.Errorf("旧盘口缺少短键 %d 对应的合约", old)
 				}
 				row[0] = id
 			case "pm_spot":
 				if err := rows.Scan(&row[0], &row[1], &row[2]); err != nil {
-					return 0, err
+					return err
 				}
 			}
-			total++
+
 			batch = append(batch, row)
 			if len(batch) == cap(batch) {
 				if err := flush(); err != nil {
-					return 0, err
+					return err
 				}
 			}
 		}
 		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		if err := flush(); err != nil {
-			return 0, err
-		}
-	}
-	if !found {
-		return 0, fmt.Errorf("未找到旧盘口或现货表，请核对旧盘口库路径")
-	}
-	return total, nil
-}
-
-// migrateTickSplitV1 将早期已迁入 market.duckdb 的 pm_book_token / pm_book / pm_spot 自动拆离至独立 tick.duckdb。
-func (s *Store) migrateTickSplitV1() error {
-	ctx := context.Background()
-	done, err := s.Setting(ctx, "duckdb.tick_split_v1")
-	if err != nil || done == "1" {
-		return err
-	}
-	if s.path == ":memory:" || strings.HasPrefix(s.path, "file::memory:") {
-		return s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
-	}
-
-	s.duckWriteMu.Lock()
-	s.tickWriteMu.Lock()
-	defer s.tickWriteMu.Unlock()
-	defer s.duckWriteMu.Unlock()
-
-	specs := []struct {
-		table, cols, ins string
-		ncols, batch     int
-	}{
-		{"pm_book_token", "id, token", "INSERT INTO pm_book_token(id,token)", 2, 1000},
-		{"pm_book", "k, t, bids, asks", "INSERT INTO pm_book(k,t,bids,asks)", 4, 1000},
-		{"pm_spot", "symbol, t, p", "INSERT INTO pm_spot(symbol,t,p)", 3, 1500},
-	}
-	moved := 0
-	for _, sp := range specs {
-		if !duckHasTable(ctx, s.duck, sp.table) {
-			continue
-		}
-		n, err := copyTableStream(ctx, s.duck, s.tick, s.tickPath, sp.table, sp.cols, sp.ins, sp.ncols, sp.batch)
-		if err != nil {
 			return err
 		}
-		moved += n
-		_, _ = s.duck.ExecContext(ctx, "DROP TABLE IF EXISTS "+sp.table)
-	}
-	if moved > 0 {
-		if AnalyticalEngine == "duckdb" {
-			_, _ = s.duck.ExecContext(ctx, "CHECKPOINT")
-			_, _ = s.tick.ExecContext(ctx, "CHECKPOINT")
+		if err := flush(); err != nil {
+			return err
 		}
-		log.Printf("store/duckdb: 已将 %d 行高频盘口数据拆离至独立库 %s", moved, s.tickPath)
 	}
-	return s.SetSetting(ctx, "duckdb.tick_split_v1", "1")
+	if required && !found {
+		return fmt.Errorf("未找到旧盘口或现货表，请核对旧盘口库路径")
+	}
+	return nil
 }
 
 // vacuumMetaAfterMigrationV1 在完成大表拆离后自动对超过 32MB 的 SQLite 主库执行一次 VACUUM，释放数十万个空闲页回操作系统。

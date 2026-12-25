@@ -43,6 +43,11 @@ func decodeLevels(s string) []ds.BookLevel {
 	return out
 }
 
+// 旧版清理可能只删除映射，孤立盘口的键也不能再分配给其他合约。
+const nextBookKey = `SELECT COALESCE(MAX(k),0)+1 FROM (
+ SELECT MAX(id) AS k FROM pm_book_token UNION ALL SELECT MAX(k) FROM pm_book
+) AS used_keys`
+
 // PMBookKey 返回代币在盘口表里的短键（运行在独立高频库 s.tick 上，不占用主投研库写锁）。
 func (s *Store) PMBookKey(ctx context.Context, token string) (int64, error) {
 	var id int64
@@ -54,7 +59,7 @@ func (s *Store) PMBookKey(ctx context.Context, token string) (int64, error) {
 	if err := s.tickRead.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
 		return id, nil
 	}
-	if err := s.tickRead.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM pm_book_token`).Scan(&id); err != nil {
+	if err := s.tickRead.QueryRowContext(ctx, nextBookKey).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := s.tick.ExecContext(ctx, `INSERT INTO pm_book_token(id, token) VALUES(?, ?) ON CONFLICT(token) DO NOTHING`, id, token); err != nil {

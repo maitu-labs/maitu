@@ -164,3 +164,189 @@ func TestUpgradeMissingTick(t *testing.T) {
 		t.Fatalf("diagnosis %+v", d)
 	}
 }
+
+func TestUpgradeFundWatchOnlyOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	legacyFixture(t, path, `CREATE TABLE fund_watch(code TEXT PRIMARY KEY, added_at TEXT NOT NULL);
+ INSERT INTO fund_watch VALUES ('000001','old')`)
+	for i := range 2 {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := s.db.Exec("DELETE FROM stock_watch WHERE code='000001'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := result.RowsAffected(); n != int64(1-i) {
+			t.Errorf("open %d: deleted %d", i, n)
+		}
+		s.Close()
+	}
+}
+
+func TestUpgradeOrphanTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tick.Exec("INSERT INTO pm_book VALUES(1,1,'',''),(2,2,'','')"); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := s.PMBookKey(t.Context(), "live"); err != nil || k <= 2 {
+		t.Errorf("live key %d: %v", k, err)
+	}
+	s.Close()
+	legacyFixture(t, DefaultLegacyTickSQLitePath(path), tickSchema+"INSERT INTO pm_book_token VALUES(1,'imported');")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, token := range []string{"live", "imported"} {
+		if b, err := s.PMBooks(t.Context(), token, 0, 0, 0); err != nil || len(b) != 0 {
+			t.Errorf("%s inherited orphan %+v: %v", token, b, err)
+		}
+	}
+}
+
+func TestUpgradeMergedTick(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "mt.db")
+	ext := DefaultLegacyTickSQLitePath(path)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for db, q := range map[*sql.DB]string{
+		s.db:   "INSERT INTO pm_book_token VALUES(1,'meta'); INSERT INTO pm_book VALUES(1,10,'','')",
+		s.duck: "INSERT INTO pm_book_token VALUES(1,'market'); INSERT INTO pm_book VALUES(1,20,'','')",
+		s.tick: "INSERT INTO pm_book_token VALUES(1,'live'); INSERT INTO pm_book VALUES(1,30,'','')",
+	} {
+		if _, err := db.Exec(tickSchema + q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetSettings(ctx, map[string]string{"duckdb.migrated_v1": "0", "duckdb.tick_split_v1": "0"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	legacyFixture(t, ext, tickSchema+"INSERT INTO pm_book VALUES(1,40,'','')")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*sql.DB{s.db, s.duck, s.tick} {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM pm_book").Scan(&n); err != nil || n != 1 {
+			t.Errorf("partial migration %d: %v", n, err)
+		}
+	}
+	s.Close()
+	legacyFixture(t, ext, "INSERT INTO pm_book_token VALUES(1,'external')")
+	for range 2 {
+		s, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for token, want := range map[string]int64{"meta": 10, "market": 20, "live": 30, "external": 40} {
+			if b, err := s.PMBooks(ctx, token, 0, 0, 0); err != nil || len(b) != 1 || b[0].T != want {
+				t.Errorf("%s %+v: %v", token, b, err)
+			}
+		}
+		s.Close()
+	}
+}
+
+func TestUpgradeRenamedTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	ext := DefaultLegacyTickSQLitePath(path)
+	legacyFixture(t, ext, tickSchema+"INSERT INTO pm_spot VALUES('BTC',1,3)")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := s.tickPath
+	s.Close()
+	if d := diagByRole(t, DiagnoseFiles(path, ext), "legacy-tick"); d.Status != DiagOK {
+		t.Errorf("diagnosis %+v", d)
+	}
+	if s, err := OpenWithTick(path, ext); err != nil {
+		t.Error(err)
+	} else {
+		s.Close()
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := OpenWithTick(path, ext); err == nil {
+		s.Close()
+		t.Error("accepted missing target")
+	}
+}
+
+func TestUpgradeConflictingTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	ext := DefaultLegacyTickSQLitePath(path)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tick.Exec("INSERT INTO pm_spot VALUES('BTC',1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	legacyFixture(t, ext, tickSchema+"INSERT INTO pm_spot VALUES('BTC',1,2),('BTC',2,3)")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.PMSpots(t.Context(), "BTC", 0, 0); err != nil || len(p) != 1 || p[0].P != 1 {
+		t.Errorf("partial conflict %+v: %v", p, err)
+	}
+	s.Close()
+	if _, err := os.Stat(ext); err != nil {
+		t.Fatal(err)
+	}
+	legacyFixture(t, ext, "UPDATE pm_spot SET p=1 WHERE t=1")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if p, err := s.PMSpots(t.Context(), "BTC", 0, 0); err != nil || len(p) != 2 {
+		t.Errorf("retry %+v: %v", p, err)
+	}
+}
+
+func TestUpgradePendingMarketSplit(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "mt.db")
+	ext := DefaultLegacyTickSQLitePath(path)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.duck.Exec(tickSchema + "INSERT INTO pm_book_token VALUES(1,'market'); INSERT INTO pm_book VALUES(1,10,'','')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSetting(ctx, "duckdb.tick_split_v1", "0"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	legacyFixture(t, ext, tickSchema+"INSERT INTO pm_book_token VALUES(1,'external'); INSERT INTO pm_book VALUES(1,20,'','')")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for token, want := range map[string]int64{"market": 10, "external": 20} {
+		if b, err := s.PMBooks(ctx, token, 0, 0, 0); err != nil || len(b) != 1 || b[0].T != want {
+			t.Errorf("%s %+v: %v", token, b, err)
+		}
+	}
+	if _, err := s.duck.Exec("SELECT 1 FROM pm_book"); err == nil {
+		t.Error("split source still present")
+	}
+}
