@@ -17,7 +17,7 @@ export function createVisibilityPoller({ run, intervalMs, immediate = false, env
   let stopped = false
   let inFlight = false
   let timer: unknown = null
-  const ctx: PollContext = { active: () => !stopped }
+  let visibility = 0
 
   const clear = () => {
     if (timer !== null) env.clearTimeout(timer)
@@ -32,19 +32,22 @@ export function createVisibilityPoller({ run, intervalMs, immediate = false, env
     if (stopped || env.isHidden()) return
     if (inFlight) return
     inFlight = true
+    const started = visibility
     clear()
     try {
-      await run(ctx)
+      await run({ active: () => !stopped && started === visibility })
     } catch {
       // 轮询失败静默重试，由调用方自行展示错误。
     } finally {
       inFlight = false
-      schedule()
+      // 前台恢复时如果旧一轮仍在途，等它结束马上补一次，不重叠也不等下个周期。
+      if (started !== visibility && !env.isHidden()) void tick()
+      else schedule()
     }
   }
   const removeListener = env.onVisibilityChange(() => {
     if (stopped) return
-    if (env.isHidden()) clear()
+    if (env.isHidden()) { visibility++; clear() }
     else void tick()
   })
   if (immediate) void tick()
