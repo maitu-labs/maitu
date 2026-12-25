@@ -178,7 +178,7 @@ func nlChineseNumerals(s string) string {
 		if j < len(runes) {
 			next = runes[j]
 		}
-		if v, ok := nlChineseNumber(run); ok && (next == 0 || strings.ContainsRune("个日天%亿万倍元年月成以到至-~点", next)) {
+		if v, ok := nlChineseNumber(run); ok && (next == 0 || strings.ContainsRune("个日天%亿万倍元块年月成以到至-~点", next)) {
 			b.WriteString(strconv.FormatFloat(v, 'f', -1, 64))
 		} else {
 			b.WriteString(run)
@@ -239,7 +239,7 @@ type nlMetric struct {
 	defaultMin bool
 	// convert 把数值按单位换成查询参数的口径；返回 false 表示单位不适用。
 	convert func(v float64, unit string) (float64, bool)
-	// drop：指标说法里含“跌幅”这类反向词时，按跌幅处理（ret20 专用）。
+	// 当日和近 20 日涨跌都要把跌幅转成负数并反转上下限。
 	signed bool
 }
 
@@ -293,6 +293,11 @@ func nlYuanUnit(v float64, unit string) (float64, bool) { return v, unit == "元
 // nlRetWindow 是“近 20 个交易日”的说法（涨跌条件只有这一个窗口）。
 const nlRetWindow = `(?:近|最近|过去|前)?(?:20(?:个)?(?:交易日|日|天)|1个?月)(?:内|以来|里|来)?(?:的)?`
 
+const nlChangeWords = `(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌|回落了?)`
+
+var nlMarketCap = nlMetric{label: "总市值", alts: `总市值|市值`, min: "mvMin", max: "mvMax", defaultMin: true, convert: nlYiUnit}
+var nlSizeBound = regexp.MustCompile(nlNum + `(万亿元|万亿|亿元|亿|万元|万)(` + nlGE + `|` + nlLE + `)(?:的)?([大中小]盘股)`)
+
 // 顺序有讲究：先匹配更具体的说法（行业内 PE 分位、PE 分位）再匹配 PE，已匹配的片段会被遮住。
 var nlMetrics = []nlMetric{
 	{label: "行业内PE分位", alts: `行业内(?:的)?(?:pe|市盈率)?分位数?|行内(?:pe|市盈率)?分位数?|行业(?:pe|市盈率)分位数?`, max: "industryPePctMax", convert: nlPercentUnit},
@@ -301,31 +306,35 @@ var nlMetrics = []nlMetric{
 	{label: "PE(TTM)", alts: `(?:动态|滚动)?市盈率(?:\(ttm\)|ttm)?|pe(?:\(ttm\)|ttm)?|p/e`, min: "peMin", max: "peMax", convert: nlRatioUnit},
 	{label: "PB", alts: `市净率|pb|p/b`, min: "pbMin", max: "pbMax", convert: nlRatioUnit},
 	{label: "价格", alts: `最新价|收盘价|股价|现价|价格`, min: "priceMin", max: "priceMax", convert: nlYuanUnit},
-	{label: "换手率", alts: `换手率`, min: "turnoverMin", max: "turnoverMax", defaultMin: true, convert: nlPercentUnit},
-	{label: "当日涨跌", alts: `(?:今天|今日|当天|当日)(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌)`, min: "chgMin", max: "chgMax", defaultMin: true, convert: nlPercentUnit, signed: true},
-	{label: "总市值", alts: `总市值|市值`, min: "mvMin", max: "mvMax", defaultMin: true, convert: nlYiUnit},
-	{label: "成交额", alts: `(?:日|当日|每日|今日)?成交(?:金)?额`, min: "amtMin", max: "amtMax", defaultMin: true, convert: nlWanUnit},
+	{label: "换手率", alts: `换手率?`, min: "turnoverMin", max: "turnoverMax", defaultMin: true, convert: nlPercentUnit},
+	{label: "当日涨跌", alts: `(?:今天|今日|当天|当日)(?:的)?` + nlChangeWords, min: "chgMin", max: "chgMax", defaultMin: true, convert: nlPercentUnit, signed: true},
+	nlMarketCap,
+	{label: "成交额", alts: `(?:日|当日|每日|今日)?成交(?:金额|额|规模)`, min: "amtMin", max: "amtMax", defaultMin: true, convert: nlWanUnit},
 	{label: "股息率", alts: `股息收益率|股息率|股息|分红率|息率`, min: "divYieldMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "ROE", alts: `roe|净资产收益率`, min: "roeMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "净利润同比", alts: `净利润同比(?:增长率?|增速)?|净利润(?:增长率?|增速)|净利(?:润)?(?:增长率?|增速)|利润(?:增长率?|增速)|业绩(?:增长率?|增速)`, min: "profitYoYMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "负债率", alts: `资产负债率|负债率|负债`, max: "debtRatioMax", convert: nlPercentUnit},
 	{label: "20日年化波动", alts: `(?:20日)?(?:年化)?波动率|(?:20日)?年化波动|波动`, max: "vol20Max", convert: nlPercentUnit},
-	{label: "近20日涨跌", alts: nlRetWindow + `(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌)|` + nlRetWindow + `|(?:近期|最近)(?:的)?(?:涨跌幅|涨幅|跌幅)|20日涨跌幅?|涨跌幅|涨幅|跌幅|涨了|跌了`, min: "ret20Min", max: "ret20Max", defaultMin: true, convert: nlPercentUnit, signed: true},
+	{label: "近20日涨跌", alts: nlRetWindow + nlChangeWords + `|` + nlRetWindow + `|(?:近期|最近)(?:的)?(?:涨跌幅|涨幅|跌幅)|20日涨跌幅?|涨跌幅|涨幅|跌幅|涨了|跌了|回落了?`, min: "ret20Min", max: "ret20Max", defaultMin: true, convert: nlPercentUnit, signed: true},
 }
 
 type nlMetricRe struct {
 	metric   nlMetric
+	word     *regexp.Regexp // 没有完整匹配时，仍可据此排除模型张冠李戴的指标
 	forward  *regexp.Regexp // 指标在前：“市值 100 亿以上”“PE 小于 20”“股息率在 3 到 6 之间”
 	backward *regexp.Regexp // 数字在前：“100 亿以上市值”
 }
 
+// 指标之后的比较词、数值和区间。模型兜底也用相同的边界与单位。
+const nlMetricValue = `(` + nlGE + `|` + nlLE + `)?(?:在)?` + nlNum + nlUnit +
+	`(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间|区间)?)?(` + nlGE + `|` + nlLE + `)?`
+
 var nlMetricRes = func() []nlMetricRe {
 	out := make([]nlMetricRe, 0, len(nlMetrics))
 	for _, m := range nlMetrics {
-		fwd := `(` + m.alts + `)(?:的)?(?:要|需要|得|应|要求|是|在|为|都|均)?(?:在)?(` + nlGE + `|` + nlLE + `)?(?:在)?` + nlNum + nlUnit +
-			`(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间|区间)?)?(` + nlGE + `|` + nlLE + `)?`
+		fwd := `(` + m.alts + `)(?:的)?(?:要|需要|得|应|要求|是|在|为|都|均)?(?:在)?` + nlMetricValue
 		bwd := nlNum + nlUnit + `(` + nlGE + `|` + nlLE + `)(?:的)?(` + m.alts + `)`
-		out = append(out, nlMetricRe{metric: m, forward: regexp.MustCompile(fwd), backward: regexp.MustCompile(bwd)})
+		out = append(out, nlMetricRe{metric: m, word: regexp.MustCompile(m.alts), forward: regexp.MustCompile(fwd), backward: regexp.MustCompile(bwd)})
 	}
 	return out
 }()
@@ -395,7 +404,7 @@ var nlUnsupported = []struct {
 	// 其他以元计的说法（每股收益、分红、目标价等）不是股价，带数字一起忽略。
 	{regexp.MustCompile(`(?:每股(?:收益|盈利|净资产|分红|股利|派息|现金流|未分配利润|公积金)?|收益|盈利|净资产|分红|派息|派现|股息|股利|eps|(?:目标|发行|行权|成本|转股|增发|定增|回购|买入|建议|合理|涨停|跌停|开盘|最高|最低)(?:股价|价格|价)|均价|昨收)(?:的)?(?:在|约|大约|大概|为|是|要)*(?:` + nlGE + `|` + nlLE + `)?` + nlNum + `(?:(?:元|块)?(?:到|至|-|~)` + nlNum + `)?(?:元|块)钱?(?:左右|上下|附近|之间|` + nlGE + `|` + nlLE + `)*`), "选股页只能按股价筛，这项暂不支持，已忽略"},
 
-	{regexp.MustCompile(`(?:近|最近|过去)?(?:(?:[2-9]|1[0-9]|[3-9][0-9]|[1-9][0-9]{2,})(?:个)?(?:交易日|日|天)|(?:[2-9]|1[0-2])个?月|(?:1|半|[2-9])年|(?:1|[2-9])?周)(?:内|以来|里|来)?(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌|没怎么跌|没跌|大涨|大跌)(?:在)?(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间)?)?(?:` + nlGE + `|` + nlLE + `)?)?`), "涨跌条件只支持近 20 个交易日，已忽略"},
+	{regexp.MustCompile(`(?:近|最近|过去)?(?:(?:[2-9]|1[0-9]|[3-9][0-9]|[1-9][0-9]{2,})(?:个)?(?:交易日|日|天)|(?:[2-9]|1[0-2])个?月|(?:1|半|[2-9])年|(?:1|[2-9])?周)(?:内|以来|里|来)?(?:的)?(?:` + nlChangeWords + `|没怎么跌|没跌|大涨|大跌)(?:在)?(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间)?)?(?:` + nlGE + `|` + nlLE + `)?)?`), "涨跌条件只支持近 20 个交易日，已忽略"},
 	{regexp.MustCompile(`(?:量比|市销率|peg|毛利率|营收增速|营业收入|现金流|北向|主力|资金流入|机构持仓|分析师)(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:` + nlGE + `|` + nlLE + `)?)?`), "选股页还没有这项数据，暂不支持，已忽略"},
 }
 
@@ -453,7 +462,7 @@ func (p *nlParser) applyMetric(m nlMetric, word, phrase string, cmp int, v1 floa
 	if !ok {
 		return false
 	}
-	drop := m.signed && (strings.Contains(word, "跌幅") || strings.Contains(word, "跌了") || strings.Contains(word, "下跌")) && !strings.Contains(word, "涨跌")
+	drop := m.signed && (strings.Contains(word, "跌幅") || strings.Contains(word, "跌了") || strings.Contains(word, "下跌") || strings.Contains(word, "回落")) && !strings.Contains(word, "涨跌")
 	if m.min == "ret20Min" && !strings.Contains(word, "20") && !strings.Contains(word, "月") {
 		defer func() {
 			for _, k := range []string{m.min, m.max} {
@@ -519,6 +528,37 @@ func nlParseFloat(s string) (float64, bool) {
 	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+// g 是 nlMetricValue 的六个捕获组，依次是前置比较词、两组数字和单位、后置比较词。
+func (p *nlParser) applyMetricValue(m nlMetric, word, phrase string, g []string) bool {
+	cmp := nlCmp(g[0])
+	if cmp == 0 {
+		cmp = nlCmp(g[5])
+	}
+	v1, ok := nlParseFloat(g[1])
+	if !ok {
+		return false
+	}
+	var v2 *float64
+	if g[3] != "" {
+		v, ok := nlParseFloat(g[3])
+		if !ok {
+			return false
+		}
+		v2 = &v
+	}
+	return p.applyMetric(m, word, phrase, cmp, v1, g[2], v2, g[4])
+}
+
+func nlMetricGroups(text string, loc []int) []string {
+	g := make([]string, len(loc)/2)
+	for i := range g {
+		if loc[2*i] >= 0 {
+			g[i] = text[loc[2*i]:loc[2*i+1]]
+		}
+	}
+	return g
+}
+
 func (p *nlParser) parseMetrics() {
 	for _, mr := range nlMetricRes {
 		for from := 0; ; {
@@ -531,58 +571,52 @@ func (p *nlParser) parseMetrics() {
 					loc[i] += from
 				}
 			}
-			g := func(i int) string {
-				if loc[2*i] < 0 {
-					return ""
-				}
-				return p.text[loc[2*i]:loc[2*i+1]]
-			}
-			phrase := p.text[loc[0]:loc[1]]
-			if (g(1) == "负债" || g(1) == "波动") && nlVagueLeadRe.MatchString(p.text[:loc[0]]) {
+			g := nlMetricGroups(p.text, loc)
+			phrase := g[0]
+			if (g[1] == "负债" || g[1] == "波动") && nlVagueLeadRe.MatchString(p.text[:loc[0]]) {
 				from = loc[3] // “低负债 5 元以下”：“低负债”自成一句，后面的数字说的不是它
 				continue
 			}
 			if p.ignoreNegated(loc[0], loc[1]) {
 				continue
 			}
-			cmp := nlCmp(g(2))
-			if cmp == 0 {
-				cmp = nlCmp(g(7))
-			}
-			v1, _ := nlParseFloat(g(3))
-			var v2 *float64
-			if g(5) != "" {
-				if v, ok := nlParseFloat(g(5)); ok {
-					v2 = &v
-				}
-			}
-			if !p.applyMetric(mr.metric, g(1), phrase, cmp, v1, g(4), v2, g(6)) {
-				if !p.unitMismatch(mr.metric, phrase, g(4)+g(6), loc[0], loc[1]) {
+			if !p.applyMetricValue(mr.metric, g[1], phrase, g[2:]) {
+				if !p.unitMismatch(mr.metric, phrase, g[4]+g[6], loc[0], loc[1]) {
 					p.consume(loc[2], loc[3]) // 只遮住指标词，避免死循环，剩下的交给兜底
 				}
 				continue
 			}
 			p.consume(loc[0], loc[1])
 		}
-		for {
-			loc := mr.backward.FindStringSubmatchIndex(p.text)
-			if loc == nil {
-				break
-			}
-			g := func(i int) string { return p.text[loc[2*i]:loc[2*i+1]] }
-			phrase := p.text[loc[0]:loc[1]]
-			if p.ignoreNegated(loc[0], loc[1]) {
-				continue
-			}
-			v1, _ := nlParseFloat(g(1))
-			if !p.applyMetric(mr.metric, g(4), phrase, nlCmp(g(3)), v1, g(2), nil, "") {
-				if !p.unitMismatch(mr.metric, phrase, g(2), loc[0], loc[1]) {
-					p.consume(loc[8], loc[9])
-				}
-				continue
-			}
-			p.consume(loc[0], loc[1])
+		p.parseBackward(mr.metric, mr.backward)
+	}
+	// “五百亿以上的大盘股”先于模糊市值，但要让“成交额五亿以上的大盘股”先匹配成交额。
+	p.parseBackward(nlMarketCap, nlSizeBound)
+}
+
+func (p *nlParser) parseBackward(m nlMetric, re *regexp.Regexp) {
+	for {
+		loc := re.FindStringSubmatchIndex(p.text)
+		if loc == nil {
+			break
 		}
+		g := nlMetricGroups(p.text, loc)
+		phrase := g[0]
+		if p.ignoreNegated(loc[0], loc[1]) {
+			continue
+		}
+		v1, ok := nlParseFloat(g[1])
+		if !ok {
+			p.consume(loc[0], loc[1])
+			continue
+		}
+		if !p.applyMetric(m, g[4], phrase, nlCmp(g[3]), v1, g[2], nil, "") {
+			if !p.unitMismatch(m, phrase, g[2], loc[0], loc[1]) {
+				p.consume(loc[8], loc[9])
+			}
+			continue
+		}
+		p.consume(loc[0], loc[1])
 	}
 }
 
@@ -962,36 +996,69 @@ func nlValidValue(key string, raw json.RawMessage) (string, bool) {
 	return "", false
 }
 
-// 只对模型补充的说法做同义词归一，指标、方向、区间和单位都按本地规则解析。
-// 在整个待解析片段上匹配，防止截掉指标、比较方向或单位后拼出另一条条件。
-var nlModelMetricWords = strings.NewReplacer("成交规模", "成交额", "回落", "下跌")
+var nlMetricValueRe = regexp.MustCompile(nlMetricValue)
 
-func nlNumberSupported(key, value, phrase string, segments []string) bool {
+// 规则看不懂整句时，保留模型对口语的理解，但不能违背能识别的指标、方向和单位。
+// 只用完整片段里的数值核对，不能从 1500 亿截出 500 亿，也不能漏掉区间的另一端。
+func (p *nlParser) matchModelValue(key, value, phrase string) bool {
+	var target nlMetric
+	word := ""
+	for _, mr := range nlMetricRes {
+		m := mr.metric
+		if m.min == key || m.max == key {
+			target = m
+		}
+		if word == "" {
+			word = mr.word.FindString(p.text)
+			if word != "" && m.min != key && m.max != key {
+				return false
+			}
+		}
+	}
+	if target.convert == nil {
+		return false
+	}
+	// 没有明确比较词时，由模型补足方向。明确的比较词、跌幅与区间仍按规则换算。
+	target.defaultMin = target.min == key
+	for _, g := range nlMetricValueRe.FindAllStringSubmatch(p.text, -1) {
+		if !strings.Contains(phrase, g[0]) || (g[3] == "" && g[5] == "") {
+			continue
+		}
+		if p.applyMetricValue(target, word, phrase, g[1:]) && p.res.Filters[key] == value {
+			return true
+		}
+	}
+	return false
+}
+
+func nlNumberSupported(key, value, phrase string, segments []string) (string, bool) {
 	phrase = nlNormalize(phrase)
 	if phrase == "" {
-		return false
+		return "", false
 	}
 	for _, seg := range segments {
 		seg = nlNormalize(seg)
 		if !strings.Contains(seg, phrase) {
 			continue
 		}
-		text := nlModelMetricWords.Replace(seg)
-		p := nlParser{text: text, res: newNLResult(text)}
+		p := nlParser{text: seg, res: newNLResult(seg)}
+		p.parseUnsupported()
+		p.parseListing()
 		p.parseMetrics()
-		matched := p.res.Phrases[key]
-		if matched == "" || p.res.Filters[key] != value || !strings.Contains(nlModelMetricWords.Replace(phrase), matched) {
-			continue
-		}
-		switch key {
-		case "amtMin", "amtMax", "mvMin", "mvMax":
-			if !strings.ContainsAny(matched, "万亿元块") {
-				continue
+		if matched := p.res.Phrases[key]; matched != "" && p.res.Filters[key] == value && strings.Contains(phrase, matched) {
+			switch key {
+			case "amtMin", "amtMax", "mvMin", "mvMax":
+				if !strings.ContainsAny(matched, "万亿元块") {
+					continue
+				}
 			}
+			return p.res.Notes[key], true
 		}
-		return true
+		if len(p.res.Filters) == 0 && len(p.ignored) == 0 && p.matchModelValue(key, value, phrase) {
+			return "已核对数字和单位，指标或范围由 AI 理解，请确认", true
+		}
 	}
-	return false
+	return "", false
 }
 
 // nlPhrase 只接受原话里真实出现的片段（防止模型编造），否则用兜底文字。
@@ -1064,10 +1131,16 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 			mark(phrase)
 			continue
 		}
-		if _, numeric := nlNumberKeys[c.Key]; numeric && p.res.Filters[c.Key] == "" && !nlNumberSupported(c.Key, v, phrase, segments) {
+		var note string
+		if _, numeric := nlNumberKeys[c.Key]; numeric && p.res.Filters[c.Key] == "" {
+			note, ok = nlNumberSupported(c.Key, v, phrase, segments)
+		}
+		if !ok {
 			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "原话中的指标、范围或单位与条件不符，已忽略"})
 		} else if !p.set(c.Key, v, "ai", phrase) {
 			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: nlKeyLabel[c.Key] + "已按前面的说法设置，已忽略"})
+		} else if note != "" {
+			p.res.Notes[c.Key] = note
 		}
 		mark(phrase)
 	}
