@@ -71,11 +71,21 @@ cp)
 	;;
 image) ;;
 stop)
+	echo stop >>"$s/stops"
 	[[ ! -e "$s/slow_stop" ]] || sleep 3
 	put running false
+	[[ ! -e "$s/stop_fail" ]] || exit 1
 	;;
-start) boot ;;
+start)
+	[[ ! -e "$s/start_fail" ]] || exit 1
+	boot
+	if [[ -e "$s/start_unhealthy" || -e "$SBX/home/data/broken" ]]; then
+		put healthy 0
+		put restarts 3
+	fi
+	;;
 inspect)
+	[[ ! -e "$s/inspect_fail" ]] || exit 1
 	[[ -e "$s/image" ]] || exit 1
 	case "$*" in
 	*State.Status*) echo "status=restarting exit=1 restarts=$(get restarts)" ;;
@@ -93,8 +103,14 @@ compose)
 *) exit 1 ;;
 esac
 EOS
+cat >"$sbx/bin/mv" <<'EOS'
+#!/usr/bin/env bash
+if [[ -e "$SBX/state/move_fail" && "$*" == *data.restoring-* ]]; then exit 1; fi
+exec /bin/mv "$@"
+EOS
 cat >"$sbx/bin/curl" <<'EOS'
 #!/usr/bin/env bash
+echo probe >>"$SBX/state/probes"
 [[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]] &&
 	(($(date +%s) >= $(cat "$SBX/state/healthy_at")))
 EOS
@@ -131,6 +147,10 @@ new_case() {
 	sed -i "s#/srv/mt/deploy.sh#$sbx/home/deploy.sh#" "$sbx/home/deploy-wrapper.sh"
 	printf 'MT_IMAGE=%s\n' "$old" >"$sbx/home/.env"
 	printf '%s\n' "$old" >"$sbx/home/deploy/current"
+	sqlite3 "$sbx/home/data/mt.db" "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','1');" || exit 1
+	for db in market.duckdb tick.duckdb; do
+		sqlite3 "$sbx/home/data/$db" 'CREATE TABLE sample(n INTEGER);' || exit 1
+	done
 	echo 1 >"$sbx/home/data/schema"
 	echo "user data" >"$sbx/home/data/rows"
 	echo "$1" >"$sbx/state/new_mode"
@@ -242,11 +262,9 @@ expect "第二次拉取成功" "$new" 2
 
 # 8. 备份到升级到一半的库时告警，正常的库不告警。
 new_case ok
-sqlite3 "$sbx/home/data/mt.db" "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','1');"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "正常的库备份" 0 "$?"
 check "正常的库不告警" 0 "$(grep -c 'WARN' "$sbx/out.log")"
-sleep 1 # 归档名精确到秒
 sqlite3 "$sbx/home/data/mt.db" "INSERT INTO meta VALUES('schema_upgrading_to','2');"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "升级到一半的库照常备份" 0 "$?"
@@ -268,13 +286,30 @@ backups() { find "$bk" -maxdepth 1 -name "$1-*" -printf '%f\n' | sort -r | paste
 all_daily="$(backups daily)"
 all_predeploy="$(backups predeploy)"
 
+cp "$sbx/home/data/mt.db" "$sbx/valid.db"
 echo "这不是数据库" >"$sbx/home/data/mt.db"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "备份失败：退出码" 1 "$?"
 check "备份失败：是完整性检查没通过" 1 "$(grep -c 'mt.db 完整性检查失败' "$sbx/out.log")"
 check "备份失败：不删每日备份" "$all_daily" "$(backups daily)"
 check "备份失败：不删部署前快照" "$all_predeploy" "$(backups predeploy)"
-rm "$sbx/home/data/mt.db"
+cp "$sbx/valid.db" "$sbx/home/data/mt.db"
+
+for file in mt.db market.duckdb tick.duckdb; do
+	mv "$sbx/home/data/$file" "$sbx/held"
+	for kind in daily predeploy; do
+		bash "$sbx/home/backup.sh" "$kind" >"$sbx/out.log" 2>&1
+		check "$kind 缺 $file 失败" 1 "$?"
+		check "缺库不轮换每日备份" "$all_daily" "$(backups daily)"
+		check "缺库不轮换部署前快照" "$all_predeploy" "$(backups predeploy)"
+	done
+	tar -C "$sbx/home/data" -cf - . | zstd -q -f -o "$sbx/bad.tar.zst"
+	mv "$sbx/held" "$sbx/home/data/$file"
+	MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/bad.tar.zst" >"$sbx/out.log" 2>&1
+	check "拒绝恢复缺 $file 的归档" 1 "$?"
+	check "未替换原目录" 0 "$(replaced)"
+	check "原库还在" yes "$([[ -s "$sbx/home/data/$file" ]] && echo yes)"
+done
 
 made="$(bash "$sbx/home/backup.sh" daily 2>"$sbx/out.log")"
 check "每日备份：留下新的和最近两份旧的" "${made##*/} daily-20260105-053000.tar.zst daily-20260104-053000.tar.zst" "$(backups daily)"
@@ -283,6 +318,125 @@ kept_daily="$(backups daily)"
 made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
 check "部署前快照：留下新的和最近一份旧的" "${made##*/} predeploy-20260104-120000.tar.zst" "$(backups predeploy)"
 check "部署前快照：不动每日备份" "$kept_daily" "$(backups daily)"
+
+# 10. 冷备重启失败要报错，但完整的归档仍然可用。
+new_case ok
+touch "$sbx/state/start_fail"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "重启失败返回非零" 1 "$?"
+snap="$(find "$sbx/home/backup" -name 'daily-*.tar.zst')"
+zstd -q -t "$snap"
+check "可用归档保留" 0 "$?"
+
+# 11. 解包失败、第二次改名失败都保留原目录和运行状态。
+new_case ok
+printf 'invalid tar' | zstd -q -o "$sbx/not-tar.zst"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/not-tar.zst" >"$sbx/out.log" 2>&1
+rc=$?
+check "解包失败" failed "$([[ $rc -ne 0 ]] && echo failed)"
+expect "解包失败" "$old" 1
+new_case ok
+snap="$(bash "$sbx/home/backup.sh" daily 2>"$sbx/out.log")"
+echo 'original' >"$sbx/home/data/marker"
+touch "$sbx/state/move_fail"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$snap" >"$sbx/out.log" 2>&1
+check "切换失败" 1 "$?"
+check "旧目录复位" original "$(cat "$sbx/home/data/marker")"
+expect "切换失败" "$old" 1
+
+# 12. 状态不明时不能复制、停机或替换，部署也不能切换镜像。
+new_case ok
+tar -C "$sbx/home/data" -cf - . | zstd -q -o "$sbx/good.tar.zst"
+touch "$sbx/state/inspect_fail"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "inspect 失败拒绝备份" 1 "$?"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/good.tar.zst" >"$sbx/out.log" 2>&1
+check "inspect 失败拒绝恢复" 1 "$?"
+check "inspect 失败未替换" 0 "$(replaced)"
+check "inspect 失败拒绝部署" 1 "$(MT_HEALTH_TIMEOUT=1 deploy "$new")"
+check "inspect 失败未停机" no "$([[ -f "$sbx/state/stops" ]] && echo yes || echo no)"
+check "inspect 失败未归档" 0 "$(find "$sbx/home/backup" -name '*.tar.zst' | wc -l)"
+
+# 13. 两字节假库、长度足够但文件头错误、截断的 DuckDB 都不能参与轮换和恢复。
+for mode in tiny unknown truncated; do
+	new_case ok
+	file="$sbx/home/data/tick.duckdb"
+	case "$mode" in
+	tiny) printf 'xx' >"$file" ;;
+	unknown) truncate -s 0 "$file"; truncate -s 16384 "$file" ;;
+	truncated) printf '12345678DUCK' >"$file" ;;
+	esac
+	tar -C "$sbx/home/data" -cf - . | zstd -q -f -o "$sbx/invalid.tar.zst"
+	bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+	check "$mode 假库拒绝备份" 1 "$?"
+	cp "$sbx/home/data/market.duckdb" "$file"
+	MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/invalid.tar.zst" >"$sbx/out.log" 2>&1
+	check "$mode 假库拒绝恢复" 1 "$?"
+	check "$mode 原目录未替换" 0 "$(replaced)"
+done
+
+# 14. 部署前快照失败必须恢复旧服务，并确认健康。
+for mode in start_fail start_unhealthy ok; do
+	new_case ok
+	rm "$sbx/home/data/tick.duckdb"
+	touch "$sbx/state/$mode"
+	if [[ $mode == ok ]]; then
+		check "备份失败旧服务已恢复" 1 "$(deploy "$new")"
+		expect "备份失败" "$old" 1
+		check "恢复后做了健康检查" yes "$([[ -s "$sbx/state/probes" ]] && echo yes || echo no)"
+	else
+		check "$mode 旧服务未恢复" 2 "$(deploy "$new")"
+		check "$mode 记录恢复失败" 1 "$(grep -c 'service recovery failed' "$sbx/home/deploy/history.log")"
+	fi
+done
+new_case ok
+touch "$sbx/state/stop_fail"
+check "停止命令报错" 1 "$(deploy "$new")"
+expect "停止后报错仍恢复服务" "$old" 1
+
+# 15. 恢复副本启动不健康时，停止副本，复位原目录并验证原服务。
+new_case ok
+touch "$sbx/home/data/broken"
+tar -C "$sbx/home/data" -cf - . | zstd -q -o "$sbx/unhealthy.tar.zst"
+rm "$sbx/home/data/broken"
+echo original >"$sbx/home/data/marker"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/unhealthy.tar.zst" >"$sbx/out.log" 2>&1
+check "副本不健康返回失败" 1 "$?"
+check "副本不健康恢复原件" original "$(cat "$sbx/home/data/marker")"
+expect "原服务健康" "$old" 1
+new_case ok
+touch "$sbx/state/start_unhealthy"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "每日备份重启不健康" 1 "$?"
+
+# 16. 两次部署前备份固定在同一秒。只有持锁等待一秒，假时钟才会走到下一秒。
+new_case ok
+echo 20261225-120000 >"$sbx/state/clock"
+cat >"$sbx/bin/date" <<'EOS'
+#!/usr/bin/env bash
+if [[ "$1" == +%Y%m%d-%H%M%S ]]; then
+	cat "$SBX/state/clock"
+else
+	exec /bin/date "$@"
+fi
+EOS
+cat >"$sbx/bin/sleep" <<'EOS'
+#!/usr/bin/env bash
+[[ "$1" == 1 && "$(cat "$SBX/state/clock")" == 20261225-120000 ]] || exit 1
+if flock -n "$SBX/home/.lock" true; then exit 1; fi
+echo 20261225-120001 >"$SBX/state/clock"
+EOS
+chmod 755 "$sbx/bin/date" "$sbx/bin/sleep"
+for second in 0 1; do
+	echo "$second" >"$sbx/home/data/marker"
+	made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
+	check "同秒备份 $second：退出码" 0 "$?"
+	check "同秒备份 $second：归档路径" "$sbx/home/backup/predeploy-20261225-12000$second.tar.zst" "$made"
+done
+for second in 0 1; do
+	snap="$sbx/home/backup/predeploy-20261225-12000$second.tar.zst"
+	check "同秒备份 $second：内容独立" "$second" "$(tar --zstd -xOf "$snap" ./marker)"
+done
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

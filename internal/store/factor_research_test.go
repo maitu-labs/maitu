@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store/storetest"
+	"market-thermometer/internal/valuation"
 )
 
 func TestFactorResearchQueryRunsOnEmptyDuckDB(t *testing.T) {
@@ -401,5 +402,119 @@ func TestFactorResearchLastResultSurvivesNewData(t *testing.T) {
 	}
 	if last, _, _ := st.FactorResearchLastResult(ctx, "2024-01-01", ""); last.AsOf != second.AsOf {
 		t.Fatalf("重算后上次结果应换成新的：%s", last.AsOf)
+	}
+}
+
+func TestFactorResearchMarketTargets(t *testing.T) {
+	st := openFactorStore(t)
+	upsertKinds(t, st, map[string]string{"600001": "stock", "600002": "stock", "510300": "fund"})
+	series := make([]factorBar, 102)
+	for i := range series {
+		series[i] = factorBar{10, 1}
+	}
+	insertFactorBars(t, st, "510300", series, -30)
+	insertFactorBars(t, st, "600001", series[:61], -30)
+	insertFactorBars(t, st, "600002", series[:61], -30)
+	// 1 月 31 日后停牌 10 天，2 月 20 日（市场第 20 天）复权价 12，第 30 天复权价 15。
+	for i := range series[:20] {
+		series[i] = factorBar{6, 1}
+	}
+	series[0].mult = 2
+	series[19].close = 7.5
+	insertFactorBars(t, st, "600001", series[:20], 41)
+	rows, err := st.loadFactorResearchRows(t.Context(), "2024-01-01", "2024-03-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Errorf("预热月混入研究区间，共 %d 行", len(rows))
+	}
+	for _, code := range []string{"600001", "600002"} {
+		jan := rowsFor(rows, code)["20240131"][0]
+		want := 0.0
+		if code == "600001" {
+			want = .2
+		}
+		if !jan.values[6].Valid || !jan.returns[0].Valid || math.Abs(jan.returns[0].Float64-want) > 1e-10 || !jan.returns[1].Valid || jan.returns[2].Valid {
+			t.Errorf("%s 预热动量或市场目标日不符 %+v", code, jan)
+		}
+	}
+}
+
+func TestFactorResearchTies(t *testing.T) {
+	var rows []factorResearchRow
+	for m := 1; m <= 3; m++ {
+		for i := 9; i >= 0; i-- {
+			r := factorResearchRow{date: fmt.Sprintf("20240%d28", m), code: fmt.Sprintf("60000%d", i)}
+			r.values[2] = sql.NullFloat64{Float64: float64(i / 3), Valid: true}
+			r.returns[0] = sql.NullFloat64{Float64: float64(i / 2), Valid: true}
+			if m == 1 {
+				r.values[2].Float64 = 1
+			}
+			if m == 2 {
+				r.returns[0].Float64 = 1
+			}
+			r.returns[1] = sql.NullFloat64{Float64: float64(i), Valid: i == 0 || i == 2 || i == 9}
+			rows = append(rows, r)
+		}
+	}
+	f := aggregateFactorResearch("2024-01-01", "2024-03-31", rows).Factors[2]
+	// 平均秩的离均差平方和分别为 76.5、80，交叉乘积和 74。
+	if f.Months != 1 || f.HitRate != 1 || math.Abs(f.RankIC-74/math.Sqrt(76.5*80)) > 1e-10 || math.Abs(f.Decay[1]-math.Sqrt(.75)) > 1e-10 {
+		t.Errorf("并列秩或有效月份不符 %+v", f)
+	}
+	if f.Quintiles[4] != (4+4+1+1+4+4)/6.0 {
+		t.Errorf("五分组同分按代码升序 %v", f.Quintiles)
+	}
+}
+
+func TestFactorResearchWriteVersion(t *testing.T) {
+	st, ctx := openFactorStore(t), t.Context()
+	upsertKinds(t, st, map[string]string{"600001": "stock"})
+	insertFactorBars(t, st, "600001", []factorBar{{10, 1}}, 0)
+	v := 10.0
+	report := func() {
+		if err := st.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600001", ReportDate: "2023-09-30", Published: "2023-10-20", ROE: &v}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report()
+	check := func(name string, write func()) {
+		t.Helper()
+		if _, err := st.FactorResearchMonthly(ctx, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		write()
+		if _, ok, err := st.FactorResearchCached(ctx, "", ""); err != nil || ok {
+			t.Errorf("%s 后仍命中 %v %v", name, ok, err)
+		}
+	}
+	check("同日更正", func() { insertFactorBars(t, st, "600001", []factorBar{{11, 2}}, 0) })
+	v = 12
+	check("同公告日重写", report)
+	check("只补估值", func() {
+		if n, err := st.SaveValuation(ctx, map[string][]valuation.Row{"600001": {{D: 20240101, PETTM: &v, TotalMV: &v}}}); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+	})
+	if SnapshotSupported {
+		snap, err := st.ExportParquetSnapshot(ctx, "valuation", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.duck.Exec("DELETE FROM stock_daily_ext"); err != nil {
+			t.Fatal(err)
+		}
+		check("快照仅新增估值", func() {
+			if _, err := st.ImportParquetSnapshot(ctx, snap.Name, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if err := st.saveFactorResearchLast(ctx, "2015-01-01|latest", "2024-01-01", `{"samples":99}`); err != nil {
+		t.Fatal(err)
+	}
+	if old, ok, err := st.FactorResearchLastResult(ctx, "", ""); err != nil || ok && old.Result.Samples == 99 {
+		t.Errorf("读到旧口径 %v %v", old, err)
 	}
 }
