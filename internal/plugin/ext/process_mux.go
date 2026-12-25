@@ -172,11 +172,11 @@ func (m *processMux) callInSlot(ctx context.Context, method string, params, resu
 	}
 }
 
-// finishLocked 把结果交给等待方并归还名额。调用方持有 mu，且已从 pending 里拿掉。
+// finishLocked 先归还名额，确保调用方收到结果时已释放该请求的占用。调用方持有 mu，且已从 pending 里拿掉。
 func (m *processMux) finishLocked(c *muxCall, r muxReply) {
 	c.timer.Stop()
-	c.reply <- r
 	<-m.slots
+	c.reply <- r
 }
 
 // demux 读插件的输出，按 id 分发，直到进程退出。
