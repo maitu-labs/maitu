@@ -1,4 +1,4 @@
-import { sellFraction } from '../portfolio/portfolioModel.ts'
+import { sellFraction } from '../../sellFraction.ts'
 import type { GlossaryKey } from '../../glossary'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { blankBefore, changeValue, clockOf, noTrade } from '../../quoteChange.ts'

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
-  ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownChange, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
+  ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, shownChange, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
+import { sellFraction } from '../../sellFraction.ts'
 import { holdingRows } from './simHoldings.ts'
 
 const positions = [

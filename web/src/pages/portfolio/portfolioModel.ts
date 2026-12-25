@@ -288,14 +288,6 @@ export function matchSentence(date: string | null | undefined): string {
   return text ? `${text}收盘价成交` : '下一交易日收盘成交'
 }
 
-/** 卖出比例按钮：1/4、1/2 按整手向下取（宁可少卖），全部就是全部可卖数量（可以带零股）。 */
-export function sellFraction(sellable: number, fraction: number, lot = 100): number {
-  if (!(sellable > 0)) return 0
-  if (fraction >= 1) return sellable
-  const step = lot > 0 ? lot : 100
-  return Math.floor((sellable * fraction) / step + 1e-9) * step
-}
-
 /** 交易时段总资产的角标：“盘中估算 09:31”（时间取接口的 asOf，北京时间）。 */
 export function estimatedBadge(asOf: string | null | undefined): string {
   const m = /T(\d{2}):(\d{2})/.exec(String(asOf ?? ''))

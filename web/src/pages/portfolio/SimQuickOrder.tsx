@@ -6,7 +6,8 @@ import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { rebalanceProblem } from './simHoldings'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
-import { matchSentence, orderReady, sellFraction } from './portfolioModel'
+import { sellFraction } from '../../sellFraction'
+import { matchSentence, orderReady } from './portfolioModel'
 
 /** 地址里的预填：#/portfolio?code=600519&name=贵州茅台（看盘页、选股页“模拟下单”跳过来）。 */
 export function parseSimQuery() {
