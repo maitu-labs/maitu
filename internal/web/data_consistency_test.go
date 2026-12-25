@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -195,8 +196,17 @@ func TestRepairIndexOffDays(t *testing.T) {
 	if err := st.SaveStrategyBacktestStat(ctx, "builtin:thermo-layered", "v", "2021-12-31", []byte(`{"cagr":0.1}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetSetting(ctx, "track.backtest.screener.ma200-up", fmt.Sprintf(`{"from":"2020-01-02","version":%d}`, job.PresetBacktestVersion)); err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := job.CachedPresetBacktest(ctx, st, "ma200-up"); err != nil || cached == nil {
+		t.Fatalf("清理前预设回测应有效 %v %v", cached, err)
+	}
 	srv.trackBacktest.key = "stale"
 	res, err := srv.repairIndexOffDays(ctx, dataHealthFixResult{Domain: job.HealthDomainIndexOffDays})
+	if cached, err := job.CachedPresetBacktest(ctx, st, "ma200-up"); err != nil || cached != nil {
+		t.Errorf("清除非交易日后选股回测未失效 %v %v", cached, err)
+	}
 	if stats, _ := st.StrategyStats(ctx, []string{"builtin:thermo-layered"}); len(stats["builtin:thermo-layered"]) != 0 || srv.trackBacktest.key != "" {
 		t.Fatalf("清理后历史缓存应作废：%+v %q", stats, srv.trackBacktest.key)
 	}

@@ -25,7 +25,9 @@ import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
-import { priceDigits, qfqCloses, range52, rangePosition } from './watchModel'
+import { dailyBasis, dailySnapshot, engineCode } from './liveModel'
+import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { priceDigits, range52, rangePosition } from './watchModel'
 import { activeBottom, bottomTabsFor, maxDrawdown, type BottomKey } from './watchTerminalModel'
 import type { echarts } from '../../echarts'
 
@@ -47,16 +49,18 @@ function retOver(close: number[], n: number): number | null {
 }
 
 function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; valuation: ValuationModel | null }) {
+  const snap = useQuoteSnap(sec.kind === 'ofund' ? null : quoteKey(sec.kind, engineCode(sec.kind, sec.code)))
   if (!data || !data.dates.length) {
     return <MissingBlock className="m-3" reason={sec.kind === 'ofund' ? '本地还没有这只基金的净值' : '本地还没有这只证券的日线，正在向行情源补齐'} action={{ label: '去数据健康', href: dataHref }} />
   }
   // v7-W7（v5 盘中补测 P2-4）：涨跌幅、52 周最高最低、区间位置都用前复权收盘（按最后一天折算到今天的价位），同一块里不混口径。
   // 场外基金的累计净值不是乘法复权，照旧整条用累计净值。
-  const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : qfqCloses(data.close, data.adjusted)
+  const basis = dailyBasis(data, 'qfq', snap ? dailySnapshot(snap) : null)
+  const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : basis.prices
   const last = close.length - 1
   const y1 = retOver(close, 250)
   const window = close.slice(-250)
-  const r52 = range52(close)
+  const r52 = basis.defer ? null : range52(close)
   const pos = r52 ? rangePosition(close[last], r52.lo, r52.hi) : null
   const d = sec.kind === 'ofund' ? 4 : priceDigits(sec.kind)
   // 场外基金沿用场外基金页的“区间最大回撤”（近 1 年，按累计净值）。

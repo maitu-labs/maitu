@@ -3,10 +3,12 @@ package tencent
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +173,31 @@ func TestBarsCollectOHLCV(t *testing.T) {
 	raw, _ := parseKline([]byte(fixture), "sh600000")
 	if _, e := toBarsExt(raw, "688981"); e[0].Volume != 766732 {
 		t.Fatalf("688 volume: %+v", e[0])
+	}
+}
+
+func TestExRightsWindowStart(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		s := &Source{now: time.Now, gate: &ds.Pacer{}, http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			params := strings.Split(r.URL.Query().Get("param"), ",")
+			rows := []string{}
+			if !missing && params[2] <= "2025-01-02" {
+				rows = append(rows, `["2025-01-02","10","10","10","10","1"]`)
+			}
+			if params[3] >= "2025-07-16" {
+				rows = append(rows, `["2025-07-15","9","9","9","9","0"]`, `["2025-07-16","5","5","5","5","1",{"FHcontent":"10送10"}]`)
+			}
+			body := `{"data":{"sh600000":{"day":[` + strings.Join(rows, ",") + `]}}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}}
+		bars, err := s.Bars(t.Context(), "600000", "2025-07-16", "2025-07-16")
+		ext := s.TakeExt()["600000"]
+		if missing {
+			if err == nil || len(bars)+len(ext) != 0 {
+				t.Errorf("缺昨收仍写入 %v %v", bars, ext)
+			}
+		} else if err != nil || len(bars) != 1 || bars[0].Mult != 2 || len(ext) != 1 || ext[0].Date != "2025-07-16" {
+			t.Errorf("窗口首日除权 %v %v %v", bars, ext, err)
+		}
 	}
 }

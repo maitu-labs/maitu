@@ -563,6 +563,18 @@ func TestTransferSnapshot(t *testing.T) {
 	if _, err := s.ImportParquetSnapshot(ctx, sn.Name, now); err == nil {
 		t.Fatal("ignored metadata failure")
 	}
+	if after, err := s.AnalyticsVersion(ctx); err != nil || before == after {
+		t.Errorf("清单失败后仍需使已导入的行情生效 %s %v", after, err)
+	}
+	// 版本发布时检查清单。首次重试两处都失败，移除清单故障后应先补齐股票再发布版本。
+	if _, err := s.db.Exec(`CREATE TRIGGER check_version BEFORE INSERT ON meta
+ WHEN NEW.key='screener.data_version' AND NOT EXISTS(SELECT 1 FROM stock_list WHERE code='600000')
+ BEGIN SELECT RAISE(ABORT,'missing stock'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ImportSnapshot(ctx, sn.Name, now); err == nil || !strings.Contains(err.Error(), "证券清单未更新") || !strings.Contains(err.Error(), "版本未更新") {
+		t.Errorf("应同时报告清单与版本错误 %v", err)
+	}
 	if _, err := s.db.Exec("DROP TRIGGER fail_list"); err != nil {
 		t.Fatal(err)
 	}

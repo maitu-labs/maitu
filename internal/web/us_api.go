@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -611,9 +612,28 @@ func (s *Server) usOvernightItem(ctx context.Context, code, date string, quotes 
 	if err != nil || len(bars) < 2 || bars[len(bars)-1].Date != date {
 		return usOvernightItem{}, false
 	}
-	last, prev := bars[len(bars)-1], bars[len(bars)-2]
-	actions, _ := s.store.IntlActions(ctx, job.USMarketID, code)
-	adj, _ := adjustSplits([]store.IntlBar{prev, last}, actions)
-	prev = adj[0]
-	return usOvernightItem{Code: code, Close: last.Close, PrevClose: prev.Close, Pct: (last.Close/prev.Close - 1) * 100, Date: last.Date}, true
+	item, err := s.usCloseChange(ctx, code, bars)
+	return item, err == nil
+}
+
+// usCloseChange 将最后两根本地日线换到最后一日的股本基准。调用者保证至少有两根。
+// 查询公司行动失败时仍可展示收盘价，不能用未复权价格推算涨跌。
+func (s *Server) usCloseChange(ctx context.Context, code string, bars []store.IntlBar) (usOvernightItem, error) {
+	last := bars[len(bars)-1]
+	item := usOvernightItem{Code: code, Date: last.Date, Close: last.Close}
+	actions, err := s.store.IntlActions(ctx, job.USMarketID, code)
+	if err != nil {
+		return item, err
+	}
+	// IntlActions 按除权日升序返回；之后的拆股不能改变这两日的比较基准。
+	for len(actions) > 0 && actions[len(actions)-1].ExDate > last.Date {
+		actions = actions[:len(actions)-1]
+	}
+	adj, _ := adjustSplits(bars[len(bars)-2:], actions)
+	item.PrevClose = adj[0].Close
+	if item.PrevClose <= 0 {
+		return item, errors.New("缺少有效昨收")
+	}
+	item.Pct = (last.Close/item.PrevClose - 1) * 100
+	return item, nil
 }

@@ -14,3 +14,12 @@ export function screenerEmptyKind(busy: boolean, hasData: boolean, error: string
   if (busy || (!hasData && !error)) return 'loading'
   return hasData ? 'empty' : 'failed'
 }
+
+// 每次改条件都会生成新对象。渲染时就校验引用，防抖和请求期间都不能把旧行套上新标签。
+export function currentResult<T extends { filters: object }>(result: T | null, filters: object): T | null {
+  return result?.filters === filters ? result : null
+}
+
+export function priceDigits(kind: 'stock' | 'fund'): number {
+  return kind === 'fund' ? 3 : 2
+}

@@ -33,10 +33,48 @@ func (e *Engine) stepDetail(ctx context.Context) time.Duration {
 	return max(next, 100*time.Millisecond)
 }
 
+// 盘前和休市时优先用交易所快照日期。通达信的时间是接收时间，不能给历史分时定日。
+// 用同一交易日历判断候选日的上午开市时段，避免午休、收盘后误退一天。
+func (e *Engine) detailTime(now time.Time, q Quote) time.Time {
+	local := now.In(Shanghai)
+	if e.trading(now) {
+		return local
+	}
+	open := func(d time.Time) bool {
+		morning := time.Date(d.Year(), d.Month(), d.Day(), 10, 0, 0, 0, Shanghai)
+		return InSession(morning) && e.trading(morning)
+	}
+	// 保留接收时刻的盘前语义，calibrate 据此过滤零量占位点。
+	atDay := func(d time.Time) time.Time {
+		return time.Date(d.Year(), d.Month(), d.Day(), local.Hour(), local.Minute(), local.Second(), 0, Shanghai)
+	}
+	latest := local
+	if beforeAuctionMatch(local) {
+		latest = local.AddDate(0, 0, -1)
+	}
+	if q.Source != "tdx" && !q.Suspect && q.Date <= tradingDate(latest) {
+		if at, err := time.ParseInLocation(time.DateOnly, q.Date, Shanghai); err == nil && open(at) {
+			return atDay(at)
+		}
+	}
+	for i := 0; i < 30; i++ {
+		d := latest.AddDate(0, 0, -i)
+		if open(d) {
+			return atDay(d)
+		}
+	}
+	return latest
+}
+
 // detailOne 处理一只焦点证券，返回距它下一项到期的时间。
 func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 	now := e.now()
 	trading := e.trading(now)
+	q, ok := e.Latest(k)
+	if !trading && !ok {
+		return 500 * time.Millisecond
+	}
+	calibAt := e.detailTime(now, q)
 	e.mu.Lock()
 	s := e.series[k]
 	if s == nil {
@@ -47,20 +85,9 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		e.mu.Unlock()
 		return r.next.Sub(now)
 	}
-	// 非交易时段（收盘后、周末）分时属于最近一个交易日：等首帧到了用快照日期，避免把周五的分时挂到周六。
-	calibAt := now
-	if !trading {
-		q, ok := e.last[k]
-		if !ok {
-			e.mu.Unlock()
-			return 500 * time.Millisecond
-		}
-		if t, err := time.ParseInLocation("2006-01-02", q.Date, Shanghai); err == nil {
-			calibAt = t
-			if s.date != q.Date {
-				s.date = q.Date
-			}
-		}
+	if date := tradingDate(calibAt); date != s.date {
+		s = newSeries(k, date)
+		e.series[k] = s
 	}
 	needCalib := !s.calibrated || (trading && now.Sub(s.calibAt) >= e.cfg.CalibrateEvery)
 	ticksSupported := k.Kind != KindIndex
@@ -85,8 +112,8 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 			e.mu.Lock()
 			var bars []BarEvent
 			var minute MinuteEvent
-			if s = e.series[k]; s != nil {
-				if q, ok := e.last[k]; ok && s.preClose == 0 {
+			if s == e.series[k] {
+				if q, ok := e.last[k]; ok && q.Date == s.date && s.preClose == 0 {
 					s.preClose = q.PreClose
 				}
 				bars = s.calibrate(raw, calibAt)
@@ -97,7 +124,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 			}
 			publish := e.publish
 			e.mu.Unlock()
-			if s != nil && publish != nil {
+			if minute.Date != "" && publish != nil {
 				publish(MinuteTopic(k), EventMinute, minute)
 				for _, ev := range bars {
 					publish(BarTopic(k, ev.Period), EventBar, ev)
@@ -113,7 +140,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		}
 		e.mu.Lock()
 		var events []BarEvent
-		if s = e.series[k]; s != nil {
+		if s == e.series[k] {
 			matched := false
 			for _, b := range bars {
 				if ev, ok := s.seedBar(p, b); ok {
@@ -134,7 +161,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		}
 	}
 	if needTicks {
-		if err := e.pullTicks(ctx, k, firstTicks); err != nil {
+		if err := e.pullTicks(ctx, s, firstTicks); err != nil {
 			failed = true
 		}
 	}
@@ -161,7 +188,9 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 
 // pullTicks 拉一次逐笔：首次往回翻页加载当日逐笔；之后取最新 100 条按末尾对齐，对不齐再取 500 条，
 // 仍对不齐就整页追加并标记可能有缺口。
-func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
+func (e *Engine) pullTicks(ctx context.Context, s *series, first bool) error {
+	// 翻页期间可能切日或重新订阅同一证券，只写回发起请求的序列。
+	k := s.key
 	var added []Tick
 	gap := false
 	if first {
@@ -182,7 +211,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			}
 		}
 		e.mu.Lock()
-		if s := e.series[k]; s != nil {
+		if s == e.series[k] {
 			if len(s.ticks) == 0 {
 				added = s.appendGap(all)
 			} else {
@@ -196,8 +225,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			return err
 		}
 		e.mu.Lock()
-		s := e.series[k]
-		if s == nil {
+		if s != e.series[k] {
 			e.mu.Unlock()
 			return nil
 		}
@@ -211,7 +239,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			}
 		}
 		e.mu.Lock()
-		if s = e.series[k]; s != nil {
+		if s == e.series[k] {
 			if !ok {
 				if added, ok = s.mergeTicks(rows, len(rows) < tickCatchUp); !ok {
 					// 新页少于请求的条数说明数据源已回当天全部逐笔，整页追加也不会漏，不标缺口（H4 P1-2）。
@@ -222,8 +250,8 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 		}
 	}
 	var ev TickEvent
-	if s := e.series[k]; s != nil && len(added) > 0 {
-		ev = TickEvent{Kind: k.Kind, Code: k.Code, Last: added[len(added)-1].ID, Gap: gap, Ticks: added}
+	if s == e.series[k] && len(added) > 0 {
+		ev = TickEvent{Date: s.date, Generation: s.generation, Kind: k.Kind, Code: k.Code, Last: added[len(added)-1].ID, Gap: gap, Ticks: added}
 	}
 	publish := e.publish
 	e.mu.Unlock()
@@ -254,24 +282,33 @@ func (e *Engine) MinuteOnce(ctx context.Context, k Key) (MinuteEvent, error) {
 		return MinuteEvent{}, err
 	}
 	now := e.now()
-	s := newSeries(k, tradingDate(now))
-	if q, ok := e.Latest(k); ok {
+	q, _ := e.Latest(k)
+	at := e.detailTime(now, q)
+	s := newSeries(k, tradingDate(at))
+	s.generation = "" // 独立快照无焦点流序号
+	if q.Date == s.date {
 		s.preClose = q.PreClose
 	}
-	s.calibrate(raw, now)
+	s.calibrate(raw, at)
 	return s.minuteEvent(true, nil), nil
 }
 
 // TicksSince 返回焦点证券 ID 大于 since 的逐笔（REST /ticks?since=）。不是焦点证券时返回 false。
 func (e *Engine) TicksSince(k Key, since uint64, limit int) (ticks []Tick, last uint64, truncated, ok bool) {
+	ev, truncated, ok := e.TickSnapshot(k, since, limit)
+	return ev.Ticks, ev.Last, truncated, ok
+}
+
+// TickSnapshot 在同一把锁下读取日期、代次、游标和逐笔，避免换日时混用。
+func (e *Engine) TickSnapshot(k Key, since uint64, limit int) (TickEvent, bool, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.series[k]
 	if s == nil || s.tickAt.IsZero() {
-		return nil, 0, false, false
+		return TickEvent{}, false, false
 	}
-	ticks, truncated = s.ticksSince(since, limit)
-	return ticks, s.tickNext - 1, truncated, true
+	ticks, truncated := s.ticksSince(since, limit)
+	return TickEvent{Date: s.date, Generation: s.generation, Kind: k.Kind, Code: k.Code, Last: s.tickNext - 1, Ticks: ticks}, truncated, true
 }
 
 // TicksOnce 直接向上游取最近 count 条逐笔（非焦点证券的 REST 请求；ID 只在本次响应内有效）。
