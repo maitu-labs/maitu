@@ -51,11 +51,10 @@ export default function Home() {
   const searchRef = useRef<HTMLDivElement>(null)
   const lastCompletedSync = useRef<string | undefined>(undefined)
 
-  // v4 P15：模拟盘接口在数据源未配置时返回 400（未配置预测市场数据源），先确认已配置再取，页面不再出现 400。
   const load = useCallback(() => {
     api.pm().then((next) => {
       setState(next)
-      if (next.configured) api.pmSim().then(setSimSummary, () => {})
+      api.pmSim().then(setSimSummary, () => setSimSummary(null))
     }, (e: Error) => setError(e.message))
   }, [])
   const [refreshTick, setRefreshTick] = useState(0)
@@ -120,6 +119,11 @@ export default function Home() {
       <div className="page">
         <PageHeader title="Polymarket 预测市场" page="predict" />
         <PredictSetup state={state} onChanged={load} />
+        {!!simSummary?.accounts.length && (
+          <Suspense fallback={<PanelFallback />}>
+            <SimPanel offlineAccounts={simSummary.accounts} />
+          </Suspense>
+        )}
       </div>
     )
   }

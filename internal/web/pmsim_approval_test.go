@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/pmsim"
 	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
@@ -70,6 +71,22 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	if w := do(h, http.MethodPost, approve, `{}`, cookies, origin); w.Code != http.StatusConflict {
 		t.Fatalf("duplicate approval %d: %s", w.Code, w.Body)
 	}
+	// 已有持仓时关闭数据源，仍可查看本地账本，写入继续受限。
+	s.opt.PM = job.NewPMSyncer(st, nil, nil, 0, 0)
+	w = do(h, http.MethodGet, "/api/pm/sim", "", cookies, origin)
+	var state struct{ Accounts []pmtrade.AccountView }
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || w.Code != http.StatusOK || len(state.Accounts) != 1 || state.Accounts[0].Equity != nil || state.Accounts[0].State.Cash != 95 {
+		t.Errorf("offline list %d: %s (%v)", w.Code, w.Body, err)
+	}
+	w = do(h, http.MethodGet, fmt.Sprintf("/api/pm/sim/accounts/%d", account.ID), "", cookies, origin)
+	var offline pmtrade.AccountView
+	if err := json.Unmarshal(w.Body.Bytes(), &offline); err != nil || w.Code != http.StatusOK || len(offline.Orders) != 1 || offline.Equity != nil || offline.Unrealized != nil || offline.State.Cash != 95 {
+		t.Errorf("offline account %d: %s (%v)", w.Code, w.Body, err)
+	}
+	if w := do(h, http.MethodPost, "/api/pm/sim/accounts", `{"name":"blocked","cash":100}`, cookies, origin); w.Code != http.StatusBadRequest {
+		t.Errorf("offline write %d", w.Code)
+	}
+	s.opt.PM = nil
 	event.Closed = true
 	event.Markets[0].Winner, event.Markets[0].Closed = 0, true
 	if err := st.SavePMEvents(ctx, []ds.PMEvent{event}, now.Add(5*time.Minute)); err != nil {

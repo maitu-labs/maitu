@@ -125,3 +125,22 @@ func TestPMShadowRequiresCompleteEquity(t *testing.T) {
 		t.Fatalf("orders: %v", broker.amounts)
 	}
 }
+
+func TestPMShadowAuditsMissingPricePause(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "pause.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	broker := &shadowSizingBroker{}
+	sh := NewPMShadow(st, .03).WithBroker(broker, nil)
+	cfg := PMExecConfig{Mode: "auto_sim", AccountID: 7, Sizing: "fixed", OrderUSD: 20}
+	now := time.Now()
+	for _, delay := range []time.Duration{0, 10 * time.Second, time.Minute} {
+		sh.dispatchExec(t.Context(), cfg, []store.PMSignal{{P: .7, Ask: .5, Edge: .2}}, now.Add(delay))
+	}
+	entries, err := st.RecentAudits(t.Context(), "pm.execution_paused", 10)
+	if err != nil || len(entries) != 2 || entries[0].Target != "7" || entries[0].Detail["reason"] != "持仓缺价，无法计算账户权益" || len(broker.amounts) != 0 {
+		t.Fatalf("audits=%+v orders=%v err=%v", entries, broker.amounts, err)
+	}
+}

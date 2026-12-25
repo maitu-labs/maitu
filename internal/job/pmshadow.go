@@ -65,6 +65,7 @@ type PMShadow struct {
 	basisAt  time.Time
 	kCache   map[string]kInfo // 资产/开始时间 → 起始价
 	lastSig  map[string]time.Time
+	pauseAt  map[int64]time.Time // 同一账户的缺价暂停审计每分钟最多一条
 	evals    []PMEval
 	signals  int64
 	lastErr  string
@@ -291,7 +292,14 @@ func (p *PMShadow) dispatchExec(ctx context.Context, cfg PMExecConfig, sigs []st
 			return
 		}
 		v, err := broker.Account(ctx, cfg.AccountID)
-		if err != nil || v.Equity == nil || *v.Equity <= 0 {
+		if err != nil {
+			return
+		}
+		if v.Equity == nil {
+			p.auditMissingPrice(ctx, cfg, now)
+			return
+		}
+		if *v.Equity <= 0 {
 			return
 		}
 		equity = *v.Equity
@@ -343,6 +351,27 @@ func (p *PMShadow) dispatchExec(ctx context.Context, cfg PMExecConfig, sigs []st
 				}, now)
 			}
 		}
+	}
+}
+
+func (p *PMShadow) auditMissingPrice(ctx context.Context, cfg PMExecConfig, now time.Time) {
+	if p.store == nil {
+		return
+	}
+	p.mu.Lock()
+	if last, ok := p.pauseAt[cfg.AccountID]; ok && now.Sub(last) < time.Minute {
+		p.mu.Unlock()
+		return
+	}
+	if p.pauseAt == nil {
+		p.pauseAt = make(map[int64]time.Time)
+	}
+	p.pauseAt[cfg.AccountID] = now
+	p.mu.Unlock()
+	if err := p.store.AddAudit(ctx, "strategy", "pm.execution_paused", fmt.Sprint(cfg.AccountID), map[string]any{
+		"mode": cfg.Mode, "reason": "持仓缺价，无法计算账户权益",
+	}, now); err != nil {
+		p.logf("记录预测市场暂停原因失败: %v", err)
 	}
 }
 

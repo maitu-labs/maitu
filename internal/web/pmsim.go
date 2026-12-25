@@ -18,11 +18,27 @@ import (
 
 // ---- 预测市场模拟盘 ----
 
-func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
+func (s *Server) configuredPMSim() *pmtrade.Sim {
 	s.mu.RLock()
 	broker, pm := s.pmSim, s.opt.PM
 	s.mu.RUnlock()
-	if broker == nil || (pm != nil && !pm.Configured()) {
+	if pm != nil && !pm.Configured() {
+		return nil
+	}
+	return broker
+}
+
+// 关闭行情后只回放本地账本，未结算持仓不尝试取价。
+func (s *Server) readPMSim() *pmtrade.Sim {
+	if broker := s.configuredPMSim(); broker != nil {
+		return broker
+	}
+	return pmtrade.NewSim(s.store, nil)
+}
+
+func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
+	broker := s.configuredPMSim()
+	if broker == nil {
 		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
 		return nil
 	}
@@ -30,10 +46,7 @@ func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
 }
 
 func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
-	broker := s.getPMSim(w)
-	if broker == nil {
-		return
-	}
+	broker := s.readPMSim()
 	ctx := r.Context()
 	accts, err := s.store.PMSimAccounts(ctx)
 	if err != nil {
@@ -94,10 +107,7 @@ func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
-	broker := s.getPMSim(w)
-	if broker == nil {
-		return
-	}
+	broker := s.readPMSim()
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")

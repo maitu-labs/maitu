@@ -15,7 +15,7 @@ const slugFromHash = () => predictRest()[0] ?? ''
 
 export default function Predict() {
   const [slug, setSlug] = useState(slugFromHash)
-  // v4 P15：事件详情与模拟账户的接口在数据源未配置时返回 400；深链先确认已配置，未配置时落到首页的“一键启用”。
+  // 只有市场详情依赖行情，模拟账户可离线查看本地账本。
   const [configured, setConfigured] = useState<boolean | null>(null)
   useEffect(() => { const on = () => setSlug(slugFromHash()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
   useEffect(() => {
@@ -33,7 +33,7 @@ export default function Predict() {
     <>
       <WorkspaceSegment path="predict" className="mb-3" />
       <Suspense fallback={<PanelFallback />}>
-        {deep && slug === 'acct' && acctId ? <AccountPage id={acctId} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
+        {acctId ? <AccountPage id={acctId} readOnly={!configured} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
       </Suspense>
     </>
   )
