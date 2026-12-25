@@ -89,8 +89,8 @@ func TestStockHistFrom(t *testing.T) {
 		t.Fatalf("没有范围的写入：%+v", x)
 	}
 	// 手动修复：把已经当成“取全了”的证券标回只有近期一段，下次全市场同步从头取；取全后恢复。
-	if n, err := st.MarkHistoryShallow(ctx, []string{"600002", "600001", "999999"}); err != nil || n != 2 {
-		t.Fatalf("标记 %d 只，应为 2 只（999999 不在清单里）：%v", n, err)
+	if got, err := st.MarkHistoryShallow(ctx, []string{"600002", "600001", "999999"}); err != nil || !got["600002"] || !got["600001"] || got["999999"] || len(got) != 3 {
+		t.Fatalf("应标上 600002、600001，999999 不在清单里标不上：%v %v", got, err)
 	}
 	if x := info("600002"); !x.Shallow() || x.LastDate != "2026-12-25" {
 		t.Fatalf("标记之后：%+v", x)
@@ -99,8 +99,8 @@ func TestStockHistFrom(t *testing.T) {
 	if x := info("600002"); x.Shallow() || x.HistFrom != "2005-01-01" {
 		t.Fatalf("从头取全之后：%+v", x)
 	}
-	if n, err := st.MarkHistoryShallow(ctx, []string{"600003"}); err != nil || n != 0 {
-		t.Fatalf("还没有日线的不标：%d %v", n, err)
+	if got, err := st.MarkHistoryShallow(ctx, []string{"600003"}); err != nil || got["600003"] {
+		t.Fatalf("还没有日线的不标：%v %v", got, err)
 	}
 	// 同一批里只给了别的代码的范围：这只不受影响。
 	if err := st.SaveStockBatchCovering(ctx, map[string]map[string][]ds.StockBar{"tdx": {"600003": {{Date: "2026-12-25", Close: 1, Mult: 1}}}}, nil,

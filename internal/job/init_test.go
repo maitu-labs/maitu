@@ -673,8 +673,8 @@ func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
 		t.Fatalf("取全之后的按需增量不该把它标回只有近期一段：%+v", list)
 	}
 	// 老库里早就被截短、程序认不出来的：手动标记后，下一次全市场同步从头取
-	if n, err := st.MarkHistoryShallow(t.Context(), []string{"600002"}); err != nil || n != 1 {
-		t.Fatalf("手动标记：%d %v", n, err)
+	if got, err := st.MarkHistoryShallow(t.Context(), []string{"600002"}); err != nil || !got["600002"] {
+		t.Fatalf("手动标记：%v %v", got, err)
 	}
 	if err := r.syncStocks(r.withRuntime(t.Context())); err != nil {
 		t.Fatal(err)
@@ -772,14 +772,14 @@ func TestInitStocksRefetchesAfterSaveFailure(t *testing.T) {
 	}
 	broken, cancel := context.WithCancel(ctx)
 	cancel() // 落库用的 ctx 已失效：4 只都取到了，写库失败
-	if err := r.syncStocksWith(ctx, broken, true); err == nil {
+	if err := r.syncStocksWith(ctx, broken, true, stockSyncRecent); err == nil {
 		t.Fatal("写库失败应返回错误")
 	}
 	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 0 || src.total() != 4 {
 		t.Fatalf("写库失败后：%+v，请求 %v", stats, src.calls)
 	}
 	// 下一片：重新取，写成功
-	if err := r.syncStocksWith(ctx, ctx, true); err != nil {
+	if err := r.syncStocksWith(ctx, ctx, true, stockSyncRecent); err != nil {
 		t.Fatal(err)
 	}
 	r.finish(id, "done", "")

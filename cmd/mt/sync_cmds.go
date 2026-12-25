@@ -58,11 +58,15 @@ func cmdBreadth(args []string) error {
 		if *local {
 			return errors.New("-refetch 要向数据源取数，不能和 -local 一起用")
 		}
-		n, err := a.store.MarkHistoryShallow(ctx, codes)
+		marked, err := a.store.MarkHistoryShallow(ctx, codes)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("已标记 %d / %d 只证券从头取日线（不在清单里、还没有日线或已退市的不标）\n", n, len(codes))
+		report, n := refetchReport(codes, marked)
+		fmt.Print(report)
+		if n == 0 {
+			return errors.New("没有一只证券可以从头取，没有开始同步")
+		}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -99,6 +103,21 @@ func cmdBreadth(args []string) error {
 		return fmt.Errorf("结束状态：%s", st.State)
 	}
 	return nil
+}
+
+// refetchReport 逐只写明 -refetch 的结果，返回文字与标上的只数。
+func refetchReport(codes []string, marked map[string]bool) (string, int) {
+	var sb strings.Builder
+	n := 0
+	for _, code := range codes {
+		if marked[code] {
+			n++
+			fmt.Fprintf(&sb, "%s：已标记，这次同步从头取日线\n", code)
+		} else {
+			fmt.Fprintf(&sb, "%s：没有标记（不在证券清单里、本地还没有日线，或已退市）\n", code)
+		}
+	}
+	return sb.String(), n
 }
 
 // splitCodes 把逗号分隔的代码拆开，去掉空白与空项。
