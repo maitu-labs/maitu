@@ -355,12 +355,23 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	if err != nil {
 		return err
 	}
+	// 只有近期一段日线的股票先不算：估值只从上次算到的日期往后算，先按一年多的日线算过的话，
+	// 之后补上的更早日线就再也不会有市值和 PE。等它的历史补全后从头算。
+	shallow, err := r.store.ShallowCodes(saveCtx)
+	if err != nil {
+		return err
+	}
 	start := dateInt(ValuationFrom)
 	from := map[string]int{}
 	var codes []string
+	waiting := 0
 	for _, t := range targets {
 		if !have[t.Code] {
 			continue // 股本还没取到：下次再算，不用财报期末股本凑数
+		}
+		if shallow[t.Code] && t.LastVal == 0 {
+			waiting++
+			continue
 		}
 		f := start
 		switch {
@@ -377,7 +388,10 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		from[t.Code] = f
 		codes = append(codes, t.Code)
 	}
-	res.pending = len(codes)
+	res.pending = len(codes) + waiting
+	if waiting > 0 {
+		r.logf("个股估值：%d 只股票更早的历史日线还没补全，补全后再算", waiting)
+	}
 	if len(codes) == 0 {
 		return nil
 	}

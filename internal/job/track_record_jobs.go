@@ -342,6 +342,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
 		return err
 	}
+	if t.runner.historyPending(ctx) != nil {
+		return nil // 历史没补完：不算，也不写“一周内不再重试”的空结果，补完后的下一轮再算
+	}
 	for _, p := range screen.Presets {
 		if p.Factor == "" {
 			continue

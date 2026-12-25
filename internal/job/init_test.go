@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 )
@@ -92,11 +93,11 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}
 	stepUntilDone(t, in, 14)
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "history", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	jobs, err := st.RecentJobs(t.Context(), 10)
-	if err != nil || len(jobs) != 8 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[7].Job != "init-core" {
+	if err != nil || len(jobs) != 9 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[3].Job != "init-history" || jobs[8].Job != "init-core" {
 		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
 	}
 	// 重启后读到“已完成”，不会再次自动开始。
@@ -114,7 +115,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	fake.results["names"] = []phaseResult{{state: "partial", detail: "名称源 502"}}
 	fake.results["stocks"] = []phaseResult{{state: "done", detail: "本片结束", more: true}}
 	in.Start(t.Context(), "测试")
-	for range 9 {
+	for range 10 {
 		in.step(t.Context())
 	}
 	st := in.Status(t.Context())
@@ -122,7 +123,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 		t.Fatalf("names: %+v", names)
 	}
 	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "history", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	if st.State != InitRunning {
@@ -134,7 +135,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	restarted := NewInitializer(r)
 	restarted.logf, restarted.run, restarted.scheduleDue = t.Logf, fake.run, func(context.Context) bool { return false }
 	stepUntilDone(t, restarted, 5)
-	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 10 {
+	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 11 {
 		t.Fatalf("after restart: %v", got)
 	}
 	if names := phaseState(restarted.Status(t.Context()), "names"); names.State != PhaseDone {
@@ -165,7 +166,7 @@ func TestInitializerWaitsForBusyRunnerAndDailySync(t *testing.T) {
 		t.Fatalf("stocks must yield to the daily sync: %v", got)
 	}
 	due = false
-	stepUntilDone(t, in, 5)
+	stepUntilDone(t, in, 6)
 }
 
 // 暂停会取消正在执行的初始化任务，继续后从断点接着做。
@@ -424,6 +425,10 @@ func TestInitializerUpgradeRunsNewPhasesOnly(t *testing.T) {
 	if got := fake.calls(); !slices.Equal(got, []string{"indices", "valuation", "fundamentals"}) {
 		t.Fatalf("only the new phases run: %v", got)
 	}
+	// 升级前全市场日线是一次取全的：“更早的历史日线”直接记成完成，不重新取。
+	if p := phaseState(in.Status(t.Context()), "history"); p.State != PhaseDone {
+		t.Fatalf("history after upgrade: %+v", p)
+	}
 	// 再次启动：都做过了，保持完成。
 	again := NewInitializer(r)
 	again.run = fake.run
@@ -625,8 +630,16 @@ func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
 	if bars, _ := st.StockBars(t.Context(), "600001", ""); len(bars) != 3 || bars[0].Date != "2023-06-01" {
 		t.Fatalf("按需取数后：%+v", bars)
 	}
+	// 第一遍：600002 只取最近一年多；600001 已经有日线，留给第二遍
 	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || res.more {
-		t.Fatalf("回填：%+v", res)
+		t.Fatalf("第一遍：%+v", res)
+	}
+	if bars, _ := st.StockBars(t.Context(), "600001", ""); len(bars) != 3 {
+		t.Fatalf("第一遍不该动只有近期一段的 600001：%+v", bars)
+	}
+	// 第二遍：两只都从头补
+	if res := r.initHistory(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+		t.Fatalf("第二遍：%+v", res)
 	}
 	for _, code := range []string{"600001", "600002"} {
 		bars, err := st.StockBars(t.Context(), code, "")
@@ -638,8 +651,10 @@ func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
 		t.Fatalf("600001 的请求起点 %v，第二次应从 %s 取", got, stockFetchFrom)
 	}
 	// 补过之后：已到最新就不再请求
-	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || len(src.froms["600001"]) != 2 || len(src.froms["600002"]) != 1 {
-		t.Fatalf("补完再跑：%+v %v", res, src.froms)
+	for _, pass := range []func(context.Context, time.Duration, <-chan struct{}) phaseResult{r.initStocks, r.initHistory} {
+		if res := pass(t.Context(), time.Minute, nil); res.state != "done" || len(src.froms["600001"]) != 2 || len(src.froms["600002"]) != 2 {
+			t.Fatalf("补完再跑：%+v %v", res, src.froms)
+		}
 	}
 	// 取全之后再按需取最近一段
 	if _, err := r.FetchStockRange(t.Context(), "600001", ds.KindStock, "2026-12-01", ""); err != nil {
@@ -731,5 +746,226 @@ func TestInitializerCancelFromTasksStillPauses(t *testing.T) {
 	<-done2
 	if st := in2.Status(t.Context()); st.State != InitPaused {
 		t.Fatalf("在任务进度里取消后应暂停：%+v", st)
+	}
+}
+
+// passSource 模拟通达信的取数口径：每只证券有一条完整的日线（含除权乘数），Bars 返回 from 以后、不晚于“今天”的部分。
+// 每片最多答复 perSlice 只（0 为不限），之后挂到分片结束；order 记下请求的先后。
+type passSource struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	full     map[string][]ds.StockBar
+	perSlice int
+	answered int
+	froms    map[string][]string
+	order    []string
+}
+
+func (*passSource) Name() string { return "test-pass-stock" }
+
+func (s *passSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	var out []ds.Stock
+	for code := range s.full {
+		out = append(out, ds.Stock{Code: code, Kind: ds.KindOf(code)})
+	}
+	slices.SortFunc(out, func(a, b ds.Stock) int { return strings.Compare(a.Code, b.Code) })
+	return out, nil
+}
+
+func (s *passSource) upTo(code, from string) []ds.StockBar {
+	last := ds.LatestFinalDate(s.now())
+	var out []ds.StockBar
+	for _, b := range s.full[code] {
+		if b.Date >= from && b.Date <= last {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (s *passSource) Bars(ctx context.Context, code, from, _ string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	blocked := s.perSlice > 0 && s.answered >= s.perSlice
+	if !blocked {
+		s.answered++
+		s.froms[code] = append(s.froms[code], from)
+		s.order = append(s.order, code)
+	}
+	s.mu.Unlock()
+	if blocked {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.upTo(code, from), nil
+}
+
+// passBars 造 n 个工作日的日线，最后一根在 end；exAt 里的位置（从最后一根往前数）是除权日，乘数 2。
+func passBars(n int, end string, exAt ...int) []ds.StockBar {
+	d, _ := time.Parse(time.DateOnly, end)
+	out := make([]ds.StockBar, n)
+	for i := n - 1; i >= 0; d = d.AddDate(0, 0, -1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		mult := 1.0
+		if slices.Contains(exAt, n-1-i) {
+			mult = 2
+		}
+		out[i] = ds.StockBar{Date: d.Format(time.DateOnly), Close: 10 + float64(i%29)*0.1, Mult: mult}
+		i--
+	}
+	return out
+}
+
+// 首次初始化分两遍取全市场日线：第一遍每只只取最近一年多，这时要长历史的计算都拦住；第二遍从头补全。
+// 中途分片被打断、重启（内存里的进度丢了）、两遍之间多一个交易日，做完后每一行都和一次取全的相同。
+func TestInitStocksTwoPasses(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	recentFrom := clock.AddDate(0, 0, -stockRecentDays).Format(time.DateOnly)
+	// 接缝后第一根的位置：从最后一根往前数，日期不早于 recentFrom 的最老一根
+	long := passBars(2400, "2026-12-11")
+	seam := 0
+	for i, b := range long {
+		if b.Date >= recentFrom {
+			seam = len(long) - 1 - i
+			break
+		}
+	}
+	src := &passSource{now: func() time.Time { return clock }, froms: map[string][]string{}, full: map[string][]ds.StockBar{
+		"600001": passBars(2400, "2026-12-11", seam, 100, 1500), // 除权日正好是接缝后的第一根
+		"600002": passBars(2400, "2026-12-11", seam+1, 900),     // 除权日是接缝前的最后一根
+		"600003": passBars(120, "2026-12-11", 40),               // 上市不足一页
+		"600004": passBars(2400, "2026-12-11"),
+		"510300": passBars(2400, "2026-12-11", 300), // 场内基金
+	}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	run := func(kind string, pass func(context.Context, time.Duration, <-chan struct{}) phaseResult, d time.Duration) phaseResult {
+		t.Helper()
+		ctx, id, err := r.begin(t.Context(), kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.mu.Lock()
+		src.answered = 0
+		src.mu.Unlock()
+		res := pass(ctx, d, nil)
+		r.finish(id, "done", "")
+		return res
+	}
+	rows := func(code string) []ds.StockBar {
+		t.Helper()
+		bars, err := st.StockBars(t.Context(), code, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bars
+	}
+
+	// —— 第一遍 ——
+	if res := run("init-stocks", r.initStocks, time.Minute); res.state != "done" || res.more {
+		t.Fatalf("第一遍：%+v", res)
+	}
+	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004", "510300"}) {
+		t.Fatalf("第一遍应先股票后基金：%v", src.order)
+	}
+	for code := range src.full {
+		if got := src.froms[code]; len(got) != 1 || got[0] != recentFrom {
+			t.Fatalf("%s 第一遍应只请求一次、从 %s 起：%v", code, recentFrom, got)
+		}
+		if got, want := rows(code), src.upTo(code, recentFrom); len(got) == 0 || !slices.Equal(got, want) {
+			t.Fatalf("%s 第一遍后 %d 行，应为最近一段的 %d 行", code, len(got), len(want))
+		}
+	}
+	if bars := rows("600001"); bars[0].Mult != 2 {
+		t.Fatalf("接缝后第一根是除权日，乘数应为 2：%+v", bars[0])
+	}
+	list, _ := st.StockList(t.Context())
+	for _, x := range list {
+		if !x.Shallow() {
+			t.Fatalf("第一遍后都应记为只有近期一段：%+v", x)
+		}
+	}
+	// 这时要长历史的计算都不出数
+	var pendingErr ErrHistoryPending
+	if err := r.historyPending(t.Context()); !errors.As(err, &pendingErr) || pendingErr.Shallow != 4 || pendingErr.WithBars != 4 {
+		t.Fatalf("第一遍后应判为历史没补完（只数股票 4 只）：%v", err)
+	}
+	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "历史日线还在补") {
+		t.Fatalf("历史没补完时不算广度：%+v", res)
+	}
+	if pts, _ := st.LatestMetricPoints(t.Context(), ds.CNBreadthMA200, "local", 5); len(pts) != 0 {
+		t.Fatalf("历史没补完时写了 %d 天的广度", len(pts))
+	}
+	if _, err := r.RunMultiFactorBacktest(t.Context(), backtest.MultiFactorSpec{From: "2020-01-01", To: "2026-12-10", TopN: 3, Weights: map[string]float64{"momentum": 100}}); !errors.As(err, &pendingErr) {
+		t.Fatalf("历史没补完时多因子回测应说明原因：%v", err)
+	}
+	if fr, err := st.FactorResearchMonthly(t.Context(), "", ""); err != nil || fr.Sufficient || !strings.Contains(fr.Reason, "历史日线还在补") || len(fr.Factors) != 0 {
+		t.Fatalf("历史没补完时因子研究应写样本不足：%+v %v", fr, err)
+	}
+
+	// —— 两遍之间过了一个交易日 ——
+	clock = time.Date(2026, 12, 11, 16, 0, 0, 0, ds.Shanghai)
+
+	// —— 第二遍：每片只来得及补 1 只，中途“重启”一次 ——
+	src.mu.Lock()
+	src.perSlice, src.order = 1, nil
+	src.mu.Unlock()
+	if res := run("init-history", r.initHistory, 300*time.Millisecond); !res.more || !res.progress {
+		t.Fatalf("第二遍第一片应是“稍后继续”并有进展：%+v", res)
+	}
+	if x := rows("600001"); !slices.Equal(x, src.upTo("600001", "")) {
+		t.Fatalf("600001 第二遍后 %d 行，从头取全应为 %d 行", len(x), len(src.upTo("600001", "")))
+	}
+	if err := r.historyPending(t.Context()); err == nil {
+		t.Fatal("只补了 1 只，仍应判为历史没补完")
+	}
+	r.stockRoundAsked("") // 重启：内存里“这一轮问过谁”没有了，只剩库里的记录
+	var res phaseResult
+	for range 8 {
+		if res = run("init-history", r.initHistory, 300*time.Millisecond); !res.more {
+			break
+		}
+	}
+	if res.state != "done" || res.more {
+		t.Fatalf("第二遍没有收尾：%+v", res)
+	}
+	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004", "510300"}) {
+		t.Fatalf("第二遍应先股票后基金、补过的不重复：%v", src.order)
+	}
+	// —— 做完后：每一行和一次取全的相同 ——
+	for code := range src.full {
+		got, want := rows(code), src.upTo(code, "")
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s 两遍之后 %d 行，一次取全 %d 行，或内容不同", code, len(got), len(want))
+		}
+		if got[len(got)-1].Date != "2026-12-11" {
+			t.Fatalf("%s 没有取到两遍之间新增的交易日：%+v", code, got[len(got)-1])
+		}
+	}
+	list, _ = st.StockList(t.Context())
+	for _, x := range list {
+		if x.Shallow() {
+			t.Fatalf("第二遍后不应再有只有近期一段的：%+v", x)
+		}
+	}
+	if err := r.historyPending(t.Context()); err != nil {
+		t.Fatalf("第二遍后：%v", err)
+	}
+	// 之后的日常同步是普通增量：不再从头取
+	src.mu.Lock()
+	src.perSlice, src.froms = 0, map[string][]string{}
+	src.mu.Unlock()
+	clock = time.Date(2026, 12, 14, 16, 0, 0, 0, ds.Shanghai)
+	for code, bars := range src.full {
+		src.full[code] = append(bars, ds.StockBar{Date: "2026-12-14", Close: 12, Mult: 1})
+	}
+	if err := r.syncStocks(r.withRuntime(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	for code, got := range src.froms {
+		if len(got) != 1 || got[0] < "2026-11-01" {
+			t.Fatalf("%s 日常同步应只回看十几天：%v", code, got)
+		}
 	}
 }

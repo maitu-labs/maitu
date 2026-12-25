@@ -46,7 +46,7 @@ func TestInitAPI(t *testing.T) {
 	var status job.InitStatus
 	for _, step := range []struct{ action, want string }{{"start", job.InitRunning}, {"pause", job.InitPaused}, {"resume", job.InitRunning}} {
 		w := do(h, "POST", "/api/init/"+step.action, "", ck, "http://mt.local")
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.State != step.want || len(status.Phases) != 8 {
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.State != step.want || len(status.Phases) != 9 {
 			t.Fatalf("%s: %d %s", step.action, w.Code, w.Body)
 		}
 	}

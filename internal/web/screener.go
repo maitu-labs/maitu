@@ -165,6 +165,12 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
 	}
+	// 全市场更早的历史还在补：近 5 年估值分位这类要长历史的列和方案，页面写“历史不足”，不当成没有估值。
+	if s.runner != nil {
+		if pending, deep, all := s.runner.HistoryPending(ctx); pending {
+			response["historyPending"] = map[string]int{"done": deep, "total": all}
+		}
+	}
 	response["industryCoverage"] = res.IndustryCount
 	if len(res.Excluded) > 0 {
 		response["excluded"], response["noIndustry"] = res.Excluded, res.NoIndustry
@@ -240,6 +246,18 @@ func (s *Server) sectorETFs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sufficiency := store.SectorETFSufficiency(items)
+	// 冷热度要用近 3 年的价格：有 ETF 只取了最近一年多的日线时，算出来的分位不能当结论。
+	if shallow, err := s.store.ShallowCodes(r.Context()); err == nil && sufficiency.Sufficient {
+		n := 0
+		for _, item := range items {
+			if shallow[item.Code] {
+				n++
+			}
+		}
+		if n > 0 {
+			sufficiency = store.Lacking("%d 只行业 / 主题 ETF 更早的历史日线还在补，冷热度要用近 3 年的价格，补完后再看", n)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"asOf":       asOf,
 		"items":      items,

@@ -13,7 +13,7 @@ import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
-import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, historyPendingText, needsLongHistory, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
@@ -67,8 +67,8 @@ const inputCls =
 const fmtPct = (v: number | null | undefined) =>
   v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`}</span>
 
-function ValPctCell({ value, factor = false }: { value: number | null; factor?: boolean }) {
-  if (value === null) return <span className="muted">—</span>
+function ValPctCell({ value, factor = false, lacking }: { value: number | null; factor?: boolean; lacking?: string }) {
+  if (value === null) return lacking ? <span className="muted text-xs" title={lacking}>历史不足</span> : <span className="muted">—</span>
   const color = factor ? 'var(--accent)' : value <= 25 ? 'var(--t-cold-2)' : value >= 75 ? 'var(--t-hot-2)' : 'var(--ink-2)'
   return (
     <div className="ml-auto flex w-14 flex-col items-end gap-0.5">
@@ -401,6 +401,8 @@ export default function Screener() {
   const asOfLabel = useMemo(() => (isBacktest ? data?.asOf : sectionDay(allItems, data?.asOf)), [allItems, data?.asOf, isBacktest])
   // 收盘后当天日线还没同步齐：多数行还是上一个交易日。逐行取价：有当天日线的用入库的收盘价，没有的用今天的收盘报价。
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
+  // 首次安装的第二遍还没做完：近 5 年分位这类要长历史的列写“历史不足”，原因放在悬浮提示里。
+  const historyLacking = data?.historyPending ? historyPendingText(data.historyPending) : undefined
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
@@ -442,9 +444,9 @@ export default function Screener() {
         columns.push(
           { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
           { key: 'pe', label: 'PE(TTM)', title: glossary('peTTM'), render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
-          { key: 'pePct', label: '5年PE分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
+          { key: 'pePct', label: '5年PE分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pePct5Y} lacking={historyLacking} />, sortValue: (r) => r.pePct5Y, className: 'num' },
           { key: 'pb', label: 'PB', title: glossary('pb'), render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
-          { key: 'pbPct', label: '5年PB分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
+          { key: 'pbPct', label: '5年PB分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pbPct5Y} lacking={historyLacking} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
           { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false, className: 'whitespace-nowrap' },
           { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
@@ -472,7 +474,7 @@ export default function Screener() {
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, historyLacking, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -486,6 +488,14 @@ export default function Screener() {
       title: `还没有${text.label}，${activeDef || activeCustom ? '这个方案' : '这些条件'}暂时选不出股票`,
       missing: `条件用到了${text.fields}；本地 ${g.total.toLocaleString()} 只股票里有这项数据的 0 只`,
       impact: '结果为空不代表没有符合条件的股票，只是还没有数据可比',
+    }
+    // 首次安装的第二遍还没做完：近 5 年分位要长历史，写“历史不足”，不引导去回填估值（补完后自动就有）。
+    if (g.need === 'valuation' && data?.historyPending && needsLongHistory(f)) {
+      return { title: `历史不足，${activeDef || activeCustom ? '这个方案' : '这些条件'}暂时选不出股票`,
+        missing: `条件用到了近 5 年估值分位；${historyPendingText(data.historyPending)}`,
+        impact: '结果为空不代表没有符合条件的股票；不用多年历史的条件（涨跌幅、均线、成交额等）现在就能筛',
+        remedy: '不用操作，后台补完后自动可用',
+        secondary: { label: '查看进度', href: '#/today' } }
     }
     if (g.need === 'valuation') {
       const source = data?.valuationSource === true
@@ -955,6 +965,10 @@ export default function Screener() {
             <InsufficientState {...gapState(missingGap)} />
             {missingGap.need === 'valuation' && valuationFill.notice && <p className="muted m-0 text-xs" role="status">{valuationFill.notice}</p>}
           </div>
+        ) : data?.historyPending ? (
+          <p className="muted m-0 px-3 pt-2 text-xs" role="status" title={historyLacking}>
+            更早的历史日线还在补（{data.historyPending.done.toLocaleString()} / {data.historyPending.total.toLocaleString()} 只），回测和近 5 年估值分位要等补完。
+          </p>
         ) : null}
         {!missingGap && partialGaps.map((g) => (
           <p key={g.need} className="m-0 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--ink-2)]" role="note">

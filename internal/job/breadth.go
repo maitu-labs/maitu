@@ -33,7 +33,45 @@ const (
 	// 连续这么多只股票都失败，说明日线源不可用，停下等重试，不把全市场逐只试一遍。沿用旧清单时清单源刚失败过，门槛更低。
 	cachedListMaxFails = 40
 	stockMaxFails      = 200
+	// stockRecentDays：首次初始化第一遍只取最近这么多自然日的日线（约 385 个交易日）。通达信一页 400 根，
+	// 起点落在第一页之内，每只证券只要一页日线加一次除权；够算 200 日均线、一年新高新低，不够算多年分位和回测。
+	stockRecentDays = 560
 )
+
+// stockSyncMode 是全市场日线同步的三种做法。
+type stockSyncMode int
+
+const (
+	// stockSyncAll：日常同步。没有日线的、只有近期一段的都从头取，其余增量。
+	stockSyncAll stockSyncMode = iota
+	// stockSyncRecent：首次初始化第一遍。没有日线的只取最近 stockRecentDays 天，先让选股、看盘能用；
+	// 只有近期一段的留给第二遍。
+	stockSyncRecent
+	// stockSyncDeepen：首次初始化第二遍。只把只有近期一段的从头取一遍，其余不动。
+	stockSyncDeepen
+)
+
+// ErrHistoryPending 表示全市场更早的历史日线还没补完，要用多年历史的全市场计算现在不能出数。
+type ErrHistoryPending struct{ Shallow, WithBars int }
+
+func (e ErrHistoryPending) Error() string { return store.HistoryPendingReason(e.Shallow, e.WithBars) }
+
+// historyPending 在全市场历史没补完时返回 ErrHistoryPending；查不出来时按“已补完”放行（与这一列出现之前一致）。
+func (r *Runner) historyPending(ctx context.Context) error {
+	if pending, shallow, n, err := r.store.HistoryPending(ctx); err == nil && pending {
+		return ErrHistoryPending{Shallow: shallow, WithBars: n}
+	}
+	return nil
+}
+
+// HistoryPending 报告全市场更早的历史日线是不是还没补完，以及已补全 / 有日线的股票数。
+func (r *Runner) HistoryPending(ctx context.Context) (pending bool, deep, total int) {
+	pending, shallow, n, err := r.store.HistoryPending(ctx)
+	if err != nil {
+		return false, 0, 0
+	}
+	return pending, n - shallow, n
+}
 
 // ErrNoStockSource 表示未配置个股数据源。
 var ErrNoStockSource = errors.New("未启用个股数据源插件，请在「插件与模块」页面安装并启用个股数据源")
@@ -235,7 +273,10 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	r.update(func(s *Status) { s.Phase = "stocks" })
 	state, detail := "done", "个股日线同步、市场广度计算完成"
 	err := r.syncStocks(ctx)
-	if err == nil {
+	// 历史没补完（首次初始化第二遍没做完、数据源又一直取不到）时不算广度：只有一年多的日线算出来的
+	// “站上 200 日均线占比”只有几百天，写进温度会像是正常的数。
+	deep := err == nil && r.historyReadyForDerived(ctx)
+	if deep {
 		err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）
 	}
 	if err == nil {
@@ -253,7 +294,7 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 		r.mu.Unlock()
 		r.followAfterRescore(ctx)
 	}
-	if state == "done" || state == "partial" {
+	if (state == "done" || state == "partial") && deep {
 		date := dailySyncDate(r.now())
 		if date != "" && r.IsTradingDay(ctx, date) {
 			r.mu.Lock()
@@ -277,13 +318,14 @@ func (r *Runner) hasLocalStocks(ctx context.Context) bool {
 // 都不支持时沿用本地清单，都失败时沿用最近一次成功的清单（不超过 stockListMaxAge）；每只证券从本地最后日期（含）开始拉取，数据源按顺序回退；
 // 已退市且本地已有数据的跳过。可随时中断，已提交的批次保留。
 func (r *Runner) syncStocks(ctx context.Context) error {
-	return r.syncStocksWith(ctx, ctx, false)
+	return r.syncStocksWith(ctx, ctx, false, stockSyncAll)
 }
 
 // syncStocksWith 与 syncStocks 相同，但拉取用 ctx、落库用 saveCtx：首次初始化按时间分片回填时，
 // 分片到时只停止拉取，已拉到、还没凑满一批的日线照常写入，下一片接着做。
 // localList=true 时直接沿用本地证券清单（初始化的名称阶段刚入库过），不再每片重新请求清单源。
-func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (err error) {
+// mode 见 stockSyncMode。
+func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool, mode stockSyncMode) (err error) {
 	ctx = r.withRuntime(ctx)
 	cfg := r.runtime(ctx)
 	changed := false
@@ -361,13 +403,18 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	// 首次回填分片执行：这一轮里已经问过数据源的不再问。数据源没有目标日的日线时（停牌、没登记的休市日），
 	// 这些证券的最后日期推不动，每片都从头重拉的话，一片拉不完全市场就永远收不了尾。
 	sliced := false
-	if cur := r.Current(); cur != nil && cur.Kind == "init-stocks" {
+	if cur := r.Current(); cur != nil && (cur.Kind == "init-stocks" || cur.Kind == "init-history") {
 		sliced = true
+	}
+	round := latestFinal
+	if mode == stockSyncDeepen {
+		round += " 补历史" // 两遍各记各的
 	}
 	var asked map[string]bool
 	if sliced {
-		asked = r.stockRoundAsked(latestFinal)
+		asked = r.stockRoundAsked(round)
 	}
+	recentFrom := max(start, r.now().In(ds.Shanghai).AddDate(0, 0, -stockRecentDays).Format(time.DateOnly))
 	var tasks []stockBarTask
 	skippedUpToDate, skippedAsked := 0, 0
 	for _, s := range local {
@@ -375,7 +422,11 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 			continue
 		}
 		// 只有近期一段的（例如先在个股页打开过，只取了最近几年）：即使已到最新，也要从头补一遍。
-		shallow := s.Shallow()
+		// 首次初始化第一遍先不补（留给第二遍），第二遍只补它们。
+		shallow := s.Shallow() && mode != stockSyncRecent
+		if mode == stockSyncDeepen && !shallow {
+			continue
+		}
 		if s.LastDate != "" && s.LastDate >= latestFinal && !shallow {
 			skippedUpToDate++
 			continue
@@ -385,6 +436,9 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 			continue
 		}
 		from := start
+		if s.LastDate == "" && mode == stockSyncRecent {
+			from = recentFrom
+		}
 		if s.LastDate != "" && !shallow {
 			t, err := time.Parse("2006-01-02", s.LastDate)
 			if err != nil {
@@ -399,9 +453,31 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	for _, s := range local {
 		empty[s.Code] = s.LastDate == ""
 	}
-	sort.SliceStable(tasks, func(i, j int) bool { return empty[tasks[i].code] && !empty[tasks[j].code] })
+	// 首次初始化的两遍都先做股票、后做场内基金：选股、广度、回测等的是股票。
+	rank := func(t stockBarTask) int {
+		n := 0
+		if !empty[t.code] {
+			n += 2
+		}
+		if mode != stockSyncAll && t.kind != ds.KindStock {
+			n++
+		}
+		return n
+	}
+	sort.SliceStable(tasks, func(i, j int) bool { return rank(tasks[i]) < rank(tasks[j]) })
 	var base *stockCoverage
-	if sliced {
+	if sliced && mode == stockSyncDeepen {
+		// 第二遍的进度是“历史已补全的 / 有日线的”，每补全一只加一。
+		shallow, total, err := r.store.HistoryCoverage(ctx, !cfg.skipFunds)
+		if err != nil {
+			return err
+		}
+		todo := make(map[string]bool, len(tasks))
+		for _, t := range tasks {
+			todo[t.code] = true
+		}
+		base = &stockCoverage{covered: total - shallow, total: total, empty: todo, asked: r.noteStockAsked}
+	} else if sliced {
 		covered, total, err := r.store.BarCoverage(ctx, !cfg.skipFunds)
 		if err != nil {
 			return err
@@ -436,6 +512,15 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	}
 	// 本地还没有日线的排在最前，其中可能有一批数据源本来就取不到的，不计入，否则每次都停在它们这里
 	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, stockMaxFails, empty, base)
+}
+
+// historyReadyForDerived 报告全市场历史是不是补完了、可以算广度这类要多年历史的派生指标；没补完时记一行日志。
+func (r *Runner) historyReadyForDerived(ctx context.Context) bool {
+	err := r.historyPending(ctx)
+	if err != nil {
+		r.logf("%v；市场广度、因子排名先不算，沿用已有的结果", err)
+	}
+	return err == nil
 }
 
 // latestBarDay 是个股日线现在应该有的最后一天：LatestFinalDate 只看钟点，落在周末或节假日时往前取到最近的开市日。

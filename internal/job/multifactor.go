@@ -57,6 +57,10 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
+	// 全市场历史没补完时不回测：本地只有一年多的日线，净值会从去年才开始，看上去却像一次正常的回测。
+	if err := r.historyPending(ctx); err != nil {
+		return backtest.MultiFactorResult{}, err
+	}
 	var out backtest.MultiFactorResult
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
 		cal, bench, err := r.multiFactorBacktestCalendar(ctx)

@@ -391,14 +391,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 			s.mu.Unlock()
 		}
 	}
-	last := ds.LatestFinalDate(s.now())
-	var outExt []ds.StockExt
-	for i, b := range all {
-		if b.Date >= from && b.Date <= to && b.Date <= last {
-			bars = append(bars, b)
-			outExt = append(outExt, ext[i])
-		}
-	}
+	bars, outExt := window(all, ext, from, to, ds.LatestFinalDate(s.now()))
 	if len(outExt) > 0 {
 		s.mu.Lock()
 		if s.ext == nil {
@@ -410,14 +403,40 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 	return bars, nil
 }
 
-// daily 从最新一页向前翻，直到覆盖 from 之前的一根（计算 from 当天的除权乘数要用前一日收盘）。
+// window 取 [from, to] 内、且不晚于 last（最后一个已定稿的日期）的日线与对应的扩展字段。
+func window(all []ds.StockBar, ext []ds.StockExt, from, to, last string) (bars []ds.StockBar, outExt []ds.StockExt) {
+	for i, b := range all {
+		if b.Date >= from && b.Date <= to && b.Date <= last {
+			bars = append(bars, b)
+			outExt = append(outExt, ext[i])
+		}
+	}
+	return bars, outExt
+}
+
+// daily 从最新一页向前翻，直到 from 之前有一根有成交的日线（计算 from 当天的除权乘数要用前一日收盘）。
 func (s *Source) daily(ctx context.Context, c *gotdx.Client, code, from string) ([]proto.SecurityBar, error) {
+	return pageDaily(ctx, from, func(start uint16) ([]proto.SecurityBar, error) {
+		r, err := c.GetKLine(types.KLINE_TYPE_DAILY, market(code), code, start, pageSize, 1, types.AdjustNone)
+		if err != nil {
+			return nil, err
+		}
+		return r.List, nil
+	})
+}
+
+// pageDaily 是 daily 的翻页逻辑；page 取从最新一根往前数第 start 根起的一页（抽出来便于单测）。
+//
+// 停在“from 之前有一根有成交的日线”，而不是“from 之前有一根日线”：build 会丢掉没有成交的日线，
+// from 之前那几根如果都是停牌的，from 之后第一根就没有前收可用，落在停牌期间的除权会被漏掉（乘数算成 1）。
+// 首次初始化第一遍只取最近一段（from 在一年多以前），取到的这一段要和以后从头取全的逐行相同。
+func pageDaily(ctx context.Context, from string, page func(start uint16) ([]proto.SecurityBar, error)) ([]proto.SecurityBar, error) {
 	var all []proto.SecurityBar
 	for start := uint16(0); ; start += pageSize {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		r, err := c.GetKLine(types.KLINE_TYPE_DAILY, market(code), code, start, pageSize, 1, types.AdjustNone)
+		list, err := page(start)
 		if err != nil {
 			// 库解析不了上世纪 90 年代初部分页面的日期；已取到的部分覆盖了 from 时照常返回
 			if len(all) > 0 && strings.Contains(err.Error(), "invalid kline datetime") && dateOf(all[0]) < from {
@@ -425,12 +444,22 @@ func (s *Source) daily(ctx context.Context, c *gotdx.Client, code, from string) 
 			}
 			return nil, err
 		}
-		all = append(append([]proto.SecurityBar{}, r.List...), all...)
-		if len(r.List) < pageSize || (len(all) > 0 && dateOf(all[0]) < from) || start > 65535-2*pageSize {
+		all = append(append([]proto.SecurityBar{}, list...), all...)
+		if len(list) < pageSize || tradedBefore(all, from) || start > 65535-2*pageSize {
 			break
 		}
 	}
 	return all, nil
+}
+
+// tradedBefore 报告 from 之前有没有一根有成交的日线。
+func tradedBefore(all []proto.SecurityBar, from string) bool {
+	for _, b := range all {
+		if dateOf(b) < from && b.Close > 0 && b.Vol > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func dateOf(b proto.SecurityBar) string { return b.DateTime.Format("2006-01-02") }

@@ -723,7 +723,7 @@ func syncingDomains(kind string) []string {
 		return append(core, job.HealthDomainStocks, "core.breadth", job.HealthDomainNames)
 	case "sync-core", "sync-fast", "init-core":
 		return core
-	case "breadth", "breadth-backfill", "init-stocks", "init-derived", "init-watchlist":
+	case "breadth", "breadth-backfill", "init-stocks", "init-history", "init-derived", "init-watchlist":
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "names", "init-names", "daily-maintenance":
 		return []string{job.HealthDomainNames}

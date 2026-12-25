@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
+import { formatDuration, initHasProgress, initHeadline, initHistoryNote, initHistoryPending, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -65,4 +65,26 @@ test('durations', () => {
   assert.equal(formatDuration(45), '约 45 秒')
   assert.equal(formatDuration(61), '约 2 分钟')
   assert.equal(formatDuration(7260), '约 2 小时 1 分')
+})
+
+test('after the first pass the page says what already works and what still waits for older history', () => {
+  const history = phase('history', 'running', { done: 1200, total: 7800 })
+  const filling = status('running', [phase('stocks', 'done'), history, phase('valuation', 'pending')], { etaSec: 3000 })
+  assert.equal(initHistoryPending(filling), history)
+  assert.equal(initHistoryNote(filling), '选股、看盘可以用了；更早的历史日线还在补（已补全 1200 / 7800 只），回测、因子、市场广度和多年估值分位约还要 50 分钟')
+  assert.equal(initNow(filling), initHistoryNote(filling), 'the progress band carries the same sentence')
+  assert.equal(initPhaseNote(history, filling), '历史已补全 1200 / 7800 只（含场内基金） · 预计还需约 50 分钟')
+  assert.equal(initHasProgress(history), true)
+  assert.match(initHistoryNote(status('paused', [phase('stocks', 'done'), phase('history', 'pending')])), /要等它补完$/, 'no speed to estimate from yet')
+
+  // 第一遍还在做：etaSec 是第一遍的，第二遍那一行不能拿来用
+  const first = status('running', [phase('stocks', 'running', { done: 10, total: 7800 }), phase('history', 'pending', { done: 0, total: 10 })], { etaSec: 600 })
+  assert.equal(initHistoryPending(first), null)
+  assert.equal(initHistoryNote(first), '')
+  assert.equal(initPhaseNote(first.phases[1], first), '历史已补全 0 / 10 只（含场内基金）')
+
+  for (const done of [status('running', [phase('stocks', 'done'), phase('history', 'done')]), status('done', [phase('stocks', 'done'), phase('history', 'pending')]),
+    status('running', [phase('stocks', 'failed'), phase('history', 'pending')]), status('running', [phase('stocks', 'done')])]) {
+    assert.equal(initHistoryNote(done), '')
+  }
 })

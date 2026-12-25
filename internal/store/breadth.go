@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -377,6 +378,48 @@ func (s *Store) BarCoverage(ctx context.Context, funds bool) (covered, total int
 	}
 	err = s.db.QueryRowContext(ctx, q).Scan(&covered, &total)
 	return covered, total, err
+}
+
+// HistoryCoverage 是全市场日线“历史取全了没有”的进度：有日线的在市证券数，以及其中只有近期一段的
+// （stock_list.hist_from 晚于 HistDeepBefore）。只数股票，funds 为 true 时加场内基金。
+func (s *Store) HistoryCoverage(ctx context.Context, funds bool) (shallow, withBars int, err error) {
+	q := `SELECT COALESCE(SUM(hist_from > ?),0), COUNT(*) FROM stock_list WHERE last_date IS NOT NULL AND delisted=0`
+	if !funds {
+		q += ` AND kind='stock'`
+	}
+	err = s.db.QueryRowContext(ctx, q, dateInt(HistDeepBefore)).Scan(&shallow, &withBars)
+	return shallow, withBars, err
+}
+
+// HistoryPending 报告全市场个股的更早历史是不是还没补完：只有近期一段的股票超过 5%。
+// 这时凡是要用多年历史的全市场计算（广度、因子、全市场回测、多年分位）都不能出数。
+// 容忍 5% 与全市场同步容忍的失败比例一致：个别新加进来、当晚才补的股票不应该把这些功能全部拦住。
+func (s *Store) HistoryPending(ctx context.Context) (pending bool, shallow, withBars int, err error) {
+	shallow, withBars, err = s.HistoryCoverage(ctx, false)
+	return err == nil && shallow*20 > withBars, shallow, withBars, err
+}
+
+// ShallowCodes 返回只有近期一段日线的证券代码。
+func (s *Store) ShallowCodes(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code FROM stock_list WHERE last_date IS NOT NULL AND hist_from > ?`, dateInt(HistDeepBefore))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		out[code] = true
+	}
+	return out, rows.Err()
+}
+
+// HistoryPendingReason 是历史没补完时给用户看的一句话。
+func HistoryPendingReason(shallow, withBars int) string {
+	return fmt.Sprintf("全市场更早的历史日线还在补（%d / %d 只已补全），现在本地只有最近一年多的日线，补完后才能算", withBars-shallow, withBars)
 }
 
 func (s *Store) BreadthStates(ctx context.Context) (map[string]string, error) {

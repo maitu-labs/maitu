@@ -65,6 +65,19 @@ export function dataGaps(f: NeedFields, coverage: Partial<Record<DataNeed, Cover
   return gaps
 }
 
+/** 全市场更早的历史日线还在补（选股接口的 historyPending）：done 只已补全，total 只有日线。 */
+export type HistoryPending = { done: number; total: number }
+
+/** 条件里有没有要用多年历史的字段：近 5 年 PE / PB 分位。只看场内基金时没有。 */
+export function needsLongHistory(f: Pick<ScreenerFilter, 'kind' | 'pePctMax' | 'pbPctMax'>): boolean {
+  return f.kind !== 'fund' && !!(f.pePctMax || f.pbPctMax)
+}
+
+/** 历史还在补时的说明（“历史不足”的缺什么一栏、分位列的悬浮提示共用）。 */
+export function historyPendingText(h: HistoryPending): string {
+  return `全市场更早的历史日线还在补（已补全 ${h.done.toLocaleString()} / ${h.total.toLocaleString()} 只），近 5 年估值分位要等它补完`
+}
+
 /** 缺口的白话说明：缺什么、条件里哪些字段用到它。 */
 export const DATA_NEED_TEXT: Record<DataNeed, { label: string; fields: string }> = {
   valuation: { label: '个股估值（市值、市盈率、市净率）', fields: '市值、市盈率、市净率或估值分位' },

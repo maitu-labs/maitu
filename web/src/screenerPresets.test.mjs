@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PRESETS, dataGaps, dataNeeds, findPreset } from './screenerPresets.ts'
+import { PRESETS, dataGaps, dataNeeds, findPreset, historyPendingText, needsLongHistory } from './screenerPresets.ts'
 import { SCREENER_INIT } from './screenerFilters.ts'
 
 test('every built-in preset has a plain name and a one-line description', () => {
@@ -37,4 +37,13 @@ test('data gaps: missing before partial, full coverage and unknown coverage are 
   assert.deepEqual(dataGaps(withPreset('dividend-low-vol'), { valuation: full }), [])
   assert.deepEqual(dataGaps(withPreset('dividend-low-vol'), { valuation: full, dividends: { covered: 0, total: 0 } }), [])
   assert.deepEqual(dataGaps(withPreset('etf-mom'), { valuation: none }), [])
+})
+
+test('long-history fields are told apart so the page can say 历史不足 while older bars are still being fetched', () => {
+  assert.equal(needsLongHistory({ kind: 'stock', pePctMax: '20', pbPctMax: '' }), true)
+  assert.equal(needsLongHistory({ kind: 'stock', pePctMax: '', pbPctMax: '30' }), true)
+  assert.equal(needsLongHistory({ kind: 'stock', pePctMax: '', pbPctMax: '' }), false, 'market cap, PE and PB need no multi-year history')
+  assert.equal(needsLongHistory({ kind: 'fund', pePctMax: '20', pbPctMax: '' }), false)
+  assert.equal(needsLongHistory(findPreset('low-pct').patch), true, '“估值在自己 5 年低位”')
+  assert.equal(historyPendingText({ done: 1200, total: 5200 }), '全市场更早的历史日线还在补（已补全 1,200 / 5,200 只），近 5 年估值分位要等它补完')
 })

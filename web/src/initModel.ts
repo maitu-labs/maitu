@@ -39,9 +39,9 @@ export function percentOf(done: number, total: number): number {
   return Math.max(0, Math.min(100, Math.floor((done / total) * 100)))
 }
 
-/** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
+/** 有进度条的阶段：全市场日线的两遍（只）与行业分类（个行业）。 */
 export function initHasProgress(phase: InitPhase): boolean {
-  return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
+  return (phase.key === 'stocks' || phase.key === 'history' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
 }
 
 /** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
@@ -67,10 +67,34 @@ export function initHeadline(status: InitStatus): string {
   }
 }
 
-/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了。 */
+const settled = (phase: InitPhase | undefined) => !phase || phase.state === 'done' || phase.state === 'skipped' || phase.state === 'failed'
+
+/**
+ * 全市场日线第一遍（最近一年多）做完、第二遍（更早的历史）还没做完：选股、看盘已经能用，
+ * 回测、因子、市场广度和多年分位还要等。返回还在补的那个阶段；不在这个状态时返回 null。
+ */
+export function initHistoryPending(status: InitStatus | null | undefined): InitPhase | null {
+  if (!status || (status.state !== 'running' && status.state !== 'paused')) return null
+  const stocks = status.phases.find((p) => p.key === 'stocks')
+  const history = status.phases.find((p) => p.key === 'history')
+  if (!stocks || !history || !settled(stocks) || stocks.state === 'failed' || settled(history)) return null
+  return history
+}
+
+/** 历史还在补时的一句话：现在能用什么、还要等什么、大约多久。 */
+export function initHistoryNote(status: InitStatus | null | undefined): string {
+  const history = initHistoryPending(status)
+  if (!history || !status) return ''
+  const eta = formatDuration(status.etaSec)
+  const progress = history.total ? `（已补全 ${history.done ?? 0} / ${history.total} 只）` : ''
+  return `选股、看盘可以用了；更早的历史日线还在补${progress}，回测、因子、市场广度和多年估值分位${eta ? `${eta.replace('约 ', '约还要 ')}` : '要等它补完'}`
+}
+
+/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了；历史还在补时写明现在能用什么。 */
 export function initNow(status: InitStatus): string {
   const phase = status.phases.find((p) => p.key === 'valuation' && p.state === 'running')
-  return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
+  if (status.state === 'running' && phase?.detail?.startsWith('正在')) return phase.detail
+  return initHistoryNote(status)
 }
 
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
@@ -78,6 +102,11 @@ export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
     const eta = formatDuration(status.etaSec)
     return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`
+  }
+  if (phase.key === 'history' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
+    // 剩余时间只在第二遍真的在做时才有：第一遍还没完时接口里的 etaSec 是第一遍的。
+    const eta = settled(status.phases.find((p) => p.key === 'stocks')) ? formatDuration(status.etaSec) : ''
+    return `历史已补全 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`
   }
   const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
   if (phase.state === 'pending') return expected

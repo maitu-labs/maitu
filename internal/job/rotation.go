@@ -67,6 +67,9 @@ func (r *Runner) rotationUniverse(ctx context.Context, spec backtest.RotationSpe
 			if err == nil && refresh && r.HasStockSource() {
 				bars, err = r.refreshStrategyBars(ctx, code, store.SecFund, spec.To, bars)
 			}
+			if err == nil {
+				err = r.codeHistoryPending(ctx, code)
+			}
 			dates, close, mult := make([]string, len(bars)), make([]float64, len(bars)), make([]float64, len(bars))
 			for i, b := range bars {
 				dates[i], close[i], mult[i] = b.Date, b.Close, b.Mult

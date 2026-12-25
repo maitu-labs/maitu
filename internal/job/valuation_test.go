@@ -342,3 +342,50 @@ func TestInitValuationShowsFileProgress(t *testing.T) {
 		t.Fatalf("做完后：%+v", got)
 	}
 }
+
+// 只有近期一段日线的股票先不算估值：估值只从上次算到的日期往后算，先算了的话，之后补上的更早日线就一直没有市值。
+// 历史补全后从头算。
+func TestValuationWaitsForDeepHistory(t *testing.T) {
+	ctx := context.Background()
+	r, st, src := newValuationRunner(t)
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
+		t.Fatal(err)
+	}
+	save := func(from string, bars []ds.StockBar) {
+		t.Helper()
+		var ext []ds.StockExt
+		for _, b := range bars {
+			ext = append(ext, ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1})
+		}
+		if err := st.SaveStockBatchCovering(ctx, map[string]map[string][]ds.StockBar{"tdx": {"600519": bars}}, map[string][]ds.StockExt{"600519": ext},
+			map[string]store.BarCover{"600519": {From: from}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 第一遍：600519 只取了最近一段
+	save("2024-10-30", src.bars["600519"])
+	status, err := r.RunValuation(ctx, false)
+	if err != nil || status.State != "partial" || !jobLogContains(status, "更早的历史日线还没补全") {
+		t.Fatalf("有股票在等历史补全时应是部分完成：%+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); slices.ContainsFunc(ext, func(e ds.StockExt) bool { return e.TotalMV != nil }) {
+		t.Fatalf("只有近期一段时不该先算估值：%+v", ext)
+	}
+	if ext, _ := st.StockExt(ctx, "000001"); len(ext) == 0 || ext[len(ext)-1].TotalMV == nil {
+		t.Fatalf("历史完整的股票照常算：%+v", ext)
+	}
+	// 第二遍：从头补全，多出两根更早的日线
+	save(stockFetchFrom, append([]ds.StockBar{{Date: "2024-10-28", Close: 9, Mult: 1}, {Date: "2024-10-29", Close: 9.5, Mult: 1}}, src.bars["600519"]...))
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("补全之后：%+v %v", status, err)
+	}
+	ext, _ := st.StockExt(ctx, "600519")
+	if len(ext) != 5 {
+		t.Fatalf("应有 5 根：%+v", ext)
+	}
+	for _, e := range ext {
+		if e.TotalMV == nil {
+			t.Fatalf("%s 没有市值：补上的更早日线也要算到", e.Date)
+		}
+	}
+}

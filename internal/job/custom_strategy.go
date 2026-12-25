@@ -192,6 +192,9 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		if len(bars) == 0 {
 			return nil, spec, fmt.Errorf("未找到该标的的历史日线数据")
 		}
+		if err := r.codeHistoryPending(ctx, code); err != nil {
+			return nil, spec, err
+		}
 		if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
 			spec.ExecutionName = names[kind+":"+code]
 			if spec.Target.Name == "" {
@@ -298,7 +301,14 @@ func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string,
 	if to != "" {
 		end = min(end, to)
 	}
-	if len(bars) > 0 {
+	// 只有近期一段的（首次初始化第一遍取的、或个股页按需取的）：回测要用长历史，当场从头取一遍。
+	shallow := false
+	if codes, err := r.store.ShallowCodes(ctx); err == nil {
+		shallow = codes[code]
+	}
+	if shallow {
+		from, end = stockFetchFrom, datasource.LatestFinalDate(r.now())
+	} else if len(bars) > 0 {
 		last := bars[len(bars)-1].Date
 		if last >= end {
 			return bars, nil
@@ -307,10 +317,24 @@ func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string,
 			from = date.AddDate(0, 0, -10).Format(time.DateOnly)
 		}
 	}
-	fctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	timeout := 6 * time.Second
+	if shallow {
+		timeout = 20 * time.Second // 十几页日线，慢网络下 6 秒不够
+	}
+	fctx, cancel := context.WithTimeout(ctx, timeout)
 	_, _ = r.FetchStockRange(fctx, code, kind, from, end)
 	cancel()
 	return r.store.StockBars(ctx, code, "")
+}
+
+// codeHistoryPending：这只证券本地只有近期一段日线（更早的还没取到）时返回错误。策略回测与信号要用长历史，
+// 拿一年多的日线算出来的结果看上去正常、其实只覆盖了很短一段。
+func (r *Runner) codeHistoryPending(ctx context.Context, code string) error {
+	codes, err := r.store.ShallowCodes(ctx)
+	if err != nil || !codes[code] {
+		return nil
+	}
+	return fmt.Errorf("%s 更早的历史日线还没取到（本地只有最近一年多），补完后才能回测；全市场历史补完后会自动补上", code)
 }
 
 func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {
