@@ -430,10 +430,15 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 		in.control++
 		in.save(ctx)
 	}
-	in.mu.Unlock()
-	// step 在持有 in.mu 时占任务槽：到这里，要么它看到了“已暂停”没有启动，要么任务已经登记、下面取消得到。
+	// step 在持有 in.mu 时占任务槽：在锁里看到的就是这次暂停要取消的那个任务（没有就是没启动）。
+	// 解锁之后再查的话，另一个页面这时点了继续、新阶段已经启动，迟到的取消会打到新任务上。
+	var target int64
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
-		_ = in.runner.Cancel(job.ID)
+		target = job.ID
+	}
+	in.mu.Unlock()
+	if target != 0 {
+		_ = in.runner.Cancel(target) // 按任务号取消：它已经结束的话这里什么也不做
 	}
 	return in.Status(ctx)
 }

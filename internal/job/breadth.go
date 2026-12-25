@@ -58,6 +58,9 @@ func (e ErrHistoryPending) Error() string { return store.HistoryPendingReason(e.
 
 // historyPending 在全市场历史没补完时返回 ErrHistoryPending；查不出来时按“已补完”放行（与这一列出现之前一致）。
 func (r *Runner) historyPending(ctx context.Context) error {
+	if r.store == nil {
+		return nil // 零值 Runner（测试）
+	}
 	if pending, shallow, n, err := r.store.HistoryPending(ctx); err == nil && pending {
 		return ErrHistoryPending{Shallow: shallow, WithBars: n}
 	}

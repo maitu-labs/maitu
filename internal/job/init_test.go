@@ -679,7 +679,7 @@ func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
 	if err := r.syncStocks(r.withRuntime(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	if got := src.froms["600002"]; len(got) != 2 || got[1] != stockFetchFrom {
+	if got := src.froms["600002"]; len(got) != 3 || got[2] != stockFetchFrom {
 		t.Fatalf("标记后的全市场同步应从 %s 取：%v", stockFetchFrom, got)
 	}
 	if list, _ := st.StockList(t.Context()); list[1].Shallow() {
