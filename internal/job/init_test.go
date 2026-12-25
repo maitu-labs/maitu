@@ -923,6 +923,7 @@ func TestInitPrepStartTimeSurvivesSlicesAndRestart(t *testing.T) {
 	}
 	clock = clock.Add(10 * time.Minute)
 	restarted := NewInitializer(NewRunner(st, nil, r.mkt, clock))
+	restarted.Status(t.Context()) // 从库里读回状态（执行阶段之前总会先读）
 	if got := restarted.phaseStarted("prep"); !got.Equal(first) {
 		t.Fatalf("重启后开始时间应还是第一次开始的时间：%v → %v", first, got)
 	}
