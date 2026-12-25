@@ -82,7 +82,7 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
         reason: dirty ? '改错访问地址或主机名会打不开页面，改错代理会让推送和海外资讯中断，所以这一组要核对后再保存。' : '这一组改错会影响访问，所以要显式保存；现在没有未保存的改动。',
       }}>
       <SettingRow settingKey="httpProxy" title={proxy.title} htmlFor="net-proxy"
-        description={proxyResult ? (proxyResult.ok ? <span className="ok-text">{proxyResult.text}</span> : <span className="bad-text"><Desc text="连不上" more={proxyResult.text} /></span>) : <Desc text={proxy.desc} more={`${proxy.more ?? ''}代理改了立即用于下一次请求。`} />}
+        description={proxyResult ? (proxyResult.ok ? <span className="ok-text">{proxyResult.text}</span> : <span className="bad-text"><Desc text="连不上" more={proxyResult.text} /></span>) : <Desc text={proxy.desc} more={proxy.more} />}
         control={<span className="setting-inline">
           <input id="net-proxy" className="setting-input mono w-64" placeholder="例如 http://127.0.0.1:7890" value={draft.httpProxy} onChange={(e) => setDraft({ ...draft, httpProxy: e.target.value })} />
           <button type="button" className="btn h-8 px-2.5 text-xs" disabled={testing || !draft.httpProxy.trim()} onClick={() => { void testProxy() }}>

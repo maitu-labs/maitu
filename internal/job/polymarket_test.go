@@ -230,3 +230,33 @@ func TestPMSyncResumeAfterFailure(t *testing.T) {
 		t.Fatalf("watermark %d %d", since, through)
 	}
 }
+
+func TestPMArbRechecksExpiryAfterBooks(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "arb.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Unix(1700000000, 0)
+	deadline := now.Add(time.Second)
+	ev := ds.PMEvent{ID: "ev", Slug: "sample", Series: "s", NegRisk: true, End: now.Add(time.Hour)}
+	for _, token := range []string{"a", "b"} {
+		ev.Markets = append(ev.Markets, ds.PMMarket{ConditionID: token, Tokens: []string{token, "no-" + token}, Outcomes: []string{"Yes", "No"}, End: deadline, Winner: -1})
+	}
+	if err := st.SavePMEvents(t.Context(), []ds.PMEvent{ev}, now); err != nil {
+		t.Fatal(err)
+	}
+	src := &fakePM{now: now}
+	monitor := NewPMArbMonitor(st, src, []string{"s"}, time.Minute, nil)
+	monitor.now = func() time.Time {
+		if src.books > 0 {
+			return deadline
+		}
+		return now
+	}
+	snap, err := monitor.Scan(t.Context(), 10, false)
+	_, history := monitor.Last()
+	if err != nil || src.books != 1 || snap.ScannedTokens != 2 || snap.PositiveCount != 0 || len(snap.Opportunities) != 0 || len(history) != 0 || !snap.At.Equal(deadline) {
+		t.Fatalf("scan=%+v history=%+v err=%v", snap, history, err)
+	}
+}

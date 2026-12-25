@@ -348,3 +348,28 @@ func TestSimLiveHoliday(t *testing.T) {
 		t.Fatalf("holiday = %v", resp)
 	}
 }
+
+func TestSimReplayVersion(t *testing.T) {
+	f := newHoldingsFixture(t)
+	now := liveClock(recentWeekdays(time.Now(), 3), 16, 0)
+	f.srv.now = func() time.Time { return now }
+	h := f.srv.Handler()
+	account := getJSON(t, h, testAdminCookies(t, h), fmt.Sprintf("/api/sim/accounts/%d", f.account)).(map[string]any)
+	version := account["replayVersion"]
+	if version == nil || version != f.live(t)["replayVersion"] {
+		t.Fatal("account and valuation need the same replay version")
+	}
+	if _, err := f.st.InsertSimOrders(t.Context(), f.account, []sim.Order{
+		{Code: "600000", Kind: ds.KindStock, Side: sim.Sell, Qty: 400, PlacedDate: now.Format(time.DateOnly), Source: "manual"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	next := f.live(t)["replayVersion"]
+	if version == next {
+		t.Fatal("pending sell must change version even if quantity is unchanged")
+	}
+	now = now.AddDate(0, 0, 1)
+	if next == f.live(t)["replayVersion"] {
+		t.Fatal("cutoff changed")
+	}
+}

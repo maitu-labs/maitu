@@ -514,11 +514,15 @@ func (b aiToolBackend) CustomBacktestPreview(ctx context.Context, spec backtest.
 		}
 		return nil, &tools.UserError{Msg: "回测失败：" + tools.SanitizeUntrustedText(err.Error(), 160)}
 	}
-	trades := lastN(res.Trades, 10)
+	trades := res.Trades
+	var open *backtest.CustomTrade
+	if n := len(trades); n > 0 && trades[n-1].Open {
+		open, trades = &trades[n-1], trades[:n-1]
+	}
 	return map[string]any{
-		"target": res.Spec.Target, "from": res.From, "to": res.To, "days": res.Days,
+		"assumptions": res.Spec, "target": res.Spec.Target, "from": res.From, "to": res.To, "days": res.Days,
 		"summary": res.Summary, "inSample": res.InSample, "outSample": res.OutSample, "yearly": res.Yearly,
-		"recentTrades": trades, "totalTrades": len(res.Trades),
+		"recentTrades": lastN(trades, 10), "totalTrades": res.Summary.Trades, "openPosition": open,
 		"note": "收益与回撤为小数；仅本地数据试算，未保存",
 	}, nil
 }

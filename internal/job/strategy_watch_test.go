@@ -86,6 +86,47 @@ func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	}
 }
 
+func TestCustomWatchIgnoresCancelledBuy(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
+	bars := []ds.StockBar{{Date: "2026-11-26", Close: 4, Mult: 1}, {Date: "2026-11-27", Close: 4.4, Mult: 1}, {Date: "2026-11-30", Close: 4.3, Mult: 1}}
+	if err := st.SaveStockBars(ctx, "mock", map[string][]ds.StockBar{"510300": bars, "920001": bars}); err != nil {
+		t.Fatal(err)
+	}
+	spec := backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "fund", Code: "510300"}, From: bars[0].Date,
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1}}, StopLossPct: 10}
+	id, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "监控", Spec: spec}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCustomStrategyWatch(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, nil, market.CN, now)
+	r.now = func() time.Time { return now }
+	res, err := r.RunCustomBacktest(ctx, spec, false)
+	if err != nil || len(res.Marks) != 1 || res.Marks[0].Side != "cancel" {
+		t.Fatalf("期望撤单，得到 %+v err=%v", res.Marks, err)
+	}
+	w := NewStrategyWatcher(r, nil)
+	w.send = func(context.Context, Outgoing) { t.Error("撤单不应推送") }
+	if err := w.Evaluate(ctx, bars[2].Date); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.ListCustomStrategies(ctx); err != nil || len(items) != 1 || items[0].LastSignalSide != "" {
+		t.Errorf("撤单不应写入收盘信号: %+v err=%v", items, err)
+	}
+	spec.Target = backtest.CustomTarget{Kind: "stock", Code: "920001"}
+	if res, err := r.RunCustomBacktest(ctx, spec, false); err != nil || res.Days != 3 {
+		t.Errorf("北交所本地回测天数=%d err=%v", res.Days, err)
+	}
+}
+
 func TestStrategyCloseIntentUsesExecutionCost(t *testing.T) {
 	ctx, st := t.Context(), openNamesStore(t)
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, ds.Shanghai)

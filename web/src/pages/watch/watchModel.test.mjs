@@ -141,8 +141,8 @@ test('flash direction, list stepping and quick order quantity', () => {
   assert.equal(stepIndex(0, 0, 1), -1)
   assert.equal(quickQty({ side: 'buy', fraction: 0.5, cash: 100_000, price: 15.3, position: 0, lot: 100 }), 3200)
   assert.equal(quickQty({ side: 'buy', fraction: 1, cash: 1000, price: 15.3, position: 0, lot: 100 }), 0)
-  assert.equal(quickQty({ side: 'sell', fraction: 0.25, cash: 0, price: 15, position: 1050, lot: 100 }), 200)
-  assert.equal(quickQty({ side: 'sell', fraction: 1, cash: 0, price: 15, position: 1050, lot: 100 }), 1050, 'selling all may include odd lots')
+  assert.equal(quickQty({ side: 'sell', fraction: 0.25, cash: 0, price: 15, sellable: 1050, lot: 100 }), 200)
+  assert.equal(quickQty({ side: 'sell', fraction: 1, cash: 0, price: 15, sellable: 1050, lot: 100 }), 1050, 'selling all may include odd lots')
   assert.equal(quickQty({ side: 'sell', fraction: 0.5, cash: 0, price: 15, position: 0, lot: 100 }), 0)
 })
 
@@ -383,4 +383,11 @@ test('the summary never mixes an older day into 今日', () => {
   assert.deepEqual(sum([old, old]), ['12-22', 0.0194, 2])
   assert.equal(summaryPct({ ...real, halted: true }, '2026-12-23'), null)
   assert.equal(summaryPct(undefined, ''), null)
+})
+
+test('pending sell is excluded from every sell shortcut', () => {
+  const req = { side: 'sell', fraction: 0.5, cash: 0, price: 15, position: 1000, lot: 100 }
+  assert.equal(quickQty({ ...req, sellable: 600 }), 300)
+  assert.equal(quickQty({ ...req, sellable: 600, fraction: 1 }), 600)
+  assert.equal(quickQty(req), 0)
 })

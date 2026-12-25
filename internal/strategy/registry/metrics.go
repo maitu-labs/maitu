@@ -20,13 +20,11 @@ func fptr(x float64) *float64 {
 
 func iptr(x int) *int { return &x }
 
-func years(days int) float64 { return float64(days) / float64(perf.CNPeriods) }
-
-func annualTurnover(cumulative *float64, days int) *float64 {
+func annualTurnover(cumulative *float64, days, periods int) *float64 {
 	if cumulative == nil || days < 2 {
 		return nil
 	}
-	return fptr(*cumulative / years(days))
+	return fptr(*cumulative * float64(periods) / float64(days-1))
 }
 
 // minSummaryDays：少于约一年的交易日，年化与回撤只是噪声，卡片上不给数。
@@ -45,14 +43,12 @@ func FromCustomResult(res backtest.CustomResult) BacktestSummary {
 	out := BacktestSummary{
 		Available: true, From: res.From, To: res.To, Split: res.Spec.Split,
 		CAGR: fptr(m.CAGR), BenchCAGR: fptr(m.BenchCAGR), MaxDD: fptr(m.MaxDD), Trades: iptr(m.Trades),
-		Turnover: annualTurnover(m.Turnover, res.Days), Benchmark: "标的买入持有",
+		Turnover: annualTurnover(m.Turnover, res.Days, res.Spec.Periods()), Benchmark: "标的买入持有",
 	}
 	if res.Spec.Benchmark != "" {
 		out.Benchmark = res.Spec.Benchmark
 	}
-	if res.OutSample != nil {
-		out.OOSCAGR, out.OOSBenchCAGR = fptr(res.OutSample.CAGR), fptr(res.OutSample.BenchCAGR)
-	}
+	out.OOSCAGR, out.OOSBenchCAGR = res.OutSample.AnnualizedReturns()
 	return out
 }
 
@@ -70,11 +66,9 @@ func FromRotationResult(res backtest.RotationResult) BacktestSummary {
 	out := BacktestSummary{
 		Available: true, From: from, To: to, Split: res.Spec.Split,
 		CAGR: fptr(m.CAGR), BenchCAGR: fptr(m.BenchCAGR), MaxDD: fptr(m.MaxDD), Trades: iptr(res.Rebalances),
-		Turnover: annualTurnover(fptr(res.Turnover), days), Benchmark: "标的池等权买入持有",
+		Turnover: annualTurnover(fptr(res.Turnover), days, perf.CNPeriods), Benchmark: "标的池等权买入持有",
 	}
-	if res.OutSample != nil {
-		out.OOSCAGR, out.OOSBenchCAGR = fptr(res.OutSample.CAGR), fptr(res.OutSample.BenchCAGR)
-	}
+	out.OOSCAGR, out.OOSBenchCAGR = res.OutSample.AnnualizedReturns()
 	return out
 }
 
@@ -118,7 +112,7 @@ func FromThermoResult(res backtest.Result, line string) BacktestSummary {
 	out := BacktestSummary{
 		Available: true, From: res.From, To: res.To, Split: res.Config.Split,
 		CAGR: fptr(strat.CAGR), BenchCAGR: fptr(hold.CAGR), MaxDD: fptr(strat.MaxDD), Trades: iptr(strat.Switches),
-		Turnover: annualTurnover(strat.Turnover, res.Days), Benchmark: "沪深300 买入持有",
+		Turnover: annualTurnover(strat.Turnover, res.Days, perf.CNPeriods), Benchmark: "沪深300 买入持有",
 	}
 	out.OOSCAGR, out.OOSBenchCAGR = oos(res.Dates, strat.Equity, hold.Equity, res.Config.Split)
 	return out
@@ -129,7 +123,7 @@ func oos(dates []string, equity, bench []float64, split string) (*float64, *floa
 		return nil, nil
 	}
 	sp := sort.SearchStrings(dates, split)
-	if sp <= 0 || len(dates)-sp < 26 {
+	if sp <= 0 || !backtest.CanAnnualize(len(dates)-sp) {
 		return nil, nil
 	}
 	cfg := perf.Config{Dates: dates[sp:]}

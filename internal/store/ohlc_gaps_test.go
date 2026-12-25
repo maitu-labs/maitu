@@ -191,3 +191,37 @@ func TestFillStockExtOHLC(t *testing.T) {
 		t.Fatalf("existing OHLC must not be overwritten: %+v", e[1])
 	}
 }
+
+func TestOHLCOrphanDoesNotHideGap(t *testing.T) {
+	st := openOHLCStore(t)
+	ctx := t.Context()
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tdx": {"600000": {{Date: "2026-01-05", Close: 5, Mult: 1}}}},
+		map[string][]ds.StockExt{"600000": {{Date: "2026-01-06", High: 6}}}); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := st.StockOHLCGapSummary(ctx); err != nil || sum.Missing() != 1 {
+		t.Fatalf("缺口被孤行抵消 %+v %v", sum, err)
+	}
+}
+
+func TestMissingBarsConflictAndRollback(t *testing.T) {
+	ctx := t.Context()
+	st := openOHLCStore(t)
+	b := ds.StockBar{Date: "2026-01-05", Close: 5, Mult: 1}
+	e := ds.StockExt{Date: b.Date, Open: 5, High: 5, Low: 5, Volume: 1}
+	if err := st.SaveStockBars(ctx, "seed", map[string][]ds.StockBar{"600000": {b}}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.InsertMissingBars(ctx, "600000", "ref", []ds.StockBar{b}, []ds.StockExt{e}); n != 0 || err != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	if rows, err := st.StockExt(ctx, "600000"); err != nil || len(rows) != 0 {
+		t.Fatalf("冲突后写入扩展行 %v %v", rows, err)
+	}
+	if _, err := st.InsertMissingBars(ctx, "600'00", "ref", []ds.StockBar{b}, []ds.StockExt{e}); err == nil {
+		t.Fatal("应当写入失败")
+	}
+	if bars, err := st.StockBars(ctx, "600'00", ""); err != nil || len(bars) != 0 {
+		t.Fatalf("回滚失败 %v %v", bars, err)
+	}
+}

@@ -1,6 +1,6 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
-import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
+import type { RebalanceScopeInfo, SimCheckStatus, SimHoldingOwners, SimLiveRow, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
 import type { HoldingRow } from './simHoldings.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
@@ -80,6 +80,17 @@ export function sourceText(parts: SourcePart[] | undefined): string {
   return parts.map((p) => p.label).join(' + ')
 }
 
+/** 分组只分摊金额。手工卖单是账户级操作，不能按来源限定。 */
+export function sourceValuation(row: SimLiveRow | undefined, qty: number): SimLiveRow | undefined {
+  if (!row || !(row.qty > 0) || qty > row.qty) return undefined
+  const share = (amount: number | null) => amount == null ? null : amount * qty / row.qty
+  return { ...row, qty, sellable: 0, value: share(row.value), dayPnL: share(row.dayPnL), pnl: share(row.pnl) }
+}
+
+export function orderReady(code: string, query: string, qty: number) {
+  return !!code && !query && qty > 0
+}
+
 export type SourceGroup = { key: string; label: string; manual: boolean; rows: HoldingRow[]; value: number; pnl: number; weight: number | null }
 
 /**
@@ -110,7 +121,7 @@ export function groupHoldingsBySource(rows: HoldingRow[], sources: Map<string, S
 // ---------- 今日待办 ----------
 
 /** 方案 4.4：提案对象加 strategyKey、strategyName（W1a / W1b）。合入前缺省，用 strategyId 查名字。 */
-export type SourcedProposal = SimProposal & { strategyKey?: string; strategyName?: string }
+export type SourcedProposal = SimProposal & { strategyKey?: string; strategyName?: string; checkStatus?: SimCheckStatus }
 
 export type TodayTodo = { proposals: SourcedProposal[]; pendingOrders: SimOrder[]; empty: boolean }
 
@@ -130,6 +141,17 @@ export function todayTodo(proposals: SourcedProposal[] | null | undefined, order
 export function proposalTitle(p: SourcedProposal, names: Record<number, string> = {}): string {
   const name = p.strategyName?.trim() || names[p.strategyId] || `策略 #${p.strategyId}`
   return `策略「${name}」`
+}
+
+/** 出这份提案时的体检情况：没过、没检、有疑点才写，只提醒，不拦人工批准。大盘择时不做体检、更早的提案没记，都不写。 */
+export function proposalCheckNote(status: SimCheckStatus | undefined): string {
+  switch (status) {
+    case 'fail': return '出这份提案时，这条策略体检没通过。仍可批准，由你决定。'
+    case 'caution': return '出这份提案时，这条策略体检有疑点。仍可批准，由你决定。'
+    case 'none': return '出这份提案时，这条策略还没体检。仍可批准，由你决定。'
+    case 'updating': return '出这份提案时，这条策略的体检还在重算。仍可批准，由你决定。'
+    default: return ''
+  }
 }
 
 // ---------- 持仓动态：事件 + 公告合并 ----------
@@ -275,14 +297,6 @@ export function matchDateText(date: string | null | undefined): string {
 export function matchSentence(date: string | null | undefined): string {
   const text = matchDateText(date)
   return text ? `${text}收盘价成交` : '下一交易日收盘成交'
-}
-
-/** 卖出比例按钮：1/4、1/2 按整手向下取（宁可少卖），全部就是全部可卖数量（可以带零股）。 */
-export function sellFraction(sellable: number, fraction: number, lot = 100): number {
-  if (!(sellable > 0)) return 0
-  if (fraction >= 1) return sellable
-  const step = lot > 0 ? lot : 100
-  return Math.floor((sellable * fraction) / step + 1e-9) * step
 }
 
 /** 交易时段总资产的角标：“盘中估算 09:31”（时间取接口的 asOf，北京时间）。 */

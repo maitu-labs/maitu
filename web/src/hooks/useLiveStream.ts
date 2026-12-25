@@ -5,6 +5,7 @@ import { streamHub } from './streamHub'
 type Handlers<T> = { [K in keyof T]?: (data: T[K], topic: string) => void }
 type Fallback<T> = () => Promise<Partial<T>>
 type Options = {
+  onResume?: () => void
   /** 每次推流连接（重新）建立后回调，用于增量补拉断线期间遗漏的数据。 */
   onReconnect?: (info: { first: boolean }) => void
   /** 未连接时兜底间隔（毫秒），默认 12 秒；看盘页焦点证券用 3 秒（方案 8.2）。 */
@@ -75,7 +76,7 @@ export function useLiveStream<T extends object>(topic: string | null, handlers: 
       priority,
       handlers: routed,
       onReconnect: (info) => current.current.options?.onReconnect?.(info),
-      onResume: ({ connected }) => { if (!connected) void runFallback() },
+      onResume: ({ connected }) => { if (!connected) void runFallback(); current.current.options?.onResume?.() },
     })
     schedule()
     return () => {

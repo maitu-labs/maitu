@@ -1,11 +1,15 @@
 import { MoreHorizontal } from 'lucide-react'
+import { useState } from 'react'
 import type { StrategyItem, StrategyPendingInfo } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
 import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
+import { VerdictDialog } from '../../../ui/VerdictDialog'
+import { isStrategyUpdating } from '../../../strategyStatus'
+import { strategyVerdict } from '../../../strategyVerdict'
 import {
-  backtestEmptyText, backtestSpan, checkText, liveText, pctText, pendingCheckText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
+  backtestSpan, canStartTracking, checkText, liveText, pctText, pendingCheckText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
 } from './libraryModel'
 
 export type CardActions = {
@@ -13,8 +17,8 @@ export type CardActions = {
   onHide: (item: StrategyItem, hidden: boolean) => void
   onDelete: (item: StrategyItem) => void
   onActivate: (item: StrategyItem) => void
-  /** v6-W7：打开 W1b 的绑定对话框（上模拟盘跟踪）。 */
-  onBind: (item: StrategyItem) => void
+  /** v6-W7：打开 W1b 的绑定对话框（上模拟盘跟踪）；trackOnly 时默认选“只记录”。 */
+  onBind: (item: StrategyItem, trackOnly?: boolean) => void
   /** v7-W5：卡片“立即计算”（不等后台队列）。 */
   onStatNow?: (item: StrategyItem) => void
 }
@@ -33,9 +37,9 @@ export function strategyMenuItems(item: StrategyItem, actions: CardActions): Men
 }
 
 /**
- * v6-W6（方案 6.1、2.1）：策略卡。5 项信息：标题行（名称 + 类型 + 来源 + 状态）、一句白话规则、回测数字、交易画像、两段可信度。
- * 回测数字带“回测 起–止”抬头和 data-evidence="backtest"，上线一格带“上线”和 data-evidence="live"，两者不同格。
- * 不写“推荐”，不写“战绩”；超额不在前端相减，只并排写策略年化和基准年化。
+ * v11-P1：策略卡。先一句结论加理由（点开看判断规则），再一句白话规则；回测、体检、上线的数字收在“看数字”里。
+ * 回测数字带“回测 起–止”和 data-evidence="backtest"，上线一格带“上线”和 data-evidence="live"，两者不同格。
+ * 不适用的体检、没在跟踪的上线不写；没跟踪时给“开始跟踪”（默认只记录，不下单）。
  */
 export function StrategyCard({ item, actions, statNow = false, statBusy = false }: {
   item: StrategyItem & StrategyPendingInfo
@@ -44,13 +48,17 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   statNow?: boolean
   statBusy?: boolean
 }) {
-  const bt = item.backtest
-  const empty = backtestEmptyText(item)
-  const stale = staleSummaryText(item)
-  const check = checkText(item.check)
+  const updating = isStrategyUpdating(item)
+  const bt = updating ? null : item.backtest
+  const [showRule, setShowRule] = useState(false)
+  const verdict = strategyVerdict(item)
+  const stale = updating ? '' : staleSummaryText(item)
+  const check = checkText(updating ? null : item.check)
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)
+  // 和结论用同一条规则取：体检和摘要不是同一天的数据就不写基准回撤。
+  const benchDD = item.check?.dataTo && bt?.dataTo && item.check.dataTo !== bt.dataTo ? null : item.check?.backtest?.benchMaxDD
   const usesThermo = item.kind !== 'thermo' && item.uses?.includes('thermo')
   const href = pageHref('strategy-edit', { key: item.key })
   return (
@@ -63,44 +71,47 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
         {usesThermo && <HoverTip tip={USES_THERMO_TIP} className="tag tag-muted">用到大盘温度</HoverTip>}
         {check.status === 'fail' && <span className="tag tag-warn">未通过体检</span>}
       </div>
+      <button type="button" className="strat-verdict" data-verdict={verdict.level} aria-haspopup="dialog" title="点开看怎么判断的" onClick={() => setShowRule(true)}>
+        <b className="strat-verdict-label">{verdict.label}</b>
+        <span data-evidence={bt?.available ? 'backtest' : undefined}>{verdict.text}</span>
+      </button>
+      {stale && <div className="strat-card-sub" data-stat-stale={bt?.dataTo}>{stale}</div>}
       <p className="strat-card-summary" title={item.summary}>
         {target && <SecName code={target.code} name={target.name} className="mr-1.5" />}
         {/* 白话规则以“名称 代码：”开头时（服务端统一的写法），开头那段换成名称 + 代码标签，不重复写 */}
         {summaryBody(item.summary, target)}
       </p>
-      <div className="strat-card-bt">
-        <div className="strat-card-label">{backtestSpan(bt?.available ? bt : null)}</div>
-        {empty
-          ? <div className="strat-card-empty">{empty}</div>
-          : bt && (
-            <div className="strat-card-nums">
-              <span>年化 <b className={`mono ${toneOf(bt.cagr)}`} data-evidence="backtest">{pctText(bt.cagr) || '算不出'}</b>
-                {bt.benchCagr != null && <span className="strat-card-sub"> · 基准 {pctText(bt.benchCagr)}</span>}</span>
-              {bt.oosCagr != null && <span>样本外 <b className={`mono ${toneOf(bt.oosCagr)}`} data-evidence="backtest">{pctText(bt.oosCagr)}</b>
-                {bt.oosBenchCagr != null && <span className="strat-card-sub"> · 基准 {pctText(bt.oosBenchCagr)}</span>}</span>}
-              {bt.maxDD != null && <span>回撤 <b className="mono down" data-evidence="backtest">{pctText(bt.maxDD)}</b></span>}
-            </div>
-          )}
-        {profile && <div className="strat-card-sub">{profile}</div>}
-        {stale && <div className="strat-card-sub" data-stat-stale={bt?.dataTo}>{stale}</div>}
-        {statNow && actions.onStatNow && (
-          <button type="button" className="btn btn-ghost h-7 px-2 mt-1" data-action="stat-now" disabled={statBusy}
-            onClick={() => actions.onStatNow?.(item)}>{statBusy ? '正在计算…' : '立即计算'}</button>
-        )}
-      </div>
-      <div className="strat-card-foot">
-        <span>体检 {checkPending ? <b data-check-pending="">{checkPending}</b> : check.tip
-          ? <HoverTip tip={check.tip}><b>{check.text}</b></HoverTip>
-          : <b className={check.status === 'fail' ? 'text-[var(--warn)]' : ''}>{check.text}</b>}
-          {check.reason && <span className="strat-card-reason" title={check.reason}> · {check.reason}</span>}</span>
-        <span>上线 <b data-evidence="live">{liveText(item.live)}</b></span>
-      </div>
+      {bt?.available && (
+        <details className="strat-card-more">
+          <summary>看数字<span className="strat-card-sub"> · {backtestSpan(bt)}</span></summary>
+          <dl>
+            <div><dt>年化</dt><dd><b className={`mono ${toneOf(bt.cagr)}`} data-evidence="backtest">{pctText(bt.cagr) || '算不出'}</b>
+              {bt.benchCagr != null && <span className="strat-card-sub"> 基准 {pctText(bt.benchCagr)}</span>}</dd></div>
+            {bt.oosCagr != null && <div><dt>样本外</dt><dd><b className={`mono ${toneOf(bt.oosCagr)}`} data-evidence="backtest">{pctText(bt.oosCagr)}</b>
+              {bt.oosBenchCagr != null && <span className="strat-card-sub"> 基准 {pctText(bt.oosBenchCagr)}</span>}</dd></div>}
+            {bt.maxDD != null && <div><dt>最大回撤</dt><dd><b className="mono down" data-evidence="backtest">{pctText(bt.maxDD)}</b>
+              {benchDD != null && <span className="strat-card-sub"> 基准 {pctText(benchDD)}</span>}</dd></div>}
+            {profile && <div><dt>交易</dt><dd>{profile}</dd></div>}
+            {check.status !== 'unsupported' && <div><dt>体检</dt><dd>
+              {checkPending ? <span data-check-pending="">{checkPending}</span> : <>{check.text}{check.reason && <span className="strat-card-reason"> · {check.reason}</span>}</>}</dd></div>}
+            {item.live?.tracking && <div><dt>上线</dt><dd><b data-evidence="live">{liveText(item.live)}</b></dd></div>}
+          </dl>
+        </details>
+      )}
+      {statNow && actions.onStatNow && (
+        <button type="button" className="btn btn-ghost h-7 px-2 self-start" data-action="stat-now" disabled={statBusy}
+          onClick={() => actions.onStatNow?.(item)}>{statBusy ? '正在计算…' : '立即计算'}</button>
+      )}
       <div className="strat-card-actions">
-        <a className="btn h-8 px-3 no-underline" href={href}>打开</a>
+        <div className="flex items-center gap-2">
+          <a className="btn h-8 px-3 no-underline" href={href}>打开</a>
+          {canStartTracking(item) && <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="track" title="每个交易日收盘后记下它的信号，攒上线成绩；默认只记录，不下单" onClick={() => actions.onBind(item, true)}>开始跟踪</button>}
+        </div>
         {item.hidden && <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="unhide" onClick={() => actions.onHide(item, false)}>取消隐藏</button>}
         <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={strategyMenuItems(item, actions)}
           buttonAttrs={{ 'data-strategy-menu': '' }} />
       </div>
+      {showRule && <VerdictDialog name={item.name} verdict={verdict} onClose={() => setShowRule(false)} />}
     </article>
   )
 }

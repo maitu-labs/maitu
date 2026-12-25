@@ -90,3 +90,26 @@ test('hidden at start does not run immediate fetch until visible', async () => {
   await setHidden(false)
   assert.equal(calls, 1)
 })
+
+test('foreground invalidates the still-running pre-hide sellable request and refreshes once it settles', async () => {
+  const { env, setHidden, flush, timers } = fakeEnv()
+  const pending = []
+  let sellable = null
+  const poll = createVisibilityPoller({ env, immediate: true, intervalMs: 60_000, run: async ({ active }) => {
+    sellable = null
+    const result = await new Promise(resolve => pending.push(resolve))
+    if (active()) sellable = result
+  } })
+  await setHidden(true)
+  await setHidden(false)
+  assert.equal(pending.length, 1)
+  pending.shift()(1000)
+  await flush()
+  assert.equal(sellable, null)
+  assert.equal(pending.length, 1)
+  pending.shift()(600)
+  await flush()
+  assert.equal(sellable, 600)
+  assert.equal(timers.size, 1)
+  poll.stop()
+})

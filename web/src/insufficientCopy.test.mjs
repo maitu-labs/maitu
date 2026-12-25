@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initFill, missingSummary, splitByData } from './insufficientCopy.ts'
+import { initFill, marketWait, missingSummary, splitByData } from './insufficientCopy.ts'
 
 test('splitByData keeps order and separates rows without data', () => {
   const rows = [{ code: '510300', date: '2026-12-09' }, { code: '515080', date: '' }, { code: '588000', date: '2026-12-09' }]
@@ -32,4 +32,17 @@ test('L14 6: while the first-time setup is filling the data, show its progress i
   assert.equal(initFill({ ...running, phases: phases('failed') }, 'stocks'), null)
   assert.equal(initFill({ ...running, phases: phases('done') }, 'stocks'), null)
   assert.equal(initFill(undefined, 'stocks'), null)
+})
+
+test('收盘后重算说明原因，仅显示相关后台任务报告的时间', () => {
+  const job = { state: 'running', phase: 'stocks', etaSec: 12 }
+  for (const page of ['screener', 'breadth']) {
+    assert.match(marketWait(page), /收盘后日线更新.*重新计算/)
+    assert.match(marketWait(page, job), /日线同步还需约 12 秒/)
+    for (const status of [null, { etaSec: 0 }, { phase: 'valuation' }, { state: 'done' }, { cancelRequested: true }]) {
+      assert.doesNotMatch(marketWait(page, status && { ...job, ...status }), /秒|分钟|小时/)
+    }
+  }
+  assert.match(marketWait('breadth', { ...job, phase: 'derived' }), /广度重算还需约 12 秒/)
+  assert.doesNotMatch(marketWait('screener', { ...job, phase: 'derived' }), /秒/)
 })

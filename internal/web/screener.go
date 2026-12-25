@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
@@ -122,10 +123,19 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	}
 	fillScreenerNames(ctx, s, matched)
 
+	rev, err := s.store.HS300CalendarRevision(ctx)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	var backtest *store.ScreenerBacktestSummary
 	if asOfReq != "" && len(matched) > 0 {
 		btBegan := time.Now()
-		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, matched); err == nil {
+		var route []string
+		if s.hub != nil {
+			route = s.hub.Route(ds.CNHS300Close)
+		}
+		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, matched, route); err == nil {
 			backtest = bt
 		}
 		elapsedMs += time.Since(btBegan).Milliseconds()
@@ -147,6 +157,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response := map[string]any{
+		"calendarRevision":    rev,
 		"asOf":                asOf,
 		"universe":            len(rows),
 		"total":               total,

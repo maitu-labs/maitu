@@ -37,6 +37,7 @@ import (
 )
 
 type Options struct {
+	DiagnosticLog      *DiagnosticLog
 	StockSource        string // 个股数据源名称（展示用）
 	PasswordHash       string
 	TrustProxy         bool                        // 是否信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP，用于登录限速）与 X-Forwarded-Proto；还要求 RemoteAddr 属于 TrustedProxies
@@ -270,6 +271,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		// v5 F2（复评 P2-8）：先算一次数据健康放进缓存。部署后第一次打开页面时，bootstrap 的“数据健康”一项直接给缓存，
 		// 不再因为现算超过每项 600ms 的限时而让外壳回落单独请求（复评在部署 3 分钟后测到外壳 5–13 个）。
 		if runner != nil {
+			srv.goBackground(srv.refreshAutoStrategyStats)
 			srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
 		}
 		if store.AnalyticalEngine == "duckdb" { // 普通版由 RunAnalyticsWarmup 做：同步后也重算，并给用户让路
