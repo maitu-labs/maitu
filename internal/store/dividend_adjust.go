@@ -159,7 +159,7 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	}
 	var err error
 	if duckDialect() {
-		err = s.multEventsLists(ctx, lookbackD, toD, add)
+		err = s.multEventsSQL(ctx, lookbackD, toD, add)
 	} else {
 		err = s.sqliteScan().multEvents(ctx, lookbackD, toD, add)
 	}
@@ -185,9 +185,9 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 // multEventsBatch 是 multEventsSQL 每批的证券数。
 const multEventsBatch = 600
 
-// multEventsSQL 用窗口查询按证券分批取全市场的除权日与前收。现在只作对照：测试里拿它核对普通版的逐只取数
-// （sqliteScan.multEvents）和 DuckDB 版的列表取数（multEventsLists），正式路径不再走它——
-// DuckDB 做窗口计算要把参与的行按证券排序放进内存，memory_limit 又管不住这部分，一批 600 只约占 400MB，全市场四年要 5 秒。
+// multEventsSQL 用窗口查询按证券分批取全市场的除权日与前收（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+// DuckDB 做窗口计算要把参与的行都放进内存，memory_limit 又管不住这部分：全市场十几年一次算完，单这一条就要约 1GB，
+// 2GB 的容器里会把程序撑到被系统杀掉。窗口本来就按证券分区，分批结果相同，内存降到约 400MB，也不更慢（2026-12-24 实测）。
 func (s *Store) multEventsSQL(ctx context.Context, fromD, toD int, add func(code string, d int, mult, prev float64)) error {
 	codes, err := s.barCodes(ctx)
 	if err != nil {
@@ -220,54 +220,6 @@ func (s *Store) multEventsBetween(ctx context.Context, fromD, toD int, first, la
 		add(code, d, mult, prev)
 	}
 	return rows.Err()
-}
-
-// multEventsRows 是 multEventsLists 每批大约取多少行日线：区间越长，一批的证券越少。
-const multEventsRows = 600_000
-
-// multEventsLists 是 DuckDB 版取除权日与前收的做法，结果与 multEventsSQL 相同（没有浮点运算）。
-// 除权日很少，不用让库排序开窗口：每只证券的日线拼成列表取回来，在 Go 里按日期排好，顺着走一遍就知道每个除权日的
-// 前一根收盘价。一批的行数有上限，取回来的列表每批几十 MB；耗时与内存的实测见 PR 说明。
-func (s *Store) multEventsLists(ctx context.Context, fromD, toD int, add func(code string, d int, mult, prev float64)) error {
-	codes, err := s.barCodes(ctx)
-	if err != nil {
-		return err
-	}
-	years := max(1, toD/10000-fromD/10000+1)
-	type bar struct {
-		d           int
-		close, mult float64
-	}
-	var bars []bar
-	for batch := range slices.Chunk(codes, min(600, max(50, multEventsRows/(years*245)))) {
-		err := loadLists(ctx, s.duckRead, batch, `SELECT code, list(d), list(close), list(mult) FROM stock_bar
-			WHERE d >= ? AND d <= ? AND code >= ? AND code <= ? GROUP BY code`,
-			[]any{fromD, toD, batch[0], batch[len(batch)-1]}, 3, func(i int, cols [][]any) error {
-				bars = bars[:0]
-				for k := range cols[0] {
-					d, ok := listInt(cols[0][k])
-					c, okC := cols[1][k].(float64)
-					m, okM := cols[2][k].(float64)
-					if !ok || !okC || !okM {
-						return errPanelValue
-					}
-					bars = append(bars, bar{d, c, m})
-				}
-				slices.SortFunc(bars, func(a, b bar) int { return a.d - b.d })
-				prev := 0.0 // 区间内的第一根没有前收
-				for _, b := range bars {
-					if b.mult > 0 && math.Abs(b.mult-1) > 1e-9 {
-						add(batch[i], b.d, b.mult, prev)
-					}
-					prev = b.close
-				}
-				return nil
-			})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // barCodes 返回有日线的全部证券代码，从小到大。

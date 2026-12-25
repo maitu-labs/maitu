@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,14 +27,25 @@ import (
 // 每个决策日的算法和单日取数（crossRowsSQL / sqliteScan.crossSections）是同一套：复权价仍从各自窗口的第一天累乘，
 // 不能改成全区间只累乘一次，否则 20 / 60 日涨幅和波动率的末位会变。
 //
-// 内存：一块最多 mfPanelDates 个决策日，结果约 64 × 5,500 只 × 150 字节 ≈ 55MB；DuckDB 每批 mfPanelBatch 只证券的原始行
-// 另占几十 MB，批与批之间复用。区间再长也只是块数变多。财报历史约 23 万行，25MB 左右。实测峰值见 PR 说明。
+// 内存：一块最多 mfPanelDates 个决策日，结果约 64 × 5,500 只 × 150 字节 ≈ 55MB；DuckDB 一批约 mfPanelRows 行日线，
+// 取回来的列表几十 MB，批与批之间复用。区间再长也只是块数变多。财报历史约 23 万行，25MB 左右。实测峰值见 PR 说明。
 
 // mfPanelDates 是一块里最多放几个决策日的截面。
 const mfPanelDates = 64
 
-// mfPanelBatch 是 DuckDB 一次取多少只证券的原始行：一批取回的列表有上限，区间再长内存也不跟着涨。
-const mfPanelBatch = 600
+// mfPanelRows 是 DuckDB 一批大约取多少行日线：区间越长，一批的证券越少，取回来的列表占的内存不跟着区间涨。
+const mfPanelRows = 300_000
+
+// mfPanelBatch 返回 [from, to]（YYYYMMDD）这段区间一批取多少只证券。
+func mfPanelBatch(from, to int) int {
+	days := 245 // 一年的交易日数
+	if a, err := time.Parse("20060102", strconv.Itoa(from)); err == nil {
+		if b, err := time.Parse("20060102", strconv.Itoa(to)); err == nil {
+			days = max(1, int(b.Sub(a).Hours()/24)*245/365)
+		}
+	}
+	return min(600, max(50, mfPanelRows/days))
+}
 
 // panelBar 是一根 close > 0 的日线。mult 在普通版里是除权乘数，在 DuckDB 版里是库算好的 ln(乘数)。
 type panelBar struct {
@@ -148,7 +160,7 @@ func (s *Store) crossBlockSQL(ctx context.Context, codes []string, windows []mfW
 	var bars []panelBar
 	var exts []panelExt
 	var adj []float64
-	for batch := range slices.Chunk(codes, mfPanelBatch) {
+	for batch := range slices.Chunk(codes, mfPanelBatch(barFrom, to)) {
 		first, last := batch[0], batch[len(batch)-1]
 		bars, exts = bars[:0], exts[:0]
 		barAt, extAt := make([][2]int, len(batch)), make([][2]int, len(batch)) // 第 i 只的行的起止位置
