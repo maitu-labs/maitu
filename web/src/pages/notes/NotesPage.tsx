@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Plus, Search, Trash2, X } from 'lucide-react'
 import { api, type ResearchNote, type SecurityHit } from '../../api'
 import { SecName } from '../../ui/SecName'
@@ -8,6 +8,8 @@ import { EmptyState, ErrorState } from '../../ui/StateViews'
 import { PageHeader } from '../../ui/PageHeader'
 import { cryptoNoteHits, NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from '../../notesTargets'
 import { pairLabel } from '../../cryptoListModel'
+import { savedDraft, type NoteDraft, type NoteEditor } from './noteDraft'
+import { useLatest } from '../../hooks/useLatest'
 
 type Category = NoteCategory
 
@@ -96,15 +98,25 @@ export default function NotesPage() {
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<Category>('all')
   const [tag, setTag] = useState('')
-  const [editing, setEditing] = useState<{ id: number; target: string; title: string; content: string; tags: string } | null>(null)
-  const [error, setError] = useState('')
+  const [editor, setEditor] = useState<NoteEditor | null>(null)
+  const editing = editor?.draft
+  const [saving, setSaving] = useState(false)
+  const pending = useRef(false)
+  const [loadError, setLoadError] = useState('')
+  const reads = useLatest()
   const [loaded, setLoaded] = useState(false)
   const confirm = useConfirm()
   const toast = useToast()
 
   const load = useCallback(() => {
-    api.notes('', 300).then((list) => { setNotes(list); setLoaded(true) }, (e: Error) => setError(e.message))
-  }, [])
+    const read = reads.start()
+    api.notes('', 300).then(list => {
+      if (!read.current()) return
+      setNotes(list)
+      setLoaded(true)
+      setLoadError('')
+    }, (e: Error) => { if (read.current()) setLoadError(e.message) })
+  }, [reads])
 
   useEffect(() => {
     load()
@@ -141,25 +153,41 @@ export default function NotesPage() {
     })
   }, [notes, q, cat, tag])
 
-  const save = () => {
-    if (!editing || !editing.title.trim()) return setError('请填写标题')
-    setError('')
-    api
-      .saveNote({
+  const open = async (draft: NoteDraft | null) => {
+    if (editor && editor.original !== editor.draft && !await confirm({
+      title: '放弃未保存的修改？', message: '当前笔记的未保存内容将丢失。', confirmText: '放弃修改', danger: true,
+    })) return
+    setEditor(draft && { original: draft, draft })
+  }
+  const change = (patch: Partial<NoteDraft>) => {
+    setEditor(cur => cur && { original: cur.original, draft: { ...cur.draft, ...patch } })
+  }
+  const save = async () => {
+    if (!editor || !editing || pending.current) return
+    if (!editing.title.trim()) {
+      setEditor({ ...editor, error: '请填写标题' })
+      return
+    }
+    pending.current = true
+    setSaving(true)
+    setEditor({ ...editor, error: undefined })
+    try {
+      const saved = await api.saveNote({
         id: editing.id,
         target: editing.target.trim() || 'general',
         title: editing.title.trim(),
         content: editing.content,
         tags: editing.tags.trim(),
       })
-      .then(
-        () => {
-          setEditing(null)
-          toast.success('研究笔记已保存')
-          load()
-        },
-        (e: Error) => setError(e.message),
-      )
+      setEditor(cur => savedDraft(cur, editor, saved))
+      toast.success('已保存提交时的笔记内容')
+      load()
+    } catch (e) {
+      setEditor(cur => cur?.original === editor.original ? { ...cur, error: (e as Error).message } : cur)
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
   }
 
   const remove = async (id: number) => {
@@ -168,11 +196,11 @@ export default function NotesPage() {
     api.deleteNote(id).then(() => {
       toast.success('已删除笔记')
       load()
-    }, (e: Error) => setError(e.message))
+    }, (e: Error) => toast.error(e.message))
   }
 
-  const newNote = () => setEditing({ id: 0, target: 'general', title: '', content: '', tags: '' })
-  const fromTemplate = () => setEditing({ id: 0, ...NOTE_TEMPLATE })
+  const newNote = () => open({ id: 0, target: 'general', title: '', content: '', tags: '' })
+  const fromTemplate = () => open({ id: 0, ...NOTE_TEMPLATE })
   // v5 W9：还没有笔记时只给空状态（一行标题 + 写第一条 + 用模板写），不摆一排用不上的检索和分类。
   const empty = loaded && notes.length === 0
 
@@ -182,7 +210,7 @@ export default function NotesPage() {
         badge={notes.length > 0 ? <span className="tag tag-muted mono">共 {notes.length} 条</span> : undefined}
         actions={<button type="button" className="btn btn-primary" onClick={newNote}><Plus className="h-4 w-4" />新建笔记</button>} />
 
-      {error && <ErrorState title="研究笔记读取或保存失败" error={error} onRetry={() => { setError(''); load() }} />}
+      {loadError && <ErrorState title="研究笔记读取失败" error={loadError} onRetry={load} />}
 
       {editing && (
         <section className="panel flex flex-col gap-3 p-4">
@@ -191,14 +219,14 @@ export default function NotesPage() {
               className="h-8 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--ink)]"
               placeholder="标题（如：2026Q4 市场温度校准与宽基配置思考）"
               value={editing.title}
-              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+              onChange={(e) => change({ title: e.target.value })}
             />
-            <NoteTargetPicker target={editing.target} onChange={(target) => setEditing({ ...editing, target })} />
+            <NoteTargetPicker target={editing.target} onChange={(target) => change({ target })} />
             <input
               className="h-8 w-40 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-xs text-[var(--ink)]"
               placeholder="标签（逗号分隔）"
               value={editing.tags}
-              onChange={(e) => setEditing({ ...editing, tags: e.target.value })}
+              onChange={(e) => change({ tags: e.target.value })}
             />
           </div>
           <textarea
@@ -206,14 +234,15 @@ export default function NotesPage() {
             className="w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] p-3 text-sm text-[var(--ink)]"
             placeholder="记录逻辑、假设、证伪条件或交易复盘…"
             value={editing.content}
-            onChange={(e) => setEditing({ ...editing, content: e.target.value })}
+            onChange={(e) => change({ content: e.target.value })}
           />
+          {editor?.error && <ErrorState title="笔记保存失败" error={editor.error} onRetry={save} retryLabel="重新保存" />}
           <div className="flex justify-end gap-2">
-            <button className="btn" onClick={() => setEditing(null)}>
+            <button className="btn" onClick={() => open(null)}>
               取消
             </button>
-            <button className="btn btn-primary" onClick={save}>
-              保存笔记
+            <button className="btn btn-primary" disabled={saving} onClick={save}>
+              {saving ? '保存中…' : '保存笔记'}
             </button>
           </div>
         </section>
@@ -311,11 +340,11 @@ export default function NotesPage() {
                       </span>
                       <button
                         className="btn btn-ghost text-xs"
-                        onClick={() => setEditing({ id: n.id, target: n.target, title: n.title, content: n.content, tags: n.tags })}
+                        onClick={() => open({ id: n.id, target: n.target, title: n.title, content: n.content, tags: n.tags })}
                       >
                         编辑
                       </button>
-                      <button type="button" className="btn btn-ghost text-[var(--bad)]" aria-label={`删除笔记「${n.title}」`} title="删除笔记" onClick={() => remove(n.id)}>
+                      <button type="button" className="btn btn-ghost text-[var(--bad)]" aria-label={`删除笔记「${n.title}」`} title="删除笔记" disabled={editing?.id === n.id || saving} onClick={() => remove(n.id)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
