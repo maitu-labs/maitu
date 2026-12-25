@@ -39,6 +39,29 @@ func TestCustomExecutionAndMetrics(t *testing.T) {
 		}
 	})
 
+	t.Run("fund blocked fractional sell", func(t *testing.T) {
+		s := rules
+		s.Target = CustomTarget{Kind: "fund", Code: "510300"}
+		s.InitialCash, s.SellStepPct, s.CooldownDays = 400, .5, 3
+		pts := points([]float64{4, 4, 3.6, 3.6, 3.6}, []float64{2, 1, 3, 2, 3})
+		for _, n := range []int{3, 4} {
+			r := RunCustom(pts[:n], s)
+			if r.HasPending || r.TargetWeight != 1 || len(r.Marks) != 1 {
+				t.Errorf("第 %d 日不足一手不应发布减仓目标: pending=%t weight=%g/%g", n, r.HasPending, r.TargetWeight, r.PendingTargetWeight)
+			}
+		}
+		if r := RunCustom(pts, s); r.Summary.Trades != 1 || r.TargetWeight != 0 {
+			t.Errorf("累计两次减半应清仓: %+v", r.Marks)
+		}
+		s.InitialCash = 800
+		if r := RunCustom(pts[:3], s); !r.HasPending || r.PendingTargetWeight != .5 {
+			t.Error("已满一手应保留跌停待卖目标")
+		}
+		if r := RunCustom(pts[:4], s); r.HasPending || r.TargetWeight != .5 || len(r.Marks) != 2 {
+			t.Error("整手待卖应在解封日成交")
+		}
+	})
+
 	t.Run("fund", func(t *testing.T) {
 		s := rules
 		s.Target = CustomTarget{Kind: "fund", Code: "510300"}

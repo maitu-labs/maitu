@@ -951,23 +951,20 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		}
 		if order != nil {
 			pending = nil
-			if spec.stockOrderBlocked(pts, i, order.side) {
+			lot := spec.executionLot(p)
+			// 不足整手时仅累计减仓目标。即使封板，也不能向跟随账户发布无法成交的待卖单。
+			if order.side == "sell" && ledger.belowSellLot(p.Close, order.target, costRate, lot) {
+				sellTarget = order.target
+			} else if spec.stockOrderBlocked(pts, i, order.side) {
 				if order.side == "buy" && !strings.Contains(order.reason, "顺延") {
 					order.reason += "（顺延）"
 				}
 				pending = order
 			} else {
 				weight := ledger.position(p.Close)
-				lot := spec.executionLot(p)
 				cashBefore := ledger.cash
 				switch {
-				case order.side == "sell":
-					if lot > 0 {
-						sellTarget = order.target
-					}
-					if order.target >= weight {
-						break
-					}
+				case order.side == "sell" && order.target < weight:
 					cost := ledger.avgCost()
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) < 0 {
 						received += ledger.cash - cashBefore

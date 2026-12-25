@@ -105,3 +105,25 @@ func TestAutoBindingRechecksAtStartup(t *testing.T) {
 	}
 	t.Fatalf("未打开策略页时应自动重算并拦截样本不足的策略，实际体检 %q", def.Check)
 }
+
+func TestAutoStatRetryBeforeTradingClose(t *testing.T) {
+	srv, _ := newToolServer(t)
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, ds.Shanghai)
+	first := srv.autoStatRetryDelay(t.Context(), now, 0)
+	second := srv.autoStatRetryDelay(t.Context(), now, 1)
+	if first <= 0 || second <= first {
+		t.Fatalf("需要限次退避: %v %v", first, second)
+	}
+	for _, tc := range []struct {
+		start time.Time
+		want  string
+	}{
+		{now, "2026-12-25 14:30"},
+		{now.Add(6 * time.Hour), "2026-12-28 14:30"},
+	} {
+		got := tc.start.Add(srv.autoStatRetryDelay(t.Context(), tc.start, 2))
+		if got.Format("2006-01-02 15:04") != tc.want {
+			t.Errorf("%v 补试时间 %v", tc.start, got)
+		}
+	}
+}

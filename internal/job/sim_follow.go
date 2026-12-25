@@ -54,7 +54,7 @@ func validateFollowTarget(spec backtest.CustomSpec) error {
 	}
 	if spec.Rotation != nil {
 		for _, code := range append(slices.Clone(spec.Rotation.Universe), spec.Rotation.SafeAsset) {
-			if code != "" && ds.KindOf(code) != ds.KindFund {
+			if code != "" && ds.TradingKind(code) != ds.KindFund {
 				return fmt.Errorf("轮动标的 %s 须使用对应的场内 ETF 才能跟随", code)
 			}
 		}
@@ -63,7 +63,7 @@ func validateFollowTarget(spec backtest.CustomSpec) error {
 		if code != "" && strategyIndexETFs[code] == "" {
 			return fmt.Errorf("指数 %s 未配置模拟盘映射，请使用对应的场内 ETF", code)
 		}
-	} else if (spec.Target.Kind != "stock" && spec.Target.Kind != "fund") || ds.KindOf(spec.Target.Code) != spec.Target.Kind {
+	} else if (spec.Target.Kind != "stock" && spec.Target.Kind != "fund") || ds.TradingKind(spec.Target.Code) != spec.Target.Kind {
 		return fmt.Errorf("跟随标的须为模拟盘支持的股票或场内 ETF")
 	}
 	return nil
