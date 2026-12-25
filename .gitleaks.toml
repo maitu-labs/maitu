@@ -132,3 +132,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^internal/web/security_wp3_test\.go$''']
 regexes = ['''^sk-wp3-fixture-aikey-0123456789$''']
+
+[[allowlists]]
+description = "配置查看命令脱敏测试的假代理口令"
+targetRules = ["url-credentials"]
+condition = "AND"
+paths = ['''^cmd/mt/config_show_test\.go$''']
+regexes = ['''^private-value$''']
