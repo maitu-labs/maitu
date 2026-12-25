@@ -1,15 +1,18 @@
 import { bjDateTime, fmtNumber, usdMoney } from '../../fmt'
 import { escapeHtml } from '../../ui/escapeHtml'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { ArrowLeft, Plus, Radio, ShieldAlert, Trash2 } from 'lucide-react'
-import { api, type PMAccountView, type PMMarket, type PMOrder, type PMShadowStatus, type PMSignal, type PMSimParams } from '../../api'
+import { api, type PMAccountView, type PMMarket, type PMOrder, type PMOrderReq, type PMShadowStatus, type PMSignal } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { KpiStrip } from '../../ui/KpiStrip'
 import { ErrorState } from '../../ui/StateViews'
+import { useLatest } from '../../hooks/useLatest'
+import { predictRoute } from './predictRoute'
+import { confirmRequest, orderRequest, riskParams, type RiskDraft } from './simActions'
 import { simReadOnly } from './simTotals'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
@@ -76,7 +79,7 @@ const PM_ORDER_COLUMNS: DataColumn<PMOrder>[] = [
 ]
 
 /** 预测页首页的模拟盘面板。 */
-export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[] }) {
+export function SimPanel({ offlineAccounts, onRefresh }: { offlineAccounts?: PMAccountView[]; onRefresh?: (accounts: PMAccountView[]) => void }) {
   const [accts, setAccts] = useState<PMAccountView[] | null>(null)
   const [halt, setHalt] = useState(false)
   const [canWrite, setCanWrite] = useState(false)
@@ -91,6 +94,7 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
       api.pmSim().then(
         (r) => {
           setAccts(r.accounts)
+          onRefresh?.(r.accounts)
           setHalt(r.globalHalt)
           setCanWrite(!simReadOnly(r))
           setError('')
@@ -100,7 +104,7 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
           setError(e.message)
         },
       ),
-    [],
+    [onRefresh],
   )
   useEffect(() => {
     if (!offlineAccounts) load()
@@ -165,6 +169,9 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
         </div>
       )}
 
+      {accts?.some(a => a.equity == null) && <div className="flex items-center gap-2 px-5 py-2 text-xs" role="status">
+        部分持仓缺少盘口，暂不计算总权益<button className="btn" onClick={load}>重试</button>
+      </div>}
       <div className="table-scroll">
         <table className="table">
           <thead>
@@ -184,10 +191,10 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
               <tr
                 key={v.account.id}
                 onClick={() => {
-                  location.hash = `#/predict/acct/${v.account.id}`
+                  location.hash = `#/markets/predict/acct/${v.account.id}`
                 }}
               >
-                <td className="min-w-24 font-medium text-[var(--accent)]">{v.account.name}</td>
+                <td className="min-w-24 font-medium text-[var(--accent)]"><a className="link" href={`#/markets/predict/acct/${v.account.id}`} onClick={e => e.stopPropagation()}>{v.account.name}</a></td>
                 <td className="num mono font-semibold">{v.equity == null ? '估值不全' : usdMoney(v.equity)}</td>
                 <td className="num mono">{usdMoney(v.state.cash)}</td>
                 <td className="num mono">{v.unrealized == null ? '—' : signed(v.unrealized)}</td>
@@ -227,69 +234,84 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
 /** 账户详情页。 */
 export function AccountPage({ id }: { id: number }) {
   const [v, setV] = useState<(PMAccountView & { readOnly: boolean }) | null>(null)
-  const [p, setP] = useState<PMSimParams | null>(null)
+  const [changes, setChanges] = useState<RiskDraft>({})
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
   const confirm = useConfirm()
   const toast = useToast()
-  const load = useCallback(
-    () =>
-      api.pmSimAccount(id).then(
-        (r) => {
-          setV(r)
-          setP(r.account.params)
-          setError('')
-        },
-        (e: Error) => {
-          setV((prev) => prev && { ...prev, readOnly: true })
-          setError(e.message)
-        },
-      ),
-    [id],
-  )
-  useEffect(() => {
-    load()
-  }, [load])
-  useVisibilityPoll(load, 15000)
+  const reads = useLatest()
+  const deletion = useLatest()
+  const load = useCallback(async () => {
+    const read = reads.start()
+    try {
+      const next = await api.pmSimAccount(id)
+      if (!read.current()) return
+      if (next.account.id !== id) throw new Error('返回的账户与当前页面不符，请重试')
+      if (simReadOnly(next)) deletion.cancel()
+      setV(next)
+      setError('')
+    } catch (e) {
+      if (!read.current()) return
+      deletion.cancel()
+      setV(prev => prev && { ...prev, readOnly: true })
+      setError((e as Error).message)
+    }
+  }, [id, reads, deletion])
+  useVisibilityPoll(load, 15000, { immediate: true, key: id })
 
-  if (!v || !p) {
-    return <div className="page">{error ? <ErrorState error={error} /> : <div className="panel empty">加载中…</div>}</div>
+  if (!v || v.account.id !== id) {
+    return <div className="page">{error ? <ErrorState error={error} onRetry={load} /> : <div className="panel empty">加载中…</div>}</div>
   }
 
-  // 权限随账本轮询刷新。离线或刷新失败时，只保留上次成功读取的数据。
   const readOnly = simReadOnly(v)
-  const save = (next: PMSimParams) =>
-    api.pmSimParams(id, next).then(
-      () => {
-        setMsg('已保存')
-        setError('')
-        load()
-      },
-      (e: Error) => setError(e.message),
-    )
+  const { id: accountId, name, params: p } = v.account
+  const active = () => predictRoute(location.hash).accountId === accountId
+  const dirty = Object.keys(changes).length > 0
+  const save = async (toggle: boolean) => {
+    if (!active() || busy || readOnly) return
+    setBusy(true)
+    setMsg('')
+    try {
+      const params = riskParams(p, changes, toggle)
+      await api.pmSimParams(accountId, params)
+      if (!active()) return
+      if (!toggle) setChanges({})
+      setV(prev => prev && { ...prev, account: { ...prev.account, params } })
+      setMsg(toggle ? (params.halted ? '已熔断' : '已解除熔断') : '已保存')
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const del = async () => {
+    const pending = deletion.start()
     const ok = await confirm({
       title: '删除模拟账户',
-      message: `删除账户「${v.account.name}」及其全部委托？此操作不可恢复。`,
+      message: `删除账户「${name}」及其全部委托？此操作不可恢复。`,
       confirmText: '删除账户',
       danger: true,
     })
-    if (!ok) return
-    api.pmSimDelete(id).then(() => {
-      toast.success(`已删除账户「${v.account.name}」`)
-      location.hash = '#/predict'
-    }, (e: Error) => setError(e.message))
+    if (!ok || !pending.current() || !active()) return
+    setBusy(true)
+    api.pmSimDelete(accountId).then(() => {
+      toast.success(`已删除账户「${name}」`)
+      if (active() && pending.current()) location.hash = '#/predict'
+    }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
   }
   const positions = v.state.positions ?? []
   const open = positions.filter((x) => !x.settled)
   const settled = positions.filter((x) => x.settled)
-  const num = (k: keyof PMSimParams) => (
+  const num = (k: keyof RiskDraft) => (
     <label className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
       <span>{{ maxOrderUsd: '单笔上限', maxDailyUsd: '单日上限', maxMarketUsd: '单市场上限', maxAssetUsd: '单资产上限', halted: '' }[k]}</span>
       <input
         className={`${inputCls} w-24 mono`}
-        value={String(p[k] ?? 0)}
-        onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })}
+        disabled={busy}
+        value={changes[k] ?? String(p[k] ?? 0)}
+        onChange={(e) => { setChanges({ ...changes, [k]: e.target.value }); setMsg('') }}
       />
     </label>
   )
@@ -313,7 +335,7 @@ export function AccountPage({ id }: { id: number }) {
           </div>
         </div>
         {!readOnly && (
-          <button className="btn btn-ghost text-[var(--bad)]" onClick={del}>
+          <button className="btn btn-ghost text-[var(--bad)]" disabled={busy} onClick={del}>
             <Trash2 className="h-3.5 w-3.5" />
             删除账户
           </button>
@@ -326,7 +348,7 @@ export function AccountPage({ id }: { id: number }) {
         size="md"
         className="grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
         items={[
-          { label: '账户权益', value: v.equity == null ? '估值不全' : usdMoney(v.equity), sub: v.equity == null ? '部分持仓缺少盘口' : <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
+          { label: '账户权益', value: v.equity == null ? '估值不全' : usdMoney(v.equity), sub: v.equity == null ? <span>部分持仓缺少盘口 <button className="link" onClick={load}>重试</button></span> : <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
           { label: '可用现金', value: usdMoney(v.state.cash), sub: `初始 ${usdMoney(v.account.cash)}` },
           { label: '浮动盈亏', value: v.unrealized == null ? '—' : signed(v.unrealized), sub: '按买一估值' },
           { label: '已实现盈亏', value: signed(v.state.realized), sub: `成交额 ${usdMoney(v.state.volume)}` },
@@ -351,15 +373,16 @@ export function AccountPage({ id }: { id: number }) {
             {num('maxDailyUsd')}
             {num('maxMarketUsd')}
             {num('maxAssetUsd')}
-            <button className="btn btn-primary" onClick={() => save(p)}>
+            <button className="btn btn-primary" disabled={busy || !dirty} onClick={() => save(false)}>
               保存
             </button>
             <button
               className={p.halted ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white' : 'btn text-[var(--warn)]'}
-              onClick={() => save({ ...p, halted: !p.halted })}
+              disabled={busy} onClick={() => save(true)}
             >
               {p.halted ? '账户熔断中 · 点击解除' : '账户熔断'}
             </button>
+            {dirty && <span className="tag tag-muted" title="切换熔断只使用已保存的限额">限额未保存</span>}
             {msg && <span className="tag tag-ok">{msg}</span>}
           </div>
         </section>
@@ -389,8 +412,8 @@ export function AccountPage({ id }: { id: number }) {
               {open.map((x) => {
                 const val = x.mark == null ? null : x.shares * x.mark
                 return (
-                  <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/predict/${x.slug}` }}>
-                    <td className="min-w-28 font-medium">{x.question}</td>
+                  <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/markets/predict/${x.slug}` }}>
+                    <td className="min-w-28 font-medium">{readOnly ? x.question : <a className="link" href={`#/markets/predict/${x.slug}`} onClick={e => e.stopPropagation()}>{x.question}</a>}</td>
                     <td><span className="tag tag-cold">{x.outcomeName}</span></td>
                     <td className="num mono">{fmtNumber(x.shares,2)}</td>
                     <td className="num mono">{usdMoney(x.cost)}</td>
@@ -403,8 +426,8 @@ export function AccountPage({ id }: { id: number }) {
                 )
               })}
               {settled.map((x) => (
-                <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/predict/${x.slug}` }}>
-                  <td className="min-w-28">{x.question}</td>
+                <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/markets/predict/${x.slug}` }}>
+                  <td className="min-w-28">{readOnly ? x.question : <a className="link" href={`#/markets/predict/${x.slug}`} onClick={e => e.stopPropagation()}>{x.question}</a>}</td>
                   <td><span className="tag tag-muted">{x.outcomeName}</span></td>
                   <td className="num mono">{fmtNumber(x.shares,2)}</td>
                   <td className="num mono">{usdMoney(x.cost)}</td>
@@ -456,7 +479,11 @@ export function OrderTicket({
   const [mode, setMode] = useState<'amount' | 'shares'>('amount')
   const [qty, setQty] = useState('10')
   const [limit, setLimit] = useState('')
-  const [preview, setPreview] = useState<PMOrder | null>(null)
+  const [trial, setTrial] = useState<{ request: PMOrderReq; order: PMOrder } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
+  const latest = useLatest()
+  const preview = trial?.order
   const [result, setResult] = useState<PMOrder | null>(null)
   const [error, setError] = useState('')
 
@@ -470,19 +497,25 @@ export function OrderTicket({
   }, [presetLimit])
 
   useEffect(() => {
+    let active = true
     api.pmSim().then(
       (r) => {
+        if (!active) return
         setAccts(r.accounts)
-        if (r.accounts.length) setAcct((a) => a || r.accounts[0].account.id)
+        if (r.accounts.length) setAcct(a => r.accounts.some(x => x.account.id === a) ? a : r.accounts[0].account.id)
       },
       () => {},
     )
+    return () => { active = false }
   }, [result])
 
+  const token = m.tokens[outcome]
   useEffect(() => {
-    setPreview(null)
+    latest.cancel()
+    setTrial(null)
+    setError('')
     setResult(null)
-  }, [side, mode, qty, limit, outcome, acct, m.conditionId])
+  }, [latest, side, mode, qty, limit, outcome, acct, slug, m.conditionId, token, m.closed])
 
   if (m.closed) return null
   if (accts.length === 0) {
@@ -496,32 +529,27 @@ export function OrderTicket({
   const held =
     accts.find((a) => a.account.id === acct)?.state.positions?.find((p) => p.token === m.tokens[outcome] && !p.settled)?.shares ?? 0
 
-  const req = (dryRun: boolean) => {
-    const n = Number(qty)
-    const levels = preview?.fill.levels ?? []
-    const worst =
-      !dryRun && levels.length
-        ? side === 'buy'
-          ? Math.max(...levels.map((x) => x.price))
-          : Math.min(...levels.map((x) => x.price))
-        : 0
-    const l = limit ? Number(limit) / 100 : worst
-    if (!(n > 0)) return setError('数量应为正数')
+  const req = async (dryRun: boolean) => {
+    if (inFlight.current || (!dryRun && !trial)) return
+    const pending = latest.start()
+    inFlight.current = true
+    setBusy(true)
+    setTrial(null)
     setError('')
-    const amountMode = side === 'buy' && mode === 'amount'
-    api
-      .pmSimOrder({
-        account: acct,
-        slug,
-        conditionId: m.conditionId,
-        outcome,
-        side,
-        dryRun,
-        amount: amountMode ? n : undefined,
-        shares: amountMode ? undefined : n,
-        limit: l || undefined,
-      })
-      .then((o) => (dryRun ? setPreview(o) : (setResult(o), setPreview(null))), (e: Error) => setError(e.message))
+    try {
+      const request = dryRun
+        ? orderRequest({ account: acct, slug, conditionId: m.conditionId, outcome, side, mode, qty, limit })
+        : confirmRequest(trial!.request, trial!.order)
+      const order = await api.pmSimOrder(request)
+      if (!pending.current()) return
+      if (dryRun) setTrial({ request, order })
+      else setResult(order)
+    } catch (e) {
+      if (pending.current()) setError((e as Error).message)
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+    }
   }
 
   const show = (o: PMOrder, label: string) => (
@@ -589,18 +617,18 @@ export function OrderTicket({
           title={side === 'buy' ? '最高买价（美分），空为不限' : '最低卖价（美分），空为不限'}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn" onClick={() => req(true)}>
+          <button className="btn" disabled={busy} onClick={() => req(true)}>
             试算
           </button>
           <button
             className="btn btn-primary"
-            disabled={!preview || preview.status === 'rejected'}
+            disabled={busy || !preview || preview.status === 'rejected'}
             onClick={() => req(false)}
             title="先试算再下单；没填限价时以试算的最差成交价为限价"
           >
             确认下单
           </button>
-          {!preview && <span className="text-[11px] text-[var(--ink-3)]">先点试算后解锁下单</span>}
+          {!busy && !preview && <span className="text-[11px] text-[var(--ink-3)]">先点试算后解锁下单</span>}
         </div>
       </div>
       {error && <p className="bad-text small mt-2 mb-0">{error}</p>}
