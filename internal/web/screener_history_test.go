@@ -115,7 +115,7 @@ func TestScreenerHistorySharesOneBuild(t *testing.T) {
 	}
 }
 
-// 同一历史日改条件、改排序复用截面和行业分位，结果与每次重建一样；数据或行业归属变了就不再用旧的。
+// 同一历史日改条件、改排序复用截面，结果与每次重建一样；数据变了就不再用旧的，行业归属照当前的算。
 func TestScreenerHistoryReuseMatchesRebuild(t *testing.T) {
 	_, st := newTestServerStore(t)
 	ctx, now := t.Context(), time.Now()
@@ -156,11 +156,11 @@ func TestScreenerHistoryReuseMatchesRebuild(t *testing.T) {
 	}
 	built := func() *historyBuild { return s.screenerHistory.cur }
 	get("sort=pe")
-	first, stats := built(), reflect.ValueOf(s.boardIndex.stats).Pointer()
+	first := built()
 	for _, q := range []string{"sort=pe&desc=0", "sort=industryPePct", "industryPePctMax=50", "exclude=880471", "peMax=30&sort=close"} {
 		reused := get(q)
-		if built() != first || reflect.ValueOf(s.boardIndex.stats).Pointer() != stats {
-			t.Fatalf("%s：同一历史日不应重建截面或重算行业分位", q)
+		if built() != first {
+			t.Fatalf("%s：同一历史日不应重建截面", q)
 		}
 		if reused["total"].(float64) == 0 {
 			t.Fatalf("%s：没有命中，比不出差别", q)
@@ -168,11 +168,11 @@ func TestScreenerHistoryReuseMatchesRebuild(t *testing.T) {
 		if fresh := get(q + "&refresh=1"); !reflect.DeepEqual(reused, fresh) {
 			t.Fatalf("%s：复用与重建不一致\n%v\n%v", q, reused, fresh)
 		}
-		first, stats = built(), reflect.ValueOf(s.boardIndex.stats).Pointer()
+		first = built()
 	}
 	boards(codes[:4], now.UnixMilli()+1) // 行业少了一只，样本不足 5，分位应消失
 	if out := get("industryPePctMax=100"); out["total"].(float64) != 0 || built() != first {
-		t.Fatalf("行业归属变了应重算分位、不重建截面：%v", out["total"])
+		t.Fatalf("行业归属变了应按新的算分位、不重建截面：%v", out["total"])
 	}
 	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600001": {{Date: "2026-10-30", Close: 12, Mult: 1}}}); err != nil {
 		t.Fatal(err)

@@ -150,7 +150,6 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	if err != nil {
 		return nil, err
 	}
-	base := res.Rows // 这份截面本身，行业分位按它复用
 	if asOf != "" {
 		res.Rows, res.Pricing = priceScreenerRows(res.Rows, nil, "")
 	} else {
@@ -168,7 +167,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 		filter.Kind = "stock"
 	}
 	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
-	stats, boardErr := s.industryStats(ctx, base)
+	primary, boardErr := s.primaryIndustries(ctx)
 	if boardErr != nil && (filter.Industry != "" || filter.Board != "" || filter.Exclude != "") {
 		return nil, boardErr
 	}
@@ -176,7 +175,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	if err != nil {
 		return nil, err
 	}
-	matched := matcher.ApplyStats(res.Rows, stats)
+	matched, stats := matcher.Apply(res.Rows, primary)
 	res.Matched, res.IndustryCount, res.Industry, res.Board = matched, len(stats), matcher.Industry, matcher.Board
 	res.Excluded = matcher.Excluded
 	// 只排除概念（含 ST）时，没有行业信息不影响判断，不用说。
