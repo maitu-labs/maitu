@@ -359,7 +359,7 @@ func rotationSlope(window []float64) float64 {
 // 指数等不受涨跌停约束；与自定义回测同口径。
 func (a *rotationAsset) limitBlocked(date, side string) bool {
 	p, ok := a.points[date]
-	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.KindOf(a.code) == "" {
+	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.TradingKind(a.code) == "" {
 		return false
 	}
 	return priceLimitBlocked(a.code, p.Name, side, CustomSeriesPoint{RawClose: a.prevRaw}, p)

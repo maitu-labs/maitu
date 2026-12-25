@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/pmsim"
 	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
@@ -29,7 +31,9 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(Options{PasswordHash: string(hash)}, st, nil, nil)
+	src := &struct{ ds.PredictionSource }{}
+	pm := job.NewPMSyncer(st, src, nil, 0, 0)
+	s := New(Options{PasswordHash: string(hash), PM: pm}, st, nil, nil)
 	defer s.Close()
 	s.pmSim = pmtrade.NewSim(st, nil)
 	s.pmSim.BookOf = func(_ context.Context, token string) (ds.Book, error) {
@@ -70,6 +74,51 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	if w := do(h, http.MethodPost, approve, `{}`, cookies, origin); w.Code != http.StatusConflict {
 		t.Fatalf("duplicate approval %d: %s", w.Code, w.Body)
 	}
+	// 已有持仓时关闭数据源，仍可查看本地账本，写入继续受限。
+	pm.Reconfigure(nil, nil, 0, 0)
+	w = do(h, http.MethodGet, "/api/pm/sim", "", cookies, origin)
+	var state struct {
+		Accounts []pmtrade.AccountView
+		ReadOnly bool
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || w.Code != http.StatusOK || !state.ReadOnly || len(state.Accounts) != 1 || state.Accounts[0].Equity != nil || state.Accounts[0].State.Cash != 95 {
+		t.Errorf("offline list %d: %s (%v)", w.Code, w.Body, err)
+	}
+	w = do(h, http.MethodGet, fmt.Sprintf("/api/pm/sim/accounts/%d", account.ID), "", cookies, origin)
+	var offline struct {
+		pmtrade.AccountView
+		ReadOnly bool
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &offline); err != nil || w.Code != http.StatusOK || !offline.ReadOnly || len(offline.Orders) != 1 || offline.Equity != nil || offline.Unrealized != nil || offline.State.Cash != 95 {
+		t.Errorf("offline account %d: %s (%v)", w.Code, w.Body, err)
+	}
+	if w := do(h, http.MethodPost, "/api/pm/sim/accounts", `{"name":"blocked","cash":100}`, cookies, origin); w.Code != http.StatusBadRequest {
+		t.Errorf("offline write %d", w.Code)
+	}
+	path := fmt.Sprintf("/api/pm/sim/accounts/%d", account.ID)
+	params := `{"maxOrderUsd":12,"maxDailyUsd":500,"maxMarketUsd":100,"maxAssetUsd":150}`
+	for _, syncer := range []*job.PMSyncer{pm, nil} {
+		s.opt.PM = syncer
+		for _, req := range []struct{ method, path, body string }{{http.MethodPut, path + "/params", params}, {http.MethodDelete, path, ""}} {
+			w = do(h, req.method, req.path, req.body, cookies, origin)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "只读") {
+				t.Errorf("offline %s %d: %s", req.method, w.Code, w.Body)
+			}
+		}
+	}
+	s.opt.PM = pm
+	pm.Reconfigure(src, nil, 0, 0)
+	w = do(h, http.MethodGet, path, "", cookies, origin)
+	var restored struct {
+		pmtrade.AccountView
+		ReadOnly *bool
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &restored); err != nil || w.Code != http.StatusOK || restored.ReadOnly == nil || *restored.ReadOnly || len(restored.Orders) != 1 || restored.Account.Params != pmsim.DefaultParams() {
+		t.Fatalf("restored account %d: %s (%v)", w.Code, w.Body, err)
+	}
+	if w = do(h, http.MethodPut, path+"/params", params, cookies, origin); w.Code != http.StatusOK {
+		t.Fatalf("online update %d: %s", w.Code, w.Body)
+	}
 	event.Closed = true
 	event.Markets[0].Winner, event.Markets[0].Closed = 0, true
 	if err := st.SavePMEvents(ctx, []ds.PMEvent{event}, now.Add(5*time.Minute)); err != nil {
@@ -79,5 +128,8 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	var settled pmtrade.AccountView
 	if err := json.Unmarshal(w.Body.Bytes(), &settled); err != nil || w.Code != http.StatusOK || settled.State.Cash != 105 || len(settled.Orders) != 1 || len(settled.State.Positions) != 1 || !settled.State.Positions[0].Settled {
 		t.Fatalf("settled account %d: %s (%v)", w.Code, w.Body, err)
+	}
+	if w = do(h, http.MethodDelete, path, "", cookies, origin); w.Code != http.StatusOK {
+		t.Fatalf("online delete %d: %s", w.Code, w.Body)
 	}
 }

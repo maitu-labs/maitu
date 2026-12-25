@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"strconv"
 	"time"
@@ -484,7 +485,9 @@ func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 }
 
 func (s *Store) writeScreenerSnapshot(ctx context.Context, asOf string, values [][]any) error {
-	s.duckWriteMu.Lock()
+	if !s.duckWriteMu.TryLock() {
+		return errors.New("行情库正在写入，跳过选股快照缓存")
+	}
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {

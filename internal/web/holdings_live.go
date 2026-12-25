@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log"
 	"math"
@@ -145,10 +146,18 @@ const (
 	liveBasisDaily = "daily" // 收盘后、当天日线已入库
 )
 
+// 账户详情与盘中估值来自独立请求，只有同一回放版本才能拼在一起。
+func replayVersion(v *job.SimView) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d/%s/%s/%g/%v/%s", v.Account.ID, v.Cutoff, v.State.AsOf, v.State.Cash, v.State.Positions, simOrdersPrint(v.Orders))
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
 type holdingsLiveResponse struct {
-	AsOf       string `json:"asOf"`
-	Phase      string `json:"phase"` // 与 GET /api/market/status 同一套：holiday|pre|auction|preopen|open|lunch|closing|closed
-	PhaseLabel string `json:"phaseLabel"`
+	ReplayVersion string `json:"replayVersion"`
+	AsOf          string `json:"asOf"`
+	Phase         string `json:"phase"` // 与 GET /api/market/status 同一套：holiday|pre|auction|preopen|open|lunch|closing|closed
+	PhaseLabel    string `json:"phaseLabel"`
 	// Estimated：金额按实时价估算（交易时段；15:00 刚过、收盘价还没出来的几秒也算）。
 	Estimated bool `json:"estimated"`
 	// Basis：金额的口径 live | close | daily；为空时没有金额，页面显示账户视图的收盘口径。Day 是金额所属的日期。
@@ -371,7 +380,8 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	isOpen := func(date string) bool { return s.cnTradingDay(ctx, date) }
 	st := marketPhase(now, isOpen(local.Format(time.DateOnly)))
 	resp := &holdingsLiveResponse{
-		AsOf: local.Format(time.RFC3339), Phase: st.Phase, PhaseLabel: st.Label, Estimated: estimatedPhases[st.Phase],
+		ReplayVersion: replayVersion(v),
+		AsOf:          local.Format(time.RFC3339), Phase: st.Phase, PhaseLabel: st.Label, Estimated: estimatedPhases[st.Phase],
 		Cash: v.State.Cash, Rows: []holdingsLiveRow{}, Suspect: []string{}, NextMatchDate: nextMatchDate(now, isOpen),
 	}
 	pendingSell := map[string]float64{}

@@ -61,7 +61,7 @@ func (r *Runner) rotationUniverse(ctx context.Context, spec backtest.RotationSpe
 			for _, b := range bars {
 				universe[code] = append(universe[code], backtest.CustomSeriesPoint{Date: b.Date, Close: b.Close})
 			}
-		} else if ds.KindOf(code) == ds.KindFund {
+		} else if ds.TradingKind(code) == ds.KindFund {
 			var bars []ds.StockBar
 			bars, err = r.store.StockBars(ctx, code, "")
 			if err == nil && refresh && r.HasStockSource() {

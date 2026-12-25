@@ -174,7 +174,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                 <option value={0}>未绑定</option>
                 {accounts.map((a) => (
                   <option key={a.account.id} value={a.account.id}>
-                    {a.account.name} (${fmtNumber(a.equity,0)})
+                    {a.account.name} ({a.equity == null ? '估值不全' : `$${fmtNumber(a.equity,0)}`})
                   </option>
                 ))}
               </select>
