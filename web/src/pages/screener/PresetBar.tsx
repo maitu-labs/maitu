@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { ChevronDown } from 'lucide-react'
 import { api, type PresetTrack } from '../../api'
 import { pageHref } from '../../navigationModel'
@@ -7,17 +8,22 @@ import { TIE } from '../../strategyVerdict'
 import { HelpTip } from '../../ui/HelpTip'
 import { factorNames, rankPresets } from './presetRanking'
 
-type Props = { active: string; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
+type Props = { active: string; onBenchmark: (message: string) => void; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
 
-export function PresetBar({ active, apply }: Props) {
+export function PresetBar({ active, apply, onBenchmark }: Props) {
   const [records, setRecords] = useState<Record<string, PresetTrack>>()
   const [open, setOpen] = useState<boolean>()
-  useEffect(() => {
-    let alive = true
-    api.presetTracks().then((data) => { if (alive) setRecords(data) }, () => { if (alive) setRecords({}) })
-    return () => { alive = false }
-  }, [])
-  const { winners, more, empty } = rankPresets(records ?? {})
+  const { winners, more, empty, refresh } = rankPresets(records ?? {})
+  useVisibilityPoll(async ({ active: visible }) => {
+    try {
+      const data = await api.presetTracks()
+      if (!visible()) return
+      setRecords(data)
+      onBenchmark(Object.values(data).find((r) => r.benchmark)?.benchmark ?? '')
+    } catch {
+      if (visible()) setRecords((old) => old ?? {})
+    }
+  }, !records || refresh ? 10_000 : null, { immediate: true })
   const expanded = open ?? (!!records && more.some(({ p }) => p.id === active))
   const entry = ({ p, period, result, label, factors, tip, excess }: typeof winners[number]) => (
     <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={active === p.id ? '' : undefined} className="screener-preset">

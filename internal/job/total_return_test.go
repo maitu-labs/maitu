@@ -1,0 +1,100 @@
+package job
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
+)
+
+type trTransport func(*http.Request) (*http.Response, error)
+
+func (f trTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTotalReturnBackfillAndRetry(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tr.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 25, 21, 0, 0, 0, ds.Shanghai)
+	dates := []string{"2005-04-08", "2016-12-09", "2026-12-24", "2026-12-25"}
+	var price []ds.Point
+	for _, d := range dates {
+		price = append(price, ds.Point{Date: d, Value: 100})
+	}
+	save := func(m ds.MetricID, src string, rows []ds.Point) {
+		t.Helper()
+		if _, err := st.UpsertPoints(ctx, m, src, rows, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls atomic.Int32
+	client := &http.Client{Transport: trTransport(func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		if q.Get("startDate") != "20050408" || q.Get("endDate") != "20261225" || q.Get("indexCode") != "H00300" {
+			return nil, fmt.Errorf("unexpected request %v", q)
+		}
+		if calls.Add(1) == 1 {
+			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"200","data":[{"tradeDate":"20050408","close":200},{"tradeDate":"20161209","close":210},{"tradeDate":"20261224","close":220}]}`))}, nil
+	})}
+	hub, err := ds.NewHub(ds.Env{HTTP: client, Now: func() time.Time { return now }}, []string{"csindex"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRunner := func() *Runner {
+		r := NewRunner(st, hub, market.CN, now.AddDate(-3, 0, 0))
+		r.now = func() time.Time { return now }
+		return r
+	}
+	r := newRunner()
+	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 0 {
+		t.Fatal("must wait for price calendar")
+	}
+	save(ds.CNHS300Close, "tdx", price)
+	save(ds.CNHS300TRClose, ds.HS300TREstimatedSource, price)
+	save(ds.CNHS300TRClose, "csindex", []ds.Point{price[1], price[3]})
+	if err := r.syncCoreTotalReturn(ctx, coreParallel); err == nil || calls.Load() != 1 {
+		t.Fatalf("blocked %v, calls %d", err, calls.Load())
+	}
+	r = newRunner()
+	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 1 || r.TotalReturnProgress().RetryAt.IsZero() {
+		t.Fatalf("restart ignored backoff: %v %+v", err, r.TotalReturnProgress())
+	}
+	now = now.Add(5 * time.Minute)
+	// 重启后仅靠后台启动自检触发，不手点同步。完成后同一次写入唤醒选股和多因子。
+	var changed atomic.Int32
+	updated := make(chan struct{}, 1)
+	r.OnTotalReturnUpdated(func(context.Context) { changed.Add(1); updated <- struct{}{} })
+	worker, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); r.RunTotalReturnHistory(worker) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-updated:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("startup did not fill: %+v", r.TotalReturnProgress())
+	}
+	cancel()
+	<-done
+	c, err := st.HS300TotalReturnCoverage(ctx)
+	if err != nil || c.Real != 4 || c.Required != 4 || c.GapFrom != "" || c.Estimated != dates[3] || r.TotalReturnProgress().Message != "" || len(r.tr.changed) != 1 || changed.Load() != 1 {
+		t.Fatalf("after fill: %+v %+v %v", c, r.TotalReturnProgress(), err)
+	}
+	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 2 || changed.Load() != 1 {
+		t.Fatalf("repeated request %v %d", err, calls.Load())
+	}
+}

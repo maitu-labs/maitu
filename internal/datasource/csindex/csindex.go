@@ -92,6 +92,21 @@ func (s *Source) Fetch(ctx context.Context, m ds.MetricID, from, to time.Time) (
 	if code == "" {
 		return nil, fmt.Errorf("csindex: unsupported metric %s", m)
 	}
+	if m == ds.CNHS300TRClose {
+		if s.http == nil {
+			return nil, fmt.Errorf("csindex: missing HTTP client")
+		}
+		rows, err := SharedPerfCache().FetchOnce(ctx, code, from, to, func(ctx context.Context) ([]Row, error) {
+			// 整段按缓存的请求时限取消，不能让通用客户端 60 秒的超时截断长历史。
+			client := *s.http
+			client.Timeout = 0
+			return FetchPerf(ctx, &client, code, from, to)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return ds.ClipFinal(Points(rows, pick), s.now()), nil
+	}
 	rows, err := FetchPerfSegments(ctx, SharedPerfCache(), code, from, to, func(ctx context.Context, from, to time.Time) ([]Row, error) {
 		return FetchPerf(ctx, s.http, code, from, to)
 	})

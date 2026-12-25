@@ -212,6 +212,7 @@ func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-multifactor", s.auth(s.simFromMultiFactor))
 	api.HandleFunc("POST /api/multifactor/backtest", s.auth(s.multiFactorBacktest))
+	api.HandleFunc("GET /api/multifactor/benchmark", s.auth(s.multiFactorBenchmark))
 	api.HandleFunc("GET /api/multifactor/backtest/wait", s.auth(s.multiFactorWait))
 	api.HandleFunc("GET /api/multifactor/strategies", s.auth(s.multiFactorStrategies))
 	api.HandleFunc("POST /api/multifactor/strategies", s.auth(s.saveMultiFactorStrategy))

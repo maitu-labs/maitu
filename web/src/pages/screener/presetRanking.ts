@@ -47,6 +47,9 @@ export function rankPresets(records: Record<string, PresetTrack>, now = new Date
   const views = PRESETS.map((p) => presetView(p, records[p.id], now))
   const winners = views.filter((v) => v.excess != null && v.excess > TIE).sort((a, b) => b.excess! - a.excess!)
   const more = views.filter((v) => v.excess == null || v.excess <= TIE)
-  const empty = views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300 全收益（含分红）' : '暂无可与沪深300 全收益（含分红）比较的回测结果'
-  return { winners, more, empty }
+  const rows = Object.values(records)
+  const benchmark = rows.find((r) => r.benchmark)?.benchmark
+  const refresh = !!benchmark || rows.some((r) => r.status === 'pending')
+  const empty = benchmark || (views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300 全收益（含分红）' : '暂无可与沪深300 全收益（含分红）比较的回测结果')
+  return { winners, more, empty, refresh }
 }

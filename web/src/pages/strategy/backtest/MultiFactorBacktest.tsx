@@ -12,7 +12,7 @@ import { useFullMarketBackfill } from '../../../useFullMarketBackfill'
 import EChart, { type EChartsOption } from '../../../EChart'
 import { useChartTheme } from '../../../hooks/useChartTheme'
 import { useVisibilityPoll } from '../../../hooks/useVisibilityPoll'
-import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
+import { MF_FACTORS, benchmarkMessage, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from '../../../multiFactorScreen'
 import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
 import { multiFactorReport } from '../../../researchReports'
@@ -49,6 +49,8 @@ function fromSaved(spec: MultiFactorSpec): MultiFactorSpec {
 export default function MultiFactorBacktest({ edit, prefill }: { edit: WorkbenchEdit<MultiFactorSpec>; prefill?: Partial<MultiFactorSpec> }) {
   const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => (edit.spec ? fromSaved(edit.spec) : { ...defaultMultiFactorSpec(), ...prefill }))
+  const [progress, setProgress] = useState<Awaited<ReturnType<typeof api.multiFactorBenchmark>>>()
+  const [deferred, setDeferred] = useState<MultiFactorSpec>()
   const [result, setResult] = useState<MultiFactorResult | null>(null)
   const [sufficiency, setSufficiency] = useState<Sufficiency>()
   const backfill = useFullMarketBackfill()
@@ -109,6 +111,18 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     }
   }
 
+  // 补齐后仅接续点过运行的同一份参数。改参数或离开页面不替用户提交。
+  const message = benchmarkMessage(progress, spec)
+  useVisibilityPoll(async ({ active }) => {
+    const p = await api.multiFactorBenchmark().catch(() => null)
+    if (!p || !active()) return
+    setProgress(p)
+    if (deferred && !benchmarkMessage(p, deferred)) {
+      setDeferred(undefined)
+      if (deferred === spec) void run()
+    }
+  }, !progress || progress.message ? 10_000 : null, { immediate: true })
+
   const chart = useChartTheme()
   const navOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
@@ -134,10 +148,11 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   }, [result, chart])
 
   const weightSum = totalWeight(cleanWeights(spec.weights))
-  const runLabel = busy ? '回测中…' : '运行回测'
+  const waiting = !!message && deferred === spec
+  const runLabel = busy ? '回测中…' : waiting ? '等待对照数据' : '运行回测'
   return (
     <BacktestWorkbench workbench="multifactor" paramsTitle="多因子方案参数"
-      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => void run()}><Play size={13} />{runLabel}</button>}
+      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy || waiting} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => message ? setDeferred(spec) : void run()}><Play size={13} />{runLabel}</button>}
       params={<>
       {prefill && carried.length > 0 && (
         <p className="m-0 text-xs text-[var(--ink-2)]" role="note">来自选股：已带入{carried.join('、')}</p>
@@ -204,9 +219,10 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       </section>
       </>}>
       <p className="m-0 text-xs text-[var(--ink-3)]" title="库里可能缺少已退市股票，财报用的是更正后的数，历史 ST 按现在的名称判断，实际结果可能更差。">收盘后选股，下一交易日收盘调仓，按复权价格计算收益</p>
+      {message && <p className="notice" role="status">{message}{waiting ? '，补齐后自动回测' : ''}</p>}
       {error && <ErrorState error={error} />}
       {busy && waitText && <p className="m-0 text-xs text-[var(--ink-2)]" role="status" data-compute-wait="">{waitText}</p>}
-      {!result && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
+      {!result && !error && !waiting && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
 
       {result && (
         <>

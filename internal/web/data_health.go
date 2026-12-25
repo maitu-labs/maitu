@@ -65,9 +65,9 @@ func (s *Server) invalidateDataHealth() {
 
 // dataHealthKey：后台任务开始、结束或初始化状态变化时缓存立即失效。
 func (s *Server) dataHealthKey(ctx context.Context) string {
-	key := "-"
+	key := "-" + s.runner.TotalReturnProgress().Message
 	if cur := s.runner.Current(); cur != nil {
-		key = fmt.Sprintf("%d:%s", cur.ID, cur.State)
+		key += fmt.Sprintf("%d:%s", cur.ID, cur.State)
 		if cur.Phase == "derived" {
 			key += ":derived"
 		}
@@ -280,38 +280,46 @@ func (s *Server) decorateCore(ctx context.Context, d *job.HealthDomain, inputs [
 
 // totalReturnHealth：沪深300 全收益指数不参与打分，但回测的“买入持有”收益依赖它。
 func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.HealthDomain, bool) {
-	routed := s.hub != nil && len(s.hub.Route(ds.CNHS300TRClose)) > 0
-	cov, err := s.store.Coverage(ctx)
+	routed := s.hub != nil && slices.Contains(s.hub.Route(ds.CNHS300TRClose), "csindex")
+	c, err := s.store.HS300TotalReturnCoverage(ctx)
 	if err != nil {
 		return readFailure("core.hs300_tr", "沪深300 全收益指数", job.HealthGroupCore, err), true
 	}
-	var latest, source string
-	count := 0
-	for _, c := range cov {
-		if c.Metric != ds.CNHS300TRClose {
-			continue
-		}
-		count += c.Count
-		if c.Last > latest {
-			latest, source = c.Last, c.Source
-		}
-	}
-	if !routed && count == 0 {
+	if !routed && c.Real == 0 && c.Estimated == "" {
 		return job.HealthDomain{}, false
 	}
-	d := job.HealthDomain{Domain: "core.hs300_tr", Label: "沪深300 全收益指数", Group: job.HealthGroupCore, Latest: latest, Expected: expected,
-		Source: metricSourceLabel(source), Affects: []string{"回测收益（含分红）"}}
-	behind := job.TradingDaysBehind(latest, expected)
+	d := job.HealthDomain{Domain: "core.hs300_tr", Label: "沪深300 全收益指数", Group: job.HealthGroupCore, Latest: c.Latest, Expected: expected,
+		Source: "中证官网实值", Affects: []string{"选股与多因子回测", "含分红对照"}, Coverage: job.Ratio(c.Real, c.Required)}
 	switch {
-	case count == 0:
-		d.Status, d.Detail = job.HealthMissing, "本地还没有这项数据"
-	case behind > 1:
-		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新数据停在 %s，应有 %s（落后 %d 个交易日）", latest, expected, behind)
+	case c.Real == 0:
+		d.Status, d.Detail = job.HealthMissing, "还没有可对照的中证实值"
+	case c.GapFrom != "":
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("自 %s 起有 %d/%d 个交易日的中证实值，首个缺口 %s", c.First, c.Real, c.Required, c.GapFrom)
+	case job.TradingDaysBehind(c.Latest, expected) > 1:
+		d.Status, d.Detail = job.HealthStale, "中证实值停在 "+c.Latest
 	default:
-		d.Status, d.Coverage = job.HealthOK, job.Ratio(1, 1)
+		d.Status, d.Detail = job.HealthOK, fmt.Sprintf("自 %s 起 %d 个交易日均为中证实值", c.First, c.Real)
 	}
 	if d.Status != job.HealthOK {
-		d.Fix = &job.HealthFix{Action: "sync.core", Label: "重新拉取", Estimate: "约 1 分钟"}
+		if c.Estimated != "" {
+			if c.Real == 0 {
+				d.Source = "仅有价格外推"
+			}
+			d.Detail += "。价格外推到 " + c.Estimated + "，不计入对照"
+		}
+		if p := s.runner.TotalReturnProgress(); p.Message != "" {
+			d.Detail += "。" + p.Message
+		} else if routed && s.runner.TotalReturnAuto() {
+			d.Detail += "。核心指标同步会自动补齐"
+		} else if !routed {
+			d.Detail += "。未启用中证官网"
+		} else {
+			d.Detail += "。同步核心指标时自动补齐"
+		}
+		d.Detail += "。暂无其他实值来源"
+		if routed {
+			d.Fix = &job.HealthFix{Action: "sync.core", Label: "同步核心指标", Estimate: "约 2 分钟"}
+		}
 		d.LastError = job.DomainError(ctx, s.store, d.Domain, d.Source)
 	}
 	return d, true
@@ -803,6 +811,9 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 				}
 			}
 		}
+	}
+	if p := s.runner.TotalReturnProgress(); p.Message != "" && p.RetryAt.IsZero() {
+		busy["core.hs300_tr"] = p.Message
 	}
 	for i := range domains {
 		reason, ok := busy[domains[i].Domain]

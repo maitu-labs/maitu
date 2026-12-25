@@ -260,6 +260,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
 		runner.OnDailySync(srv.home.myday.invalidateBase)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
+		runner.OnTotalReturnUpdated(srv.totalReturnUpdated)
 	}
 	srv.pmSim = opt.PMSim
 	srv.initHome()

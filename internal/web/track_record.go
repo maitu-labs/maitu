@@ -375,6 +375,7 @@ func presetTrackBacktest(p screen.Preset, cached *job.PresetBacktest) (*trackBac
 }
 
 type presetTrack struct {
+	Benchmark string `json:"benchmark,omitempty"`
 	trackRecordResponse
 	Status string `json:"status"`
 	From   string `json:"from,omitempty"`
@@ -395,6 +396,8 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]presetTrack{}
+	progress := s.runner.TotalReturnProgress()
+	benchmark := progress.For(s.now().AddDate(-3, 0, 0).Format(time.DateOnly), "")
 	for _, p := range screen.Presets {
 		live, sufficient := job.LiveFromStats(stats[p.ID], horizon)
 		row := presetTrack{trackRecordResponse: trackRecordResponse{Kind: store.SignalScreener, Subject: p.ID, Horizon: horizon,
@@ -415,6 +418,9 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		default:
 			row.Status = "matched"
 			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
+		}
+		if p.Factor != "" && benchmark != "" {
+			row.Benchmark = benchmark
 		}
 		out[p.ID] = row
 	}

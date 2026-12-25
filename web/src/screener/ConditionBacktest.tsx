@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
 import { History, Play, RotateCw } from 'lucide-react'
 import { api, ApiError, type ScreenerBacktestJob } from '../api'
 import { pct, signedPct } from '../fmt'
@@ -26,6 +26,7 @@ const remember = (key: string, entry: BacktestEntry | null) => writeBacktestEntr
 type View = { k: 'idle' } | { k: 'loading'; text: string } | { k: 'job'; job: ScreenerBacktestJob } | { k: 'error'; msg: string }
 
 type Props = {
+  benchmark?: string
   filter: ScreenerFilter
   calendarRevision: number | undefined
   dataVersion: string | undefined
@@ -37,10 +38,11 @@ type Props = {
   total?: number
 }
 
-export default function ConditionBacktest({ filter, calendarRevision, dataVersion, ready, disabledReason, total }: Props) {
+export default function ConditionBacktest({ benchmark, filter, calendarRevision, dataVersion, ready, disabledReason, total }: Props) {
   const req = useMemo(() => backtestRequest(filter), [filter])
   const key = useMemo(() => calendarRevision == null || !dataVersion ? '' : backtestKey(req, calendarRevision, dataVersion), [req, calendarRevision, dataVersion])
   const [view, setView] = useState<View>({ k: 'idle' })
+  const [deferred, setDeferred] = useState('')
   const [doneAt, setDoneAt] = useState('')
   const lastId = useRef('')
   // 每次换条件或重新发起都换一个令牌；旧令牌的回调（轮询、提交结果）一律丢弃。
@@ -95,6 +97,7 @@ export default function ConditionBacktest({ filter, calendarRevision, dataVersio
   /** 点“回测这组条件”、重试、重新回测：一次点击发一次请求。 */
   const start = () => {
     if (!ready || !key || disabledReason) return
+    if (benchmark) { setDeferred(JSON.stringify(req)); return }
     stop()
     remember(key, null)
     setDoneAt('')
@@ -111,6 +114,16 @@ export default function ConditionBacktest({ filter, calendarRevision, dataVersio
     })
   }
 
+  // 只接续用户明确点过且条件未变的回测，等列表刷新拿到新的数据版本再发起。
+  const resume = useEffectEvent(start)
+  useEffect(() => {
+    if (!deferred) return
+    if (deferred !== JSON.stringify(req) || disabledReason) { setDeferred(''); return }
+    if (benchmark || !ready || !key) return
+    setDeferred('')
+    resume()
+  }, [benchmark, deferred, ready, key, req, disabledReason])
+
   const job = view.k === 'job' ? view.job : undefined
   const r = job?.state === 'done' ? job.result : undefined
   const replay = r ? replayPrefill(r.spec) : undefined
@@ -119,6 +132,8 @@ export default function ConditionBacktest({ filter, calendarRevision, dataVersio
   let body: ReactNode
   if (disabledReason) {
     body = <span className="text-[var(--ink-3)]">{disabledReason}</span>
+  } else if (benchmark && deferred) {
+    body = <span role="status">{benchmark}，补齐后自动回测</span>
   } else if (view.k === 'error') {
     body = <><span className="text-[var(--ink-2)]">{view.msg}</span>{retry}</>
   } else if (view.k === 'idle') {

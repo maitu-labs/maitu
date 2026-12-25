@@ -1,3 +1,4 @@
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { refreshCurrentJob, useJobFinishedTransition, useSharedJob } from '../../hooks/jobStatus'
 import { bjClock, bjDateTime, fmtNumber } from '../../fmt'
 import { JOB_TEXT, jobETA, jobLogView, jobProgress } from '../../jobLabels'
@@ -137,6 +138,7 @@ const STATE_TEXT: Record<JobStatus['state'], string> = {
  */
 export default function DataPage() {
   const { data: health, error: healthError, refetch: loadHealth } = useQuery(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 5_000 })
+  useVisibilityPoll(() => loadHealth(), health?.domains.some((d) => d.domain === 'core.hs300_tr' && d.syncing) ? 10_000 : null)
   const [resuming, setResuming] = useState(false)
   const [fixing, setFixing] = useState('')
   const [fixNotes, setFixNotes] = useState<Record<string, { ok: boolean; text: string }>>({})

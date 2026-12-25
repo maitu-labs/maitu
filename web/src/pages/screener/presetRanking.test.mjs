@@ -54,3 +54,12 @@ test('正负 0.1 个百分点及以内都持平，警告随回测展示', () => 
     assert.doesNotMatch(view.tip, /跑输|跑赢/)
   }
 })
+
+test('对照补齐和回测重算期间只刷新批量结果，完成后停止', () => {
+  const message = '对照数据正在补，约 2 分钟'
+  const active = rankPresets({ garp: { status: 'error', benchmark: message } })
+  assert.equal(active.empty, message)
+  assert.equal(active.refresh, true)
+  assert.equal(rankPresets({ garp: { status: 'pending' } }).refresh, true)
+  assert.equal(rankPresets({ garp: record('garp', 0.08) }).refresh, false)
+})

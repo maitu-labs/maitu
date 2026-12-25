@@ -10,6 +10,12 @@ export const MF_FACTORS: [string, string][] = [
   ['growth', '盈利增长'], ['lowVol', '低波动'], ['momentum', '动量（近 20/60 日涨幅，A 股多为反转）'],
 ]
 
+/** 旧年份还在补齐时，已覆盖的回测区间仍可运行。 */
+export function benchmarkMessage(progress: { from?: string; to?: string; message?: string } | undefined, spec: Pick<MultiFactorSpec, 'from' | 'to'>) {
+  if (!progress?.message || !progress.to || progress.to < spec.from || (spec.to && progress.from && progress.from > spec.to)) return ''
+  return progress.message
+}
+
 function yearsAgo(n: number, now = new Date()) {
   const d = new Date(beijingDate(now.getTime()))
   const month = d.getUTCMonth()

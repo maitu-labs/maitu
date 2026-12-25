@@ -7,6 +7,7 @@ export type TrackRecordVerdict = 'beats_baseline' | 'ties_baseline' | 'lags_base
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
 export type PresetTrack = TrackRecord & {
+  benchmark?: string
   status: 'matched' | 'pending' | 'insufficient' | 'unsupported' | 'mismatch' | 'error'
   from?: string
   to?: string

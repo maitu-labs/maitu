@@ -116,9 +116,11 @@ func (t *TrackRecorder) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			t.Tick(ctx)
-			timer.Reset(t.every)
+		case <-t.runner.tr.changed:
+			t.retryAt, t.stalls = time.Time{}, 0
 		}
+		t.Tick(ctx)
+		timer.Reset(t.every)
 	}
 }
 
