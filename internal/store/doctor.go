@@ -52,10 +52,11 @@ func legacyTickCompleted(path, legacy, target string) bool {
 	var source string
 	var complete bool
 	err = db.QueryRow(`SELECT
- COALESCE((SELECT value FROM meta WHERE key='duckdb.legacy_tick_source'),''),
- (SELECT value FROM meta WHERE key='duckdb.migrated_v1')='1' AND
- (SELECT value FROM meta WHERE key='duckdb.tick_split_v1')='1' AND
- NOT EXISTS(SELECT 1 FROM meta WHERE key='duckdb.legacy_tick_pending' AND value='1')`).Scan(&source, &complete)
+  COALESCE((SELECT value FROM meta WHERE key=?),''),
+  (SELECT value FROM meta WHERE key=?)='1' AND
+  (SELECT value FROM meta WHERE key=?)='1' AND
+  NOT EXISTS(SELECT 1 FROM meta WHERE key=? AND value='1')`,
+		"duckdb.legacy_tick_source", "duckdb.migrated_v1", "duckdb.tick_split_v1", "duckdb.legacy_tick_pending").Scan(&source, &complete)
 	if err != nil || !complete {
 		return false
 	}
