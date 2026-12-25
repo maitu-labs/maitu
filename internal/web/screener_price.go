@@ -120,6 +120,7 @@ type screenResult struct {
 	Universe      int                 // 筛选前的只数
 	Matched       []store.ScreenerRow
 	AsOf          string
+	ForwardDays   []int // 历史截面之后的交易日，nil 表示没取到
 	ElapsedMs     int64
 	Watched       int
 	IndustryCount int
@@ -138,7 +139,9 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	var err error
 	if asOf != "" {
 		began := time.Now()
-		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
+		var section historySection
+		section, err = s.loadScreenerHistory(ctx, asOf, refresh)
+		res.Rows, res.AsOf, res.ForwardDays = section.rows, section.asOf, section.days
 		res.ElapsedMs = time.Since(began).Milliseconds()
 	} else {
 		s.promoteWarmup()
@@ -147,6 +150,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	if err != nil {
 		return nil, err
 	}
+	base := res.Rows // 这份截面本身，行业分位按它复用
 	if asOf != "" {
 		res.Rows, res.Pricing = priceScreenerRows(res.Rows, nil, "")
 	} else {
@@ -164,7 +168,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 		filter.Kind = "stock"
 	}
 	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
-	primary, boardErr := s.primaryIndustries(ctx)
+	stats, boardErr := s.industryStats(ctx, base)
 	if boardErr != nil && (filter.Industry != "" || filter.Board != "" || filter.Exclude != "") {
 		return nil, boardErr
 	}
@@ -172,7 +176,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	if err != nil {
 		return nil, err
 	}
-	matched, stats := matcher.Apply(res.Rows, primary)
+	matched := matcher.ApplyStats(res.Rows, stats)
 	res.Matched, res.IndustryCount, res.Industry, res.Board = matched, len(stats), matcher.Industry, matcher.Board
 	res.Excluded = matcher.Excluded
 	// 只排除概念（含 ST）时，没有行业信息不影响判断，不用说。

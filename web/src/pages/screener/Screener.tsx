@@ -156,6 +156,9 @@ export default function Screener() {
   }, [])
   const mounted = useRef(false)
   const requestNumber = useRef(0)
+  const inFlight = useRef<AbortController>(null)
+  // 离开页面：取消还没回来的请求
+  useEffect(() => () => { requestNumber.current++; inFlight.current?.abort() }, [])
   const toast = useToast()
   const confirm = useConfirm()
 
@@ -169,6 +172,8 @@ export default function Screener() {
 
   const run = useCallback((st: FilterState, refresh = false) => {
     const request = ++requestNumber.current
+    inFlight.current?.abort()
+    const { signal } = (inFlight.current = new AbortController())
     setBusy(true)
     setError('')
     const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
@@ -208,7 +213,7 @@ export default function Screener() {
     if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
     if (refresh) params.refresh = '1'
     api
-      .screener(params)
+      .screener(params, signal)
       .then(
         (res) => {
           if (request !== requestNumber.current) return

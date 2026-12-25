@@ -464,8 +464,8 @@ export const api = {
     request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}&costBps=${costBps}`, { weights }),
   advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
-  screener: (params: Record<string, string>) =>
-    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  screener: (params: Record<string, string>, signal?: AbortSignal) =>
+    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`, undefined, signal),
   boards: (kind: 'industry' | 'concept' | '' = '') => request<{ items: BoardWithCount[] }>('GET', `/api/boards${kind ? `?kind=${kind}` : ''}`),
   screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
   saveScreenerPreset: (name: string, filtersJson: string) =>

@@ -87,26 +87,35 @@ type ScreenerBacktestSummary struct {
 	Horizons []ScreenerHorizonStat `json:"horizons"`
 }
 
+// ScreenerForwardDays 返回截面日之后最多 120 个全市场交易日。普通版要逐只证券查一遍，同一截面只取一次。
+func (s *Store) ScreenerForwardDays(ctx context.Context, asOf string) ([]int, error) {
+	calendar, err := s.barDaysAfter(ctx, dateInt(asOf), 120)
+	if err != nil || len(calendar) == 0 {
+		return calendar, err
+	}
+	cutoff, err := s.marketCutoff(ctx, calendar[len(calendar)-1])
+	if err != nil {
+		return nil, err
+	}
+	return calendar[:sort.SearchInts(calendar, cutoff+1)], nil
+}
+
 // FillScreenerForwardReturns 为历史截面选中的股票批量计算后验 20 / 60 / 120 个交易日真实复权收益率及沪深300超额收益。
 // 目标日按全市场统一交易日历（stock_bar 出现过的交易日）确定为截面后第 N 个交易日；
 // 沪深 300 全收益只用中证实值，起止日均须有收盘。个股按截面日、目标日（含）之前最后一根日线计价，
 // 因此中途退市/长期停牌的标的按其最后可用复权价计入样本，减少停牌日期错位。
-func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, rows []ScreenerRow) (*ScreenerBacktestSummary, error) {
+// calendar 是 ScreenerForwardDays 的结果，nil 时现取。
+func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, calendar []int, rows []ScreenerRow) (*ScreenerBacktestSummary, error) {
 	if asOf == "" || len(rows) == 0 {
 		return &ScreenerBacktestSummary{AsOf: asOf}, nil
 	}
 	asOfInt := dateInt(asOf)
 	horizons := []int{20, 60, 120}
-	calendar, err := s.barDaysAfter(ctx, asOfInt, 120)
-	if err != nil {
-		return nil, err
-	}
-	if len(calendar) > 0 {
-		cutoff, err := s.marketCutoff(ctx, calendar[len(calendar)-1])
-		if err != nil {
+	if calendar == nil {
+		var err error
+		if calendar, err = s.ScreenerForwardDays(ctx, asOf); err != nil {
 			return nil, err
 		}
-		calendar = calendar[:sort.SearchInts(calendar, cutoff+1)]
 	}
 	targets := make([]int, len(horizons)) // 0 表示该期限尚未走完
 	maxTarget := asOfInt

@@ -158,6 +158,11 @@ func (s *Store) NewScreenerMatcher(ctx context.Context, f screen.Filter, watched
 // primary 为「个股 → 通达信主行业」，可为 nil（不富集行业，行业类条件全部不通过）。
 func (m *ScreenerMatcher) Apply(rows []ScreenerRow, primary map[string]Board) ([]ScreenerRow, map[string]ScreenerIndustryStat) {
 	stats := ScreenerIndustryStats(rows, primary)
+	return m.ApplyStats(rows, stats), stats
+}
+
+// ApplyStats 同 Apply，行业内估值分位用已经在同一份全市场截面上算好的 stats。
+func (m *ScreenerMatcher) ApplyStats(rows []ScreenerRow, stats map[string]ScreenerIndustryStat) []ScreenerRow {
 	matched := make([]ScreenerRow, 0, 256)
 	for _, row := range rows {
 		row.Watched = m.watched[row.Kind+":"+row.Code]
@@ -168,7 +173,7 @@ func (m *ScreenerMatcher) Apply(rows []ScreenerRow, primary map[string]Board) ([
 			matched = append(matched, row)
 		}
 	}
-	return matched, stats
+	return matched
 }
 
 // Match 判断一行（已富集自选与行业信息）是否通过全部条件；缺失数据的行不通过设置了该项的条件。
