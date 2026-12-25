@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -223,9 +224,17 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 	if err := conn.WriteText(args); err != nil {
 		return false, false
 	}
+	watchdog := h.parseWatchdog
+	if watchdog <= 0 {
+		watchdog = 30 * time.Second
+	}
+	var markTicker func(string)
 	if feed.source == "okx" {
 		pingCtx, stopPing := context.WithCancel(ctx)
 		defer stopPing()
+		if feed.market == "perp" && !feed.liq && len(feed.symbols) > 1 {
+			markTicker = h.watchOKXTickers(pingCtx, conn, feed.symbols, watchdog)
+		}
 		go func() {
 			timer := time.NewTicker(20 * time.Second)
 			defer timer.Stop()
@@ -245,11 +254,7 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 	received = feed.liq // X4：强平 feed 订阅成功即视为可用（无强平消息属正常，不触发 watchdog/误报不可用）
 	// 独立于读帧超时。仅有效报价和 K 线续期，回执、心跳和混合流里的强平都不算。
 	var timer *time.Timer
-	watchdog := h.parseWatchdog
 	if !feed.liq {
-		if watchdog <= 0 {
-			watchdog = 30 * time.Second
-		}
 		timer = time.AfterFunc(watchdog, func() {
 			if ctx.Err() == nil {
 				h.publishUnavailable(feed.source, feed.market, feed.symbols, "已连接但无可解析行情")
@@ -284,12 +289,66 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 					}
 					timer.Reset(watchdog)
 				}
+				if markTicker != nil && event.Type == "crypto_tick" {
+					markTicker(symbol)
+				}
 				h.publishCrypto(feed.source, feed.market, symbol, event)
 				received = true
 			}
 		}
 	}
 	return received, false
+}
+
+// OKX 永续共用连接。全停由连接计时器重连，部分停更只重订相应 ticker，强平流不参与。
+func (h *LiveQuoteHub) watchOKXTickers(ctx context.Context, conn *ws.Conn, symbols []string, timeout time.Duration) func(string) {
+	var mu sync.Mutex
+	last := make(map[string]time.Time, len(symbols))
+	for _, symbol := range symbols {
+		last[symbol] = time.Now()
+	}
+	go func() {
+		check := time.NewTicker(max(time.Millisecond, timeout/2))
+		defer check.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-check.C:
+				var missing []string
+				mu.Lock()
+				for symbol, at := range last {
+					if now.Sub(at) >= timeout {
+						missing = append(missing, symbol)
+						last[symbol] = now // 给重订留出一个完整周期
+					}
+				}
+				mu.Unlock()
+				if len(missing) == 0 || len(missing) == len(symbols) {
+					continue
+				}
+				var channels []map[string]string
+				for _, symbol := range missing {
+					h.publishCrypto("okx", "perp", symbol, LiveEvent{"crypto_unavailable", CryptoUnavailable{
+						Venue: "okx", Market: "perp", Symbol: symbol, Reason: "报价停更，正在重新订阅",
+					}})
+					channels = append(channels, map[string]string{"channel": "tickers", "instId": okx.PerpInstID(symbol)})
+				}
+				for _, op := range []string{"unsubscribe", "subscribe"} {
+					msg, _ := json.Marshal(map[string]any{"op": op, "args": channels})
+					if conn.WriteText(msg) != nil {
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+		}
+	}()
+	return func(symbol string) {
+		mu.Lock()
+		last[symbol] = time.Now()
+		mu.Unlock()
+	}
 }
 
 func decodeBinanceLive(raw []byte) (string, LiveEvent) {
