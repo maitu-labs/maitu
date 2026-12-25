@@ -36,9 +36,15 @@ export async function recoverClosedTail<T extends Timed>(anchor: number, duratio
     const result = await recoverTail(anchor, page)
     const expected = (Math.floor(now() / duration) - 1) * duration
     const bars = result.bars.filter(b => b.t <= expected)
-    const stale = (bars.at(-1)?.t ?? 0) < expected
-    const gap = (result.gap && anchor <= expected) || bars.some((b, j) => j > 0 && b.t > anchor && b.t - bars[j - 1].t > duration)
-    if (!stale || i >= delays.length) return { bars, gap: gap || stale }
+    const last = bars.at(-1)?.t ?? 0
+    const stale = last < expected
+    // 最新一段已跨过锚点却没补到它，或中间有整根缺失。继续追旧锚只会重复翻相同的页。
+    const historyGap = (result.gap && last > anchor) ||
+      bars.some((b, j) => j > 0 && b.t > anchor && b.t - bars[j - 1].t > duration)
+    if (historyGap || !stale || i >= delays.length) {
+      const nextAnchor = historyGap ? Math.max(last, anchor) : stale ? anchor : 0
+      return { bars, historyGap, nextAnchor, gap: historyGap || stale }
+    }
     await wait(delays[i])
   }
 }

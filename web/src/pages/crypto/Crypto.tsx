@@ -357,6 +357,7 @@ export default function Crypto() {
   // 订阅恢复时从实际交易所补到断线前，最新未收盘的一根仍由推送维护。
   const syncing = useRef<AbortController | null>(null)
   const missingFrom = useRef(0)
+  const [historyGap, setHistoryGap] = useState(false)
   const history = useRef(bars)
   useEffect(() => { history.current = bars }, [bars])
   const actual = effectiveVenue(meta)
@@ -378,8 +379,9 @@ export default function Crypto() {
       if (controller.signal.aborted || activeKeyRef.current !== key) return
       const tail = result.bars
       const last = tail.at(-1)?.t
-      if (result.gap) toast.error('交易所 K 线未补齐，部分时段缺失')
-      else missingFrom.current = 0
+      missingFrom.current = result.nextAnchor
+      if (result.historyGap) setHistoryGap(true)
+      else if (result.gap) toast.error('交易所 K 线尚未更新到最近收盘')
       if (last) {
         setMeta(prev => ({ ...prev, lastT: last }))
         if (!earliestRef.current) earliestRef.current = tail[0].t
@@ -395,6 +397,7 @@ export default function Crypto() {
     let valid = true
     const reqKey = `${symbol}:${interval}:${venue}:${market}`
     activeKeyRef.current = reqKey
+    setHistoryGap(false)
     formedRef.current = { key: reqKey, bucket: 0, exactMinute: 0 }
     moreRef.current = false
     loadingMoreRef.current = false
@@ -776,10 +779,11 @@ export default function Crypto() {
         </div>
       )}
 
-      {(error || notice || meta?.fallback || bfRunning) && (
+      {(error || notice || historyGap || meta?.fallback || bfRunning) && (
         <div className="crypto-notes" role="status">
           {error && <span className="text-[var(--bad)]" role="alert">{error}</span>}
           {notice && <span>{notice}</span>}
+          {historyGap && <span className="text-[var(--warn)]" title="实时行情继续更新，计算指标时仅包含已取到的 K 线">部分历史 K 线缺失</span>}
           {meta?.fallback && <span>{fallbackNotice(meta.requestedVenue ?? venue, meta)}</span>}
           {meta?.fallback && bfVenue && bfDays && !bfRunning && (
             <button type="button" className="btn h-6 px-2 text-xs" disabled={backfillBusy} onClick={() => { void startBackfill() }}>{backfillBusy ? '提交中…' : '回填更早历史'}</button>

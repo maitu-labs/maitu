@@ -200,3 +200,32 @@ test('stale local crypto tail eventually reports a gap even if the anchor is pre
   assert.ok(attempts > 1 && attempts <= 5)
   assert.equal(result.gap, true)
 })
+
+test('eight-page cap and interior holes advance the live anchor instead of repeatedly scanning history', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  for (const hole of [false, true]) {
+    let calls = 0
+    const result = await recoverClosedTail(100, 100, async cursor => {
+      calls++
+      const t = cursor || 1000
+      return { bars: hole ? [{ t: 100 }, { t: 900 }, { t }] : [{ t }], more: true, next: t - 100 }
+    }, { now: () => 1150 })
+    assert.equal(calls, hole ? 1 : 8)
+    assert.equal(result.historyGap, true)
+    assert.equal(result.nextAnchor, 1000)
+    const next = await recoverClosedTail(result.nextAnchor, 100, async () => {
+      calls++
+      return { bars: [{ t: 1000 }, { t: 1100 }], more: true, next: 900 }
+    }, { now: () => 1250 })
+    assert.equal(calls, hole ? 2 : 9)
+    assert.equal(next.gap, false)
+  }
+})
+
+test('a merely delayed exchange keeps the old live anchor without reporting a permanent hole', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  const result = await recoverClosedTail(100, 100, async () => ({ bars: [{ t: 100 }, { t: 200 }], more: false, next: 100 }),
+    { now: () => 420, wait: async () => {} })
+  assert.equal(result.historyGap, false)
+  assert.equal(result.nextAnchor, 100)
+})
