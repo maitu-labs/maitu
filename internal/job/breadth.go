@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -356,15 +357,29 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 		inSource[s.Code] = true
 	}
 	start := min(cfg.start.Format("2006-01-02"), stockFetchFrom)
-	latestFinal := ds.LatestFinalDate(r.now())
+	latestFinal := r.latestBarDay(ctx)
+	// 首次回填分片执行：这一轮里已经问过数据源的不再问。数据源没有目标日的日线时（停牌、没登记的休市日），
+	// 这些证券的最后日期推不动，每片都从头重拉的话，一片拉不完全市场就永远收不了尾。
+	sliced := false
+	if cur := r.Current(); cur != nil && cur.Kind == "init-stocks" {
+		sliced = true
+	}
+	var asked map[string]bool
+	if sliced {
+		asked = r.stockRoundAsked(latestFinal)
+	}
 	var tasks []stockBarTask
-	skippedUpToDate := 0
+	skippedUpToDate, skippedAsked := 0, 0
 	for _, s := range local {
 		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) {
 			continue
 		}
 		if s.LastDate != "" && s.LastDate >= latestFinal {
 			skippedUpToDate++
+			continue
+		}
+		if asked[s.Code] {
+			skippedAsked++
 			continue
 		}
 		from := start
@@ -384,12 +399,12 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	}
 	sort.SliceStable(tasks, func(i, j int) bool { return empty[tasks[i].code] && !empty[tasks[j].code] })
 	var base *stockCoverage
-	if cur := r.Current(); cur != nil && cur.Kind == "init-stocks" {
+	if sliced {
 		covered, total, err := r.store.BarCoverage(ctx, !cfg.skipFunds)
 		if err != nil {
 			return err
 		}
-		base = &stockCoverage{covered: covered, total: total, empty: empty}
+		base = &stockCoverage{covered: covered, total: total, empty: empty, asked: r.noteStockAsked}
 	}
 	if listFrom == "" {
 		listFrom = "本地"
@@ -399,6 +414,17 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 			listFrom, len(local), latestFinal, skippedUpToDate, len(tasks), r.stockNames(ctx))
 	} else {
 		r.logf("个股 / 场内基金日线：清单来自 %s，共 %d 只（含退市），本次需同步 %d 只；数据源 %s", listFrom, len(local), len(tasks), r.stockNames(ctx))
+	}
+	if sliced {
+		// 一轮做完（没有被分片打断）就把记录清掉，之后再跑重新问。
+		defer func() {
+			if err == nil {
+				r.stockRoundAsked("")
+			}
+		}()
+	}
+	if skippedAsked > 0 {
+		r.logf("个股 / 场内基金日线：这一轮已经问过、数据源没有 %s 日线的 %d 只不再重拉", latestFinal, skippedAsked)
 	}
 	if len(tasks) == 0 {
 		return nil
@@ -410,12 +436,46 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, stockMaxFails, empty, base)
 }
 
+// latestBarDay 是个股日线现在应该有的最后一天：LatestFinalDate 只看钟点，落在周末或节假日时往前取到最近的开市日。
+// 不这样的话，休市日里每只证券都算“还没到最新”，每次同步都把全市场重拉一遍。日历查不到时退回只看钟点。
+func (r *Runner) latestBarDay(ctx context.Context) string {
+	day := ds.LatestFinalDate(r.now())
+	t, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return day
+	}
+	open, err := r.store.PrevTradingDay(ctx, t.AddDate(0, 0, 1).Format(time.DateOnly))
+	if err != nil {
+		return day
+	}
+	return open
+}
+
+// stockRoundAsked 返回首次回填这一轮里已经问过数据源的证券；目标日变了（或传空）就从头记。
+func (r *Runner) stockRoundAsked(day string) map[string]bool {
+	r.stockRoundMu.Lock()
+	defer r.stockRoundMu.Unlock()
+	if r.stockRoundDay != day {
+		r.stockRoundDay, r.stockRoundCodes = day, map[string]bool{}
+	}
+	return maps.Clone(r.stockRoundCodes)
+}
+
+func (r *Runner) noteStockAsked(code string) {
+	r.stockRoundMu.Lock()
+	defer r.stockRoundMu.Unlock()
+	if r.stockRoundCodes != nil {
+		r.stockRoundCodes[code] = true
+	}
+}
+
 type stockBarTask struct{ code, kind, from string }
 
 // stockCoverage 是首次回填一片开始时的整体进度：已有日线的证券数、全部证券数，以及哪些还没有日线。
 type stockCoverage struct {
 	covered, total int
 	empty          map[string]bool
+	asked          func(code string) // 数据源答复过、该落库的也落库了：这一轮不再问它
 }
 
 func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
@@ -498,6 +558,15 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		if len(batch) > 0 {
 			*changed = true
 		}
+		// 有日线的证券写成功了才记“这一轮问过”：先记的话，暂停或写库失败时这一批没落库，
+		// 续跑却会跳过它们，缺着数报完成。
+		if base != nil && base.asked != nil {
+			for _, codes := range batch {
+				for code := range codes {
+					base.asked(code)
+				}
+			}
+		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
 		return nil
 	}
@@ -540,6 +609,9 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 			rows += len(res.bars)
 			bySrc[res.src]++
 			pending++
+		}
+		if base != nil && base.asked != nil && res.err == nil && len(res.bars) == 0 {
+			base.asked(res.code) // 数据源答复了、但没有日线：没有东西要落库，直接记
 		}
 		handled++
 		r.update(func(s *Status) {
