@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import { withNetworkDraft } from '../settings/settingsConfig.ts'
 import { ApiError, api } from './endpoints.ts'
 import { DEFAULT_TIMEOUT_MS } from './timeouts.ts'
 
@@ -87,4 +88,16 @@ test('thermometer backtest bodies keep explicit rule and anchor, and omit params
   assert.equal(withParams.params.position.rule, 'valuation')
   assert.equal(withParams.params.valuationMode, 'pe')
   assert.equal('params' in active, false, 'null params still means “use the active set”')
+})
+
+test('network save omits the AI section of the GET snapshot without changing the original', async () => {
+  const calls = respond({ config: { ai: { model: 'preserve' }, news: { enabled: true } } })
+  const { config } = await api.appConfig()
+  await api.saveAppConfig(withNetworkDraft(config, { listen: 'localhost:9001', allowedHosts: '', httpProxy: 'http://localhost' }))
+  const body = JSON.parse(calls[1].init.body)
+  assert.equal(calls[1].init.method, 'PUT')
+  assert.equal('ai' in body, false)
+  assert.equal(config.ai.model, 'preserve')
+  assert.equal(body.listen, 'localhost:9001')
+  assert.equal(body.news.enabled, true)
 })

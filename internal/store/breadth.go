@@ -173,9 +173,9 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 	return s.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil)
 }
 
-// InsertStockBarsKeepExisting 只插入本地尚无的 (code, d) 日线，已有行（含其除权 mult）一律保留（P10-A1 盘后包）。
-func (s *Store) InsertStockBarsKeepExisting(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
-	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil, nil, ` ON CONFLICT(code,d) DO NOTHING`)
+// SaveStockPack 在同一事务里只插入缺失的日线（保留已有收盘与除权乘数），更新盘后包的开高低与成交。
+func (s *Store) SaveStockPack(ctx context.Context, source string, bars map[string][]ds.StockBar, ext map[string][]ds.StockExt) error {
+	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, ext, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
 const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
