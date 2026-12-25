@@ -127,7 +127,8 @@
   .myday-name > .tag { flex-shrink: 0; padding: 0 4px; font-size: 10px; line-height: 15px; }
   .myday-list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
-  .myday-list .reasons .tag { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .myday-list .reasons > .tag { display: block; } /* .tag 默认是 inline-flex，省略号不生效 */
   /* v11-P2：宽屏一行放完，放不下时只截资讯标题（悬停有全文）；窄屏照常换行。 */
   @media (min-width: 768px) {
     .myday-list .reasons { flex-wrap: nowrap; }
