@@ -60,6 +60,16 @@ test('mounting a chart after its first result expires or has already been used m
   assert.equal(api.usDaily.mock.callCount(), 2)
 })
 
+test('a known missing or disabled plugin only requests the security status', async (t) => {
+  t.mock.method(api, 'securityUS', async () => ({ state: 'plugin_disabled' }))
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  const load = startUSLoad('QQQ', '1m', new AbortController().signal, false)
+  assert.equal((await load.status).state, 'plugin_disabled')
+  assert.equal(api.usIntraday.mock.callCount(), 0)
+  assert.equal(api.usDaily.mock.callCount(), 0)
+})
+
 test('the slow quote message starts after three seconds and uses whole elapsed seconds', () => {
   assert.equal(quoteWaitText(2999), '')
   assert.equal(quoteWaitText(3000), '正在向行情源取，已等 3 秒')

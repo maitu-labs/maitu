@@ -3,7 +3,9 @@
 // 没运行时显示一行明确的空状态“美股插件未运行 · 去插件页”，不白屏、不铺规则说明。
 // 布局高度：页面根元素从自身顶部撑到视口底部（与 A 股看盘页同一套算法），TerminalLayout 填满它，三栏位置在两页之间一致。
 import { useEffect, useState } from 'react'
-import { api, type USSecurityStatus } from '../../api'
+import { api, type USSecurityStatus, type USStatus } from '../../api'
+import { queryCache } from '../../hooks/useQuery'
+import { US_STATUS_KEY } from '../../hooks/useUSMarket'
 import { readStorage } from '../../safeStorage'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useTerminalHost } from '../../ui/useTerminalHost'
@@ -25,7 +27,9 @@ export function USView({ code }: { code: string }) {
     if (!code) return
     const ctrl = new AbortController()
     setError(null)
-    const next = startUSLoad(code, readStorage(PERIOD_KEY), ctrl.signal)
+    // 顶栏已确认插件缺失或停用时只读证券状态。直达页面时无需等待顶栏的请求。
+    const installed = queryCache.get<USStatus>(US_STATUS_KEY).data?.installed
+    const next = startUSLoad(code, readStorage(PERIOD_KEY), ctrl.signal, installed !== false)
     setLoad(next)
     next.status.then((s) => {
       if (ctrl.signal.aborted) return

@@ -16,15 +16,15 @@ function firstChart<T>(request: Promise<T>) {
 }
 
 // 不等待报价或另一张图。共用页面的取消信号，切换代码、重试或离开页面时一起停止。
-export function startUSLoad(code: string, period: string | null, signal: AbortSignal) {
+export function startUSLoad(code: string, period: string | null, signal: AbortSignal, prefetchCharts = true) {
   const minutes = period === '5m' ? '5m' : '1m'
   const status = api.securityUS(code, signal)
-  const intraday = firstChart(api.usIntraday(code, minutes, signal))
-  const daily = firstChart(api.usDaily(code, signal))
+  const intraday = prefetchCharts ? firstChart(api.usIntraday(code, minutes, signal)) : undefined
+  const daily = prefetchCharts ? firstChart(api.usDaily(code, signal)) : undefined
   return {
     code, status,
-    intraday: (p: '1m' | '5m') => (p === minutes ? intraday() : undefined) ?? api.usIntraday(code, p, signal),
-    daily: () => daily() ?? api.usDaily(code, signal),
+    intraday: (p: '1m' | '5m') => (p === minutes ? intraday?.() : undefined) ?? api.usIntraday(code, p, signal),
+    daily: () => daily?.() ?? api.usDaily(code, signal),
   }
 }
 
