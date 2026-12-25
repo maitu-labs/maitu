@@ -402,24 +402,24 @@ export const api = {
   alertWatchStatuses: () => requestList<AlertWatchStatus>('/api/alerts/watch-status'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
-  priceAlertLogs: (limit = 50) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`),
+  priceAlertLogs: (limit = 50, signal?: AbortSignal) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`, signal),
   compositeAlerts: () => requestList<CompositeAlert>('/api/alerts/composite'),
   saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
   deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),
   eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; syncAvailable?: boolean; items: CalendarEvent[] }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
   /** V15：只看指定持仓的公司事件（不含预测市场），codes 为空时返回空列表。 */
-  holdingEvents: (codes: string[]) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`),
+  holdingEvents: (codes: string[], signal?: AbortSignal) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`, undefined, signal),
   syncCorporateEvents: (scope: 'watchlist' | 'market', kinds?: string[]) => request<EventSyncReport>('POST', '/api/events/sync', { scope, ...(kinds?.length ? { kinds } : {}) }),
   importCorporateEvents: (csv: string) => request<{ imported: number }>('POST', '/api/calendar/import', csv, undefined, { 'Content-Type': 'text/csv' }),
   industryAttribution: (portfolio?: number) => request<IndustryAttribution>('GET', `/api/industry/attribution${portfolio ? `?portfolio=${portfolio}` : ''}`),
-  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean }) => {
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean; signal?: AbortSignal }) => {
     const q = new URLSearchParams()
     if (opts?.before) q.set('before', opts.before)
     if (opts?.refresh) q.set('refresh', '1')
     if (opts?.from) q.set('from', opts.from)
     if (opts?.local) q.set('local', '1')
     const qs = q.toString()
-    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
+    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`, undefined, opts?.signal)
   },
   news: (opts: NewsQueryOptions = {}, signal?: AbortSignal) =>
     requestList<NewsItem>(`/api/news?${newsQuery(opts)}`, signal),
@@ -429,7 +429,7 @@ export const api = {
   newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
   newsQuotes: (codes: string[], signal?: AbortSignal) =>
     request<Record<string, { price: number; changePct: number; trading: boolean; time: string; halted?: boolean; noTrade?: boolean }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
-  securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
+  securityNews: (kind: string, code: string, limit = 100, signal?: AbortSignal) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`, signal),
   /** 批量取一次报价（最多 160 只），keys 为 kind:code，指数带市场前缀（index:sh000300）。 */
   quotesBatch: (keys: string[]) => requestList<LiveQuote>(`/api/quotes?keys=${encodeURIComponent(keys.join(','))}`),
   securityQuote: (kind: string, code: string) =>
@@ -488,9 +488,9 @@ export const api = {
   watchStocks: (items: Pick<ScreenerRow, 'kind' | 'code'>[]) => request<{ added: number }>('POST', '/api/stocks/watch/bulk', items),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
-  securityFills: (kind: string, code: string) =>
+  securityFills: (kind: string, code: string, signal?: AbortSignal) =>
     requestList<{ id: number; accountId: number; accountName: string; side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; amount: number; note?: string }>(
-      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/fills`,
+      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/fills`, signal,
     ),
   pmEventMarkers: (slug: string, signal?: AbortSignal) =>
     request<{

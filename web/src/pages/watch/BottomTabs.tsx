@@ -4,6 +4,8 @@
 // 没有数据时写一行原因加一个动作（MissingBlock），不用 0 或“—”占位。说明文字收进各页签的 ⓘ（help/watch.ts）。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type CalendarEvent, type NewsItem, type PriceAlertLog, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
+import { useAlertFeed } from '../../PriceAlerts'
+import { alertsForSecurity, loadWatchAlerts } from './watchAlerts'
 import { NotesBox } from '../../NotesBox'
 import { bjClock, bjDateTime } from '../../fmt'
 import QuoteResearchExt from './QuoteResearchExt'
@@ -134,20 +136,23 @@ function FinanceSection({ code }: { code: string }) {
 
 // ---------------- 今日事件（资讯事件的上半部分） ----------------
 
-function useEvents(sec: { kind: string; code: string } | null) {
+function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
-  const [alerts, setAlerts] = useState<PriceAlertLog[]>([])
+  const [logs, setLogs] = useState<PriceAlertLog[]>([])
   const kind = sec?.kind ?? '', code = sec?.code ?? ''
+  const supported = kind === 'stock' || kind === 'fund'
   useEffect(() => {
-    let alive = true
     setEvents(null)
-    setAlerts([])
-    if (kind !== 'stock' && kind !== 'fund') { setEvents([]); return }
-    api.holdingEvents([code]).then((r) => { if (alive) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (alive) setEvents([]) })
-    api.priceAlertLogs(50).then((items) => { if (alive) setAlerts(items.filter((it) => it.kind === kind && it.code === code).slice(0, 10)) }, () => {})
-    return () => { alive = false }
-  }, [kind, code])
-  return { events, alerts }
+    if (!supported) { setEvents([]); return }
+    const controller = new AbortController()
+    const { signal } = controller
+    api.holdingEvents([code], signal).then((r) => { if (!signal.aborted) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (!signal.aborted) setEvents([]) })
+    return () => controller.abort()
+  }, [supported, code])
+  // 全局日志只在资讯事件打开期间复用。推流或重连补回新告警时重新取最近 50 条。
+  const { recent } = useAlertFeed()
+  useEffect(() => loadWatchAlerts(open && supported, api.priceAlertLogs, setLogs), [open, supported, recent])
+  return { events, alerts: alertsForSecurity(logs, kind, code) }
 }
 
 const eventDate = (e: CalendarEvent) => (e.date || e.start || '').slice(0, 10)
@@ -300,10 +305,10 @@ export type BottomPanelProps = {
 /** 下方面板：返回标签栏（放进 TerminalLayout 的 bottomBar）与正文（bottom）。没有打开证券时两者都为 null。 */
 export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body: ReactNode; active: BottomKey } {
   const { sec, tab } = props
-  const { events, alerts } = useEvents(sec)
   const kind = sec?.kind ?? 'stock'
   const tabs = bottomTabsFor(kind)
   const active = activeBottom(kind, tab)
+  const { events, alerts } = useEvents(sec, active === 'newsev')
   if (!sec) return { bar: null, body: null, active }
   const today = shanghaiToday()
   const eventCount = (events ?? []).filter((e) => eventDate(e) === today).length
