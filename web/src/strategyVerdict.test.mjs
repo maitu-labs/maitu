@@ -1,7 +1,7 @@
 // 用例里的数字都是编的，只为踩在界线两边；内置策略的真实数字会随数据和回测修正变，不写进测试。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { benchText, noFollowText, strategyVerdict, VERDICT_LABEL, VERDICT_RULES } from './strategyVerdict.ts'
+import { benchText, judgeBacktest, noFollowText, strategyVerdict, VERDICT_LABEL, VERDICT_RULES } from './strategyVerdict.ts'
 
 const bt = (patch = {}) => ({
   available: true, from: '2014-01-02', to: '2026-01-02', split: '2021-01-01', cagr: 0.08, benchCagr: 0.05, oosCagr: 0.04, oosBenchCagr: 0.02,
@@ -26,6 +26,8 @@ test('任何一条不满足或缺数据都不能写“可以跟”', () => {
     回撤更大: [{ backtest: bt({ maxDD: -0.46 }) }, /最大回撤大 1\.0 个百分点/],
     回测太短: [{ backtest: bt({ from: '2021-06-01', split: '2023-01-01' }) }, /回测只有 4\.6 年/],
     样本外太短: [{ backtest: bt({ split: '2024-06-01' }) }, /样本外只有 1\.6 年/],
+    调仓太少: [{ backtest: bt({ trades: 9 }) }, /只调仓 9 次，样本太少/],
+    缺调仓次数: [{ backtest: bt({ trades: null }) }, /缺调仓次数/],
     体检没通过: [{ check: check({ status: 'fail', items: [{ id: 'trades', status: 'fail' }] }) }, /体检没通过：交易次数太少/],
     体检有疑点: [{ check: check({ status: 'caution', headline: '某项：某原因' }) }, /体检有疑点：某项：某原因/],
     没有体检: [{ check: null }, /缺基准的回撤/],
@@ -52,6 +54,7 @@ test('界线：差 0.1 个百分点算高过基准，不到算差不多；回撤
   assert.deepEqual([tie.level, tie.gap], ['reference', '和基准差不多'])
   assert.match(tie.text, /差不多/)
   assert.equal(level({ backtest: bt({ cagr: 0.0491 }) }), 'reference')
+  assert.equal(level({ backtest: bt({ trades: 10 }) }), 'follow')
   assert.equal(level({ backtest: bt({ maxDD: -0.45 }) }), 'follow')
   assert.equal(level({ backtest: bt({ oosCagr: 0.02 }) }), 'follow', '样本外打平不算输')
   assert.equal(level({ backtest: bt({ from: '2021-01-01', split: '2024-01-02' }) }), 'follow')
@@ -69,6 +72,19 @@ test('跑输基准：少 0.5 个百分点以内且回撤小三分之一以上归
   const missing = strategyVerdict(item({ kind: 'thermo', backtest: bt({ cagr: 0.047, benchmark: '沪深300 买入持有' }), check: { status: 'unsupported' } }))
   assert.equal(missing.level, 'avoid')
   assert.match(missing.text, /缺基准的回撤，算不出是不是更稳/)
+})
+
+test('调仓太少又跑输基准的归“不建议”：先看跑没跑赢', () => {
+  assert.equal(level({ backtest: bt({ cagr: 0.01, trades: 3 }) }), 'avoid')
+})
+
+test('首页依据、选股方案用同一个函数：只给手上有的字段，缺的写缺，不会写成“可以跟”', () => {
+  const preset = (cagr) => judgeBacktest({ cagr, benchCagr: 0.05, bench: '沪深300', from: '2020-01-02', to: '2026-01-02', maxDD: -0.3, trades: 37 })
+  assert.deepEqual([preset(0.1).level, preset(0.1).text], ['reference', '年化比沪深300 高 5.0 个百分点，但缺样本外的数字'])
+  assert.deepEqual([preset(-0.2).level, preset(-0.2).text], ['avoid', '年化比沪深300 低 25.0 个百分点'])
+  const { kind, source, target, pending, ...facts } = item()
+  const direct = judgeBacktest({ ...facts.backtest, bench: benchText(item()), benchMaxDD: facts.check.backtest.benchMaxDD, check: facts.check, live: facts.live })
+  assert.deepEqual(direct, strategyVerdict(item()), '同一条策略在两处说同样的话')
 })
 
 test('没算出来时写“暂无结论”和原因，不猜', () => {

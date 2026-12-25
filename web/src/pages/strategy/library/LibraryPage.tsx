@@ -14,7 +14,7 @@ import { StrategyCard, type CardActions } from './StrategyCard'
 import {
   FILTER_LABEL, SORT_LABEL, STAT_NOW_AFTER_MS, filterCounts, filterItems, hiddenLabel, foldText, showStatNow, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
 } from './libraryModel'
-import { noFollowText, strategyVerdict, VERDICT_CAVEAT } from './strategyVerdict'
+import { noFollowText, strategyVerdict, VERDICT_CAVEAT } from '../../../strategyVerdict'
 import './library.css'
 
 // v6-W6（方案 6.1、附录 C）：#/strategy/library 策略库。首屏只有三样：一句话输入框、筛选行、策略卡；没有说明段落。
@@ -170,7 +170,7 @@ export default function LibraryPage() {
         </label>
       </div>
       {data && sorted.length > 0 && (
-        <p className="strat-note" role="note" data-ux-block="strategy-verdict-note">{noFollow && <b>{noFollow}</b>}{VERDICT_CAVEAT}</p>
+        <p className="strat-note" role="note">{noFollow && <b>{noFollow}</b>}{VERDICT_CAVEAT}</p>
       )}
       {error && <ErrorState error={error} onRetry={() => void load()} />}
       {!data && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取策略库…</div>}

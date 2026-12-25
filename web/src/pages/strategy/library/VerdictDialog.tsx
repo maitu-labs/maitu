@@ -1,5 +1,5 @@
 import { Modal } from '../../../ui/Modal'
-import { VERDICT_CAVEAT, VERDICT_LABEL, VERDICT_RULES, type Verdict, type VerdictCheck } from './strategyVerdict'
+import { VERDICT_CAVEAT, VERDICT_LABEL, VERDICT_RULES, type Verdict, type VerdictCheck } from '../../../strategyVerdict'
 
 const STATE_TEXT: Record<VerdictCheck['state'], string> = { ok: '满足', no: '不满足', missing: '缺数据' }
 
@@ -7,7 +7,7 @@ const STATE_TEXT: Record<VerdictCheck['state'], string> = { ok: '满足', no: '�
 export function VerdictDialog({ name, verdict, onClose }: { name: string; verdict: Verdict; onClose: () => void }) {
   return (
     <Modal title={`${verdict.label}：${name}`} description={verdict.text} size="lg" onClose={onClose}>
-      <div className="strat-rule" data-ux-block="strategy-verdict-rule">
+      <div className="strat-rule">
         {verdict.checks.length > 0 && (
           <ul className="strat-rule-checks" aria-label="逐条判断">
             {verdict.checks.map((c) => (

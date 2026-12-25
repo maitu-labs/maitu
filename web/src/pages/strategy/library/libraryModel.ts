@@ -1,8 +1,8 @@
 // v6-W6（方案 6.1、附录 C）：策略库的纯函数：筛选、排序、折叠、卡片上每一格的文字。
-// 数字全部来自 GET /api/strategies，这里只排版、不估算；每条策略的结论（可以跟 / 只供参考 / 不建议）由 strategyVerdict.ts 给，这里只拿它排序和折叠。
+// 数字全部来自 GET /api/strategies，这里只排版、不估算；每条策略的结论（可以跟 / 只供参考 / 不建议）由 web/src/strategyVerdict.ts 给，这里只拿它排序和折叠。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
-import { strategyVerdict, VERDICT_RANK } from './strategyVerdict.ts'
+import { strategyVerdict, VERDICT_RANK } from '../../../strategyVerdict.ts'
 
 /** 还没有结论时（新装、正在算）只摊开这 4 条核心内置，其余模板类内置折叠；有结论后按结论折叠，见 splitFolded。 */
 export const CORE_BUILTIN_KEYS: readonly string[] = ['builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200']

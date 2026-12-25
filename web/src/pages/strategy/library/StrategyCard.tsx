@@ -6,7 +6,7 @@ import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
 import { VerdictDialog } from './VerdictDialog'
-import { strategyVerdict } from './strategyVerdict'
+import { strategyVerdict } from '../../../strategyVerdict'
 import {
   backtestSpan, canStartTracking, checkText, liveText, pctText, pendingCheckText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
 } from './libraryModel'

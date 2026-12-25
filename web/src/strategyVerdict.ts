@@ -1,8 +1,9 @@
-// v11-P1：策略卡片第一行的结论（可以跟 / 只供参考 / 不建议 / 暂无结论）。规则只写在这一个文件里，页面上点结论看到的也是它。
-// 只用 GET /api/strategies 已有的字段：回测摘要、体检结果（含体检那次回测的基准回撤）、上线记录。缺的写“缺”，不估、不调用 AI。
+// v11-P1：一条策略或方案值不值得跟的结论（可以跟 / 只供参考 / 不建议 / 暂无结论）。规则只写在这一个文件里，页面上点结论看到的也是它。
+// judgeBacktest 只认一组中性的字段，策略库、首页仓位依据、选股方案共用；strategyVerdict 把 GET /api/strategies 的一条策略换成这组字段。
+// 只用接口已有的字段，缺的写“缺”，不估、不调用 AI。
 // 规则偏保守：“可以跟”要每一条都满足，缺数据也算不满足。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
-import type { StrategyItem, StrategyPendingInfo } from '../../../api/types'
+import type { StrategyCheckSummary, StrategyItem, StrategyPendingInfo } from './api/types'
 
 export type VerdictLevel = 'follow' | 'reference' | 'avoid' | 'none'
 /** 一条判断：ok 满足 / no 不满足 / missing 缺数据，判断不了（按不满足算）。 */
@@ -21,12 +22,14 @@ export const STEADY_DD_CUT = 1 / 3
 /** 回测至少 5 年、样本外至少 2 年，更短的只经历过一种行情。 */
 export const MIN_YEARS = 5
 export const MIN_OOS_YEARS = 2
+/** 调仓至少 10 次，更少的结果多半是碰巧。 */
+export const MIN_TRADES = 10
 
 /** 点结论看到的规则，和下面的判断逐条对应。 */
 export const VERDICT_RULES: readonly { level: VerdictLevel; text: string }[] = [
-  { level: 'follow', text: '上面每一条都满足。缺数据也算不满足。' },
-  { level: 'reference', text: '全程没有跑输基准，但上面有不满足或缺数据的；或者年化只比基准低 0.5 个百分点以内，而最大回撤至少小三分之一。' },
-  { level: 'avoid', text: '全程年化比基准低，又不属于上面那种少赚但稳很多的。' },
+  { level: 'follow', text: `全部满足才写：全程年化比基准高；全程和样本外都赚钱；样本外不输基准；最大回撤不比基准大；调仓满 ${MIN_TRADES} 次；回测满 ${MIN_YEARS} 年、样本外满 ${MIN_OOS_YEARS} 年；体检全部通过；上线满次数后没有跑输。缺数据也算不满足。` },
+  { level: 'reference', text: '全程没有跑输基准，但有一条不满足或缺数据；或者年化只比基准低 0.5 个百分点以内，而最大回撤至少小三分之一。' },
+  { level: 'avoid', text: '全程年化比基准低，也没有稳到上面那种程度。' },
   { level: 'none', text: '回测或体检还没算出来。' },
 ]
 export const VERDICT_CAVEAT = '结论只看历史回测和上线记录，过去表现好不代表以后也好。'
@@ -73,11 +76,37 @@ const CHECK_PLAIN: Record<string, string> = {
   trades: '交易次数太少', oos: '样本外不够好', perturb: '参数稍微一改结果就变差', cost: '交易成本高一点就跑不赢', sanity: '规则设置有不合常理的地方',
 }
 
+/** 判断要用的字段。比率都是小数；没有的留空，会按“缺数据”处理，不要填 0。 */
+export type VerdictInput = {
+  cagr: number
+  benchCagr: number
+  /** 基准的白话，例如“一直拿着沪深300”。 */
+  bench: string
+  from?: string
+  to?: string
+  /** 样本外从哪天开始。 */
+  split?: string
+  oosCagr?: number | null
+  oosBenchCagr?: number | null
+  maxDD?: number | null
+  benchMaxDD?: number | null
+  trades?: number | null
+  check?: StrategyCheckSummary
+  /** 体检正在后台算：先不给结论。 */
+  checkPending?: boolean
+  live?: { matured?: number; minSamples?: number; verdict?: string } | null
+  /** AI 看着这段历史写的规则。 */
+  ai?: boolean
+}
+
 export type VerdictFacts = Pick<StrategyItem, 'kind' | 'source' | 'target' | 'backtest' | 'check' | 'live' | 'pending'> & StrategyPendingInfo
 
-/** 一条策略的结论。纯函数：同样的输入永远得到同样的结论。 */
+function make(level: VerdictLevel, text: string, gap: string, checks: VerdictCheck[]): Verdict {
+  return { level, label: VERDICT_LABEL[level], text, gap, checks }
+}
+
+/** 策略库里一条策略的结论。 */
 export function strategyVerdict(item: VerdictFacts): Verdict {
-  const make = (level: VerdictLevel, text: string, gap: string, list: VerdictCheck[]): Verdict => ({ level, label: VERDICT_LABEL[level], text, gap, checks: list })
   const bt = item.backtest
   if (!bt) return make('none', item.pending ? (item.pendingNote || '回测正在后台计算') : '还没有回测', '', [])
   if (!bt.available) return make('none', bt.reason || '历史数据补齐后可回测', '', [])
@@ -86,14 +115,26 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
   // 体检和回测摘要要出自同一个数据日期，否则两边的数字不能放在一起比。
   const raw = item.check
   const check = raw?.status && raw.status !== 'none' && (!raw.dataTo || !bt.dataTo || raw.dataTo === bt.dataTo) ? raw : null
-  const bench = benchText(item)
+  return judgeBacktest({
+    cagr: bt.cagr, benchCagr: bt.benchCagr, bench: benchText(item), from: bt.from, to: bt.to, split: bt.split || check?.backtest?.split,
+    oosCagr: bt.oosCagr ?? check?.backtest?.oosCagr, oosBenchCagr: bt.oosBenchCagr ?? check?.backtest?.oosBenchCagr,
+    maxDD: bt.maxDD, benchMaxDD: check?.backtest?.benchMaxDD, trades: bt.trades, check,
+    // 多因子的体检要在后台再跑两次回测：排队期间先不给结论，算完再说。
+    checkPending: !check && item.kind === 'multifactor' && !!item.pending, live: item.live, ai: item.source === 'ai',
+  })
+}
+
+/** 按一次回测（加体检、上线）下结论。纯函数：同样的输入永远得到同样的结论。 */
+export function judgeBacktest(bt: VerdictInput): Verdict {
+  const { bench, split, live } = bt
+  const check = bt.check ?? null
+  const waiting = !check && !!bt.checkPending
   const diff = minus(bt.cagr, bt.benchCagr)
-  const oos = bt.oosCagr ?? check?.backtest?.oosCagr
-  const oosBench = bt.oosBenchCagr ?? check?.backtest?.oosBenchCagr
-  const split = bt.split || check?.backtest?.split
+  const oos = bt.oosCagr
+  const oosBench = bt.oosBenchCagr
   const since = split ? `${split.slice(0, 4)} 年以来` : '样本外'
   const dd = finite(bt.maxDD) ? Math.abs(bt.maxDD) : null
-  const benchDD = finite(check?.backtest?.benchMaxDD) ? Math.abs(check.backtest.benchMaxDD) : null
+  const benchDD = finite(bt.benchMaxDD) ? Math.abs(bt.benchMaxDD) : null
 
   const checks: VerdictCheck[] = []
   /** 不满足的理由。结论只写最要紧的一条：rank 越小越要紧。 */
@@ -121,8 +162,9 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
   if (full == null || out == null) add('length', lengthLabel, 'missing', '缺回测区间或样本外起点', { rank: 8, text: '缺回测区间', gap: '缺回测区间' })
   else add('length', lengthLabel, full >= MIN_YEARS && out >= MIN_OOS_YEARS ? 'ok' : 'no', `回测 ${full.toFixed(1)} 年，样本外 ${out.toFixed(1)} 年`, { rank: 7, text: full < MIN_YEARS ? `回测只有 ${full.toFixed(1)} 年` : `样本外只有 ${out.toFixed(1)} 年`, gap: '回测太短' })
 
-  // 多因子的体检要在后台再跑两次回测：排队期间先不给结论，算完再说。
-  const waiting = !check && item.kind === 'multifactor' && !!item.pending
+  if (!finite(bt.trades)) add('trades', `调仓满 ${MIN_TRADES} 次`, 'missing', '缺调仓次数', { rank: 8, text: '缺调仓次数', gap: '缺调仓次数' })
+  else add('trades', `调仓满 ${MIN_TRADES} 次`, bt.trades >= MIN_TRADES ? 'ok' : 'no', `调仓 ${bt.trades} 次`, { rank: 3.5, text: `只调仓 ${bt.trades} 次，样本太少`, gap: '调仓次数太少' })
+
   if (!check) add('check', '体检全部通过', 'missing', waiting ? '体检正在计算' : '还没有体检', { rank: 10, text: '还没有体检', gap: '没有体检' })
   else if (check.status === 'unsupported') add('check', '体检全部通过', 'missing', check.reason || '这类策略没有体检', { rank: 10, text: '这类策略没有体检', gap: '没有体检' })
   else if (check.status === 'pass') add('check', '体检全部通过', 'ok', '通过')
@@ -134,7 +176,6 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
     add('check', '体检全部通过', 'no', headline || head, { rank: failed ? 5 : 8.5, text: why ? `${head}：${why}` : head, gap: head })
   }
 
-  const live = item.live
   const need = live?.minSamples || 30
   const matured = live?.matured ?? 0
   const settled = matured >= need ? live?.verdict : undefined
@@ -143,7 +184,7 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
     { rank: 1, text: '上线以来跑输基准', gap: '上线跑输基准' })
 
   // AI 写规则时已经看过这段历史，样本外不算没见过的数据；上线满次数且跑赢才算过关。
-  if (item.source === 'ai') {
+  if (bt.ai) {
     add('ai', 'AI 生成的要上线跑赢', settled === 'win' ? 'ok' : 'no', settled === 'win' ? '上线已经跑赢基准' : 'AI 写规则时看过这段历史，回测好看不算数',
       { rank: 11, text: 'AI 写规则时看过这段历史，要等上线成绩', gap: 'AI 生成、还没有上线成绩' })
   }
