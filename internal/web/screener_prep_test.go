@@ -44,17 +44,17 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 		}
 		return out
 	}
-	if out := get("limit=9"); out["prep"] != nil || out["total"] != float64(1) {
+	if out := get("kind=all&limit=9"); out["prep"] != nil || out["total"] != float64(1) {
 		t.Fatalf("没发布预备截面时只有正式的那只基金：%v", out)
 	}
 	if err := st.PublishPrepScreener(ctx, day, prep); err != nil {
 		t.Fatal(err)
 	}
 	// 选股页最新一天：两只股票来自预备截面，同一天的基金来自正式数据
-	if out := get("limit=9"); out["prep"] != true || out["total"] != float64(3) || out["asOf"] != day || out["historyLacking"] != nil {
+	if out := get("kind=all&limit=9"); out["prep"] != true || out["total"] != float64(3) || out["asOf"] != day || out["historyLacking"] != nil {
 		t.Fatalf("预备截面加正式的基金：%v", out)
 	}
-	if out := get("limit=9&kind=fund"); out["total"] != float64(1) {
+	if out := get("kind=fund&limit=9"); out["total"] != float64(1) {
 		t.Fatalf("只看基金：%v", out)
 	}
 	// 用到留空的列：不给名单，说明原因
@@ -62,17 +62,17 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 		"PE 分位条件": "pePctMax=50", "PB 分位条件": "pbPctMax=50", "按 PE 分位排序": "sort=pePct", "按 PB 分位排序": "sort=pbPct",
 		"股息率条件": "divYieldMin=3", "按股息率排序": "sort=divYieldTtm", "综合排名": "factorWeights=" + url.QueryEscape(`{"momentum":100}`),
 	} {
-		out := get("limit=9&" + query)
+		out := get("kind=all&limit=9&" + query)
 		items, _ := out["items"].([]any)
 		if lacking, _ := out["historyLacking"].(string); out["prep"] != true || lacking == "" || out["total"] != float64(0) || len(items) != 0 {
 			t.Fatalf("%s：应不给名单并说明原因：%v", name, out)
 		}
 	}
 	// 历史截面、AI / MCP 的 query_screener：不读预备截面
-	if out := get("limit=9&asOf=" + day); out["prep"] != nil || out["total"] != float64(1) {
+	if out := get("kind=all&limit=9&asOf=" + day); out["prep"] != nil || out["total"] != float64(1) {
 		t.Fatalf("历史截面不该读预备截面：%v", out)
 	}
-	res, err := (aiToolBackend{s: srv}).QueryScreener(ctx, tools.ScreenerQuery{Limit: 10})
+	res, err := (aiToolBackend{s: srv}).QueryScreener(ctx, tools.ScreenerQuery{Kind: "all", Limit: 10})
 	if raw, _ := json.Marshal(res); err != nil || !strings.Contains(string(raw), `"total":1`) {
 		t.Fatalf("AI 工具不该读预备截面：%s %v", raw, err)
 	}
@@ -87,7 +87,7 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.invalidateScreenerCache()
-	if out := get("limit=9"); out["prep"] != nil || out["total"] != float64(3) {
+	if out := get("kind=all&limit=9"); out["prep"] != nil || out["total"] != float64(3) {
 		t.Fatalf("正式数据够全之后应用正式的：%v", out)
 	}
 	if _, _, ok, _ := st.LoadPrepScreener(ctx); ok {
@@ -97,7 +97,7 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 	if err := st.PublishPrepScreener(ctx, "2020-01-02", prep); err != nil {
 		t.Fatal(err)
 	}
-	if out := get("limit=9"); out["prep"] != nil {
+	if out := get("kind=all&limit=9"); out["prep"] != nil {
 		t.Fatalf("过了日期的预备截面不该用：%v", out)
 	}
 	if _, _, ok, _ := st.LoadPrepScreener(ctx); ok {

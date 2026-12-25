@@ -134,11 +134,12 @@ func TestScreenerPrepRestartsOnceThenGivesUp(t *testing.T) {
 	r, st, src, now := newPrepRunner(t)
 	ctx := r.withRuntime(t.Context())
 	src.hangAt = 1
+	*now = time.Date(2024, 11, 4, 15, 20, 0, 0, ds.Shanghai) // 周一收盘前后、当天还没定稿：截止日是上周五 11-01
 	if res := r.initScreenerPrep(ctx, 300*time.Millisecond, nil, *now); !res.more {
 		t.Fatalf("第一片：%+v", res)
 	}
 	started := *now
-	*now = time.Date(2024, 11, 4, 16, 0, 0, 0, ds.Shanghai) // 周一收盘后：截止日变成 11-04
+	*now = time.Date(2024, 11, 4, 15, 40, 0, 0, ds.Shanghai) // 二十分钟后当天定稿：截止日变成 11-04
 	src.mu.Lock()
 	src.hangAt = 0
 	src.mu.Unlock()
