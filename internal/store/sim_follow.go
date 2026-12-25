@@ -360,6 +360,25 @@ func (s *Store) SimProposals(ctx context.Context, accountID int64) ([]SimProposa
 	return out, rows.Err()
 }
 
+// PendingSimProposals 返回全部账户里等人审批的提案（提案审批方式、还没处理的），最新的在前。
+// 与持仓页“今日待办”同一口径：web/src/pages/portfolio/portfolioModel.ts 的 todayTodo，改一处要一起改。
+func (s *Store) PendingSimProposals(ctx context.Context) ([]SimProposal, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+simProposalColumns+` FROM sim_proposal WHERE mode='proposal' AND status='pending' ORDER BY signal_date DESC,id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SimProposal
+	for rows.Next() {
+		p, err := scanSimProposal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SimProposal(ctx context.Context, accountID, id int64) (SimProposal, error) {
 	return scanSimProposal(s.db.QueryRowContext(ctx, `SELECT `+simProposalColumns+` FROM sim_proposal WHERE account_id=? AND id=?`, accountID, id))
 }
