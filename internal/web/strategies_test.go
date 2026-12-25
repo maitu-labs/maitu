@@ -377,3 +377,46 @@ func TestBuiltinNextCloseRecomputesStats(t *testing.T) {
 		t.Fatalf("已有副本应原样保留：%+v %v", copies, err)
 	}
 }
+
+func TestBuiltinNextClosePendingNote(t *testing.T) {
+	srv, st := newToolServer(t)
+	ctx := t.Context()
+	all, env, err := srv.loadStrategies(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed []*resolvedStrategy
+	for _, it := range all {
+		if it.builtin == nil || it.env.Kind != registry.KindRule || it.env.Key == "builtin:ma200" {
+			continue
+		}
+		old := *it.builtin.Custom
+		old.ExecLag = 0
+		oldVersion := registry.SpecVersion(it.env.Kind, store.CustomSpecVersion(old), it.env.Uses, env.homeVersion)
+		if it.env.SpecVersion == oldVersion || it.env.Homeable || it.env.Home {
+			t.Fatalf("模板版本或首页归属错误：%s", it.env.Key)
+		}
+		if err := st.SaveStrategyStat(ctx, it.env.Key, oldVersion, "2026-12-18", json.RawMessage(`{"available":true,"cagr":0.42}`), json.RawMessage(`{"status":"pass"}`), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		changed = append(changed, it)
+	}
+	if len(changed) != 6 {
+		t.Fatalf("应有六条变更的模板，实际 %d", len(changed))
+	}
+	// 固定在入队后、计算完成前，检查接口给策略卡的状态。
+	q := srv.strategyStatQueue()
+	q.running = true
+	if _, err := srv.attachStrategyStats(ctx, changed, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.pending) != len(changed) {
+		t.Fatalf("模板未全部排队：%+v", q.pending)
+	}
+	for _, it := range changed {
+		e := it.env
+		if !e.Pending || e.PendingNote != "规则更新，正在重算" || e.Backtest != nil || len(e.Check) > 0 {
+			t.Errorf("%s 等待重算时不应显示旧结论：pending=%v note=%q backtest=%+v check=%s", e.Key, e.Pending, e.PendingNote, e.Backtest, e.Check)
+		}
+	}
+}
