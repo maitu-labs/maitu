@@ -183,3 +183,9 @@ test('selecting a preset resets other filters but keeps the cross-section date a
     filter: { kind: 'stock', mvMin: '100', peMax: '', sort: 'pePct', asOf: '2026-12-18' }, preset: 'low-pct', topN: 30,
   })
 })
+
+test('缺少目标权重的旧战绩标明等权估算次数', () => {
+  const r = row({ group: 'strategy', live: live({ recorded: 35, matured: 32, estimated: 3, verdict: 'win' }) })
+  assert.equal(liveRecordCell(r, 20, NOW).sub, '其中 3 次按等权估算')
+  assert.equal(liveRecordCell(row(), 20, NOW).sub, undefined)
+})

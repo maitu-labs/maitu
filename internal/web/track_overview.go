@@ -60,6 +60,7 @@ type trackOverviewBacktest struct {
 
 // trackOverviewLive 是一行的上线段。到期样本不足 minSamples 时比率为 nil，只给记录数与到期数。
 type trackOverviewLive struct {
+	Estimated  int      `json:"estimated,omitempty"`
 	Since      string   `json:"since,omitempty"` // 计入样本的最早一条记录的交易日
 	Recorded   int      `json:"recorded"`        // 已记录（含未到期）
 	Matured    int      `json:"matured"`         // 已满前瞻期并评估
@@ -284,7 +285,7 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 
 func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind string) trackOverviewLive {
 	h := strconv.Itoa(horizon)
-	out := trackOverviewLive{Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
+	out := trackOverviewLive{Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
 		Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
 		HitOf: "满 " + h + " 个交易日后方向对了的比例", MaxDDOf: "持有 " + h + " 个交易日内的最大回撤（平均）"}
 	switch kind {
@@ -563,10 +564,10 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 		switch def.Kind {
 		case registry.KindRotation:
 			row.Live.HitOf = "之后 " + h + " 个交易日跑赢标的池等权的比例"
-			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
+			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
 		case registry.KindMultiFactor:
 			row.Live.HitOf = "之后 " + h + " 个交易日跑赢沪深300 的比例"
-			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
+			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
 		default:
 			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）；转满仓的信号超额恒为 0，不计入超额，只计命中率"
 		}
