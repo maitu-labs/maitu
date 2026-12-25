@@ -79,6 +79,14 @@ export function initNow(status: InitStatus): string {
   return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
 }
 
+/**
+ * 初始化还在进行、选股预备已经发布：进度里加一句“选股已经可以用了”。初始化结束后不再提示（进度本身也收起）；
+ * 预备被放弃（skipped）时不提示。
+ */
+export function initScreenerReady(status: InitStatus): boolean {
+  return (status.state === 'running' || status.state === 'paused') && status.phases.some((p) => p.key === 'prep' && p.state === 'done')
+}
+
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
   if (phase.key === 'prep' && phase.total && phase.state === 'running') {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { changeInit } from '../../hooks/useInitStatus'
 import { type InitPhase, type InitStatus } from '../../api'
-import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initVisible } from '../../initModel'
+import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initScreenerReady, initVisible } from '../../initModel'
 import { ErrorState } from '../../ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
@@ -78,6 +78,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
             </li>
           ))}
         </ol>
+        {initScreenerReady(status) && <span className="text-xs">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></span>}
         {(waiting || initNow(status)) && <span className="muted text-xs tabular-nums">{waiting || initNow(status)}</span>}
         <div className="ml-auto">{controls}</div>
         {error && <span className="error text-xs" role="alert">{error}</span>}
@@ -119,6 +120,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
           )
         })}
       </ol>
+      {initScreenerReady(status) && <p className="mt-3 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}
       {waiting && <p className="muted mt-3 mb-0 text-xs" role="status">{waiting}</p>}
       {error && <ErrorState error={error} className="mt-3 mb-0" />}
     </section>

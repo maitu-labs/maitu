@@ -13,7 +13,7 @@ import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProps } from '../../ui/StateViews'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
-import { currentResult, priceDigits, screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
+import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
@@ -913,7 +913,7 @@ export default function Screener() {
       )}
       <section className="panel overflow-hidden" aria-label="选股结果" data-ux-block="screener-results" data-help-key="screener-results">
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
-          <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
+          <strong>{resultTitle}{data ? screenerHitText(data.total, data.historyLacking) : ''}</strong>
           <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
