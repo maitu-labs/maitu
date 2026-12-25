@@ -62,11 +62,11 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	}
 	schedStart := settings[job.SettingScheduleStart]
 	if schedStart == "" {
-		schedStart = "17:30"
+		schedStart = job.FormatHHMM(job.DefaultScheduleStart)
 	}
 	schedDeadline := settings[job.SettingScheduleDeadline]
 	if schedDeadline == "" {
-		schedDeadline = "22:00"
+		schedDeadline = job.FormatHHMM(job.DefaultScheduleDeadline)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kinds":            notify.Kinds(),
@@ -253,85 +253,49 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	s.configSaveMu.Lock()
+	defer s.configSaveMu.Unlock()
 	changes := map[string]any{}
+	values := map[string]string{}
 	if req.Signals != nil {
-		if err := s.pusher.SetSignals(ctx, *req.Signals); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
 		changes["signals"] = *req.Signals
-	}
-	if req.Daily != nil {
-		v := ""
-		if *req.Daily {
-			v = "on"
-		}
-		if err := s.store.SetSetting(ctx, job.SettingDaily, v); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
-		changes["daily"] = *req.Daily
-	}
-	if req.Weekly != nil {
-		v := ""
-		if *req.Weekly {
-			v = "on"
-		}
-		if err := s.store.SetSetting(ctx, job.SettingWeekly, v); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
-		changes["weekly"] = *req.Weekly
 	}
 	for _, field := range []struct {
 		name, key string
 		value     *bool
 	}{
+		{"daily", job.SettingDaily, req.Daily}, {"weekly", job.SettingWeekly, req.Weekly},
 		{"dailyBrief", job.SettingDailyBrief, req.DailyBrief}, {"dailyBriefModel", job.SettingDailyBriefModel, req.DailyBriefModel},
+		{"opsAlerts", job.SettingOpsAlerts, req.OpsAlerts}, {"links", job.SettingLinks, req.Links},
 	} {
 		if field.value == nil {
 			continue
 		}
-		value := ""
+		v := ""
 		if *field.value {
-			value = "on"
+			v = "on"
+		} else if field.key == job.SettingLinks {
+			v = "off"
 		}
-		if err := s.store.SetSetting(ctx, field.key, value); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
+		values[field.key] = v
 		changes[field.name] = *field.value
 	}
-	if req.OpsAlerts != nil {
-		v := ""
-		if *req.OpsAlerts {
-			v = "on"
-		}
-		if err := s.store.SetSetting(ctx, job.SettingOpsAlerts, v); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
-		changes["opsAlerts"] = *req.OpsAlerts
-	}
-	if req.Links != nil {
-		v := "off"
-		if *req.Links {
-			v = "on"
-		}
-		if err := s.store.SetSetting(ctx, job.SettingLinks, v); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
-		changes["links"] = *req.Links
-	}
 	if req.ScheduleStart != nil || req.ScheduleDeadline != nil {
-		stStr := "17:30"
-		if v, err := s.store.Setting(ctx, job.SettingScheduleStart); err == nil && v != "" {
-			stStr = v
+		stStr, err := s.store.Setting(ctx, job.SettingScheduleStart)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
 		}
-		dlStr := "22:00"
-		if v, err := s.store.Setting(ctx, job.SettingScheduleDeadline); err == nil && v != "" {
-			dlStr = v
+		dlStr, err := s.store.Setting(ctx, job.SettingScheduleDeadline)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		if stStr == "" {
+			stStr = job.FormatHHMM(job.DefaultScheduleStart)
+		}
+		if dlStr == "" {
+			dlStr = job.FormatHHMM(job.DefaultScheduleDeadline)
 		}
 		if req.ScheduleStart != nil {
 			stStr = strings.TrimSpace(*req.ScheduleStart)
@@ -345,17 +309,14 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "调度时间格式应为 HH:MM，且截止时间须晚于开始时间")
 			return
 		}
-		if err := s.store.SetSetting(ctx, job.SettingScheduleStart, stStr); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
-		if err := s.store.SetSetting(ctx, job.SettingScheduleDeadline, dlStr); err != nil {
-			writeInternal(w, http.StatusInternalServerError, err)
-			return
-		}
+		values[job.SettingScheduleStart], values[job.SettingScheduleDeadline] = stStr, dlStr
 		changes["scheduleStart"], changes["scheduleDeadline"] = stStr, dlStr
 	}
 	if len(changes) > 0 {
+		if err := s.pusher.SaveNotifySettings(ctx, req.Signals, values); err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
 		s.audit(ctx, "notify.settings", "settings", changes)
 	}
 	s.notifyState(w, r)

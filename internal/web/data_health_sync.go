@@ -19,8 +19,6 @@ import (
 
 const (
 	healthDomainDailySync = "schedule.today"
-	dailySyncStart        = 17*60 + 30 // 交易日例行同步开始时刻（分钟，北京时间）
-	dailySyncDeadline     = 22 * 60
 	fastSyncJob           = "sync-fast"
 	coreSyncJob           = "sync-core" // 只同步核心指标：极速同步部分失败后的重试与“立即重试同步”都跑它
 	fullStocksJob         = "breadth"   // 增量全市场日线（全量重算是 breadth-backfill，不算例行同步）
@@ -38,27 +36,28 @@ func (s *Server) dailySyncHealth(ctx context.Context, now time.Time) job.HealthD
 	if err != nil {
 		return readFailure(healthDomainDailySync, "今日例行同步", job.HealthGroupCore, err)
 	}
-	return dailySyncDomain(jobs, now, trading, s.opt.ScheduleOff)
+	start, deadline := job.ScheduleWindow(ctx, s.store, job.DefaultScheduleStart, job.DefaultScheduleDeadline)
+	return dailySyncDomain(jobs, now, trading, s.opt.ScheduleOff, start, deadline)
 }
 
 // dailySyncDomain（纯函数）：jobs 是最近的任务记录（新的在前）；scheduleOff 是服务以 -schedule=false 运行（不会自动同步、也不会自动重试）。
-func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bool) job.HealthDomain {
+func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bool, start, deadline time.Duration) job.HealthDomain {
 	d := job.HealthDomain{Domain: healthDomainDailySync, Label: "今日例行同步", Group: job.HealthGroupCore,
 		Affects: []string{"温度计得分", "全市场日线", "今日页", "成交额对比"}}
 	local := now.In(ds.Shanghai)
 	today := local.Format(time.DateOnly)
 	d.Latest = today
-	minute := local.Hour()*60 + local.Minute()
+	elapsed := time.Duration(local.Hour()*60+local.Minute()) * time.Minute
 	if !trading {
 		d.Status, d.Detail = job.HealthIdle, "今天休市，不跑例行同步"
 		return d
 	}
-	if minute < dailySyncStart {
-		d.Status, d.Detail = job.HealthIdle, "交易日 17:30 起跑例行同步（先核心指标与自选，再全市场日线）"
+	if elapsed < start {
+		d.Status, d.Detail = job.HealthIdle, "交易日 "+job.FormatHHMM(start)+" 起跑例行同步（先核心指标与自选，再全市场日线）"
 		return d
 	}
 	// 核心指标这一步看极速同步和“只同步核心指标”里最近的一次：部分失败后重试成功就算齐了。
-	fast, full := latestTodayJob(jobs, today, fastSyncJob, coreSyncJob), latestTodayJob(jobs, today, fullStocksJob)
+	fast, full := latestTodayJob(jobs, today, start, fastSyncJob, coreSyncJob), latestTodayJob(jobs, today, start, fullStocksJob)
 	if fast == nil {
 		d.Status, d.Detail = job.HealthIdle, "今天的例行同步还没有记录"
 		if scheduleOff {
@@ -76,7 +75,7 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bo
 		issues = append(issues, fmt.Sprintf("%s（%s）%s", coreStepLabel(fast.Job), jobClock(fast.StartedAt), jobPlain(fast.Detail, "没有全部成功")))
 		// 重试用“只同步核心指标”（不设极速同步的 4.5 秒预算；12-21 两融、流通市值在极速同步里超时，单独同步就齐了）。
 		d.Fix = &job.HealthFix{Action: "sync.core", Label: "立即重试同步", Estimate: "约 1 分钟"}
-		recover = append(recover, fmt.Sprintf("调度每 30 分钟自动重试，最多 %d 次（22:00 截止）", job.FastPartialMaxRetries))
+		recover = append(recover, fmt.Sprintf("调度每 30 分钟自动重试，最多 %d 次（%s 截止）", job.FastPartialMaxRetries, job.FormatHHMM(deadline)))
 	}
 	switch {
 	case full == nil:
@@ -90,14 +89,13 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bo
 		if d.Fix == nil {
 			d.Fix = &job.HealthFix{Action: "sync.stocks", Label: "立即重试全市场同步", Estimate: "约 30–60 分钟（后台进行）"}
 		}
-		if minute < dailySyncDeadline {
-			recover = append(recover, "全市场日线 30 分钟后自动重试，最多 4 次（22:00 截止）")
-		}
+
+		recover = append(recover, "全市场日线 30 分钟后自动重试，最多 4 次（"+job.FormatHHMM(deadline)+" 截止）")
 	}
 	if len(issues) > 0 {
 		d.Status = job.HealthPartial
 		d.Detail = strings.Join(append(issues, running...), "；")
-		if !scheduleOff { // 调度关着时没有自动重试，只留按钮
+		if !scheduleOff && elapsed < deadline { // 调度关着时没有自动重试，只留按钮
 			d.Recover = strings.Join(recover, "；")
 		}
 		raw := fast.Detail
@@ -142,8 +140,8 @@ func coreStepLabel(name string) string {
 	return "极速同步"
 }
 
-// latestTodayJob：今天（北京时间）15:00 以后开始的、名字在 names 里的最近一条任务（jobs 新的在前）。
-func latestTodayJob(jobs []store.JobRun, today string, names ...string) *store.JobRun {
+// latestTodayJob：今天（北京时间）调度开始后启动的、名字在 names 里的最近一条任务（jobs 新的在前）。
+func latestTodayJob(jobs []store.JobRun, today string, start time.Duration, names ...string) *store.JobRun {
 	for i := range jobs {
 		j := &jobs[i]
 		if !slices.Contains(names, j.Job) {
@@ -154,7 +152,7 @@ func latestTodayJob(jobs []store.JobRun, today string, names ...string) *store.J
 			continue
 		}
 		local := t.In(ds.Shanghai)
-		if local.Format(time.DateOnly) == today && local.Hour() >= 15 {
+		if local.Format(time.DateOnly) == today && time.Duration(local.Hour()*60+local.Minute())*time.Minute >= start {
 			return j
 		}
 	}
