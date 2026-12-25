@@ -67,7 +67,7 @@ func TestBuiltinCatalogIsFixedValidAndUnrecommended(t *testing.T) {
 	}
 }
 
-// 原来的 6 个自定义模板搬进内置目录后 slug 与 spec 不变（旧接口的 templates 字段在 v6-W7 删掉，这里锁内置目录本身）。
+// 六条条件模板保留原 slug，统一按下一交易日收盘成交。
 func TestCustomTemplatesKeepOldIDsAndShape(t *testing.T) {
 	var ids []string
 	var first Builtin
@@ -79,8 +79,8 @@ func TestCustomTemplatesKeepOldIDsAndShape(t *testing.T) {
 			first = b
 		}
 		ids = append(ids, b.Slug)
-		if b.Custom.Target.Code != "000300" || b.Custom.From != "2014-01-01" || b.Custom.Split != "2021-01-01" || b.Custom.CostBps != 5 || b.Custom.ExecLag != 0 {
-			t.Fatalf("模板 %s 的 spec 与原来不一致：%+v", b.Slug, b.Custom)
+		if b.Custom.Target.Code != "000300" || b.Custom.From != "2014-01-01" || b.Custom.Split != "2021-01-01" || b.Custom.CostBps != 5 || b.Custom.ExecLag != 1 {
+			t.Fatalf("模板 %s 的默认参数不对：%+v", b.Slug, b.Custom)
 		}
 	}
 	if !slices.Equal(ids, []string{"phased-dip", "turtle-breakout", "dual-ma", "rsi-dip", "thermo-val", "macd-boll"}) {
