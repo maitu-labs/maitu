@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -26,54 +25,6 @@ func (c *sqliteScan) maxDay(ctx context.Context, upTo int) (int, error) {
 	var d sql.NullInt64
 	err = c.db.QueryRowContext(ctx, `SELECT MAX((SELECT MAX(d) FROM stock_bar WHERE code=c.value AND d<=?)) FROM json_each(?) c`, upTo, string(list)).Scan(&d)
 	return int(d.Int64), err
-}
-
-// monthEnds 返回 codes 在 [from, to] 内每个月最后一个有有效收盘价的交易日（键为 YYYYMM）：逐只逐月用索引定位，不扫整张表。
-func (c *sqliteScan) monthEnds(ctx context.Context, codes []string, from, to int) (map[int]int, error) {
-	var months [][2]int
-	for ym := from / 100; ym <= to/100; ym++ {
-		if ym%100 == 13 {
-			ym += 88 // 202613 → 202701
-		}
-		months = append(months, [2]int{max(from, ym*100), min(to, ym*100+99)})
-	}
-	perCode := make([][]int, len(codes))
-	err := c.each(ctx, codes, func(ctx context.Context, tx *sql.Tx) (func(int, string) error, error) {
-		st, err := prepareAll(ctx, tx, `SELECT d FROM stock_bar WHERE code=? AND d BETWEEN ? AND ? AND close>0 AND `+sqliteFinite("close")+` ORDER BY d DESC LIMIT 1`)
-		if err != nil {
-			return nil, err
-		}
-		return func(i int, code string) error {
-			// 从最近的月份往前找：找到 d 就跳到它所在的月，中间没有数据的月份不用逐个查。
-			hi := to
-			for m := len(months) - 1; m >= 0; m-- {
-				if months[m][0] > hi {
-					continue
-				}
-				var d int
-				err := st[0].QueryRowContext(ctx, code, from, min(hi, months[m][1])).Scan(&d)
-				if err == sql.ErrNoRows {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				perCode[i] = append(perCode[i], d)
-				hi = d/100*100 - 1
-			}
-			return nil
-		}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	best := map[int]int{}
-	for _, days := range perCode {
-		for _, d := range days {
-			best[d/100] = max(best[d/100], d)
-		}
-	}
-	return best, nil
 }
 
 // daysAfter 返回 after 之后全市场出现过的前 limit 个交易日。每只证券自己的前 limit 天一定包含它参与的那些日子，合起来去重即可。
@@ -403,124 +354,6 @@ func (c *sqliteScan) breadth(ctx context.Context, market, cutoff int, themes []s
 		return nil, err
 	}
 	return slices.DeleteFunc(rows, func(r breadthRow) bool { return r.count == 0 }), nil
-}
-
-// factorRows 计算每只股票在各月末的因子取值与之后各期限的复权收益，口径见 factorRowsSQL。
-// 月末是全部证券合计的当月最后一个有收盘价的交易日：每只股票先按自己当月最后一天算，读完以后才知道全市场的月末，
-// 再去掉对不上的行（当月提前停牌的）。这样不用为找月末把每只股票另查一遍，只有 codes 之外的证券（基金等）要逐月定位。
-func (c *sqliteScan) factorRows(ctx context.Context, codes []string, from, to int) ([]factorResearchRow, error) {
-	all, err := c.codes(ctx, "stock_bar")
-	if err != nil {
-		return nil, err
-	}
-	others := slices.DeleteFunc(all, func(code string) bool { _, ok := slices.BinarySearch(codes, code); return ok })
-	ends, err := c.monthEnds(ctx, others, from, to)
-	if err != nil {
-		return nil, err
-	}
-	perCode := make([][]factorResearchRow, len(codes))
-	lastDays := make([]map[int]int, len(codes)) // 每只股票自己的月末；复权价无效时没有行，但月末照算
-	err = c.each(ctx, codes, func(ctx context.Context, tx *sql.Tx) (func(int, string) error, error) {
-		st, err := prepareAll(ctx, tx,
-			`SELECT d, close, mult FROM stock_bar WHERE code=? AND d BETWEEN ? AND ? AND close>0 AND `+sqliteFinite("close")+` ORDER BY d`,
-			`SELECT pe_ttm, pb FROM stock_daily_ext WHERE code=? AND d=?`)
-		if err != nil {
-			return nil, err
-		}
-		calc, err := newSQLMath(ctx, tx)
-		if err != nil {
-			return nil, err
-		}
-		var root252 float64
-		if err := tx.QueryRowContext(ctx, `SELECT SQRT(252)`).Scan(&root252); err != nil {
-			return nil, err
-		}
-		var days []int
-		var closes, adj, rets []float64
-		return func(i int, code string) error {
-			days, closes, adj, rets = days[:0], closes[:0], adj[:0], rets[:0]
-			var logs kahanSum
-			if err := queryEach(ctx, st[0], func(r *sql.Rows) error {
-				var d int
-				var closeV, mult float64
-				if err := r.Scan(&d, &closeV, &mult); err != nil {
-					return err
-				}
-				if mult > 0 && finite(mult) && mult != 1 {
-					ln, err := calc.lnMult(mult)
-					if err != nil {
-						return err
-					}
-					logs.step(ln)
-				}
-				factor, err := calc.expOf(logs.value())
-				if err != nil {
-					return err
-				}
-				days, closes, adj = append(days, d), append(closes, closeV), append(adj, float64(closeV*factor))
-				return nil
-			}, code, from, to); err != nil {
-				return err
-			}
-			n := len(days)
-			lastDays[i] = map[int]int{}
-			var sum, squares kahanSum // 最近 20 行的日收益与其平方；滑出窗口的一行在下一行进来之前移除
-			for k := range n {
-				ret := math.NaN() // NaN 表示空值
-				if k > 0 && adj[k-1] > 0 {
-					ret = adj[k]/adj[k-1] - 1
-				}
-				rets = append(rets, ret)
-				if k >= 20 && !math.IsNaN(rets[k-20]) {
-					old := rets[k-20]
-					sum.remove(old)
-					squares.remove(float64(old * old))
-				}
-				if !math.IsNaN(ret) {
-					sum.add(ret)
-					squares.add(float64(ret * ret))
-				}
-				if k+1 < n && days[k+1]/100 == days[k]/100 {
-					continue
-				}
-				lastDays[i][days[k]/100] = days[k]
-				if !(adj[k] > 0) {
-					continue
-				}
-				row := factorResearchRow{code: code, date: strconv.Itoa(days[k]), close: closes[k]}
-				if sum.n > 1 {
-					total, count := sum.value(), float64(sum.n)
-					mean := float64(total*total) / count
-					row.values[5] = sql.NullFloat64{Float64: float64(math.Sqrt(max(0, (squares.value()-mean)/(count-1))) * root252), Valid: true}
-				}
-				if k >= 60 && adj[k-20] > 0 && adj[k-60] > 0 {
-					row.values[6] = sql.NullFloat64{Float64: ((adj[k]/adj[k-20] - 1) + (adj[k]/adj[k-60] - 1)) / 2, Valid: true}
-				}
-				for m := range row.returns {
-					if ahead := k + 20*(m+1); ahead < n && adj[ahead] > 0 {
-						row.returns[m] = sql.NullFloat64{Float64: adj[ahead]/adj[k] - 1, Valid: true}
-					}
-				}
-				if err := st[1].QueryRowContext(ctx, code, days[k]).Scan(&row.values[0], &row.values[1]); err != nil && err != sql.ErrNoRows {
-					return err
-				}
-				perCode[i] = append(perCode[i], row)
-			}
-			return nil
-		}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, days := range lastDays {
-		for month, d := range days {
-			ends[month] = max(ends[month], d)
-		}
-	}
-	return slices.DeleteFunc(slices.Concat(perCode...), func(r factorResearchRow) bool {
-		d, _ := strconv.Atoi(r.date)
-		return d != ends[d/100]
-	}), nil
 }
 
 // crossSection 计算多因子截面的逐只行情与估值，口径见 MultiFactorSource.CrossSection 里的 SQL。

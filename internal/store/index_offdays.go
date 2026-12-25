@@ -305,6 +305,19 @@ func nullFloatPtr(v sql.NullFloat64) *float64 {
 	return &v.Float64
 }
 
+const hs300CalendarKey = "hs300.calendar_revision"
+
+// HS300CalendarRevision 返回沪深 300 历史交易日历的修订次数。只清理非交易日时更新，
+// 每天正常新增收盘价不影响预设回测原有的刷新周期。
+func (s *Store) HS300CalendarRevision(ctx context.Context) (int64, error) {
+	var rev int64
+	err := s.duckRead.QueryRowContext(ctx, `SELECT value FROM market_meta WHERE key=?`, hs300CalendarKey).Scan(&rev)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return rev, err
+}
+
 // DeleteIndexOffDays 删除给定的非交易日行（单事务），返回实际删除的行数。只接受 FindIndexOffDays 认得的两张表。
 func (s *Store) DeleteIndexOffDays(ctx context.Context, rows []IndexOffDayRow) (int, error) {
 	if len(rows) == 0 {
@@ -319,6 +332,7 @@ func (s *Store) DeleteIndexOffDays(ctx context.Context, rows []IndexOffDayRow) (
 	}
 	defer tx.Rollback()
 	deleted := 0
+	calendarChanged := false
 	for _, r := range rows {
 		var q string
 		switch r.Table {
@@ -335,6 +349,15 @@ func (s *Store) DeleteIndexOffDays(ctx context.Context, rows []IndexOffDayRow) (
 		}
 		n, _ := res.RowsAffected()
 		deleted += int(n)
+		if n > 0 && r.Table == "raw_metric" && r.Key == string(ds.CNHS300Close) {
+			calendarChanged = true
+		}
+	}
+	if calendarChanged {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO market_meta(key,value) VALUES(?,1)
+ ON CONFLICT(key) DO UPDATE SET value=market_meta.value+1`, hs300CalendarKey); err != nil {
+			return 0, err
+		}
 	}
 	return deleted, tx.Commit()
 }

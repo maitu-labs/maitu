@@ -374,6 +374,7 @@ func TestPresetBacktestUsable(t *testing.T) {
 		reason string
 	}{
 		{"missing", nil, false, "回测在后台计算中"},
+		{"old calendar", &PresetBacktest{Version: 3, From: "2023-12-19", To: "2026-12-18", Picked: 37, Eligible: 37}, false, "后台正在重算"},
 		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "后台正在重算"},
 		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
