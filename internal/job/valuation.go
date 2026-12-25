@@ -134,6 +134,17 @@ func (r *Runner) valuationAfterSync(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	// 没有联网源时也能用本地原料补最新日。完全没有原料时保持全市场任务的原阶段。
+	if r.valuationSource(ctx) == nil {
+		have, err := r.store.ShareCodes(ctx)
+		if err != nil {
+			r.logf("读取本地股本失败：%v", err)
+			return
+		}
+		if len(have) == 0 {
+			return
+		}
+	}
 	r.update(func(s *Status) { s.Phase = "valuation" })
 	budget, cancel := context.WithTimeout(ctx, valuationDailyBudget)
 	defer cancel()
