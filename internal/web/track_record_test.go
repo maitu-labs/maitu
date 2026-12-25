@@ -124,8 +124,8 @@ func TestTimingBacktestDirectionalEdge(t *testing.T) {
 	if reason != "" || bt.Signals != 4 {
 		t.Fatalf("timing = %+v %q", bt, reason)
 	}
-	// 底部 3 次 +4%（基线 +1%）、顶部 1 次 +3%（看跌却涨）：方向化收益 (0.12-0.03)/4，优势 (3×0.03 − 0.02)/4
-	if !near(*bt.AvgRet, 0.0225) || !near(bt.Excess, 0.0175) || !near(*bt.HitRate, 0.75) || !near(*bt.BaseRet, 0.01) {
+	// 底部 3 次 +4%（基线 +1%）、顶部 1 次 +3%（看跌却涨）：方向化收益 (0.12-0.03)/4，超额 (0.12-0.03)/4 − 0.01
+	if !near(*bt.AvgRet, 0.0225) || !near(bt.Excess, 0.0125) || !near(*bt.HitRate, 0.75) || !near(*bt.BaseRet, 0.01) {
 		t.Fatalf("timing stats = %+v avg=%v hit=%v", bt, *bt.AvgRet, *bt.HitRate)
 	}
 	if _, reason := timingBacktest(res, 60); reason == "" {
@@ -160,5 +160,15 @@ func TestCoreHistoryCovers(t *testing.T) {
 	}
 	if coreHistoryCovers(nil) {
 		t.Fatal("no inputs must not count as covered")
+	}
+}
+
+func TestTimingPeakUsesSameBaselineForLiveAndBacktest(t *testing.T) {
+	res := backtest.Result{Config: backtest.Config{Horizons: []int{20}}, BaseRate: []backtest.HStat{{Mean: f64(.02)}},
+		Groups: []backtest.Group{{Source: "thermometer", Period: "all", Side: -1, Horizons: []backtest.HStat{{N: job.TrackMinSamples, Mean: f64(-.01)}}}}}
+	bt, reason := timingBacktest(res, 20)
+	live := job.TrackLiveAgainst(job.TrackLive{N: job.TrackMinSamples, AvgRet: f64(.01)}, f64(.02))
+	if reason != "" || bt == nil || !near(bt.Excess, -.01) || live.AvgExcess == nil || !near(bt.Excess, *live.AvgExcess) || timingOverviewStats(res, "", 20).Verdict != btLose {
+		t.Fatalf("bt=%+v reason=%s live=%+v", bt, reason, live)
 	}
 }
