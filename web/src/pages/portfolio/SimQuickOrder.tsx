@@ -6,7 +6,7 @@ import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { rebalanceProblem } from './simHoldings'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
-import { matchSentence, sellFraction } from './portfolioModel'
+import { matchSentence, orderReady, sellFraction } from './portfolioModel'
 
 /** 地址里的预填：#/portfolio?code=600519&name=贵州茅台（看盘页、选股页“模拟下单”跳过来）。 */
 export function parseSimQuery() {
@@ -41,7 +41,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
   const [open, setOpen] = useState(false)
   const [code, setCode] = useState(() => parseSimQuery().code)
   const [selectedName, setSelectedName] = useState(() => parseSimQuery().name)
-  const [qty, setQty] = useState(100)
+  const [qty, setQty] = useState(0)
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -68,6 +68,9 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
     const syncQuery = () => {
       const parsed = parseSimQuery()
       if (parsed.code) {
+        setQ('')
+        setQty(0)
+        setSide('buy')
         setCode(parsed.code)
         setSelectedName(parsed.name)
         setTimeout(() => secRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120)
@@ -88,11 +91,17 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
 
   useEffect(() => {
     if (!q.trim()) { setHits([]); setOpen(false); return }
-    const t = setTimeout(() => api.searchSecurities(q).then((r) => { setHits(r.items.filter((h) => h.kind !== 'ofund')); setOpen(true) }, () => {}), 220)
-    return () => clearTimeout(t)
+    const controller = new AbortController()
+    const t = setTimeout(() => api.searchSecurities(q, controller.signal).then((r) => {
+      if (controller.signal.aborted) return
+      setHits(r.items.filter((h) => h.kind !== 'ofund'))
+      setOpen(true)
+    }, () => {}), 220)
+    return () => { clearTimeout(t); controller.abort() }
   }, [q])
 
   const submit = async (side: 'buy' | 'sell') => {
+    if (!ready) return
     setBusy(true)
     setFeedback(null)
     try {
@@ -110,14 +119,13 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
       setBusy(false)
     }
   }
-  const ready = !busy && !!code && qty > 0
+  const ready = !busy && orderReady(code, q, qty)
   const canSell = code ? sellable[code] ?? null : null
   return (
     <section ref={secRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
       <div className="panel-head">
         <strong>快捷模拟下单</strong>
         <HelpTip helpKey="sim-quick-order" label="快捷模拟下单" />
-        {code && <span className="tag tag-cold mono">{code} {selectedName}</span>}
         <span className="muted ml-auto text-xs" data-match-date={matchDate || undefined}>{matchSentence(matchDate)}</span>
       </div>
       <div className="ph-quick">
@@ -128,7 +136,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
             placeholder={code ? `已选 ${code}${selectedName ? ' ' + selectedName : ''}，可重新搜索` : '代码 / 名称，如 600519'}
             value={q}
             onFocus={() => hits.length > 0 && setOpen(true)}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setCode(''); setSelectedName(''); setQty(0); setHits([]); setOpen(false); setQ(e.target.value) }}
             className="h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] pr-8 pl-9 text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none"
           />
           {q && (
@@ -142,7 +150,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
                 <li key={h.kind + h.code}>
                   <button
                     type="button"
-                    onClick={() => { setCode(h.code); setSelectedName(h.name || ''); setSide('buy'); setQ(''); setHits([]); setOpen(false) }}
+                    onClick={() => { setCode(h.code); setQty(0); setSelectedName(h.name || ''); setSide('buy'); setQ(''); setHits([]); setOpen(false) }}
                     className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]"
                   >
                     <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
@@ -166,6 +174,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
             ))}
           </div>
         )}
+        {code && <span className="mono text-xs">委托标的 {code} {selectedName}</span>}
         <div className="ph-quick-row">
           <button type="button" className={`btn ${side === 'buy' ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => void submit('buy')}>模拟买入</button>
           <button type="button" className={`btn ${side === 'sell' ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => void submit('sell')}>模拟卖出</button>

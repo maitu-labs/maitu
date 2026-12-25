@@ -289,3 +289,21 @@ test('feed note says the push is down and whether prices still move', () => {
   assert.equal(feedNote(true, true, []), '推送中断，正在重连')
   assert.equal(feedNote(false, true, ['2026-12-21 10:41:07']), '刷新失败，价格停在 10:41:07')
 })
+
+test('source valuation splits money, preserves rates and never offers an account-wide sell', async () => {
+  const { sourceValuation } = await import('./portfolioModel.ts')
+  const row = { qty: 1000, value: 10000, pnl: 1000, dayPnL: 500, pnlPct: 0.1, sellable: 600 }
+  const parts = [300, 700].map(q => sourceValuation(row, q))
+  assert.deepEqual(parts.map(r => [r.qty, r.value, r.pnl, r.dayPnL, r.pnlPct, r.sellable]),
+    [[300, 3000, 300, 150, 0.1, 0], [700, 7000, 700, 350, 0.1, 0]])
+  assert.equal(sourceValuation({ ...row, dayPnL: null }, 300).dayPnL, null)
+  assert.equal(sourceValuation(row, 1100), undefined)
+})
+
+test('manual order requires a confirmed symbol and a positive quantity', async () => {
+  const { orderReady } = await import('./portfolioModel.ts')
+  assert.equal(orderReady('000333', '新', 100), false)
+  assert.equal(orderReady('', '', 100), false)
+  assert.equal(orderReady('600000', '', 0), false)
+  assert.equal(orderReady('600000', '', 100), true)
+})

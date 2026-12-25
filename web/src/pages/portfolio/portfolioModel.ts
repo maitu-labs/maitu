@@ -1,6 +1,6 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
-import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
+import type { RebalanceScopeInfo, SimHoldingOwners, SimLiveRow, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
 import type { HoldingRow } from './simHoldings.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
@@ -78,6 +78,17 @@ export function holdingSources(positions: SimPosition[] | null | undefined, owne
 export function sourceText(parts: SourcePart[] | undefined): string {
   if (!parts?.length) return MANUAL_SOURCE
   return parts.map((p) => p.label).join(' + ')
+}
+
+/** 分组只分摊金额。手工卖单是账户级操作，不能按来源限定。 */
+export function sourceValuation(row: SimLiveRow | undefined, qty: number): SimLiveRow | undefined {
+  if (!row || !(row.qty > 0) || qty > row.qty) return undefined
+  const share = (amount: number | null) => amount == null ? null : amount * qty / row.qty
+  return { ...row, qty, sellable: 0, value: share(row.value), dayPnL: share(row.dayPnL), pnl: share(row.pnl) }
+}
+
+export function orderReady(code: string, query: string, qty: number) {
+  return !!code && !query && qty > 0
 }
 
 export type SourceGroup = { key: string; label: string; manual: boolean; rows: HoldingRow[]; value: number; pnl: number; weight: number | null }
