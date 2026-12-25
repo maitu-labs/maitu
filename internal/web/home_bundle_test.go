@@ -2,14 +2,18 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/job"
 )
 
 // v4 P8：首页一个请求取齐首屏；每一项与单独请求同一路径，失败的项只写 error（前端对这一项回落单独请求）。
@@ -61,16 +65,16 @@ func TestHomeBundle(t *testing.T) {
 	if brief["kind"] != todayBriefKind || brief["configured"] != false || brief["mode"] != "rule" {
 		t.Fatalf("没配模型时今日一句话是规则版：%v", brief)
 	}
-	// 第三行：涨跌榜、异动、值得关注、重要资讯（测试里通达信不可用时这两项写原因或报错，值得关注照常返回）。
+	// 第三行：异动、值得关注、重要资讯和专题数据。
 	lower := getJSON(t, h, cookies, "/api/home/bundle?part=lower").(map[string]any)
 	litems, _ := lower["items"].(map[string]any)
-	if len(litems) != 5 {
-		t.Fatalf("第三行五项（含 T2 今天哪些股票有情况）：%v", litems)
+	if len(litems) != 4 {
+		t.Fatalf("第三行四项（含 T2 今天哪些股票有情况）：%v", litems)
 	}
 	if sit, _ := litems["situations"].(map[string]any)["data"].(map[string]any); sit["available"] != false {
 		t.Fatalf("没装专题数据插件时不可用：%v", sit)
 	}
-	for name, path := range map[string]string{"rank": "/api/tdx/top-board?type=rise&limit=8", "unusual": "/api/tdx/unusual?limit=8&mine=1", "watchworthy": "/api/home/watchworthy",
+	for name, path := range map[string]string{"unusual": "/api/tdx/unusual?limit=8&mine=1", "watchworthy": "/api/home/watchworthy",
 		"news": "/api/news?category=all&collapse=cluster&limit=5&minImportance=2"} {
 		if it, _ := litems[name].(map[string]any); it["path"] != path {
 			t.Fatalf("%s 的 path：%v", name, it)
@@ -111,5 +115,60 @@ func TestHomeBundleRunTimeoutAndPanic(t *testing.T) {
 	}, time.Second)
 	if ok.Error != "" || !strings.Contains(string(ok.Data), `"n":1`) {
 		t.Fatalf("正常项：%+v", ok)
+	}
+}
+
+type homeRankClient struct {
+	fakeTDXClient
+	calls atomic.Int32
+}
+
+func (f *homeRankClient) TopBoard(size uint8) (tdx.TopBoard, error) {
+	f.calls.Add(1)
+	return f.fakeTDXClient.TopBoard(size)
+}
+
+func homeRankFixture(t *testing.T) (*Server, http.Handler, *homeRankClient) {
+	t.Helper()
+	s, h, st := newTestServerWithStore(t)
+	s.home.market.Start(func(func(context.Context)) bool { return true })
+	s.home.loopOnce.Do(func() {})
+	f := &homeRankClient{}
+	f.top.Increase = []tdx.TopBoardItem{{Code: "600519", Market: tdx.MarketSH, Price: 1800, Value: 10}, {Code: "600000", Market: tdx.MarketSH, Price: 10, Value: 3}}
+	s.tdxMonitor = job.NewTDXMonitor(st)
+	s.tdxMonitor.SetNewClient(func() (tdx.MonitorClient, error) { return f, nil })
+	t.Cleanup(s.tdxMonitor.Close)
+	return s, h, f
+}
+
+const homeRankPath = "/api/tdx/top-board?type=rise&limit=8"
+
+func TestHomeLowerSkipsCollapsedRank(t *testing.T) {
+	_, h, f := homeRankFixture(t)
+	cookies := testAdminCookies(t, h)
+	lower := getJSON(t, h, cookies, "/api/home/bundle?part=lower").(map[string]any)
+	items := lower["items"].(map[string]any)
+	if items["rank"] != nil || items["news"].(map[string]any)["data"] == nil || f.calls.Load() != 0 {
+		t.Fatalf("收起时应只取资讯等内容，榜单调用 %d 次: %v", f.calls.Load(), items)
+	}
+	opened := getJSON(t, h, cookies, homeRankPath)
+	if len(listAt("items")(opened)) != 2 || f.calls.Load() != 1 {
+		t.Fatalf("首次展开应只取一次榜单，实际 %d 次: %v", f.calls.Load(), opened)
+	}
+}
+
+func TestHomeRankOnDemandMatchesBundle(t *testing.T) {
+	s, h, _ := homeRankFixture(t)
+	cookies := testAdminCookies(t, h)
+	// 两种路径都读同一份快照，连 asOf、cached、顺序和每个字段一起比较。
+	s.tdxMonitor.TopBoard(t.Context(), "rise", 8)
+	r := httptest.NewRequest(http.MethodGet, "/api/home/bundle?part=lower", nil)
+	old := s.homeBundleRun(r, homeRankPath, s.tdxTopBoard, homeBundleItemTimeout)
+	var want map[string]any
+	if err := json.Unmarshal(old.Data, &want); err != nil || want["available"] != true {
+		t.Fatalf("旧榜单: %+v %v", old, err)
+	}
+	if got := getJSON(t, h, cookies, homeRankPath); !reflect.DeepEqual(got, want) {
+		t.Fatalf("展开后榜单 = %v，旧聚合榜单 = %v", got, want)
 	}
 }
