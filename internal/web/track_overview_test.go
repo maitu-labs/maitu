@@ -328,3 +328,48 @@ func TestTrackOverviewTimingLiveAgainstRandomBuy(t *testing.T) {
 	}
 	t.Fatal("no timing row")
 }
+
+func TestTrackOverviewPositionHitCounts(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ctx := t.Context()
+	p, err := st.ActiveParams(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcomes []store.SignalOutcome
+	for i := range 33 {
+		d := time.Date(2026, 9, 1+i, 8, 0, 0, 0, time.UTC)
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalPosition, Subject: "CN",
+			EmittedAt: d, TradeDate: d.Format(time.DateOnly), ParamsVersion: p.Version(), DedupKey: "pos" + strconv.Itoa(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := store.SignalOutcome{SignalID: id, Horizon: 5, EntryDate: d.Format(time.DateOnly), ExitDate: d.AddDate(0, 0, 7).Format(time.DateOnly)}
+		if i < 30 { // 另三次仓位中性，不参与方向判断。
+			o.Hit = new(i < 11)
+		}
+		outcomes = append(outcomes, o)
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/overview?horizon=5", "", testAdminCookies(t, h), "")
+	var resp struct {
+		Rows []struct {
+			Kind string
+			Live struct{ Matured, HitN, Hits int }
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("overview: %d %v", w.Code, err)
+	}
+	for _, row := range resp.Rows {
+		if row.Kind == store.SignalPosition {
+			if lv := row.Live; lv.Matured != 33 || lv.HitN != 30 || lv.Hits != 11 {
+				t.Fatalf("上线仓位应有 33 次到期，30 次参与，11 次命中，得到 %+v", lv)
+			}
+			return
+		}
+	}
+	t.Fatal("没有仓位建议")
+}

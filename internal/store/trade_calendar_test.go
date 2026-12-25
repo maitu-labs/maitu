@@ -32,6 +32,19 @@ func TestIsTradingDayUsesBuiltInClosureAndPersistsResult(t *testing.T) {
 	}
 }
 
+func TestIsTradingDayReadOnly(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	for date, want := range map[string]bool{"2026-12-26": false, "2026-12-25": true, "2026-10-01": false} {
+		if open, err := s.IsTradingDayReadOnly(ctx, date); err != nil || open != want {
+			t.Fatalf("%s: open=%v, err=%v", date, open, err)
+		}
+	}
+	if days, err := s.TradingCalendar(ctx, "", "2026-12-31"); err != nil || len(days) != 0 {
+		t.Fatalf("只读推算不应补写日历: %v, %v", days, err)
+	}
+}
+
 func TestTradingDaysBetweenReadsWithoutPersistingMissingDates(t *testing.T) {
 	s := openTestStore(t)
 	days, err := s.TradingDaysBetween(t.Context(), "2025-12-29", "2026-01-02")
@@ -124,6 +137,9 @@ func TestApplyOfficialCalendarP10(t *testing.T) {
 	if changed != 28 {
 		// 只有 02-08 有旧行（且状态变化），其余 27 天是新行，合计 28
 		t.Fatalf("changed=%d", changed)
+	}
+	if open, err := s.IsTradingDayReadOnly(ctx, "2027-02-08"); err != nil || !open {
+		t.Fatalf("只读判断应优先使用官方日历: %v, %v", open, err)
 	}
 	if open, _ := s.IsTradingDay(ctx, "2027-02-08"); !open {
 		t.Fatal("官方日历应覆盖内置行")

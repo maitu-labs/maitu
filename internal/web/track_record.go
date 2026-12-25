@@ -279,12 +279,11 @@ func trackBacktestConfig(p engine.Params) backtest.Config {
 }
 
 func runThermometerBacktest(ctx context.Context, s *Server, p engine.Params) (backtest.Result, string) {
-	days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, p)
-	if err != nil || len(days) == 0 {
+	history, _, err := job.Run(ctx, s.store, s.hub, market.CN, p)
+	if err != nil || len(history.Days) == 0 {
 		return backtest.Result{}, "核心指标历史还没同步完，暂时没有回测"
 	}
-	_, events := engine.RunSignals(days, p.SignalRules())
-	res := backtest.Run(days, events, trackBacktestConfig(p))
+	res := backtest.Run(history.Days, history.Events, trackBacktestConfig(p))
 	if res.Days == 0 {
 		return backtest.Result{}, "回测区间内没有数据"
 	}

@@ -608,7 +608,7 @@ func (s *Server) usOvernightItem(ctx context.Context, code, date string, quotes 
 	if q, ok := quotes[code]; ok && q.Date == date && q.PrevClose > 0 {
 		return usOvernightItem{Code: code, Close: q.Price, PrevClose: q.PrevClose, Pct: q.Pct, Date: q.Date}, true
 	}
-	bars, err := s.store.IntlBars(ctx, job.USMarketID, code, "", date)
+	bars, err := s.store.IntlLastTwoBars(ctx, job.USMarketID, code, date)
 	if err != nil || len(bars) < 2 || bars[len(bars)-1].Date != date {
 		return usOvernightItem{}, false
 	}

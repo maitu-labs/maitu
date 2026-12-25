@@ -98,6 +98,7 @@ type Server struct {
 	reauthGate     *passwordGate                     // 已登录后二次确认的并发上限，与登录分开，登录被刷时不受影响
 	checkPassword  func(hash, password []byte) error // bcrypt 校验（测试可替换）
 	loginAudit     loginAudit
+	releaseMu      sync.Mutex
 	trustedProxies []netip.Prefix
 	ai             *ai.Runtime
 	aiTestGate     aiTestGate

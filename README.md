@@ -54,7 +54,7 @@ sleep 5; sudo cat data/setup-token
 ```bash
 (
   set -eu
-  version=v1.0.1
+  version=v1.0.2
   archive="mt_${version}_linux_amd64.tar.gz"
   repo=maitu-labs/maitu
   sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
@@ -85,7 +85,8 @@ sleep 5; sudo cat data/setup-token
 | 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
 | 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
 | 升级 | 先 `docker compose stop` 并备份 `data`，再 `docker compose pull && docker compose up -d` |
-| 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 忘了登录口令 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 恢复备份 | 按[部署说明第 3 节](docs/deploy.md#3-数据备份)操作 |
 | 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
 </details>
@@ -157,11 +158,13 @@ sleep 5; sudo cat data/setup-token
 数据结构升级前，程序会自动备份个人数据（自选、策略、模拟盘、设置等），保留最近两份。[找回个人数据](docs/deploy.md#找回升级前的个人数据)时要用空目录。**想保留行情或退回旧版本，仍须先停机备份整个目录。** 在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu
-sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"  # 需要完整备份时执行
-docker rm maitu
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)" &&  # 需要完整备份时执行
+docker rm maitu &&
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
+
+用 DuckDB 版的，把两处 `latest` 换成 `latest-duckdb`，否则会切错引擎。改过端口、挂载、环境变量的，最后一行换成自己当初的命令。中途报错会停住，数据还在 `data` 里；旧容器还没删的，运行 `docker start maitu` 就能恢复。
 
 备份里有你的 AI 密钥和机器人地址，转存前先加密。恢复整个目录和退回旧版本见[部署说明](docs/deploy.md#3-数据备份)。
 
@@ -247,7 +250,7 @@ sleep 5; sudo cat data/setup-token
 
 **有问题或建议去哪里说？** 点 ⚙ 菜单底部的“反馈问题”，会打开 GitHub 的填写页面，需要 GitHub 账号。只自动带上版本号。需要排查时，可点同一菜单里的“复制诊断信息”，检查后自行粘贴版本、数据库大小、异常项和最近的错误摘要。那里的内容是公开的，不要写口令、密钥和真实持仓。
 
-**数据会传到外面吗？** 程序没有统计和上报。它只会访问数据源、你自己配置的 AI 服务和机器人，以及检查和安装插件时访问 GitHub。用 AI 时，相关的行情、资讯和你的持仓、笔记可能会作为上下文发给那个 AI 服务。
+**数据会传到外面吗？** 程序没有统计和上报。它会访问数据源、你自己配置的 AI 服务和机器人，检查和安装插件时会访问 GitHub。只有打开 ⚙ 菜单时才会向 GitHub 查询主程序最新正式版，24 小时内最多查一次，不发送本机版本或个人数据，可在“系统设置 → 网络”关闭“主程序新版本提示”。用 AI 时，相关的行情、资讯和你的持仓、笔记可能会作为上下文发给那个 AI 服务。
 
 **macOS 或 Windows 上能用 Docker 跑吗？** 应该可以用 Docker Desktop，**但我们没有实测过**。照快速开始做，跳过 `chown` 那一步，令牌直接打开 `data/setup-token` 看。遇到问题欢迎反馈。
 

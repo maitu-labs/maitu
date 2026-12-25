@@ -188,6 +188,8 @@ export type SignalBacktest = {
 /** 上线段：到期样本不足 minSamples 时比率为 null。firstDue 是最早一条记录的预计到期日（未来日历按工作日估算）。 */
 export type SignalLive = {
   since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
+  /** 有方向的到期次数与其中的命中次数。旧响应不含这两个字段。 */
+  hitN?: number; hits?: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
   note?: string; observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
   hitOf?: string; excessOf?: string; maxDDOf?: string
@@ -219,6 +221,7 @@ export type StrategyBacktestSummary = {
   oosCagr: number | null
   oosBenchCagr: number | null
   maxDD: number | null
+  benchMaxDD?: number | null
   trades: number | null
   /** 年化单边换手（成交额 / 净值）。 */
   turnover: number | null
