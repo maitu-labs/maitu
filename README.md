@@ -54,7 +54,7 @@ sleep 5; sudo cat data/setup-token
 ```bash
 (
   set -eu
-  version=v1.0.1
+  version=v1.0.2
   archive="mt_${version}_linux_amd64.tar.gz"
   repo=maitu-labs/maitu
   sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
