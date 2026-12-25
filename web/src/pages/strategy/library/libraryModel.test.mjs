@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { strategyVerdict } from '../../../strategyVerdict.ts'
 import {
-  CORE_BUILTIN_KEYS, backtestEmptyText, backtestSpan, checkText, filterCounts, filterItems, isTemplateBuiltin, liveText, pctText,
+  CORE_BUILTIN_KEYS, backtestSpan, canStartTracking, checkText, filterCounts, filterItems, foldText, isTemplateBuiltin, liveText, pctText,
   sortItems, splitFolded, tradeProfile, summaryBody, staleSummaryText, showStatNow, STAT_NOW_AFTER_MS, pendingCheckText } from './libraryModel.ts'
 
 const bt = (patch = {}) => ({
@@ -18,16 +19,34 @@ const BUILTINS = [
   'builtin:phased-dip', 'builtin:turtle-breakout', 'builtin:dual-ma', 'builtin:a', 'builtin:b', 'builtin:c', 'builtin:rot-1', 'builtin:rot-2', 'builtin:rot-3',
 ].map((key) => item(key))
 
-test('附录 C：默认只摊开 4 条核心内置，其余 9 条模板类内置折叠成一行，我的与 AI 不折叠', () => {
+const AVOID = { backtest: bt({ cagr: 0.01, benchCagr: 0.04 }) }
+
+test('还没有结论时只摊开 4 条核心内置，其余模板类折叠，我的与 AI 不折叠', () => {
   assert.equal(CORE_BUILTIN_KEYS.length, 4)
   const all = [item('cs:1'), item('cs:2', { source: 'ai' }), ...BUILTINS]
   const { shown, folded } = splitFolded(all, 'all', false)
   assert.deepEqual(shown.map((x) => x.key), ['cs:1', 'cs:2', ...CORE_BUILTIN_KEYS])
-  assert.equal(folded.length, 9)
-  assert.ok(folded.every(isTemplateBuiltin))
+  assert.ok(folded.length === 9 && folded.every(isTemplateBuiltin))
   assert.equal(splitFolded(all, 'all', true).folded.length, 0, '展开后全部摊开')
-  assert.equal(splitFolded(filterItems(all, 'builtin'), 'builtin', false).folded.length, 9)
+  assert.match(foldText(folded), /^另有 9 条内置策略（/)
+})
+
+test('有结论后按结论折叠：“不建议”的内置收起；首页在用、绑了模拟盘的、我的和 AI 的始终看得到', () => {
+  const all = [
+    item('builtin:ma200', AVOID), item('builtin:turtle-breakout', { backtest: bt() }), item('builtin:thermo-valuation', { ...AVOID, home: true }),
+    item('builtin:dual-ma', { ...AVOID, bindings: [{ accountId: 1, accountName: 'A', allocPct: 0.3, mode: 'track' }] }), item('cs:1', AVOID), item('cs:2', { ...AVOID, source: 'ai' }),
+  ]
+  const { shown, folded } = splitFolded(all, 'all', false)
+  assert.deepEqual(folded.map((x) => x.key), ['builtin:ma200'])
+  assert.equal(shown.length, 5)
+  assert.equal(foldText(folded), '另有 1 条内置策略不建议（builtin:ma200）')
   assert.equal(splitFolded(filterItems(all, 'user'), 'user', false).folded.length, 0)
+})
+
+test('“开始跟踪”：已经在记录的、只作参照的内置策略不给', () => {
+  assert.equal(canStartTracking(item('builtin:ma200')), true)
+  assert.equal(canStartTracking(item('builtin:ma200', { live: { tracking: true } })), false)
+  assert.equal(canStartTracking(item('builtin:thermo-signal', { kind: 'thermo', copyable: false })), false)
 })
 
 test('筛选计数按来源', () => {
@@ -36,12 +55,17 @@ test('筛选计数按来源', () => {
   assert.deepEqual(filterItems(all, 'ai').map((x) => x.key), ['cs:2'])
 })
 
-test('默认顺序：首页在用 → 有绑定 → 我的 → AI → 内置；内置保持接口顺序', () => {
+test('默认按结论：只供参考 → 暂无结论 → 不建议；同一档里首页在用 → 有绑定 → 我的 → AI → 内置', () => {
   const all = [
     item('builtin:ma200'), item('builtin:thermo-valuation'), item('cs:9', { source: 'ai' }), item('cs:1'),
     item('cs:2', { bindings: [{ accountId: 1, accountName: 'A', allocPct: 0.3, mode: 'track' }] }), item('thermo:x', { home: true, kind: 'thermo' }),
   ]
   assert.deepEqual(sortItems(all, 'default').map((x) => x.key), ['thermo:x', 'cs:2', 'cs:1', 'cs:9', 'builtin:ma200', 'builtin:thermo-valuation'])
+})
+
+test('默认排序先看结论', () => {
+  const all = [item('cs:bad', AVOID), item('cs:none'), item('builtin:ok', { backtest: bt() })]
+  assert.deepEqual(sortItems(all, 'default').map((x) => x.key), ['builtin:ok', 'cs:none', 'cs:bad'])
 })
 
 test('按样本外年化从高到低、按回撤从浅到深；没有数字的沉底', () => {
@@ -53,10 +77,6 @@ test('按样本外年化从高到低、按回撤从浅到深；没有数字的�
 test('卡片文字：回测区间、空态原因、交易画像，不写 0 冒充没有的数', () => {
   assert.equal(backtestSpan(bt()), '回测 2014–2026')
   assert.equal(backtestSpan(null), '回测')
-  assert.equal(backtestEmptyText({ backtest: bt() }), null)
-  assert.equal(backtestEmptyText({ backtest: null }), '尚未回测 · 打开后自动计算')
-  assert.equal(backtestEmptyText({ backtest: null, pending: true }), '尚未回测 · 正在后台计算')
-  assert.equal(backtestEmptyText({ backtest: bt({ available: false, reason: '缺估值数据' }) }), '算不出：缺估值数据')
   assert.equal(tradeProfile(bt()), '调仓 12 次 · 年换手 1.2 倍')
   assert.equal(tradeProfile(bt({ trades: null, turnover: null })), '')
   assert.equal(pctText(0.0512), '+5.1%')
@@ -96,7 +116,6 @@ test('v7-W5：标签已经写了标的时，“名称 + 空格”开头的白话
 })
 
 test('v7-W5：排队时写说明；旧摘要写“数据截至 mm-dd · 正在更新”；30 秒后给“立即计算”', () => {
-  assert.equal(backtestEmptyText({ backtest: null, pending: true, pendingNote: '数据同步进行中，同步完自动计算' }), '尚未回测 · 数据同步进行中，同步完自动计算')
   const old = { available: true, dataTo: '2026-12-17', cagr: 0.05 }
   assert.equal(staleSummaryText({ backtest: old, pending: true }), '数据截至 12-17 · 正在更新')
   assert.equal(staleSummaryText({ backtest: old, pending: true, pendingNote: '数据同步进行中，同步完自动计算' }), '数据截至 12-17 · 数据同步进行中，同步完自动计算')
@@ -119,6 +138,6 @@ test('v7-W5b：多因子等体检结果时写“体检计算中，约几分钟�
 test('规则更新的旧摘要和体检统一提示重算', () => {
   const pendingNote = '规则更新，正在重算'
   const strategy = item('cs:1', { pending: true, pendingNote })
-  assert.equal(backtestEmptyText(strategy), pendingNote)
+  assert.equal(strategyVerdict(strategy).text, pendingNote)
   assert.equal(pendingCheckText(strategy), pendingNote)
 })
