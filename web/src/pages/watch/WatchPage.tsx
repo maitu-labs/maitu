@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
-import { refreshDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
+import { dailyRequests, refreshDaily } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -99,7 +99,7 @@ function useDailySeries(target: Target | null, quoteDay: string) {
   const [series, setSeries] = useState<SecuritySeries | null>(null)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
-  const daily = useRef<AbortController | null>(null)
+  const daily = useRef<ReturnType<typeof dailyRequests> | null>(null)
   const more = useRef({ hasMore: false, busy: false, earliest: '', retryAt: 0 })
   const toast = useToast()
   const kind = target?.kind, code = target?.code, from = target?.tradeFocus?.from
@@ -109,9 +109,9 @@ function useDailySeries(target: Target | null, quoteDay: string) {
     setError('')
     more.current = { hasMore: false, busy: false, earliest: '', retryAt: 0 }
     if (!kind || !code) return
-    const controller = new AbortController()
-    const { signal } = controller
-    daily.current = controller
+    const requests = dailyRequests(`${kind}:${code}`)
+    const { signal } = requests
+    daily.current = requests
     const apply = (r: SecuritySeries) => {
       if (signal.aborted) return
       setSeries(r)
@@ -128,20 +128,16 @@ function useDailySeries(target: Target | null, quoteDay: string) {
       if (!r.needsRefresh || r.dates.length) apply(r)
       if (r.needsRefresh) api.securitySeries(kind, code, { from, signal }).then(apply, (e: Error) => { if (!signal.aborted && !r.dates.length) setError(e.message) })
     }, (e: Error) => { if (!signal.aborted) setError(e.message) })
-    return () => { controller.abort(); daily.current = null }
+    return () => { requests.cancel(); daily.current = null }
   }, [kind, code, from])
   // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
   // 页面开着过夜时，日 K 才不会缺前一天那根。同尾日仅更新衔接标记，图上已有的历史只多不少。
   const latest = useRef<SecuritySeries | null>(null)
   useEffect(() => { latest.current = series })
-  const seenDay = useRef<SeenDay>({ key: '', day: '' })
   useEffect(() => {
     if (!kind || !code) return
-    const { seen, rolled } = rollDay(seenDay.current, `${kind}:${code}`, quoteDay)
-    seenDay.current = seen
-    if (!rolled) return
-    const controller = new AbortController()
-    const { signal } = controller
+    const signal = daily.current?.rollover(quoteDay)
+    if (!signal) return
     const askedFirst = more.current.earliest
     const swap = (r: SecuritySeries) => {
       if (signal.aborted) return
@@ -162,7 +158,6 @@ function useDailySeries(target: Target | null, quoteDay: string) {
       }
       swap(r)
     }).catch(() => {}) // 取不到就维持原样
-    return () => controller.abort()
   }, [kind, code, from, quoteDay])
   const loadOlder = useCallback(() => {
     const m = more.current
