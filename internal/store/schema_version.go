@@ -15,7 +15,13 @@ import (
 // 什么时候加 1：改动会让上一版程序读错或写坏数据时——删改表或列、改主键或约束、改已有字段的含义或单位、一次性改写已有数据。
 // 只新增表或可空列、旧程序不碰也不会出错的，不用加。加 1 以后，部署失败的自动回滚会走“恢复部署前快照”这条路（deploy/deploy.sh），
 // 所以不要顺手加。
-const SchemaVersion = 1
+//
+// 版本记录：
+//
+//	2：首次初始化的全市场日线分两遍取。第一遍做完、第二遍没做完时，每只股票只有最近一年多的日线（stock_list.hist_from
+//	   记着从哪天起是取全的，settings 里的 stocks.long_history_pending 是总开关）。上一版不认得这些记号，会把一年多的
+//	   日线当成完整历史去算广度、回测，之后也只追最新、不再补。结构上只多了可空列，但含义变了，所以加 1 挡住旧版。
+const SchemaVersion = 2
 
 // schemaFingerprint 是建表语句（metaSchema、duckSchema、tickSchema、notifySchema）与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
 // 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。

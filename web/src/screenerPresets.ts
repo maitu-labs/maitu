@@ -75,7 +75,7 @@ export function needsLongHistory(f: Pick<ScreenerFilter, 'kind' | 'pePctMax' | '
 
 /** 历史还在补时的说明（“历史不足”的缺什么一栏、分位列的悬浮提示共用）。 */
 export function historyPendingText(h: HistoryPending): string {
-  return `全市场更早的历史日线还在补（已补全 ${h.done.toLocaleString()} / ${h.total.toLocaleString()} 只），近 5 年估值分位要等它补完`
+  return `历史还在补（更早的历史日线已补全 ${h.done.toLocaleString()} / ${h.total.toLocaleString()} 只），近 5 年估值分位要等它补完`
 }
 
 /** 缺口的白话说明：缺什么、条件里哪些字段用到它。 */

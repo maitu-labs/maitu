@@ -95,6 +95,11 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		var lacking *screenHistoryError
+		if errors.As(err, &lacking) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -165,11 +170,15 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
 	}
-	// 全市场更早的历史还在补：近 5 年估值分位这类要长历史的列和方案，页面写“历史不足”，不当成没有估值。
+	// 长历史还没就绪：近 5 年估值分位这类要长历史的列写“历史不足”；条件用到了它们时 historyLacking 给出原因，
+	// 页面整块显示“历史不足”，不把空结果当成“没有符合条件的”。
 	if s.runner != nil {
 		if pending, deep, all := s.runner.HistoryPending(ctx); pending {
 			response["historyPending"] = map[string]int{"done": deep, "total": all}
 		}
+	}
+	if res.HistoryLacking != "" {
+		response["historyLacking"] = res.HistoryLacking
 	}
 	response["industryCoverage"] = res.IndustryCount
 	if len(res.Excluded) > 0 {

@@ -418,16 +418,20 @@ func CrossCheckIssues(res *CrossCheckResult) CrossCheckIssue {
 
 // StockHealthInput 是全市场日线数据域的输入。
 type StockHealthInput struct {
-	Expected   string
-	Latest     string
-	Listed     int // 证券清单里在市的股票数
-	Covered    int // 有日线的股票数
-	Current    int // 日线已到应有日期的股票数
-	Shallow    int // 只有近期一段日线、更早的历史还没取的股票数（首次初始化第二遍没做完时）
-	HasSource  bool
-	PrevCount  int // 前一交易日有日线的证券数（覆盖率骤降检查）
-	LastCount  int // 应有日期当天有日线的证券数
-	CrossCheck CrossCheckIssue
+	Expected string
+	Latest   string
+	Listed   int // 证券清单里在市的股票数
+	Covered  int // 有日线的股票数
+	Current  int // 日线已到应有日期的股票数
+	// 长历史还没就绪（首次初始化第二遍没做完）：Shallow 是只有近期一段日线的股票数，
+	// ValuationRedo 是日线已补全、估值还没按完整历史重算的股票数。
+	HistoryPending bool
+	Shallow        int
+	ValuationRedo  int
+	HasSource      bool
+	PrevCount      int // 前一交易日有日线的证券数（覆盖率骤降检查）
+	LastCount      int // 应有日期当天有日线的证券数
+	CrossCheck     CrossCheckIssue
 }
 
 // StockHealthDomain 按覆盖率（不是只看最新日期）判断全市场日线。
@@ -456,11 +460,11 @@ func StockHealthDomain(in StockHealthInput) HealthDomain {
 			d.Detail = fmt.Sprintf("%d / %d 只股票的日线已到 %s（%.0f%%，需要 ≥%.0f%%）", in.Current, universe, in.Expected,
 				100*float64(in.Current)/float64(universe), HealthStockCoverageOK*100)
 		}
-	case in.Shallow*20 > in.Covered:
-		// 当天的日线是齐的，但多数股票只有最近一年多：按“到没到最新”看是 100%，其实历史不全。
+	case in.HistoryPending:
+		// 当天的日线是齐的，但长历史还没就绪：按“到没到最新”看是 100%，其实历史不全。
 		d.Status, d.Fix = HealthPartial, fix
-		d.Detail = fmt.Sprintf("%d / %d 只股票的日线已到 %s；其中 %d 只只有最近一年多的日线，更早的历史还在补，回测、因子研究和市场广度要等补完",
-			in.Current, universe, in.Expected, in.Shallow)
+		d.Detail = fmt.Sprintf("%d / %d 只股票的日线已到 %s；历史还在补：%d 只只有最近一年多的日线，%d 只的估值待按完整历史重算。回测、因子研究、市场广度和多年分位要等补完",
+			in.Current, universe, in.Expected, in.Shallow, in.ValuationRedo)
 	default:
 		d.Status = HealthOK
 		d.Detail = fmt.Sprintf("%d / %d 只股票的日线已到 %s", in.Current, universe, in.Expected)

@@ -53,9 +53,42 @@ const (
 )
 
 // ErrHistoryPending 表示全市场更早的历史日线还没补完，要用多年历史的全市场计算现在不能出数。
-type ErrHistoryPending struct{ Shallow, WithBars int }
+// Code 不为空时是单只证券：它本地只有近期一段日线。
+type ErrHistoryPending struct {
+	Shallow, WithBars int
+	Code              string
+}
 
-func (e ErrHistoryPending) Error() string { return store.HistoryPendingReason(e.Shallow, e.WithBars) }
+func (e ErrHistoryPending) Error() string {
+	if e.Code != "" {
+		return e.Code + " 更早的历史日线还没取到（本地只有最近一年多），补完后才能回测；全市场历史补完后会自动补上"
+	}
+	return store.HistoryPendingReason(e.Shallow, e.WithBars)
+}
+
+// IsHistoryPending 判断错误是不是“历史还在补”。这是暂时的状态：调用方不该把它当成算不出来的结果缓存下来。
+func IsHistoryPending(err error) bool {
+	var e ErrHistoryPending
+	return errors.As(err, &e)
+}
+
+// settleLongHistory 检查“长历史还没就绪”能不能清掉（第二遍取完、估值按完整历史重算完）。清掉后选股等自动恢复。
+func (r *Runner) settleLongHistory(ctx context.Context) bool {
+	if r.store == nil {
+		return true
+	}
+	before, _, _, _ := r.store.HistoryPending(ctx)
+	ready, err := r.store.SettleLongHistory(ctx)
+	if err != nil {
+		r.logf("长历史就绪检查失败：%v", err)
+		return false
+	}
+	if ready && before {
+		r.logf("✓ 更早的历史日线已取全、估值已按完整历史重算：回测、因子研究、市场广度和多年分位可以用了")
+		r.stocksUpdated()
+	}
+	return ready
+}
 
 // historyPending 在全市场历史没补完时返回 ErrHistoryPending；查不出来时按“已补完”放行（与这一列出现之前一致）。
 func (r *Runner) historyPending(ctx context.Context) error {
@@ -279,9 +312,9 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	err := r.syncStocks(ctx)
 	// 历史没补完（首次初始化第二遍没做完、数据源又一直取不到）时：广度不算（computeDerived 里判断），
 	// 因子排名等“全市场同步完成”的回调也不触发。
-	deep := err == nil && r.historyPending(ctx) == nil
+	deep := false
 	if err == nil {
-		err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）；历史没补完时里面会跳过
+		deep, err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）；长历史没就绪时里面会跳过
 	}
 	if err == nil {
 		r.valuationAfterSync(ctx) // 个股估值：在因子排名等回调之前，让它们读到当天的 PE / PB
@@ -298,7 +331,7 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 		r.mu.Unlock()
 		r.followAfterRescore(ctx)
 	}
-	if (state == "done" || state == "partial") && deep {
+	if (state == "done" || state == "partial") && deep && err == nil {
 		date := dailySyncDate(r.now())
 		if date != "" && r.IsTradingDay(ctx, date) {
 			r.mu.Lock()
@@ -494,6 +527,13 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool, mo
 			return err
 		}
 		base = &stockCoverage{covered: covered, total: total, empty: empty, asked: r.noteStockAsked}
+	}
+	// 第一遍要只取近期一段了：先把“长历史还没就绪”置上，再去取。先取后置的话，中间重启会留下
+	// 只有一年多日线、却没有任何标记的库。
+	if mode == stockSyncRecent && slices.ContainsFunc(tasks, func(t stockBarTask) bool { return empty[t.code] }) {
+		if err := r.store.MarkLongHistoryPending(saveCtx, r.now()); err != nil {
+			return err
+		}
 	}
 	if listFrom == "" {
 		listFrom = "本地"
@@ -810,9 +850,11 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	state, detail := "done", "派生指标重算完成"
-	if err := r.computeDerived(ctx, true); err != nil {
+	if updated, err := r.computeDerived(ctx, true); err != nil {
 		state, detail = "failed", err.Error()
 		r.logf("✗ %v", err)
+	} else if !updated {
+		state, detail = "partial", "长历史还没就绪，市场广度没有重算"
 	} else {
 		r.score(ctx, &state, &detail)
 		r.followAfterRescore(ctx)
@@ -823,9 +865,10 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 // computeDerived 依次运行全部派生指标（如市场广度），只读本地数据。full=true 时全量重算。
 // 全市场更早的历史日线没补完时不算（沿用已有的结果）：只有一年多的日线算出来的“站上 200 日均线占比”
 // 只有几百天，写进温度会像是正常的数。所有入口（每日同步、完整同步、补缺口、初始化、命令行）都走这里。
-func (r *Runner) computeDerived(ctx context.Context, full bool) error {
+// 返回这次有没有真的算（没算时调用方不该触发“全市场同步完成”的回调，例如因子排名）。
+func (r *Runner) computeDerived(ctx context.Context, full bool) (updated bool, err error) {
 	if !r.historyReadyForDerived(ctx) {
-		return nil
+		return false, nil
 	}
 	for _, d := range derived.All() {
 		r.update(func(s *Status) { s.Phase, s.Current, s.Total, s.Done = "derived", d.Name(), 0, 0 })
@@ -833,8 +876,8 @@ func (r *Runner) computeDerived(ctx context.Context, full bool) error {
 			r.update(func(s *Status) { s.Total, s.Done, s.Current = total, done, d.Name() })
 		}}
 		if err := d.Compute(ctx, env, full); err != nil {
-			return fmt.Errorf("%s：%w", d.Name(), err)
+			return false, fmt.Errorf("%s：%w", d.Name(), err)
 		}
 	}
-	return nil
+	return true, nil
 }

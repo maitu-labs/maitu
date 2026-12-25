@@ -919,22 +919,52 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration, yield <-ch
 }
 
 // initHistory 做一片第二遍（stockSyncDeepen）：把只有近期一段的股票从头取一遍、取场内基金、其余追到最新。
-// 同样分片、可让路、可续传。日线都取完之后，补上了更早历史的股票要把估值从头重算（只读本地数据，
-// 全市场约几分钟）：这一步也在这个阶段里做，一片做不完就“稍后继续”。重算没做完不挡住阶段结束，
-// 标记留在库里，之后每日同步的估值步骤接着算。
+// 同样分片、可让路、可续传。日线都取完之后，把估值按完整历史重算（只读本地数据，不联网），再检查
+// “长历史还没就绪”能不能清掉。日线和重算共用这一片的截止时间：分片是掐着每日同步的时间给的，
+// 各拿一整片的话会压过 17:30。重算没做完、或者清不掉标记时，这个阶段不算完成，按退避重试。
 func (r *Runner) initHistory(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
+	began := time.Now()
 	res := r.initStockPass(ctx, slice, yield, stockSyncDeepen)
-	if res.state != "done" || res.more || r.valuationSource(ctx) == nil {
+	if res.state != "done" || res.more {
 		return res
 	}
-	if redo, err := r.store.ValuationRedoCodes(ctx); err != nil || len(redo) == 0 {
-		return res
+	lh, err := r.store.LongHistoryState(ctx)
+	if err != nil {
+		return phaseResult{state: "partial", detail: err.Error()}
 	}
-	v := r.initValuation(ctx, slice, yield)
-	if v.more {
-		return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；正在把估值按完整历史重算"}
+	if lh.Redo > 0 && r.valuationSource(ctx) != nil {
+		left := slice - time.Since(began)
+		if left < 10*time.Second {
+			return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；下一片把估值按完整历史重算"}
+		}
+		sliceCtx, cancel := context.WithTimeout(ctx, left)
+		defer cancel()
+		if yield != nil {
+			stop := make(chan struct{})
+			defer close(stop)
+			go func() {
+				select {
+				case <-yield:
+					cancel()
+				case <-stop:
+				case <-sliceCtx.Done():
+				}
+			}()
+		}
+		r.update(func(s *Status) { s.Phase = "valuation" })
+		v, err := r.recomputeValuationLocal(sliceCtx, ctx)
+		switch {
+		case err != nil:
+			return phaseResult{state: "partial", progress: v.rows > 0, detail: res.detail + "；估值按完整历史重算出错：" + err.Error()}
+		case ctx.Err() == nil && sliceCtx.Err() != nil:
+			return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；正在把估值按完整历史重算"}
+		}
 	}
-	res.detail += "；估值重算：" + v.detail
+	if !r.settleLongHistory(ctx) {
+		after, _ := r.store.LongHistoryState(ctx)
+		return phaseResult{state: "partial", detail: fmt.Sprintf("%s；还有 %d 只股票只有近期日线、%d 只的估值没按完整历史重算，稍后重试", res.detail, after.Shallow, after.Redo)}
+	}
+	res.detail += "；估值已按完整历史重算"
 	return res
 }
 
@@ -1084,7 +1114,7 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		return phaseResult{state: PhaseSkipped, detail: err.Error() + "；暂不计算广度，每日同步补齐后自动计算"}
 	}
 	state, detail := "done", "市场广度、温度与因子快照已更新"
-	if err := r.computeDerived(ctx, true); err != nil {
+	if _, err := r.computeDerived(ctx, true); err != nil {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	r.score(ctx, &state, &detail)

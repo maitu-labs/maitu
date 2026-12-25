@@ -306,9 +306,12 @@ func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string,
 	if codes, err := r.store.ShallowCodes(ctx); err == nil {
 		shallow = codes[code]
 	}
-	if shallow {
+	if shallow || len(bars) == 0 {
+		// 只有近期一段的、清单里还没有日线的（例如第一遍不取的场内基金）都从全市场同步的起点取到最新：
+		// 取下来就算“历史取全了”。从 2010 年取的话，取完马上又被判成只有近期一段，回测照样被拒、重试还要再取。
+		shallow = true
 		from, end = stockFetchFrom, datasource.LatestFinalDate(r.now())
-	} else if len(bars) > 0 {
+	} else {
 		last := bars[len(bars)-1].Date
 		if last >= end {
 			return bars, nil
@@ -334,7 +337,7 @@ func (r *Runner) codeHistoryPending(ctx context.Context, code string) error {
 	if err != nil || !codes[code] {
 		return nil
 	}
-	return fmt.Errorf("%s 更早的历史日线还没取到（本地只有最近一年多），补完后才能回测；全市场历史补完后会自动补上", code)
+	return ErrHistoryPending{Code: code}
 }
 
 func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {

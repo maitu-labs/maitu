@@ -352,8 +352,9 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 			} else {
 				r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
 			}
+			derivedUpdated := false
 			if err == nil {
-				err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
+				derivedUpdated, err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
 			}
 			if err == nil && len(r.runtime(ctx).stocks) > 0 {
 				r.valuationAfterSync(ctx)
@@ -365,7 +366,8 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 				}
 				detail += "；市场广度失败"
 			} else {
-				breadthUpdated = true
+				// 广度真的重算了才算“全市场同步完成”：长历史没就绪时跳过了，不能去触发因子排名。
+				breadthUpdated = derivedUpdated
 			}
 		} else if len(r.runtime(ctx).stocks) > 0 {
 			r.logf("个股日线尚未回填，跳过市场广度（在数据页点击“回填市场广度”）")

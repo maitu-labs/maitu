@@ -215,6 +215,7 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 		return res, err
 	}
 	res.complete = ctx.Err() == nil && res.pending == 0 && res.filesFailed == 0 && res.sharesFailed == 0
+	r.settleLongHistory(saveCtx) // 估值按完整历史重算完了的话，长历史就绪
 	r.logf("✓ 个股估值：%s，耗时 %v", res.summary(), r.now().Sub(began).Round(time.Second))
 	return res, nil
 }
@@ -503,6 +504,19 @@ func (r *Runner) syncShares(ctx, saveCtx context.Context, src ds.ValuationSource
 	wg.Wait()
 	flush()
 	return saveErr
+}
+
+// recomputeValuationLocal 只做估值计算这一步：不取财报清单、不补股本，只读本地数据。首次初始化第二遍把日线取完后用它
+// 把估值按完整历史重算；财报没下齐过时不做首次计算（与 syncFinFiles 的口径一致）。返回还没算完的股票数。
+func (r *Runner) recomputeValuationLocal(ctx, saveCtx context.Context) (valuationResult, error) {
+	var res valuationResult
+	targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
+	if err != nil {
+		return res, err
+	}
+	complete, _ := r.store.Setting(saveCtx, settingFinFilesComplete)
+	err = r.computeValuation(ctx, saveCtx, targets, false, complete != "", &res)
+	return res, err
 }
 
 // computeValuation 逐批计算并写入。finOK=false（财报文件没下全）时不做首次计算，只续算已有估值的股票。

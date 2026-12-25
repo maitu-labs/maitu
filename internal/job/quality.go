@@ -372,7 +372,7 @@ func (r *Runner) StartRepairCrossCheck(source string, gapCodes, recheck []string
 		if src != nil && len(gapCodes) > 0 {
 			n, err := r.gapFill(ctx, src, gapCodes)
 			if err == nil && n > 0 {
-				err = r.computeDerived(ctx, true)
+				_, err = r.computeDerived(ctx, true)
 			}
 			if err != nil {
 				r.logf("✗ 补缺口：%v", err)
@@ -419,7 +419,7 @@ func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 		state, detail := "done", "补缺口完成"
 		n, err := r.gapFill(ctx, src, codes)
 		if err == nil && n > 0 {
-			err = r.computeDerived(ctx, true)
+			_, err = r.computeDerived(ctx, true)
 		}
 		if err != nil {
 			state, detail = "failed", err.Error()

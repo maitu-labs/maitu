@@ -138,7 +138,8 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	shallow, err := s.ShallowCodes(ctx)
+	// 长历史没就绪时一律不出近 5 年分位：一年多的估值算出来的不是“5 年分位”。
+	longHistory, err := s.LongHistoryState(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -264,8 +265,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 				v := math.Round(ea.totalMV.Float64/1e8*100) / 100
 				row.TotalMV = &v
 			}
-			// 只有近期一段日线的股票：估值也只有那一段，算出来的不是“近 5 年分位”，不出数。
-			if shallow[row.Code] {
+			if longHistory.Pending {
 				ea.peN, ea.pbN = 0, 0
 			}
 			if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {

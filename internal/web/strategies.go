@@ -1219,9 +1219,11 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if ctx.Err() != nil {
 		return
 	}
-	if errors.Is(err, job.ErrComputeBusy) {
+	if errors.Is(err, job.ErrComputeBusy) || job.IsHistoryPending(err) {
+		// 没轮到、或者历史还在补，都不是算不出来：不写结果，下次打开策略库重新排。
+		// 历史还在补时写了“不可用”的话，补的是旧日线、最新日期不变，这张卡片就再也不会重算。
 		log.Printf("web: strategy stat %s: %v", j.key, err)
-		return // 没轮到不是算不出来：不写结果，下次打开策略库重新排
+		return
 	}
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}

@@ -45,5 +45,5 @@ test('long-history fields are told apart so the page can say 历史不足 while 
   assert.equal(needsLongHistory({ kind: 'stock', pePctMax: '', pbPctMax: '' }), false, 'market cap, PE and PB need no multi-year history')
   assert.equal(needsLongHistory({ kind: 'fund', pePctMax: '20', pbPctMax: '' }), false)
   assert.equal(needsLongHistory(findPreset('low-pct').patch), true, '“估值在自己 5 年低位”')
-  assert.equal(historyPendingText({ done: 1200, total: 5200 }), '全市场更早的历史日线还在补（已补全 1,200 / 5,200 只），近 5 年估值分位要等它补完')
+  assert.equal(historyPendingText({ done: 1200, total: 5200 }), '历史还在补（更早的历史日线已补全 1,200 / 5,200 只），近 5 年估值分位要等它补完')
 })

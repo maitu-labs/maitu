@@ -354,13 +354,13 @@ func TestStockHealthDomainFlagsShallowHistory(t *testing.T) {
 	if d := StockHealthDomain(in); d.Status != HealthOK {
 		t.Fatalf("历史完整时：%+v", d)
 	}
-	in.Shallow = 5200
+	in.HistoryPending, in.Shallow = true, 5200
 	d := StockHealthDomain(in)
-	if d.Status != HealthPartial || !strings.Contains(d.Detail, "只有最近一年多的日线") || d.Fix == nil || d.Fix.Action != "sync.stocks" {
-		t.Fatalf("只有近期一段时应是部分完成并写明原因：%+v", d)
+	if d.Status != HealthPartial || !strings.Contains(d.Detail, "5200 只只有最近一年多的日线") || d.Fix == nil || d.Fix.Action != "sync.stocks" {
+		t.Fatalf("长历史没就绪时应是部分完成并写明原因：%+v", d)
 	}
-	in.Shallow = 200 // 不到 5%：个别当晚才补的股票不算
-	if d := StockHealthDomain(in); d.Status != HealthOK {
-		t.Fatalf("个别股票只有近期一段：%+v", d)
+	in.Shallow, in.ValuationRedo = 0, 3100 // 日线补完了、估值还在重算：仍然没就绪
+	if d := StockHealthDomain(in); d.Status != HealthPartial || !strings.Contains(d.Detail, "3100 只的估值待按完整历史重算") {
+		t.Fatalf("估值重算中：%+v", d)
 	}
 }

@@ -154,6 +154,11 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if err != nil || stats.Last < date {
 		return 0, err // 全市场日线还没到当天
 	}
+	// 长历史没就绪（首次安装的第二遍没做完）：估值分位、场内基金都还不全，这时留档会漏掉用到它们的预设，
+	// 或者记下一份只在部分股票里选出来的前十。不记，也不写“当天已完成”，就绪后的下一轮补上。
+	if t.runner.historyPending(ctx) != nil {
+		return 0, nil
+	}
 	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
 	if err != nil {
 		return 0, err

@@ -129,13 +129,33 @@ type screenResult struct {
 	NoIndustry    int           // 有排除条件时，命中的股票里没有行业信息、因此保留的只数
 	Pricing       screenPricing
 	NoData        []string // 条件选了、但本地一只都没有的上市板块名称（例如还没有北交所日线）
+	// HistoryLacking 不为空：长历史还没就绪，条件里用到了要多年历史的字段，这次的结果不能当“没有符合条件的”。
+	HistoryLacking string
 }
+
+// screenHistoryError：长历史还没就绪，这次筛选给不了（例如历史截面）。Error() 是给用户看的话。
+type screenHistoryError struct{ reason string }
+
+func (e *screenHistoryError) Error() string { return e.reason }
 
 // runScreen 执行筛选（未排序）：选股页与 AI / MCP 的 query_screener 共用。asOf 非空时看历史截面，价格就是那天的收盘价。
 // 行业 / 板块不存在时返回 *store.BoardNotFoundError。
 func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh bool) (*screenResult, error) {
 	res := &screenResult{}
 	var err error
+	// 长历史没就绪（首次安装的第二遍没做完）：历史截面只会在已经补齐的那部分股票里选，还照算之后的收益，不能给；
+	// 用到近 5 年分位的条件也筛不了。选股页和 AI / MCP 的 query_screener 都走这里。
+	if s.runner != nil {
+		if pending, deep, total := s.runner.HistoryPending(ctx); pending {
+			reason := store.HistoryPendingReason(total-deep, total)
+			if asOf != "" {
+				return nil, &screenHistoryError{reason: "历史截面要用完整的历史日线。" + reason}
+			}
+			if filter.PEPctMax != nil || filter.PBPctMax != nil {
+				res.HistoryLacking = "条件用到了近 5 年估值分位。" + reason
+			}
+		}
+	}
 	if asOf != "" {
 		began := time.Now()
 		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)

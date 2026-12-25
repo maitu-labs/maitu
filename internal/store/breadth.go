@@ -437,12 +437,69 @@ func (s *Store) HistoryProgress(ctx context.Context, funds bool) (deep, total in
 	return deep, total, err
 }
 
-// HistoryPending 报告全市场个股的更早历史是不是还没补完：只有近期一段的股票超过 5%。
-// 这时凡是要用多年历史的全市场计算（广度、因子、全市场回测、多年分位）都不能出数。
-// 容忍 5% 与全市场同步容忍的失败比例一致：个别新加进来、当晚才补的股票不应该把这些功能全部拦住。
+// settingLongHistoryPending：“长历史还没就绪”的标记，值是置上的时间。首次初始化第一遍开始只取近期日线时置上；
+// 第二遍把更早的历史取完、估值也按完整历史重算成功之后才清掉（SettleLongHistory）。没有这个标记就是就绪：
+// 已经完成初始化的老实例从来没有它，不受影响。
+//
+// 这是全站唯一的判断：置着的时候，凡是要用多年历史的（多年分位及用到它的筛选、历史截面、回测、因子研究、
+// 市场广度、上线留档）都不出数，只放行确实只用近期数据的（当日行情、近期涨跌、市值、当日 PE / PB、
+// 200 日均线、近一年内的选股条件）。
+const settingLongHistoryPending = "stocks.long_history_pending"
+
+// LongHistory 是长历史补到哪了：Pending 为总开关；Shallow / WithBars 是只有近期一段的 / 有日线的股票数，
+// Redo 是日线已补全、估值还没按完整历史重算的股票数（都只数股票，基金不参与估值）。
+type LongHistory struct {
+	Pending                 bool
+	Shallow, WithBars, Redo int
+}
+
+// LongHistoryState 读出长历史的状态。
+func (s *Store) LongHistoryState(ctx context.Context) (LongHistory, error) {
+	var out LongHistory
+	flag, err := s.Setting(ctx, settingLongHistoryPending)
+	if err != nil {
+		return out, err
+	}
+	out.Pending = flag != ""
+	if out.Shallow, out.WithBars, err = s.HistoryCoverage(ctx, false); err != nil {
+		return out, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_list WHERE val_redo=1 AND kind='stock' AND delisted=0`).Scan(&out.Redo)
+	return out, err
+}
+
+// MarkLongHistoryPending 置上“长历史还没就绪”（已经置着就不动）。
+func (s *Store) MarkLongHistoryPending(ctx context.Context, now time.Time) error {
+	if flag, err := s.Setting(ctx, settingLongHistoryPending); err != nil || flag != "" {
+		return err
+	}
+	if err := s.SetSetting(ctx, settingLongHistoryPending, ts(now)); err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx, 0)
+}
+
+// SettleLongHistory 在标记置着时检查能不能清掉：只有近期一段的股票、估值待重算的股票都不超过 5%
+// （与全市场同步容忍的失败比例一致：个别数据源取不到、缺股本的股票不应该让全站一直等）。
+// 返回现在是不是就绪。清掉时选股快照的版本加一，按完整历史重新出分位。
+func (s *Store) SettleLongHistory(ctx context.Context) (bool, error) {
+	lh, err := s.LongHistoryState(ctx)
+	if err != nil || !lh.Pending {
+		return err == nil, err
+	}
+	if lh.Shallow*20 > lh.WithBars || lh.Redo*20 > lh.WithBars {
+		return false, nil
+	}
+	if err := s.SetSetting(ctx, settingLongHistoryPending, ""); err != nil {
+		return false, err
+	}
+	return true, s.bumpScreenerDataVersion(ctx, 0)
+}
+
+// HistoryPending 报告长历史是不是还没就绪（见 settingLongHistoryPending），以及只有近期一段的 / 有日线的股票数。
 func (s *Store) HistoryPending(ctx context.Context) (pending bool, shallow, withBars int, err error) {
-	shallow, withBars, err = s.HistoryCoverage(ctx, false)
-	return err == nil && shallow*20 > withBars, shallow, withBars, err
+	lh, err := s.LongHistoryState(ctx)
+	return lh.Pending, lh.Shallow, lh.WithBars, err
 }
 
 // ShallowCodes 返回只有近期一段日线的证券代码。
@@ -501,7 +558,10 @@ func (s *Store) ClearValuationRedo(ctx context.Context, codes []string) error {
 
 // HistoryPendingReason 是历史没补完时给用户看的一句话。
 func HistoryPendingReason(shallow, withBars int) string {
-	return fmt.Sprintf("全市场更早的历史日线还在补（%d / %d 只已补全），现在本地只有最近一年多的日线，补完后才能算", withBars-shallow, withBars)
+	if shallow == 0 && withBars > 0 {
+		return "历史还在补：更早的历史日线已经取完，估值正在按完整历史重算，算完后才能用"
+	}
+	return fmt.Sprintf("历史还在补：全市场更早的历史日线已补全 %d / %d 只，现在本地只有最近一年多的日线，补完后才能用", withBars-shallow, withBars)
 }
 
 func (s *Store) BreadthStates(ctx context.Context) (map[string]string, error) {

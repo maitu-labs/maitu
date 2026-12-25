@@ -49,6 +49,8 @@ export type ScreenerResp = {
   valuationSource?: boolean
   /** 全市场更早的历史日线还在补（首次安装的第二遍）：这时近 5 年分位这类要长历史的列和方案写“历史不足”。 */
   historyPending?: { done: number; total: number }
+  /** 长历史还没就绪、条件又用到了要多年历史的字段（近 5 年分位）时的原因；这时结果为空不代表没有符合条件的。 */
+  historyLacking?: string
   industryCoverage?: number; boardNote?: string
   industry?: BoardInfo; board?: BoardInfo
   /** 按条件去掉的行业 / 概念；noIndustry 是命中的股票里没有行业信息、因此保留的只数。 */
