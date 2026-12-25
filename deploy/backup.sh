@@ -28,9 +28,13 @@ acquire_lock
 [[ -d "$DATA_DIR" ]] || die "数据目录 $DATA_DIR 不存在"
 install -d -m 700 "$BACKUP_DIR"
 
-ts="$(date +%Y%m%d-%H%M%S)"
-archive="$BACKUP_DIR/$kind-$ts.tar.zst"
-[[ ! -e "$archive" ]] || die "同一秒已有备份，未覆盖 $archive"
+# 连续部署可能落在同一秒。持锁等到文件名可用，避免覆盖前一次快照。
+while true; do
+	ts="$(date +%Y%m%d-%H%M%S)"
+	archive="$BACKUP_DIR/$kind-$ts.tar.zst"
+	[[ ! -e "$archive" && ! -L "$archive" ]] && break
+	sleep 1
+done
 command -v sqlite3 >/dev/null || die "需要 sqlite3 才能检查备份"
 stage="$(mktemp -d "$BACKUP_DIR/.staging-$kind-$ts.XXXXXX")"
 restart_image=""

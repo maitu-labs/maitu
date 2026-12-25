@@ -265,7 +265,6 @@ new_case ok
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "正常的库备份" 0 "$?"
 check "正常的库不告警" 0 "$(grep -c 'WARN' "$sbx/out.log")"
-sleep 1 # 归档名精确到秒
 sqlite3 "$sbx/home/data/mt.db" "INSERT INTO meta VALUES('schema_upgrading_to','2');"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "升级到一半的库照常备份" 0 "$?"
@@ -409,6 +408,35 @@ new_case ok
 touch "$sbx/state/start_unhealthy"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "每日备份重启不健康" 1 "$?"
+
+# 16. 两次部署前备份固定在同一秒。只有持锁等待一秒，假时钟才会走到下一秒。
+new_case ok
+echo 20261225-120000 >"$sbx/state/clock"
+cat >"$sbx/bin/date" <<'EOS'
+#!/usr/bin/env bash
+if [[ "$1" == +%Y%m%d-%H%M%S ]]; then
+	cat "$SBX/state/clock"
+else
+	exec /bin/date "$@"
+fi
+EOS
+cat >"$sbx/bin/sleep" <<'EOS'
+#!/usr/bin/env bash
+[[ "$1" == 1 && "$(cat "$SBX/state/clock")" == 20261225-120000 ]] || exit 1
+if flock -n "$SBX/home/.lock" true; then exit 1; fi
+echo 20261225-120001 >"$SBX/state/clock"
+EOS
+chmod 755 "$sbx/bin/date" "$sbx/bin/sleep"
+for second in 0 1; do
+	echo "$second" >"$sbx/home/data/marker"
+	made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
+	check "同秒备份 $second：退出码" 0 "$?"
+	check "同秒备份 $second：归档路径" "$sbx/home/backup/predeploy-20261225-12000$second.tar.zst" "$made"
+done
+for second in 0 1; do
+	snap="$sbx/home/backup/predeploy-20261225-12000$second.tar.zst"
+	check "同秒备份 $second：内容独立" "$second" "$(tar --zstd -xOf "$snap" ./marker)"
+done
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
