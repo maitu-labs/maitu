@@ -286,7 +286,7 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 }
 
 // ImportParquetSnapshot 从本地 data/snapshots/<name> 快速导入 Parquet 数据包并自动补齐证券列表元数据。
-func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time.Time) (map[string]int, error) {
+func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time.Time) (imported map[string]int, err error) {
 	if !SnapshotSupported {
 		return nil, errSnapshotNeedsDuckDB
 	}
@@ -305,7 +305,14 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 
-	imported := map[string]int{}
+	imported = map[string]int{}
+	// 各表独立提交，后续导入失败也要让已写入的日线或估值生效。
+	changed := false
+	defer func() {
+		if changed {
+			err = errors.Join(err, s.bumpScreenerDataVersion(ctx, 0))
+		}
+	}()
 	for _, tbl := range parquetTables {
 		pFile := filepath.Join(dir, tbl.name+".parquet")
 		if _, err := os.Stat(pFile); err != nil {
@@ -315,6 +322,9 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet('%s') ON CONFLICT (%s) DO NOTHING", tbl.name, escaped, tbl.pk)
 		if _, err := s.duck.ExecContext(ctx, q); err != nil {
 			return imported, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
+		}
+		if tbl.name == "stock_bar" || tbl.name == "stock_daily_ext" {
+			changed = true
 		}
 		var cnt int
 		_ = s.duckRead.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM read_parquet('%s')", escaped)).Scan(&cnt)
