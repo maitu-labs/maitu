@@ -53,7 +53,7 @@ export type AppConfigSaveResp = { ok: boolean; config: AppConfig; hotApplied?: s
 export type AuditEntry = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }
 
 export type WorkspaceGroup = 'strategies' | 'rotations' | 'params' | 'portfolios' | 'watchlist' | 'presets' | 'alerts' | 'notes'
-export type WorkspaceImportReport = { skippedBindings?: number; incompletePresets?: number; groups: Partial<Record<WorkspaceGroup | 'thermoStrategies', { added: number; skipped: number; unlinked?: number }>>; confirm: string }
+export type WorkspaceImportReport = { thermoWarnings?: string[]; skippedBindings?: number; incompletePresets?: number; groups: Partial<Record<WorkspaceGroup | 'thermoStrategies', { added: number; skipped: number; unlinked?: number }>>; confirm: string }
 
 // ---- v4 P3：设置项即时生效（PATCH /api/config）----
 /** JSON Merge Patch：字段名与 AppConfig 一致，只能含白名单路径（见 internal/web/config_patch.go）。 */

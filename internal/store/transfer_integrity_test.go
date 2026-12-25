@@ -220,6 +220,207 @@ func TestTransferHistory(t *testing.T) {
 	}
 }
 
+func TestTransferLegacyReusedVersion(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	first := engine.CalibratedParams()
+	first.CheapBelow = 21
+	current := first
+	current.CheapBelow++
+	key := StrategyKeyThermo + first.Version()
+	const name = "改名后的 A"
+	b := WorkspaceBackup{SchemaVersion: 1, Params: []WorkspaceParams{
+		{Name: "A 首版", Params: first, Strategy: "B", Hidden: true},
+		{Name: "原参数名", Params: current, Strategy: name},
+	}, SimBindings: []WorkspaceBinding{{AccountName: "账户", StrategyName: name, StrategyKey: key, AllocPct: 1, Mode: SimFollowProposal}}}
+	account := SimAccount{Name: "账户", Cash: 10000, Start: "2026-01-01", Params: sim.DefaultParams()}
+	for _, order := range []string{"B-first", "A-first"} {
+		for _, where := range []string{"empty", "original"} {
+			t.Run(order+"/"+where, func(t *testing.T) {
+				s := openTemp(t)
+				if _, err := s.CreateSimAccount(ctx, account, now); err != nil {
+					t.Fatal(err)
+				}
+				var bSID string
+				if where == "original" {
+					if err := s.SaveParams(ctx, "A 首版", first, false, now); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.syncThermoStrategies(ctx); err != nil {
+						t.Fatal(err)
+					}
+					renamed := name
+					if _, err := s.UpdateThermoStrategy(ctx, first.Version(), &renamed, &current, "", now); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					bSID, err = s.CreateThermoStrategy(ctx, "B", first, nil, now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := s.SetStrategyHidden(ctx, StrategyKeyThermo+bSID, true, now); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.ReplaceSimBindings(ctx, 1, []SimBinding{{StrategyKey: key, AllocPct: 1, Mode: SimFollowProposal}}, now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for i := range 2 {
+					want := 0
+					if i == 0 && where == "empty" {
+						want = 2
+					}
+					pv := restoreLegacyWorkspace(t, s, b, now)
+					if c := pv.Groups["thermoStrategies"]; c.Added != want || c.Skipped != 2-want || pv.SkippedBindings != 0 {
+						t.Fatal(pv)
+					}
+					list, err := s.ThermoStrategies(ctx)
+					if err != nil || len(list) != 2 {
+						t.Fatalf("expected two strategies, got %d: %v", len(list), err)
+					}
+					for _, v := range list {
+						switch v.Name {
+						case name:
+							if v.SID != first.Version() || v.Version != current.Version() {
+								t.Fatal("A lost identity")
+							}
+						case "B":
+							if v.SID == first.Version() || v.Version != first.Version() || (bSID != "" && v.SID != bSID) {
+								t.Fatal("B reused or changed identity")
+							}
+							bSID = v.SID
+						default:
+							t.Fatal(v.Name)
+						}
+					}
+					bindings, err := s.SimBindings(ctx, 1)
+					hidden, _ := s.HiddenStrategies(ctx)
+					if err != nil || len(bindings) != 1 || bindings[0].StrategyKey != key || !hidden[StrategyKeyThermo+bSID] || hidden[key] {
+						t.Fatalf("bindings=%+v hidden=%v err=%v", bindings, hidden, err)
+					}
+					if history, err := s.StrategyVersions(ctx, key, ""); err != nil || len(history) != 2 {
+						t.Fatalf("A history=%d: %v", len(history), err)
+					}
+				}
+			})
+		}
+		b.Params[0], b.Params[1] = b.Params[1], b.Params[0]
+	}
+}
+
+func restoreLegacyWorkspace(t *testing.T, s *Store, b WorkspaceBackup, now time.Time) WorkspaceReport {
+	t.Helper()
+	ctx := t.Context()
+	pv, err := s.RestoreWorkspace(ctx, b, nil, true, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := s.RestoreWorkspace(ctx, b, nil, false, pv.Confirm, now)
+	if err != nil || mustJSON(merged) != mustJSON(pv) {
+		t.Fatalf("preview=%+v merged=%+v err=%v", pv, merged, err)
+	}
+	if err := s.syncThermoStrategies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return pv
+}
+
+func TestTransferLegacyDeletedAndRecreated(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	s := openTemp(t)
+	p := engine.CalibratedParams()
+	p.CheapBelow = 23
+	if err := s.SaveParams(ctx, "已删除", p, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.syncThermoStrategies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteThermoStrategy(ctx, p.Version()); err != nil {
+		t.Fatal(err)
+	}
+	b := WorkspaceBackup{SchemaVersion: 1, Params: []WorkspaceParams{{Name: "原参数名", Strategy: "重建", Params: p}}}
+	for range 2 {
+		restoreLegacyWorkspace(t, s, b, now)
+		list, err := s.ThermoStrategies(ctx)
+		if err != nil || len(list) != 1 || list[0].Name != "重建" || list[0].SID == p.Version() {
+			t.Fatalf("deleted identity reused: %d %v", len(list), err)
+		}
+	}
+}
+
+func TestTransferLegacyPartialRestore(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	p := engine.CalibratedParams()
+	p.CheapBelow = 23
+	q := p
+	q.CheapBelow++
+	key := StrategyKeyThermo + p.Version()
+	binding := WorkspaceBinding{StrategyKey: key, StrategyName: "可确认", AccountName: "账户", Mode: SimFollowProposal, AllocPct: 0.5}
+	for _, problem := range []string{"shared", "ambiguous", "invalid-name", "invalid-params", "invalid-binding", "renamed", "deleted"} {
+		t.Run(problem, func(t *testing.T) {
+			s := openTemp(t)
+			if _, err := s.CreateSimAccount(ctx, SimAccount{Name: "账户", Cash: 10000, Start: "2026-01-01", Params: sim.DefaultParams()}, now); err != nil {
+				t.Fatal(err)
+			}
+			b := WorkspaceBackup{SchemaVersion: 1, Params: []WorkspaceParams{{Name: "参数", Strategy: binding.StrategyName, Params: p}}, SimBindings: []WorkspaceBinding{binding}}
+			other := WorkspaceBinding{StrategyKey: StrategyKeyThermo + q.Version(), StrategyName: "另一策略", AccountName: "账户", Mode: SimFollowProposal, AllocPct: 0.5}
+			switch problem {
+			case "shared": // 同版多策略只有一个名称留在旧参数行里。
+				b.SimBindings = append(b.SimBindings, other)
+			case "ambiguous": // 同名同版但两个不同的跟踪键，不能猜测应绑哪一个。
+				b.Params = append(b.Params, WorkspaceParams{Name: "另一个", Strategy: other.StrategyName, Params: q})
+				third := other
+				third.StrategyKey = StrategyKeyThermo + "123456789abc"
+				b.SimBindings = append(b.SimBindings, other, third)
+			case "invalid-name":
+				b.Params = append(b.Params, WorkspaceParams{Name: "另一个", Strategy: strings.Repeat("长", 41), Params: q})
+			case "invalid-params":
+				b.Params = append(b.Params, WorkspaceParams{Name: "无效", Strategy: "无效参数"})
+			case "invalid-binding":
+				other.Mode = "invalid"
+				b.SimBindings = append(b.SimBindings, other)
+			case "renamed", "deleted":
+				if err := s.SaveParams(ctx, "已改名", q, false, now); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.syncThermoStrategies(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if problem == "deleted" {
+					if err := s.DeleteThermoStrategy(ctx, q.Version()); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.CreateThermoStrategy(ctx, other.StrategyName, q, nil, now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b.Params = append(b.Params, WorkspaceParams{Name: "另一个", Strategy: other.StrategyName, Params: q})
+				b.SimBindings = append(b.SimBindings, other)
+			}
+			for range 2 {
+				pv := restoreLegacyWorkspace(t, s, b, now)
+				if len(pv.ThermoWarnings) == 0 {
+					t.Error("missing recovery explanation")
+				}
+				if pv.SkippedBindings != len(b.SimBindings)-1 {
+					t.Errorf("wrong skipped bindings: %+v", pv)
+				}
+				got, err := s.SimBindings(ctx, 1)
+				if err != nil || len(got) != 1 || got[0].StrategyKey != key {
+					t.Fatalf("unexpected bindings %+v: %v", got, err)
+				}
+				want := 1
+				if problem == "renamed" || problem == "deleted" || problem == "ambiguous" {
+					want = 2
+				}
+				if list, err := s.ThermoStrategies(ctx); err != nil || len(list) != want {
+					t.Fatalf("identities %d, want %d: %v", len(list), want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestTransferLegacyUnknownHistory(t *testing.T) {
 	ctx, now := t.Context(), time.Now()
 	dst := openTemp(t)
