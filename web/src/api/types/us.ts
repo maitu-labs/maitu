@@ -21,7 +21,7 @@ export type USQuote = {
 }
 export type USBadge = { kind: 'license' | 'delayed'; text: string; title: string }
 /** GET /api/us/status：installed=false 时前端隐藏全部美股入口。 */
-export type USStatus = { installed: boolean; source?: string; dataLicense?: string; lastSync?: string; syncError?: string; metaDiffs?: string[]; today?: USSessionToday }
+export type USStatus = { installed: boolean; source?: string; dataLicense?: string; lastSync?: string; syncError?: string; metaDiffs?: string[]; today?: USSessionToday; nextSpecialDay?: USSessionToday }
 /** 美股日 K：日期为美东当地日期，价格按拆股前复权。 */
 export type USDaily = { code: string; dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[]; adjusted: string; splits?: { date: string; ratio: number; estimated?: boolean }[]; note?: string }
 export type USIntradayBar = { t: number; o: number; h: number; l: number; c: number; v: number }
