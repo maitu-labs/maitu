@@ -1,4 +1,4 @@
-// Package ws 提供零外部依赖的最小 RFC 6455 WebSocket 客户端（支持 ws/wss 与 HTTP 代理 CONNECT 隧道）。
+// Package ws 提供零外部依赖的最小 RFC 6455 WebSocket 客户端（支持 ws/wss 与 HTTP/HTTPS 代理 CONNECT 隧道）。
 // 用于连接币安现货 bookTicker 与 Polymarket CLOB 实时盘口推送。
 package ws
 
@@ -31,7 +31,7 @@ type Conn struct {
 	closed  bool
 }
 
-// Dial 建立 WebSocket 连接；proxyURL 非空时经 HTTP CONNECT 隧道连接（支持 wss）。
+// Dial 建立 WebSocket 连接；proxyURL 非空时经 HTTP/HTTPS 代理的 CONNECT 隧道连接（支持 wss）。
 func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -53,20 +53,31 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 	var nc net.Conn
 	if proxyURL != "" {
 		pu, err := url.Parse(proxyURL)
-		if err != nil || pu.Host == "" {
+		if err != nil || pu.Hostname() == "" || (pu.Scheme != "http" && pu.Scheme != "https") {
 			return nil, fmt.Errorf("ws proxy: invalid proxy address")
 		}
-		pHost := pu.Host
-		if !strings.Contains(pHost, ":") {
-			pHost += ":80"
+		port := pu.Port()
+		if port == "" {
+			port = "80"
+			if pu.Scheme == "https" {
+				port = "443"
+			}
 		}
+		pHost := net.JoinHostPort(pu.Hostname(), port)
 		nc, err = dialer.DialContext(ctx, "tcp", pHost)
 		if err != nil {
 			return nil, err
 		}
+		if pu.Scheme == "https" {
+			nc, err = secureConn(ctx, nc, pu.Hostname())
+			if err != nil {
+				return nil, err
+			}
+		}
 		req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", host, host)
 		if pu.User != nil {
-			auth := base64.StdEncoding.EncodeToString([]byte(pu.User.String()))
+			password, _ := pu.User.Password()
+			auth := base64.StdEncoding.EncodeToString([]byte(pu.User.Username() + ":" + password))
 			req += "Proxy-Authorization: Basic " + auth + "\r\n"
 		}
 		req += "\r\n"
@@ -96,13 +107,10 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 		}
 	}
 	if isTLS {
-		serverName, _, _ := net.SplitHostPort(host)
-		tc := tls.Client(nc, &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12})
-		if err := tc.HandshakeContext(ctx); err != nil {
-			nc.Close()
+		nc, err = secureConn(ctx, nc, u.Hostname())
+		if err != nil {
 			return nil, err
 		}
-		nc = tc
 	}
 	var keyBytes [16]byte
 	_, _ = rand.Read(keyBytes[:])
@@ -138,6 +146,15 @@ func Dial(ctx context.Context, rawURL, proxyURL string) (*Conn, error) {
 		return nil, errors.New("ws handshake: invalid Sec-WebSocket-Accept")
 	}
 	return &Conn{netConn: nc, br: br}, nil
+}
+
+func secureConn(ctx context.Context, nc net.Conn, serverName string) (net.Conn, error) {
+	tc := tls.Client(nc, &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12})
+	if err := tc.HandshakeContext(ctx); err != nil {
+		nc.Close()
+		return nil, err
+	}
+	return tc, nil
 }
 
 // HandshakeError 是非 101 的握手响应；Status 供调用方对 451/403 做短路降级。
@@ -191,10 +208,17 @@ func (c *Conn) writeFrame(opcode byte, payload []byte) error {
 }
 
 // ReadMessage 读取下一条完整文本/二进制消息（自动响应 Ping、跳过 Pong、收到 Close 返回 io.EOF）。
-func (c *Conn) ReadMessage(timeout time.Duration) ([]byte, error) {
-	var msg []byte
+func (c *Conn) ReadMessage(timeout time.Duration) (msg []byte, err error) {
+	// 读到半帧后不能重新同步帧边界。超时和协议错误都要结束连接。
+	defer func() {
+		if err != nil {
+			_ = c.Close()
+		}
+	}()
+	fragmented := false
 	for {
-		if timeout > 0 {
+		// 低频流空闲时控制帧保活，首段数据到达后整条消息共用同一期限。
+		if timeout > 0 && !fragmented {
 			_ = c.netConn.SetReadDeadline(time.Now().Add(timeout))
 		}
 		var h [2]byte
@@ -219,8 +243,18 @@ func (c *Conn) ReadMessage(timeout time.Duration) ([]byte, error) {
 			}
 			plen = binary.BigEndian.Uint64(ext[:])
 		}
-		if plen > 16<<20 {
-			return nil, errors.New("ws: frame too large")
+		switch op {
+		case 0, 1, 2:
+			if (op == 0) != fragmented || plen > (16<<20)-uint64(len(msg)) {
+				return nil, errors.New("ws: invalid fragment sequence or oversized message")
+			}
+			fragmented = !fin
+		case 8, 9, 10:
+			if !fin || plen > 125 {
+				return nil, errors.New("ws: invalid control frame")
+			}
+		default:
+			return nil, errors.New("ws: invalid opcode")
 		}
 		var mask [4]byte
 		if masked {
