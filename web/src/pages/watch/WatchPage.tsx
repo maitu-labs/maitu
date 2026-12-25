@@ -99,13 +99,11 @@ function useDailySeries(target: Target | null, quoteDay: string) {
   const [series, setSeries] = useState<SecuritySeries | null>(null)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
-  const req = useRef(0)
   const daily = useRef<AbortController | null>(null)
   const more = useRef({ hasMore: false, busy: false, earliest: '', retryAt: 0 })
   const toast = useToast()
   const kind = target?.kind, code = target?.code, from = target?.tradeFocus?.from
   useEffect(() => {
-    const id = ++req.current
     setSeries(null)
     setLoadingMore(false)
     setError('')
@@ -115,7 +113,7 @@ function useDailySeries(target: Target | null, quoteDay: string) {
     const { signal } = controller
     daily.current = controller
     const apply = (r: SecuritySeries) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       setSeries(r)
       more.current.hasMore = !!r.hasMore
       more.current.earliest = r.dates[0] ?? ''
@@ -126,11 +124,11 @@ function useDailySeries(target: Target | null, quoteDay: string) {
       }
     }
     api.securitySeries(kind, code, { from, local: true, signal }).then((r) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       if (!r.needsRefresh || r.dates.length) apply(r)
-      if (r.needsRefresh) api.securitySeries(kind, code, { from, signal }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
-    }, (e: Error) => { if (id === req.current) setError(e.message) })
-    return () => { req.current++; controller.abort(); daily.current = null }
+      if (r.needsRefresh) api.securitySeries(kind, code, { from, signal }).then(apply, (e: Error) => { if (!signal.aborted && !r.dates.length) setError(e.message) })
+    }, (e: Error) => { if (!signal.aborted) setError(e.message) })
+    return () => { controller.abort(); daily.current = null }
   }, [kind, code, from])
   // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
   // 页面开着过夜时，日 K 才不会缺前一天那根。只在 canReplaceDaily 允许时换，图上已有的历史只多不少。
@@ -144,39 +142,38 @@ function useDailySeries(target: Target | null, quoteDay: string) {
     if (!rolled) return
     const controller = new AbortController()
     const { signal } = controller
-    const id = req.current
     const askedFirst = more.current.earliest
     const swap = (r: SecuritySeries) => {
-      if (signal.aborted || id !== req.current || !canReplaceDaily(latest.current, r, askedFirst)) return
+      if (signal.aborted || !canReplaceDaily(latest.current, r, askedFirst)) return
       setSeries(r)
       more.current.earliest = r.dates[0]
       if (r.dates[0] < askedFirst) more.current.hasMore = !!r.hasMore
     }
     api.securitySeries(kind, code, { from: askedFirst || from, local: true, signal }).then((r) => {
-      if (!signal.aborted && r.needsRefresh && id === req.current) return api.securitySeries(kind, code, { from: askedFirst || from, signal }).then(swap)
+      if (!signal.aborted && r.needsRefresh) return api.securitySeries(kind, code, { from: askedFirst || from, signal }).then(swap)
       swap(r)
     }).catch(() => {}) // 取不到就维持原样
     return () => controller.abort()
   }, [kind, code, from, quoteDay])
   const loadOlder = useCallback(() => {
     const m = more.current
-    if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
+    const signal = daily.current?.signal
+    if (!signal || !kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
     m.busy = true
     setLoadingMore(true)
-    const id = req.current
     const before = m.earliest
-    api.securitySeries(kind, code, { before, signal: daily.current?.signal }).then((r) => {
-      if (id !== req.current) return
+    api.securitySeries(kind, code, { before, signal }).then((r) => {
+      if (signal.aborted) return
       const first = r.dates[0] ?? ''
       if (!first || first >= before) { m.hasMore = false; return }
       m.earliest = first
       m.hasMore = !!r.hasMore
       setSeries(r)
     }, (e: Error) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       m.retryAt = Date.now() + 3000
       toast.error(`加载更早 K 线失败：${e.message}（继续向左拖动可重试）`)
-    }).finally(() => { m.busy = false; if (id === req.current) setLoadingMore(false) })
+    }).finally(() => { m.busy = false; if (!signal.aborted) setLoadingMore(false) })
   }, [kind, code, toast])
   const data = series && series.kind === kind && series.code === code ? series : null
   return { data, error, loadOlder, loadingMore }
