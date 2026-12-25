@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { STREAM_PRIORITY } from '../../hooks/streamHubCore'
 import { useLiveStream } from '../../hooks/useLiveStream'
-import { mergeMinute, mergeTicks, type BarEvent, type MinuteEvent, type MinuteState, type Tick, type TickEvent } from './liveModel'
+import { mergeMinute, minuteSnapshot, type BarEvent, type MinuteEvent, type MinuteState, type TickEvent } from './liveModel'
+import { emptyTicks, tickSession, type TickFeed } from './tickSession'
+export type { TickFeed } from './tickSession'
 
 export const FOCUS_FALLBACK_MS = 3000
 
@@ -16,18 +18,21 @@ export function useMinuteFeed(kind: string, ecode: string, enabled: boolean): { 
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const req = useRef(0)
+  const during = useRef<MinuteState | null | undefined>(undefined)
   const key = enabled && ecode ? `${kind}:${ecode}` : ''
   const load = useCallback(() => {
     if (!key) return
     const id = ++req.current
+    during.current = null
     return api.securityMinute(kind, ecode).then(
       (r) => {
         if (id !== req.current) return
         setError('')
-        setState((s) => mergeMinute(s, { ...r, full: true }))
+        const updates = during.current ?? null
+        setState((s) => minuteSnapshot(s, { ...r, full: true }, updates))
       },
       (e) => { if (id === req.current) setError(errText(e)) },
-    ).finally(() => { if (id === req.current) setLoading(false) })
+    ).finally(() => { if (id === req.current) { during.current = undefined; setLoading(false) } })
   }, [key, kind, ecode])
   useEffect(() => {
     req.current++
@@ -42,70 +47,31 @@ export function useMinuteFeed(kind: string, ecode: string, enabled: boolean): { 
       if (`${ev.kind}:${ev.code}` !== key) return
       setError('')
       setLoading(false)
+      if (during.current !== undefined) during.current = mergeMinute(during.current, ev)
       setState((s) => mergeMinute(s, ev))
     },
   }, async () => { await load(); return {} }, { fallbackMs: FOCUS_FALLBACK_MS, priority: STREAM_PRIORITY.focus, onReconnect: ({ first }) => { if (!first) void load() } })
   return { state, error, loading }
 }
 
-export type TickFeed = { ticks: Tick[]; available: boolean; reason: string; gap: boolean; loading: boolean }
-
-/**
- * 逐笔：REST 打底（最近 200 笔），tick 主题增量追加。REST 的 focus=false 表示还不是焦点证券、id 只在本次响应内有效：
- * 收到第一批推送时重新按焦点口径拉一次，丢掉旧的 id。
- */
 export function useTickFeed(kind: string, ecode: string, enabled: boolean): TickFeed {
-  const [feed, setFeed] = useState<TickFeed>({ ticks: [], available: true, reason: '', gap: false, loading: false })
-  const req = useRef(0)
-  const focusIds = useRef(false)
-  const lastId = useRef(0)
+  const [feed, setFeed] = useState<TickFeed>(() => emptyTicks(false))
+  const session = useRef<ReturnType<typeof tickSession> | null>(null)
   const key = enabled && ecode ? `${kind}:${ecode}` : ''
-  const load = useCallback((since: number) => {
-    if (!key) return Promise.resolve()
-    const id = ++req.current
-    return api.securityTicks(kind, ecode, since, 200).then(
-      (r) => {
-        if (id !== req.current) return
-        if (!r.available) {
-          setFeed({ ticks: [], available: false, reason: r.reason || '暂无逐笔成交', gap: false, loading: false })
-          return
-        }
-        const fresh = r.ticks.map((t) => ({ ...t }))
-        const replace = since === 0 || !r.focus || !focusIds.current
-        focusIds.current = !!r.focus
-        setFeed((f) => {
-          const ticks = replace ? mergeTicks([], fresh) : mergeTicks(f.ticks, fresh)
-          lastId.current = ticks[ticks.length - 1]?.id ?? 0
-          return { ticks, available: true, reason: '', gap: f.gap && !replace, loading: false }
-        })
-      },
-      (e) => {
-        if (id !== req.current) return
-        setFeed((f) => ({ ...f, loading: false, reason: f.ticks.length ? f.reason : errText(e) }))
-      },
-    )
-  }, [key, kind, ecode])
   useEffect(() => {
-    req.current++
-    focusIds.current = false
-    lastId.current = 0
-    setFeed({ ticks: [], available: true, reason: '', gap: false, loading: !!key })
-    if (key) void load(0)
-  }, [key, load])
+    setFeed(emptyTicks(!!key))
+    if (!key) return
+    const next = tickSession((since, signal) => api.securityTicks(kind, ecode, since, 200, signal), setFeed)
+    session.current = next
+    void next.load()
+    return () => { next.stop(); session.current = null }
+  }, [key, kind, ecode])
   useLiveStream<{ tick: TickEvent }>(key ? `tick:${key}` : null, {
-    tick: (ev) => {
-      if (`${ev.kind}:${ev.code}` !== key) return
-      if (!focusIds.current) { void load(0); return }
-      setFeed((f) => {
-        const ticks = mergeTicks(f.ticks, ev.ticks)
-        lastId.current = ticks[ticks.length - 1]?.id ?? 0
-        return { ...f, ticks, available: true, gap: f.gap || !!ev.gap, loading: false }
-      })
-    },
-  }, async () => { await load(focusIds.current ? lastId.current : 0); return {} }, {
+    tick: ev => { if (`${ev.kind}:${ev.code}` === key) session.current?.push(ev) },
+  }, async () => { await session.current?.load(); return {} }, {
     fallbackMs: FOCUS_FALLBACK_MS,
     priority: STREAM_PRIORITY.focus,
-    onReconnect: ({ first }) => { if (!first) void load(focusIds.current ? lastId.current : 0) },
+    onReconnect: ({ first }) => { if (!first) void session.current?.reconnect() },
   })
   return feed
 }
@@ -123,6 +89,7 @@ export function useBarFeed(kind: string, ecode: string, period: string, enabled:
   }, async () => { await cb.current.fallback?.(); return {} }, {
     fallbackMs: FOCUS_FALLBACK_MS,
     priority: STREAM_PRIORITY.focus,
+    onResume: () => cb.current.onReconnect?.(),
     onReconnect: ({ first }) => { if (!first) cb.current.onReconnect?.() },
   })
 }

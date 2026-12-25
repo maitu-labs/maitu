@@ -322,11 +322,7 @@ func backtestBreakdowns(res backtest.Result) map[string]backtest.Breakdown {
 	bench, name := btBenchSeries(res)
 	out := make(map[string]backtest.Breakdown, len(res.Strategies))
 	for _, st := range res.Strategies {
-		lag := res.Config.ExecLag
-		if st.Name == "hold" {
-			lag = 0
-		}
-		b := backtest.Decompose(res.Dates, st.Equity, st.Position, bench, lag)
+		b := backtest.Decompose(res.Dates, st.Equity, st.FilledTargets, bench)
 		b.BenchName = name
 		out[st.Name] = b
 	}

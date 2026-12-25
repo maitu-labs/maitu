@@ -66,7 +66,7 @@ Strategy {
 说明：
 
 - 3 条温度计内置策略：`thermo-valuation` 用 `engine.CalibratedParams()`，`thermo-layered` 用 `engine.LegacyCalibratedParams()`（只差 `position.rule`），`thermo-signal` 取 `backtest.Run` 的“温度计信号持仓”线。库里参数等于这两组内置参数的 `param_set` 行显示为内置，不进“我的”。
-- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；v6-W7 起这个字段删掉了，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/pages/strategy/backtest/RotationStrategy.tsx`。
+- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`，现在与 `builtin:ma200` 一样默认在信号后的下一交易日收盘成交。已复制或保存的策略保留原成交时间。若使用当日完整数据按当天收盘价成交，回测可能偏乐观。v6-W7 起旧接口不再提供模板，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/pages/strategy/backtest/RotationStrategy.tsx`。
 - **“买入持有”不是策略，是基准**，不在目录里。
 - 卡片摘要与 compare 里，温度计策略按“下一交易日收盘成交、单边万 5”回测，和 `builtin:ma200` 同口径。
 
@@ -111,6 +111,7 @@ Strategy {
 |---|---|
 | `GET /api/strategies?hidden=0\|1` | 列表：`{items, hiddenCount, dataDate, homeVersion}`。默认不含已隐藏的；`hidden=1` 时一并返回（`hidden=true`）。**不同步跑回测**：摘要没算出来时 `backtest` 为 `null`、`pending=true`，后台单线程排队计算 |
 | `GET /api/strategies/{key}` | 单条，含完整 `spec`、`formula`、`uses` |
+| `GET /api/strategies/home` | 首页在用的那条，字段同上；今日页“仓位建议”的依据用它，和策略库卡片是同一份数据。没有对应的策略时 404 |
 | `POST /api/strategies` | 新建：`{kind, name, spec, description?, origin?}`，返回 `201 {key, strategy}`。服务端按 kind 校验 spec；`thermo` 的 spec 以内置参数为底合并（只传改动的字段即可）；`origin.type=ai` 时 `source=ai` |
 | `PUT /api/strategies/{key}` | 修改：`{name?, spec?, description?, note?}`。内置返回 403；不能改 kind；spec 变了就写一行 `strategy_version`（`note` 写进版本备注） |
 | `DELETE /api/strategies/{key}` | 删除。内置 403；首页在用、开着跟随或绑定、有待成交的带标记委托、名下还有持仓的 409 并说明（见下文“删除保护”） |

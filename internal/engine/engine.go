@@ -48,7 +48,7 @@ func alignOne(dates []string, pts []ds.Point, fill int) []float64 {
 			lastT = t
 		}
 		out[t] = math.NaN()
-		if j >= 0 && t-lastT <= fill {
+		if j >= 0 && (pts[j].Date == d || (fill > 0 && t-lastT <= fill)) {
 			out[t] = pts[j].Value
 		}
 	}

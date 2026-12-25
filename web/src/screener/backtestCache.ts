@@ -6,7 +6,8 @@ import type { ScreenerConditionBacktest } from '../api'
 /** 本地记住的一组条件的回测：id 是服务端任务 id；result 与 doneAt（北京日期 YYYY-MM-DD）在跑完后才有。 */
 export type BacktestEntry = { id: string; result?: ScreenerConditionBacktest; doneAt?: string; at: number }
 
-export const BACKTEST_CACHE_KEY = 'mt-screener-backtests'
+// a4 与历史选股截面同步换版，旧成交额口径的条件回测需重新发起。
+export const BACKTEST_CACHE_KEY = 'mt-screener-backtests-a4'
 /** 最多记多少组条件（服务端也只留 32 个已完成任务）。 */
 export const BACKTEST_CACHE_MAX = 32
 /** 命中多于这么多只时提示条件较宽（仍然可以回测）。 */

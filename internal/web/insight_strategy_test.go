@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/engine"
 )
 
 // stratSampleTrack：仓位建议、一个选股方案回测跑赢；择时、另一个选股方案回测跑输；资讯上线满 30 次到期且跑输，其余还在积累。
@@ -143,7 +145,7 @@ func stratSampleThermo() backtest.Result {
 		valuation[i] = valuation[i-1] * (1 + 0.6*r)
 	}
 	mk := func(name, label string, eq, pos []float64, cagr, maxDD float64) backtest.Strategy {
-		return backtest.Strategy{Name: name, Label: label, Equity: eq, Position: pos, CAGR: cagr, MaxDD: maxDD, TotalRet: eq[n-1] - 1, Exposure: 0.42}
+		return backtest.Strategy{Name: name, Label: label, Equity: eq, Position: pos, FilledTargets: pos, CAGR: cagr, MaxDD: maxDD, TotalRet: eq[n-1] - 1, Exposure: 0.42}
 	}
 	return backtest.Result{
 		Config: backtest.Config{ExecLag: 1}, From: dates[0], To: dates[n-1], Days: n, Dates: dates,
@@ -229,4 +231,15 @@ func TestStrategyInsightEndpoints(t *testing.T) {
 
 func stratDayPad(n int) string {
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
+}
+
+func TestBreakdownUsesExecutionTargets(t *testing.T) {
+	days := []engine.Day{{Date: "2026-01-05", Close: 100, Tier: engine.TierCheap}, {Date: "2026-01-06", Close: 100}, {Date: "2026-01-07", Close: 125}, {Date: "2026-01-08", Close: 125}}
+	res := backtest.Run(days, nil, backtest.Config{ExecLag: 1, CashYield: "none", Position: engine.PositionParams{BaseCheap: .5, BaseFair: .5}})
+	for name, want := range map[string]float64{"valuation": .25, "layered": .125} {
+		b := backtestBreakdowns(res)[name]
+		if b.Rebalances != 1 || len(b.Top) != 1 || b.Top[0].Date != days[1].Date || math.Abs(b.Top[0].Ret-want) > 1e-9 {
+			t.Errorf("%s: %+v", name, b)
+		}
+	}
 }

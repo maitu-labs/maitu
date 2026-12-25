@@ -17,6 +17,11 @@ type StockExt struct {
 	FloatMV *float64 `json:"floatMv"` // 元
 }
 
+// VolumeKnown 区分有行情但零成交的交易日和仅有估值等扩展数据的日期。
+func (e StockExt) VolumeKnown() bool {
+	return e.Open > 0 || e.Volume > 0 || e.Amount > 0
+}
+
 // ExtCollector 是个股数据源的可选能力：拉取日线（Bars）时顺带记下扩展字段，由核心取走保存，
 // 不为扩展字段额外发请求。
 type ExtCollector interface {
@@ -42,4 +47,22 @@ func ProvidesValuation(s StockSource) bool {
 	}
 	v, ok := s.(ValuationProvider)
 	return ok && v.ProvidesValuation()
+}
+
+type requestExtKey struct{}
+
+// BarsWithExt 让本次请求直接接收扩展行，不读写日常批量同步共用的扩展缓存。
+func BarsWithExt(ctx context.Context, src StockSource, code, from, to string) ([]StockBar, []StockExt, error) {
+	var ext []StockExt
+	bars, err := src.Bars(context.WithValue(ctx, requestExtKey{}, &ext), code, from, to)
+	return bars, ext, err
+}
+
+// ReturnRequestExt 只在同步调用 BarsWithExt 时交回扩展行，其余请求仍走批量收集器。
+func ReturnRequestExt(ctx context.Context, rows []StockExt) bool {
+	out, ok := ctx.Value(requestExtKey{}).(*[]StockExt)
+	if ok {
+		*out = rows
+	}
+	return ok
 }

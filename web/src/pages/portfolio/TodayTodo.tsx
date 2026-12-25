@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, ApiError, type CalendarEvent, type NewsItem, type SimView } from '../../api'
-import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { pageHref } from '../../navigationModel'
@@ -9,7 +8,7 @@ import { safeExternalURL } from '../../newsLogic'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from './simHoldings'
 import { NOTHING_TODO, holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
-import { ProposalDrawer } from './RebalanceDrawer'
+import { ProposalPreview } from '../../ProposalPreview'
 
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const FEED_LIMIT = 5
@@ -32,9 +31,6 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
   const [syncing, setSyncing] = useState(false)
   const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState<SourcedProposal | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [drawerError, setDrawerError] = useState('')
-  const toast = useToast()
 
   const positions = view.state.positions
   const held = useMemo(() => [...new Set((positions ?? []).map((p) => p.code))].sort(), [positions])
@@ -103,27 +99,6 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
     try { await api.cancelSimOrder(accountId, id); onChanged() }
     catch (e) { onError(e instanceof ApiError ? e.message : String(e)) }
   }
-  const resolve = async (approve: boolean) => {
-    if (!preview) return
-    setBusy(true); setDrawerError('')
-    try {
-      if (approve) {
-        const result = await api.approveSimProposal(accountId, preview.id)
-        toast.success(`已提交 ${result.ids.length} 笔模拟委托`)
-      } else {
-        await api.dismissSimProposal(accountId, preview.id)
-        toast.info('已忽略调仓提案')
-      }
-      setPreview(null)
-      onChanged()
-    } catch (e) {
-      setDrawerError(e instanceof Error ? e.message : String(e))
-      // 批准失败多半是提案已作废（策略或账户设置变了、过了期）：刷新一次，作废的提案立刻离开待办，抽屉里仍显示原因。
-      onChanged()
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const neverSynced = !!events?.syncAvailable && !events.syncedAt && !!eventCodes
   return (
@@ -147,7 +122,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
               <li key={p.id}>
                 <span className="mono shrink-0 text-[var(--ink-3)]">{p.signalDate.slice(5)}</span>
                 <span className="min-w-0 flex-1 truncate">{proposalTitle(p, strategyNames)} · {p.plan.orders.length} 笔</span>
-                <button type="button" className="btn btn-ghost h-6 px-2 text-xs" onClick={() => { setDrawerError(''); setPreview(p) }}>预览</button>
+                <button type="button" className="btn btn-ghost h-6 px-2 text-xs" onClick={() => setPreview(p)}>预览</button>
               </li>
             ))}
           </ul>
@@ -190,11 +165,8 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
           <a className="ml-auto" href={pageHref('news')}>全部 → 资讯页</a>
         </div>
       )}
-      {preview && <ProposalDrawer
-        title={`调仓提案 · ${proposalTitle(preview, strategyNames)}`}
-        source={<>来自{proposalTitle(preview, strategyNames)} · 信号日 {preview.signalDate} · {preview.plan.orders.length} 笔</>}
-        proposal={preview} names={view.names} matchDate={matchDate}
-        busy={busy} error={drawerError} onApprove={() => void resolve(true)} onDismiss={() => void resolve(false)} onClose={() => setPreview(null)} />}
+      {preview && <ProposalPreview account={view.account} proposal={preview} names={view.names} matchDate={matchDate} strategyNames={strategyNames}
+        onChanged={onChanged} onClose={() => setPreview(null)} />}
     </section>
   )
 }
