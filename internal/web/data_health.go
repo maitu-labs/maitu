@@ -134,22 +134,27 @@ func readFailure(domain, label, group string, err error) job.HealthDomain {
 }
 
 func (s *Server) buildDataHealth(ctx context.Context, now time.Time, progress healthProgress) dataHealthResponse {
-	expected := job.HealthExpectedDate(now)
+	days, calendarErr := s.store.TradingCalendar(ctx, "", ds.LatestFinalDate(now))
+	cal := job.HealthCalendar{TradingCalendar: days}
+	expected := cal.HealthExpectedDate(now)
 	// 页头与“全市场日线”：当天的全市场同步一完成就按当天算；其余各行仍按宽限，不提前报缺
-	stockDate := job.HealthStockDate(now, s.lastFullStocks(ctx))
+	stockDate := cal.HealthStockDate(now, s.lastFullStocks(ctx))
 	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: stockDate}
 	hasStocks := s.runner.HasStockSource()
 	var domains []job.HealthDomain
+	if calendarErr != nil {
+		domains = append(domains, readFailure("calendar", "交易日历", job.HealthGroupCore, calendarErr))
+	}
 
 	// 1. 个股日线（先算：广度的修复动作取决于它）
-	stock := s.stockHealth(ctx, stockDate, hasStocks)
+	stock := s.stockHealth(ctx, stockDate, hasStocks, cal)
 
 	// 2. 核心指标
-	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
+	inputs, err := cal.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
 	if err != nil {
 		domains = append(domains, readFailure("core", "核心指标", job.HealthGroupCore, err))
 	} else {
-		for _, d := range job.CoreHealthDomains(inputs) {
+		for _, d := range cal.CoreHealthDomains(inputs) {
 			s.decorateCore(ctx, &d, inputs, stock)
 			domains = append(domains, d)
 		}
@@ -160,12 +165,12 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time, progress he
 	if d, ok := s.temperatureHealth(ctx, expected); ok {
 		domains = append(domains, d)
 	}
-	if d, ok := s.totalReturnHealth(ctx, expected); ok {
+	if d, ok := s.totalReturnHealth(ctx, expected, cal); ok {
 		domains = append(domains, d)
 	}
 
 	// 3. 证券与日线
-	domains = append(domains, s.nameHealth(ctx), stock, s.ohlcHealth(ctx, now, hasStocks, progress.key), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
+	domains = append(domains, s.nameHealth(ctx, cal), stock, s.ohlcHealth(ctx, now, hasStocks, progress.key), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
 
 	// 4. 指数、板块
 	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
@@ -292,7 +297,7 @@ func (s *Server) decorateCore(ctx context.Context, d *job.HealthDomain, inputs [
 }
 
 // totalReturnHealth：沪深300 全收益指数不参与打分，但回测的“买入持有”收益依赖它。
-func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.HealthDomain, bool) {
+func (s *Server) totalReturnHealth(ctx context.Context, expected string, cal job.HealthCalendar) (job.HealthDomain, bool) {
 	routed := s.hub != nil && slices.Contains(s.hub.Route(ds.CNHS300TRClose), "csindex")
 	c, err := s.store.HS300TotalReturnCoverage(ctx)
 	if err != nil {
@@ -303,13 +308,14 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 	}
 	d := job.HealthDomain{Domain: "core.hs300_tr", Label: "沪深300 全收益指数", Group: job.HealthGroupCore, Latest: c.Latest, Expected: expected,
 		Source: "中证官网实值", Affects: []string{"选股与多因子回测", "含分红对照"}, Coverage: job.Ratio(c.Real, c.Required)}
+	behind := cal.TradingDaysBehind(c.Latest, expected)
 	switch {
 	case c.Real == 0:
 		d.Status, d.Detail = job.HealthMissing, "还没有可对照的中证实值"
 	case c.GapFrom != "":
 		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("中证实值 %d/%d 日，首个缺口 %s", c.Real, c.Required, c.GapFrom)
-	case job.TradingDaysBehind(c.Latest, expected) > 1:
-		d.Status, d.Detail = job.HealthStale, "中证实值停在 "+c.Latest
+	case behind > 1:
+		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("中证实值停在 %s，应有 %s（落后 %d 个交易日）", c.Latest, expected, behind)
 	default:
 		d.Status, d.Detail = job.HealthOK, fmt.Sprintf("自 %s 起 %d 个交易日均为中证实值", c.First, c.Real)
 	}
@@ -345,15 +351,15 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 	return d, true
 }
 
-func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks bool) job.HealthDomain {
+func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks bool, cal job.HealthCalendar) job.HealthDomain {
 	cov, err := s.store.FreshStockCoverage(ctx, expected)
 	if err != nil {
 		return readFailure(job.HealthDomainStocks, "全市场日线", job.HealthGroupStocks, err)
 	}
 	in := job.StockHealthInput{Expected: expected, Latest: cov.Latest, Listed: cov.Total, Covered: cov.Covered, Current: cov.Current, HasSource: hasStocks}
 	if cov.Covered > 0 {
-		prev := job.PrevTradingDate(expected)
-		dayKey := fmt.Sprintf("%s|%s|%d|%d", expected, cov.Latest, cov.Covered, cov.Current)
+		prev := cal.Previous(expected)
+		dayKey := fmt.Sprintf("%s|%s|%s|%d|%d", prev, expected, cov.Latest, cov.Covered, cov.Current)
 		s.dataHealth.mu.Lock()
 		counts := s.dataHealth.dayCounts
 		if s.dataHealth.dayKey != dayKey {
@@ -442,7 +448,7 @@ func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool, 
 	return d
 }
 
-func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
+func (s *Server) nameHealth(ctx context.Context, cal job.HealthCalendar) job.HealthDomain {
 	listed, named, err := s.store.NameCoverage(ctx)
 	if err != nil {
 		return readFailure(job.HealthDomainNames, "证券清单与名称", job.HealthGroupStocks, err)
@@ -453,7 +459,7 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
 		}
 	}
-	listDay, behind := job.StockListReuse(ctx, s.store)
+	listDay, behind := cal.StockListReuse(ctx, s.store)
 	d := job.NameHealthDomain(listed, named, refreshed)
 	d.Source = "通达信证券清单"
 	job.MarkStockListReused(&d, listDay, behind)

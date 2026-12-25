@@ -323,7 +323,7 @@ func TestTotalReturnHealthCountsOnlyOfficialHistory(t *testing.T) {
 		if _, err := st.UpsertPoints(ctx, v.id, v.src, v.points, now); err != nil {
 			t.Fatal(err)
 		}
-		d, _ := s.totalReturnHealth(ctx, days[2].Date)
+		d, _ := s.totalReturnHealth(ctx, days[2].Date, job.HealthCalendar{})
 		if v.src == "estimated" && (d.Status != job.HealthMissing || d.Latest != "" || !strings.Contains(d.Source, "外推") || !strings.Contains(d.Note, "暂无其他实值来源")) {
 			t.Fatalf("estimate: %+v", d)
 		}

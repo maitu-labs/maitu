@@ -109,18 +109,14 @@ func LoadStyleCompass(ctx context.Context, st *store.Store, route []string, now 
 }
 
 func tradingCalendar(ctx context.Context, st *store.Store, from, to time.Time) ([]string, error) {
-	known, err := st.TradingDaysBetween(ctx, from.Format(time.DateOnly), to.Format(time.DateOnly))
+	known, err := st.TradingCalendar(ctx, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, err
-	}
-	knownOpen := make(map[string]struct{}, len(known))
-	for _, date := range known {
-		knownOpen[date] = struct{}{}
 	}
 	dates := make([]string, 0, int(to.Sub(from).Hours()/24)+1)
 	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 		date := day.Format(time.DateOnly)
-		if _, ok := knownOpen[date]; ok || (day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !store.IsBuiltInClosure(date)) {
+		if known.Open(day) {
 			dates = append(dates, date)
 		}
 	}

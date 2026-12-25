@@ -23,7 +23,7 @@ var _ ds.TopTraderPositionSource = (*Source)(nil)
 // 沿用 fapi 451/403 短路、429 单次不重试与 200ms 页间间隔（perpGet）。
 
 const (
-	flowRetention = 30 * 24 * time.Hour
+	flowRetention = ds.BinanceStatsDays * 24 * time.Hour
 	flowPageLimit = 500
 )
 
