@@ -1,3 +1,4 @@
+import { beijingDate } from '../../tdxView'
 import { money } from '../../fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MoreHorizontal, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
@@ -36,10 +37,11 @@ const currentTab = () => parsePortfolioTab(resolveHash(location.hash).query)
  * 市场状态的钩子每秒走一次时钟；放在这个不渲染任何东西的小组件里，只在状态（盘前、交易中、已收盘……）变了时通知持仓页，
  * 整页不跟着每秒重绘（同选股页的 LiveGate）。
  */
-function PhaseGate({ onChange }: { onChange: (phase: string) => void }) {
-  const { status } = useMarketStatus()
+function PhaseGate({ onChange }: { onChange: (phase: string, day: string) => void }) {
+  const { status, serverNow } = useMarketStatus()
+  const day = beijingDate(serverNow)
   const phase = status ? (status.tradingDay ? status.phase : 'holiday') : ''
-  useEffect(() => { onChange(phase) }, [phase, onChange])
+  useEffect(() => { onChange(phase, day) }, [phase, day, onChange])
   return null
 }
 
@@ -69,55 +71,75 @@ export default function Sim() {
   const confirm = useConfirm()
   const toast = useToast()
   const viewRequest = useLatest()
+  const [listError, setListError] = useState('')
+  const [viewLoading, setViewLoading] = useState(false)
+  const [viewError, setViewError] = useState('')
+  const [day, setDay] = useState(() => beijingDate(Date.now()))
   const view = viewState?.account.id === selected ? viewState : null
+  const account = accounts.find(a => a.id === selected)
   // v7 W6（方案 5.1）：盘中估值、可卖数量与下一个成交日。金额都由服务端算，这里只取来显示。
   const [liveState, setLive] = useState<{ id: number; data: SimLive } | null>(null)
   const [liveFailed, setLiveFailed] = useState(false)
   const [phase, setPhase] = useState('')
   const [prefill, setPrefill] = useState<QuickOrderPrefill | null>(null)
   const liveRequest = useLatest()
-  const live = liveState?.id === selected ? liveState.data : null
+  const live = liveState?.id === selected && view && liveState.data.replayVersion === view.replayVersion ? liveState.data : null
+  const onMarket = useCallback((phase: string, day: string) => { setPhase(phase); setDay(day) }, [])
 
-  const loadList = useCallback(() => api.simAccounts().then((r) => {
-    setAccounts(r.accounts)
-    setDefaults(r.defaults)
-    setSelected((cur) => (r.accounts.some((a) => a.id === cur) ? cur : r.accounts[0]?.id ?? 0))
-  }, (e) => setError(e.message)), [])
-  useEffect(() => { loadList() }, [loadList])
+  const loadList = useCallback(async () => {
+    setListError('')
+    try {
+      const r = await api.simAccounts()
+      setAccounts(r.accounts)
+      setDefaults(r.defaults)
+      setSelected((cur) => (r.accounts.some((a) => a.id === cur) ? cur : r.accounts[0]?.id ?? 0))
+    } catch (e) { setListError(e instanceof Error ? e.message : String(e)) }
+  }, [])
+  useEffect(() => { void loadList() }, [loadList])
 
   const loadView = useCallback(() => {
+    liveRequest.cancel()
     const task = viewRequest.start()
+    setViewError('')
+    setViewLoading(!!selected)
     if (!selected) { setView(null); return }
-    setError('')
-    api.simAccountOwned(selected, task.signal).then((view) => {
-      if (task.current()) setView(view)
+    api.simAccountOwned(selected, task.signal).then((next) => {
+      if (task.current()) { setView(next); setViewLoading(false) }
     }, (e: Error) => {
-      if (task.current()) { setView(null); setError(e.message) }
+      if (task.current()) { setView(null); setViewLoading(false); setViewError(e.message) }
     })
-  }, [selected, viewRequest])
+  }, [selected, viewRequest, liveRequest])
   useEffect(() => {
     loadView()
     return viewRequest.cancel
-  }, [loadView, viewRequest])
+  }, [loadView, viewRequest, day])
 
+  const mismatched = useRef('')
   const loadLive = useCallback(() => {
-    if (!selected) return
+    if (!view) return
     const task = liveRequest.start()
     return simLiveApi.get(selected, task.signal).then((data) => {
-      if (task.current()) { setLive({ id: selected, data }); setLiveFailed(false) }
+      if (!task.current()) return
+      setLive({ id: selected, data })
+      setLiveFailed(false)
+      // 跨页委托或回放变化时重新取详情，避免相同的旧估值反复触发回放。
+      if (view.replayVersion === data.replayVersion) mismatched.current = ''
+      else if (mismatched.current !== data.replayVersion) {
+        mismatched.current = data.replayVersion
+        loadView()
+      }
     }, () => { if (task.current()) setLiveFailed(true) })
-  }, [selected, liveRequest])
-  // 进页、换账户、账户视图重载（下单、撤单后）与市场状态切换时取一次；在“持仓”分段定时取（盘中 5 秒，收盘后等日线入库每分钟）。
-  useEffect(() => { void loadLive() }, [loadLive, viewState, phase])
-  useVisibilityPoll(() => loadLive(), tab === 'holdings' ? livePollMs(phase, live) : null)
-  useJobFinished(() => { void loadLive() }) // 收盘后的日线同步完成：换成入库的收盘价
+  }, [selected, liveRequest, view, loadView])
+  useEffect(() => { void loadLive() }, [loadLive, phase])
+  useVisibilityPoll(loadLive, tab === 'holdings' ? livePollMs(phase, live) : null)
+  useJobFinished(({ kind }) => { if (kind !== 'init-stocks') loadView() })
   const onTrade = useCallback((t: HoldingTrade) => {
     const lot = viewState?.account.params.lotSize || 100
     setPrefill({ code: t.code, name: t.name, side: t.side, qty: t.side === 'sell' ? t.sellable : lot, seq: Date.now() })
   }, [viewState])
   const sellable = useMemo(() => Object.fromEntries((live?.rows ?? []).map((r) => [r.code, r.sellable])), [live])
   // 预填只用一次：切分段、换账户后快捷下单重新挂载，不再重放上一次的“买 / 卖”。
-  useEffect(() => { setPrefill(null) }, [tab, selected])
+  useEffect(() => { setPrefill(null) }, [tab, selected, day])
 
   const remove = async () => {
     if (!view) return
@@ -173,14 +195,18 @@ export default function Sim() {
   const segment = <PortfolioSegment current={tab} />
   return (
     <div className="page">
-      <PhaseGate onChange={setPhase} />
+      <PhaseGate onChange={onMarket} />
       {/* 页头：标题 + 分段 + 页面 ⓘ 在左；账户（名称 + 自己的 ⓘ + 起止日期）与“模拟调仓 ▾”“新建 ▾”在右，两个 ⓘ 不挨着。 */}
       <PageHeader title="持仓" page="sim" badge={segment}
         actions={accounts.length > 0 && <>
+          {!view && !creating && account && <AccountPick accounts={accounts} account={account} onSelect={setSelected} />}
           {view && !creating && <AccountBar view={view} accounts={accounts} onSelect={(id) => { setCreating(false); setSelected(id) }} onRefresh={loadView} onDelete={remove} />}
           <RebalanceMenu disabled={!view} onPick={(mode) => { setCreating(false); setDrawer(mode) }} />
           <NewMenu disabled={creating} onAccount={() => setCreating(true)} />
         </>} />
+      {listError && <ErrorState error={listError} onRetry={loadList} />}
+      {!defaults && !listError && <LoadingState rows={2} label="正在读取模拟账户…" />}
+      {viewError && !creating && <ErrorState error={viewError} onRetry={loadView} />}
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
 
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
@@ -205,7 +231,7 @@ export default function Sim() {
             </div>
           </div>
         </>
-      ) : accounts.length > 0 && !error ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
+      ) : viewLoading ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
       {drawer && view && <RebalanceDrawer key={`${view.account.id}-${drawer}`} accountId={view.account.id} mode={drawer} empty={!(view.state.positions ?? []).some((p) => p.qty > 0)} names={view.names} matchDate={live?.nextMatchDate}
         onClose={() => setDrawer(null)} onPlaced={loadView} />}
     </div>

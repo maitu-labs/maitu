@@ -126,7 +126,7 @@ func TestStopLossCooldownAppliesWhileFlat(t *testing.T) {
 	}
 }
 
-func TestLaggedCooldownStartsOnSignalDay(t *testing.T) {
+func TestLaggedCooldownUsesExecutionIntervals(t *testing.T) {
 	points := []CustomSeriesPoint{
 		{Date: "2026-11-20", Close: 10, PE: 3},
 		{Date: "2026-11-21", Close: 10, PE: 1}, // 买入信号
@@ -142,7 +142,7 @@ func TestLaggedCooldownStartsOnSignalDay(t *testing.T) {
 		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}}
 	result := RunCustom(points, spec)
 	if len(result.Marks) != 3 || result.Marks[1].Side != "sell" || result.Marks[2].Side != "buy" || result.Marks[2].Date != points[7].Date {
-		t.Fatalf("cooldown should start on signal day: %+v", result.Marks)
+		t.Fatalf("constant lag should preserve the three-session interval: %+v", result.Marks)
 	}
 }
 

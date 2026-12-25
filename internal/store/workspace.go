@@ -31,14 +31,15 @@ type WorkspaceBackup struct {
 	// v6-W2：已隐藏的内置策略（builtin:*）。用户策略的隐藏状态跟着各自的条目走（id 换机后会变）。
 	HiddenBuiltins []string `json:"hiddenBuiltins,omitempty"`
 	// v6-W1b：模拟盘的策略跟踪绑定。账户本身不在备份里，恢复时只挂到同名的现有账户上；策略按可移植的引用找回
-	// （内置按 key，自定义 / 轮动按名称 + spec，温度计按名称；多因子方案不在备份里，跳过）。
+	// （内置按 key，自定义 / 轮动按名称 + spec，温度计按原策略键及参数版本；多因子方案不在备份里，跳过）。
 	SimBindings []WorkspaceBinding `json:"simBindings,omitempty"`
 }
 
 // WorkspaceBinding 是一条可移植的策略跟踪绑定。
 type WorkspaceBinding struct {
 	AccountName  string               `json:"accountName"`
-	StrategyKey  string               `json:"strategyKey"` // 导出时的 key（只有 builtin:* 能原样恢复）
+	StrategyKey  string               `json:"strategyKey"`         // 导出时的 key（只有 builtin:* 能原样恢复）
+	Ambiguous    bool                 `json:"ambiguous,omitempty"` // 源账户重名，不能仅按名称恢复
 	StrategyName string               `json:"strategyName,omitempty"`
 	Spec         *backtest.CustomSpec `json:"spec,omitempty"` // cs:*：按名称 + spec 找回恢复后的 id
 	AllocPct     float64              `json:"allocPct"`
@@ -60,9 +61,18 @@ type WorkspaceStrategy struct {
 type WorkspaceParams struct {
 	Name   string        `json:"name"`
 	Params engine.Params `json:"params"`
+	// 同一参数版本可以被多个独立策略引用。旧备份只有下面两个单策略字段。
+	Identities []WorkspaceThermo `json:"identities"` // 新导出的非当前参数行也写空数组，区别于旧备份。
 	// v6-W2：这组参数是某条用户温度计策略的当前版本时，记下策略名与隐藏状态，恢复时重建策略身份。
 	Strategy string `json:"strategy,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`
+}
+
+type WorkspaceThermo struct {
+	SID     string   `json:"sid"`
+	History []string `json:"history,omitempty"` // 按登记顺序引用同一备份中的参数版本。
+	Name    string   `json:"name"`
+	Hidden  bool     `json:"hidden,omitempty"`
 }
 
 type WorkspacePortfolio struct {
@@ -79,6 +89,7 @@ type WorkspaceWatch struct {
 }
 
 type WorkspacePreset struct {
+	Omitted bool                       `json:"omitted,omitempty"`
 	Name    string                     `json:"name"`
 	Filters map[string]json.RawMessage `json:"filters"`
 }
@@ -106,7 +117,7 @@ type WorkspaceNote struct {
 }
 
 var workspacePluginID = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
-var workspaceFilterKeys = strings.Fields(`kind q asOf roeMin divYieldMin profitYoYMin debtRatioMax vol20Max peMin peMax pbMin pbMax pePctMax pbPctMax mvMin mvMax amtMin aboveMa200 watched ret20Min ret20Max sort desc limit`)
+var workspaceFilterKeys = strings.Fields(`kind q asOf roeMin divYieldMin profitYoYMin debtRatioMax vol20Max peMin peMax pbMin pbMax pePctMax pbPctMax mvMin mvMax amtMin amtMax priceMin priceMax chgMin chgMax turnoverMin turnoverMax prefix market industry board exclude industryPePctMax factorWeights aboveMa200 watched ret20Min ret20Max sort desc limit`)
 
 func workspaceSensitiveKey(key string) bool {
 	plain := strings.NewReplacer("_", "", "-", "", " ", "", ".", "").Replace(strings.ToLower(key))
@@ -184,14 +195,53 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 			out.Strategies = append(out.Strategies, item)
 		}
 	}
-	out.Params, err = workspaceRows(ctx, tx, `SELECT coalesce(p.name,''),p.params_json,
-		COALESCE((SELECT MIN(t.name) FROM strategy_thermo t WHERE t.version=p.version),''),
-		COALESCE((SELECT MAX(f.hidden) FROM strategy_thermo t JOIN strategy_pref f ON f.key='thermo:'||t.sid WHERE t.version=p.version),0)
-		FROM param_set p ORDER BY p.version`, func(row scanner) (WorkspaceParams, error) {
+	history := map[string][]string{}
+	versions, err := tx.QueryContext(ctx, `SELECT t.sid,v.spec_version FROM strategy_thermo t
+ JOIN strategy_version v ON v.key='thermo:'||t.sid
+ JOIN param_set p ON p.version=v.spec_version
+ WHERE v.spec_version<>t.version ORDER BY v.created_at,v.rowid`)
+	if err != nil {
+		return out, err
+	}
+	defer versions.Close()
+	for versions.Next() {
+		var sid, version string
+		if err := versions.Scan(&sid, &version); err != nil {
+			return out, err
+		}
+		history[sid] = append(history[sid], version)
+	}
+	if err := versions.Err(); err != nil {
+		return out, err
+	}
+	identities := map[string][]WorkspaceThermo{}
+	rows, err := tx.QueryContext(ctx, `SELECT t.version,t.sid,t.name,COALESCE(f.hidden,0)
+ FROM strategy_thermo t LEFT JOIN strategy_pref f ON f.key='thermo:'||t.sid ORDER BY t.sid`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version string
+		var v WorkspaceThermo
+		if err := rows.Scan(&version, &v.SID, &v.Name, &v.Hidden); err != nil {
+			return out, err
+		}
+		v.History = history[v.SID]
+		identities[version] = append(identities[version], v)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	out.Params, err = workspaceRows(ctx, tx, `SELECT version,coalesce(name,''),params_json FROM param_set ORDER BY version`, func(row scanner) (WorkspaceParams, error) {
 		var v WorkspaceParams
-		var raw string
-		if err := row.Scan(&v.Name, &raw, &v.Strategy, &v.Hidden); err != nil {
+		var version, raw string
+		if err := row.Scan(&version, &v.Name, &raw); err != nil {
 			return v, err
+		}
+		v.Identities = identities[version]
+		if v.Identities == nil {
+			v.Identities = []WorkspaceThermo{}
 		}
 		v.Params = engine.DefaultParams()
 		return v, json.Unmarshal([]byte(raw), &v.Params)
@@ -241,8 +291,11 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 			return v, err
 		}
 		var fields map[string]json.RawMessage
-		_ = json.Unmarshal([]byte(raw), &fields)
+		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+			return v, err
+		}
 		v.Filters = cleanWorkspaceFilters(fields)
+		v.Omitted = len(v.Filters) != len(fields)
 		return v, nil
 	})
 	if err != nil {
@@ -256,13 +309,13 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 	if err != nil {
 		return out, err
 	}
-	out.SimBindings, err = workspaceRows(ctx, tx, `SELECT a.name, b.strategy_key, b.alloc_pct, b.mode,
+	out.SimBindings, err = workspaceRows(ctx, tx, `SELECT a.name, (SELECT COUNT(*) FROM sim_account x WHERE x.name=a.name)>1, b.strategy_key, b.alloc_pct, b.mode,
 		COALESCE((SELECT c.name FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), (SELECT t.name FROM strategy_thermo t WHERE 'thermo:'||t.sid=b.strategy_key), ''),
 		COALESCE((SELECT c.spec_json FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), '')
 		FROM sim_binding b JOIN sim_account a ON a.id=b.account_id ORDER BY b.account_id, b.id`, func(row scanner) (WorkspaceBinding, error) {
 		var v WorkspaceBinding
 		var spec string
-		if err := row.Scan(&v.AccountName, &v.StrategyKey, &v.AllocPct, &v.Mode, &v.StrategyName, &spec); err != nil {
+		if err := row.Scan(&v.AccountName, &v.Ambiguous, &v.StrategyKey, &v.AllocPct, &v.Mode, &v.StrategyName, &spec); err != nil {
 			return v, err
 		}
 		if spec != "" {
@@ -305,7 +358,22 @@ func cleanWorkspaceFilters(fields map[string]json.RawMessage) map[string]json.Ra
 		if !exists {
 			continue
 		}
-		if key == "watched" {
+		if key == "factorWeights" {
+			var weights map[string]*float64
+			if json.Unmarshal(raw, &weights) != nil || len(weights) != 6 {
+				continue
+			}
+			valid := true
+			for _, name := range []string{"value", "quality", "dividend", "growth", "momentum", "lowVol"} {
+				if w := weights[name]; w == nil || *w < 0 || *w > 100 {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				out[key] = raw
+			}
+		} else if key == "watched" {
 			var value *bool
 			if json.Unmarshal(raw, &value) == nil && value != nil {
 				out[key] = raw

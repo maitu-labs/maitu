@@ -40,7 +40,7 @@ const SKIP_LABEL: Record<string, string> = {
   no_book: '无盘口快照',
   risk_cap: '单资产敞口上限',
   no_fill: '限价/深度不足',
-  unresolved: '未结算',
+  expired: '已到期',
 }
 
 export function EvalPanel({ seriesList }: { seriesList: string[] }) {
@@ -280,8 +280,8 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         <div className="panel-head border-b border-[var(--line)]">
           <FlaskConical className="h-4 w-4 text-[var(--accent)]" />
           <strong>信号评估与历史盘口回放</strong>
-          <span className="muted">
-            按“信号 + 延迟”后下一张本地盘口快照逐档吃单，以 pm_spot 作心跳防断流
+          <span className="muted" title="信号延迟后优先使用当时已有的盘口，缺少快照才等下一张并复核现货心跳。心跳超时则跳过，同一快照的可见深度由多笔成交共用。">
+            按执行时可见盘口定价
             {elapsedMs > 0 && ` · 耗时 ${elapsedMs}ms`}
           </span>
           <button className="btn btn-primary" style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => run(cfg)}>
@@ -346,7 +346,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           </label>
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
             <span>执行方式</span>
-            <select className={inputCls} value={cfg.execMode} onChange={(e) => setCfg({ ...cfg, execMode: e.target.value as 'taker' | 'maker' })}>
+            <select title="被动挂单会冻结预算，首次穿价按可见深度估算成交并撤销余量。实际排队顺序未知。" className={inputCls} value={cfg.execMode} onChange={(e) => setCfg({ ...cfg, execMode: e.target.value as 'taker' | 'maker' })}>
               <option value="taker">吃单（Taker 扣费）</option>
               <option value="maker">被动挂单（Maker 0费）</option>
             </select>
@@ -389,6 +389,11 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
 
       {rep && (
         <>
+          {rep.replay.pending > 0 && (
+            <div className="tag tag-muted self-start" title="待结算成交按成本计入期末权益，业绩只统计已结算成交">
+              {rep.replay.pending} 笔待结算 · 占用 {usdMoney(rep.replay.pendingCost)}
+            </div>
+          )}
           {/* 汇总 KPI 条 */}
           <KpiStrip
             aria-label="评估汇总"
@@ -405,7 +410,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                 value: <>{pct(rep.overall.winRate)} <span className="text-xs font-normal text-[var(--ink-3)]">vs {pct(rep.overall.avgModelP)}</span></>,
                 sub: `Brier ${fmtNumber(rep.overall.brier,4)} · 已结算 ${rep.overall.resolved}`,
               },
-              { label: '回放净盈亏', value: signedMoney(rep.replay.netPnl), sub: `成交 ${rep.replay.executed} 笔 · 胜率 ${pct(rep.replay.winRate)}` },
+              { label: '已结算净盈亏', value: signedMoney(rep.replay.netPnl), sub: rep.replay.executed ? `已结算 ${rep.replay.executed} 笔 · 胜率 ${pct(rep.replay.winRate)}` : '暂无已结算成交' },
               {
                 label: '成交额 ROI / 手续费',
                 value: signedPct(rep.replay.roiOnVolume, 2),
@@ -442,7 +447,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                   初始 {usdMoney(rep.replay.initialCash)} → 期末 {usdMoney(rep.replay.finalEquity)}
                 </span>
               </div>
-              {curveOption ? <EChart option={curveOption} height={240} /> : <div className="empty">无成交记录</div>}
+              {curveOption ? <EChart option={curveOption} height={240} /> : <div className="empty">暂无已结算成交</div>}
             </section>
           </div>
 
@@ -525,14 +530,14 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                       <td className="num mono small">{tr.tau}s</td>
                       <td className="num mono small">{pct(tr.p)}</td>
                       <td className="num mono small">{fmtNumber(tr.signalAsk * 100,1)}¢</td>
-                      <td className="num mono small">{tr.status === 'filled' ? `${fmtNumber(tr.fillAvg * 100,1)}¢` : '—'}</td>
-                      <td className="num mono small">{tr.status === 'filled' ? fmtNumber(tr.shares,1) : '—'}</td>
+                      <td className="num mono small">{tr.status !== 'skipped' ? `${fmtNumber(tr.fillAvg * 100,1)}¢` : '—'}</td>
+                      <td className="num mono small">{tr.status !== 'skipped' ? fmtNumber(tr.shares,1) : '—'}</td>
                       <td className="num mono small">{tr.status === 'filled' ? signedMoney(tr.pnl) : '—'}</td>
                       <td className="small">
                         {tr.status === 'filled' ? (
                           <span className={`tag ${tr.won ? 'tag-us-up' : 'tag-us-down'}`}>{tr.won ? '赢' : '输'}</span>
                         ) : (
-                          <span className="tag tag-muted">{SKIP_LABEL[tr.skipReason] ?? tr.skipReason}</span>
+                          <span className="tag tag-muted">{tr.status === 'pending' ? '待结算' : SKIP_LABEL[tr.skipReason] ?? tr.skipReason}</span>
                         )}
                       </td>
                     </tr>

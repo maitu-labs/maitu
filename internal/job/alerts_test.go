@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"path/filepath"
@@ -393,22 +394,29 @@ func TestCompositeStockDailyValueReturnsNilWhenLatestCloseIsInvalid(t *testing.T
 
 func TestDailyRSIReturnsNilWhenLatestStockCloseIsInvalid(t *testing.T) {
 	ctx := t.Context()
-	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "daily-rsi-invalid-close.db"), store.Open)
+	// 新写入已拒绝零价。用旧版主库夹具保留对历史异常数据的读侧防御测试。
+	path := filepath.Join(t.TempDir(), "daily-rsi-invalid-close.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	if _, err := legacy.Exec(`CREATE TABLE stock_bar(code TEXT,d INTEGER,close REAL,mult REAL,source TEXT,PRIMARY KEY(code,d));
+ WITH RECURSIVE days(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM days WHERE i<19)
+ INSERT INTO stock_bar SELECT '600519',20261111+i,CASE WHEN i=19 THEN 0 ELSE 100+i%4 END,1,'fixture' FROM days`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	date := time.Date(2026, 11, 30, 18, 0, 0, 0, ds.Shanghai)
-	bars := make([]ds.StockBar, 0, 20)
-	for i := range 20 {
-		close := 100 + float64(i%4)
-		if i == 19 {
-			close = 0
-		}
-		bars = append(bars, ds.StockBar{Date: date.AddDate(0, 0, i-19).Format(time.DateOnly), Close: close, Mult: 1})
-	}
-	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
-		t.Fatal(err)
+	if bars, err := st.StockBars(ctx, "600519", ""); err != nil || len(bars) != 20 || bars[19].Close != 0 || bars[19].Date != date.Format(time.DateOnly) {
+		t.Fatalf("旧日线夹具未正确迁移：%v %v", bars, err)
 	}
 	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
 	defer hub.Close()

@@ -29,6 +29,15 @@
   .track-overview thead { top: 0; }
 }
 
+/* ---- v11-P1 信号表现第一屏：两个问题各一个答案，窄屏上下排 ---- */
+.track-answers { display: grid; gap: 10px; padding: 12px 16px; }
+.track-answers h2 { margin: 0; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.track-answers dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 24px; margin: 0; }
+.track-answers dt { color: var(--ink-3); font-size: 13px; }
+.track-answers dd { display: grid; gap: 2px; margin: 2px 0 0; }
+.track-answers dd strong { font-size: 18px; font-weight: 600; line-height: 1.4; }
+.track-answers dd small { color: var(--ink-3); font-size: 12px; }
+
 /* ---- 策略回测工作台：统一“左参数（可收起）+ 右结果” ---- */
 .bt-workbench {
   display: grid;
