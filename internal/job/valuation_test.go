@@ -544,3 +544,50 @@ func TestInitValuationStalledSliceBacksOff(t *testing.T) {
 		t.Fatalf("下完两个的一片：%+v", res)
 	}
 }
+
+// #280 复审：财报文件服务器拒绝之后的冷却期内不发请求，这段时间不能按 1、5、15 分钟去重试并各记一次失败。
+// 估值阶段记成“到冷却结束再试”，不计次数。
+func TestInitValuationWaitsOutCooldownWithoutUsingAttempts(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(t.Context(), "tdx", src.bars); err != nil {
+		t.Fatal(err)
+	}
+	now := r.now()
+	r.now = func() time.Time { return now }
+	in := NewInitializer(r)
+	in.logf, in.now = t.Logf, r.now
+	in.Start(t.Context(), "测试")
+	in.mu.Lock()
+	for i := range in.status.Phases {
+		if in.status.Phases[i].Key != "valuation" {
+			in.status.Phases[i].State = PhaseSkipped
+		}
+	}
+	in.mu.Unlock()
+	src.httpErr = map[string]int{"gpcw20230930.zip": 403, "gpcw20231231.zip": 403, "gpcw20240930.zip": 403}
+	in.step(t.Context())
+	phase := phaseState(in.Status(t.Context()), "valuation")
+	want := now.Add(finBlockCooldown).UTC().Format(time.RFC3339)
+	if phase.State != PhasePartial || phase.Attempts != 0 || phase.RetryAt != want || !strings.Contains(phase.Detail, "拒绝了请求（HTTP 403）") {
+		t.Fatalf("被拒绝后应等到冷却结束、不计次数：%+v（应在 %s 再试）", phase, want)
+	}
+	// 冷却期内再推进：不到时间不启动，次数仍是 0
+	downloads := len(src.downloads)
+	now = now.Add(10 * time.Minute)
+	in.step(t.Context())
+	if phase := phaseState(in.Status(t.Context()), "valuation"); phase.Attempts != 0 || len(src.downloads) != downloads {
+		t.Fatalf("冷却期内不该再请求：%+v，下载 %d → %d", phase, downloads, len(src.downloads))
+	}
+	// 冷却结束：照常做完
+	now = now.Add(finBlockCooldown)
+	src.mu.Lock()
+	src.httpErr = nil
+	src.mu.Unlock()
+	in.step(t.Context())
+	if phase := phaseState(in.Status(t.Context()), "valuation"); phase.State != PhaseDone {
+		t.Fatalf("冷却之后：%+v", phase)
+	}
+}
