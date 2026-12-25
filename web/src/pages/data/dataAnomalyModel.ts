@@ -77,7 +77,7 @@ export function anomalyRow(domain: DataHealthDomainWithRecover): AnomalyRow {
     rawAt: domain.lastError?.at || undefined,
     affects: (domain.affects ?? []).join('、'),
     fix: domain.fix && !domain.syncing ? { label: domain.fix.label, estimate: domain.fix.estimate } : undefined,
-    recover: domain.recover || undefined,
+    recover: domain.recover || (!domain.fix && !domain.syncing ? '请点“重新检查”，仍有问题可在系统菜单反馈' : undefined),
   }
 }
 

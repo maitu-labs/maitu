@@ -86,7 +86,7 @@ export function HealthProblems({ feed, onNavigate }: { feed: DataHealthFeed; onN
     <>
       <div className="status-pop-head">
         <strong>数据状态</strong>
-        <span>{health ? (problems.length ? `${problems.length} 项需要处理` : health.initializing ? '首次初始化中' : '全部正常') : failed ? '读取失败' : '读取中…'}</span>
+        <span>{health ? (problems.length ? `${problems.length} 项需要处理` : health.initPaused ? '初始化已暂停' : health.initializing ? '首次初始化中' : syncing.length ? '正在后台补齐' : '全部正常') : failed ? '读取失败' : '读取中…'}</span>
       </div>
       {health && problems.length === 0 && <p className="m-0 text-xs text-[var(--ink-2)]">{healthSummary(health)}</p>}
       {failed && !health && <p className="m-0 text-xs text-[var(--ink-2)]">暂时读不到数据状态，稍后会自动重试。</p>}
@@ -118,7 +118,7 @@ export function HealthProblems({ feed, onNavigate }: { feed: DataHealthFeed; onN
       )}
       {problems.length > 6 && <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">另有 {problems.length - 6} 项，见数据健康页</p>}
       {syncing.length > 0 && (
-        <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">正在后台补齐：{syncing.map((domain) => domain.label).join('、')}</p>
+        <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">{health?.initPaused ? '待继续初始化' : '正在后台补齐'}：{syncing.map((domain) => domain.label).join('、')}</p>
       )}
       <a href={pageHref('data')} className="btn btn-ghost mt-3 h-7 w-full justify-center text-xs no-underline" onClick={onNavigate}>
         打开数据健康页 →
