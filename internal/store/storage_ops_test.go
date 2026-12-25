@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -86,7 +86,7 @@ func TestThreeDBSplitStorageAndParquet(t *testing.T) {
 	if err != nil || gotAsOf != cutDate || len(snapRows) == 0 {
 		t.Fatalf("BuildScreenerSnapshotAt: asOf=%s len=%d err=%v", gotAsOf, len(snapRows), err)
 	}
-	bt, err := st.FillScreenerForwardReturns(ctx, gotAsOf, snapRows)
+	bt, err := st.FillScreenerForwardReturns(ctx, gotAsOf, snapRows, nil)
 	if err != nil || len(bt.Horizons) != 3 || bt.Horizons[0].Sample == 0 {
 		t.Fatalf("FillScreenerForwardReturns: %+v err=%v", bt, err)
 	}
@@ -119,14 +119,17 @@ func TestThreeDBSplitStorageAndParquet(t *testing.T) {
 			t.Fatalf("Open st2: %v", err)
 		}
 		defer st2.Close()
-		// 复制快照目录或直接在原库验证幂等导入
-		imp, err := st.ImportParquetSnapshot(ctx, sn.Name, now)
-		if err != nil || imp["stock_bar"] == 0 {
-			t.Fatalf("ImportParquetSnapshot: %+v err=%v", imp, err)
+		if err := os.CopyFS(st2.snapshotsDir(), os.DirFS(st.snapshotsDir())); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []int{len(stockBars) + len(etfBars), 0} {
+			imp, err := st2.ImportParquetSnapshot(ctx, sn.Name, now)
+			if err != nil || imp["stock_bar"] != want {
+				t.Fatalf("ImportParquetSnapshot: %+v err=%v", imp, err)
+			}
 		}
 		if err := st.DeleteSnapshot(sn.Name); err != nil {
 			t.Fatalf("DeleteSnapshot: %v", err)
 		}
-		_ = fmt.Sprint(st2)
 	}
 }

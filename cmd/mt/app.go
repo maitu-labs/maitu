@@ -63,8 +63,7 @@ func defaultDBPath() string {
 	return "data/mt.db"
 }
 
-// startupListen 是库还没打开时就能知道的监听地址，优先级与 setup 里一致：命令行、MT_LISTEN、YAML、库里的设置、默认值。
-func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) string {
+func listenOverride(flagValue string, yamlCfg *config.Config) string {
 	for _, v := range []string{flagValue, os.Getenv("MT_LISTEN")} {
 		if v = strings.TrimSpace(v); v != "" {
 			return v
@@ -73,10 +72,27 @@ func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) stri
 	if yamlCfg != nil {
 		return yamlCfg.Listen
 	}
-	if v := store.PeekListen(context.Background(), dbPath); v != "" {
+	return ""
+}
+
+// 只替换运行时地址，保留库中原值供用户在设置页修正。
+func storedListen(addr string) string {
+	if addr != "" && config.ValidateListen(addr) == nil {
+		return addr
+	}
+	fallback := config.Default().Listen
+	if addr != "" {
+		log.Printf("已保存的监听端口无效，临时使用 %s，请在网络设置中修正", fallback)
+	}
+	return fallback
+}
+
+// 转换期间数据库还未打开，监听地址与正式服务使用相同的优先级和回退规则。
+func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) string {
+	if v := listenOverride(flagValue, yamlCfg); v != "" {
 		return v
 	}
-	return config.Default().Listen
+	return storedListen(store.PeekListen(context.Background(), dbPath))
 }
 
 func setup(fs *flag.FlagSet, args []string) (*app, error) {
@@ -118,8 +134,14 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	if dir := filepath.Dir(dbPath); dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o755)
 	}
+	override := listenOverride(*listenFlag, yamlCfg)
 	stopConverting := func() {}
 	if fs.Name() == "serve" {
+		if override != "" {
+			if err := config.ValidateListen(override); err != nil {
+				return nil, err
+			}
+		}
 		store.BeforeConvert = func() error {
 			stop, err := serveConverting(startupListen(*listenFlag, yamlCfg, dbPath))
 			if err == nil {
@@ -184,10 +206,10 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 			log.Printf("零配置启动：已初始化内置默认配置到 %s", dbPath)
 		}
 	}
-	if *listenFlag != "" {
-		cfg.Listen = *listenFlag
-	} else if v := strings.TrimSpace(os.Getenv("MT_LISTEN")); v != "" {
-		cfg.Listen = v
+	if override != "" {
+		cfg.Listen = override
+	} else if fs.Name() == "serve" {
+		cfg.Listen = storedListen(cfg.Listen)
 	}
 	allowedHosts := strings.TrimSpace(os.Getenv("MT_ALLOWED_HOSTS"))
 	if strings.TrimSpace(*allowedHostsFlag) != "" {
@@ -368,6 +390,10 @@ func (a *app) Reload(ctx context.Context) error {
 }
 
 func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
+	// 官方美股插件只通过握手接收代理。更新已挂载进程，避免替换其他组件持有的适配器。
+	if p := ext.Get("market_source/us-market"); p != nil {
+		p.SetHTTPProxy(cfg.HTTPProxy)
+	}
 	// 热重载复用同一个直连 Transport（M：避免每次重载遗留一批无超时的空闲连接）。
 	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}
 
@@ -375,7 +401,7 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	if err := a.hub.Reload(env, metricNames, cfg.Sources.Routes, cfg.Sources.Options); err != nil {
 		log.Printf("Hub 热重载部分回退: %v", err)
 	}
-	if a.ai != nil {
+	if a.ai != nil && !cfg.AI.APIKeyReadFailed {
 		a.ai.Apply(cfg.AI, cfg.HTTPProxy)
 	}
 	stockSrcs, _ := a.applyRuntimeStock(env, cfg)
@@ -415,7 +441,7 @@ func outboundTransport(cfg *config.Config, proxy bool) (*http.Transport, error) 
 	if cfg == nil || !proxy || cfg.HTTPProxy == "" {
 		return directTransport(), nil
 	}
-	u, err := url.Parse(cfg.HTTPProxy)
+	u, err := config.ParseProxy(cfg.HTTPProxy)
 	if err != nil {
 		return nil, errors.New("http_proxy: 代理地址格式不正确")
 	}
@@ -426,9 +452,12 @@ func buildNotifyEnv(httpProxy string) (notify.Env, error) {
 	direct := &http.Client{Timeout: 30 * time.Second, Transport: directTransport()}
 	proxied := direct
 	if httpProxy != "" {
-		u, err := url.Parse(httpProxy)
-		if err != nil || u.Host == "" {
-			return notify.Env{}, errors.New("代理地址格式不正确")
+		u, err := config.ParseProxy(httpProxy)
+		if err != nil {
+			// 旧库里的代理可能不合法。保留直连渠道，需代理的推送在发送前明确失败。
+			log.Print("海外代理地址无效，代理推送和使用代理的境外数据源不可用，请在网络设置中修正")
+			tr := &http.Transport{Proxy: func(*http.Request) (*url.URL, error) { return nil, err }}
+			return notify.Env{HTTP: direct, Proxy: &http.Client{Timeout: direct.Timeout, Transport: tr}}, nil
 		}
 		proxied = &http.Client{Timeout: 30 * time.Second, Transport: sharedTransport(u)}
 	}

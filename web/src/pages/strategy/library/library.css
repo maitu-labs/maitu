@@ -58,6 +58,8 @@
 
 /* ---- 策略卡 ---- */
 .strat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+/* 有卡片展开了数字时，同一行其他卡片保持原高，不跟着拉出空白 */
+.strat-grid:has(.strat-card-more[open]) { align-items: start; }
 .strat-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: visible; }
 .strat-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .strat-card-name { margin: 0; font-size: 14px; font-weight: 600; }
@@ -73,14 +75,36 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-.strat-card-bt { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; }
-.strat-card-label { color: var(--ink-3); font-size: 12px; }
-.strat-card-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink-2); }
-.strat-card-nums b { font-weight: 600; }
+/* 结论：卡片第一眼看的一句，整句可点，点开看判断规则 */
+.strat-verdict {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.strat-verdict:hover { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.strat-verdict-label { margin-right: 6px; font-weight: 600; }
+.strat-verdict[data-verdict="follow"] .strat-verdict-label { color: var(--accent); }
+.strat-verdict[data-verdict="avoid"] .strat-verdict-label { color: var(--warn); }
+.strat-verdict[data-verdict="none"] { color: var(--ink-2); }
+.strat-note { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.strat-note b { margin-right: 6px; color: var(--ink); font-weight: 600; }
+
+.strat-card-more { font-size: 13px; }
+.strat-card-more summary { color: var(--ink-2); cursor: pointer; }
+.strat-card-more dl { display: grid; gap: 4px; margin: 6px 0 0; }
+.strat-card-more dl > div { display: flex; gap: 8px; }
+.strat-card-more dt { flex: none; width: 4.5em; color: var(--ink-3); }
+.strat-card-more dd { min-width: 0; margin: 0; color: var(--ink-2); }
+.strat-card-more dd b { font-weight: 600; }
 .strat-card-sub { color: var(--ink-3); font-size: 12px; }
-.strat-card-empty { color: var(--ink-3); }
-.strat-card-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-3); font-size: 12px; }
-.strat-card-foot b { color: var(--ink-2); font-weight: 600; }
+
 /* 体检原因用 13px（不是“小字”），太长时省略，悬停看全文 */
 .strat-card-reason { color: var(--ink-2); font-size: 13px; }
 .strat-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }

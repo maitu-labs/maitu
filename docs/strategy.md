@@ -45,7 +45,7 @@ Strategy {
 
 ## 2. 内置目录
 
-内置策略只写在代码里（`internal/strategy/registry/builtin.go`），不入库，用户删不掉也改不坏，按下表的固定顺序排，不打“推荐”标签。
+内置策略只写在代码里（`internal/strategy/registry/builtin.go`），不入库，用户删不掉也改不坏，接口按下表的固定顺序返回。策略库页面给每条写一句结论（可以跟 / 只供参考 / 不建议），规则在 `web/src/strategyVerdict.ts`，只用接口已有的字段算；默认按结论排序，“不建议”的内置策略折叠。
 
 | key | 名称 | kind | 能否复制 | 能否设为首页在用 | 公式 |
 |---|---|---|---|---|---|
@@ -66,7 +66,7 @@ Strategy {
 说明：
 
 - 3 条温度计内置策略：`thermo-valuation` 用 `engine.CalibratedParams()`，`thermo-layered` 用 `engine.LegacyCalibratedParams()`（只差 `position.rule`），`thermo-signal` 取 `backtest.Run` 的“温度计信号持仓”线。库里参数等于这两组内置参数的 `param_set` 行显示为内置，不进“我的”。
-- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；v6-W7 起这个字段删掉了，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/pages/strategy/backtest/RotationStrategy.tsx`。
+- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`，现在与 `builtin:ma200` 一样默认在信号后的下一交易日收盘成交。已复制或保存的策略保留原成交时间。若使用当日完整数据按当天收盘价成交，回测可能偏乐观。v6-W7 起旧接口不再提供模板，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/pages/strategy/backtest/RotationStrategy.tsx`。
 - **“买入持有”不是策略，是基准**，不在目录里。
 - 卡片摘要与 compare 里，温度计策略按“下一交易日收盘成交、单边万 5”回测，和 `builtin:ma200` 同口径。
 
@@ -111,6 +111,7 @@ Strategy {
 |---|---|
 | `GET /api/strategies?hidden=0\|1` | 列表：`{items, hiddenCount, dataDate, homeVersion}`。默认不含已隐藏的；`hidden=1` 时一并返回（`hidden=true`）。**不同步跑回测**：摘要没算出来时 `backtest` 为 `null`、`pending=true`，后台单线程排队计算 |
 | `GET /api/strategies/{key}` | 单条，含完整 `spec`、`formula`、`uses` |
+| `GET /api/strategies/home` | 首页在用的那条，字段同上；今日页“仓位建议”的依据用它，和策略库卡片是同一份数据。没有对应的策略时 404 |
 | `POST /api/strategies` | 新建：`{kind, name, spec, description?, origin?}`，返回 `201 {key, strategy}`。服务端按 kind 校验 spec；`thermo` 的 spec 以内置参数为底合并（只传改动的字段即可）；`origin.type=ai` 时 `source=ai` |
 | `PUT /api/strategies/{key}` | 修改：`{name?, spec?, description?, note?}`。内置返回 403；不能改 kind；spec 变了就写一行 `strategy_version`（`note` 写进版本备注） |
 | `DELETE /api/strategies/{key}` | 删除。内置 403；首页在用、开着跟随或绑定、有待成交的带标记委托、名下还有持仓的 409 并说明（见下文“删除保护”） |
@@ -132,10 +133,18 @@ Strategy {
 
 多因子方案的主键不是自增的，删除后 id 会被新方案复用；有了这层保护，名下还管着持仓的方案删不掉，新方案也就拿不到它的 id。
 
+### 回测统计口径
+
+- 条件择时和插件回测的股票、场内基金共用成交限制。默认初始资金 100 万元，按 100 股或份取整。已知零成交量时不撮合，收盘封涨停不能买，封跌停不能卖。条件择时分批减仓累计到整手或目标为零时才报单，跌停时不足一手的减仓不会传给跟随账户，冷却从成交日算起。撤单在图中单独标出，不计入收盘买卖信号。
+- 条件择时按实际成交日计算冷却间隔，补仓跌幅以上一次买入成交价为准。逐轮收益为（累计卖出净收入 + 余仓市值）÷ 累计含费买入支出 − 1。止盈止损仍按剩余持仓均价判断。
+- 平仓轮次、胜率和盈亏比按清仓日归属样本。跨分界清仓的交易标记为 `crossSplit`，期末持仓标记为 `open`，只列估值。大盘择时的样本内信号统计只使用分界前已到期的前瞻收益与最大不利波动。
+- 条件择时、插件和轮动回测的分段年化至少需要 26 个净值点。条件择时、轮动和多因子体检也用这一门槛。样本外天数不足时，年化与差额返回 `null`，样本外一项未通过。
+
 ### 卡片摘要缓存
 
+- `strategy_stat.spec_version` 在信封版本前加计算口径前缀 `v2:`，读取时去掉。旧口径的摘要和体检不再使用。需要体检的自动模拟策略在服务启动后优先重算，重算期间暂按提案审批处理，其余策略打开策略库时重算。自动跟踪只有摘要、没有体检时仍需补算。排队繁忙或体检超时后，分别等待 2 秒和 30 秒再试，仍未完成则在交易日 14:30 补试。策略版本、上线记录、持仓和成交记录均保持原样。
 - 数据日期 = 全市场日线与沪深300 指数日线里较新的一天（`Store.StrategyDataDate`）。缓存行的 `data_to` 和它不同就算过期。
-- 后台只读本地数据（`refresh=false`，不联网补数）；外部插件策略不在后台跑。算不出来的也写一条 `available=false` 的摘要，同一数据日期内不再重试。
+- 后台只读本地数据（`refresh=false`，不联网补数）；外部插件策略不在后台跑。算不出来的也写一条 `available=false` 的摘要，除了自动跟踪缺少体检外，同一数据日期内不再重试。
 - 体检结果由 W4a 写入 `check_json`（`Store.SaveStrategyCheckStat`）；数据日期变了，旧体检作废。
 - 队列只有一个工作者，经 `Runner.Go` 启动，登记在 Runner 生命周期里：进程关停时 ctx 取消，正在跑的引擎随 ctx 退出，排队的不再处理。
 - 不和数据同步抢连接：每算一条前看 `Runner.Current()`，有同步或收盘打分任务在跑就每 15 秒再看一次，等它结束再算（同步与重算会争 CPU 和磁盘；CGO=0 时分析库是 SQLite，读写虽已分开，同步期间插队仍会拖慢同步）。没有任务时，它和用户请求一样排队取分析库连接，最多占一个。

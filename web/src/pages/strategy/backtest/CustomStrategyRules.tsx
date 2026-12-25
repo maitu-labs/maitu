@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { type CustomRule, type CustomRuleOp, type CustomRuleType, type CustomSpec, type StrategyIndex } from '../../../api'
+import { describeDrawdown, drawdownOps } from '../drawdown.ts'
 
 export type RuleDef = {
   label: string
@@ -126,13 +127,9 @@ export const RULE_DEFS: Record<CustomRuleType, RuleDef> = {
   drawdown: {
     group: '量价波动',
     label: '距高点回撤 %',
-    ops: [
-      { id: 'lte', label: '回撤 ≥' },
-      { id: 'gte', label: '回撤 ≤' },
-    ],
+    ops: drawdownOps,
     p1Label: '回看日',
-    valLabel: '跌幅%',
-    valStep: 2,
+    valLabel: '回撤%',
     defaultRule: (side) => ({ type: 'drawdown', op: side === 'buy' ? 'lte' : 'gte', param1: 60, value: side === 'buy' ? 12 : 3 }),
   },
   boll: {
@@ -334,12 +331,13 @@ export function RuleRow({
           <span>{def.valLabel}</span>
           <input
             type="number"
-            step={def.valStep ?? 1}
+            step={rule.type === 'drawdown' ? 'any' : def.valStep ?? 1}
+            min={rule.type === 'drawdown' ? 0 : undefined}
             className="h-7 w-[5.25rem] rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
-            value={rule.value ?? 0}
+            value={rule.type === 'drawdown' ? Math.abs(rule.value ?? 0) : rule.value ?? 0}
             onChange={(e) => {
               const v = e.target.valueAsNumber
-              if (!Number.isNaN(v)) onChange({ ...rule, value: v })
+              if (!Number.isNaN(v)) onChange({ ...rule, value: rule.type === 'drawdown' ? Math.abs(v) : v })
             }}
           />
         </label>
@@ -360,6 +358,7 @@ export function RuleRow({
 
 export function describeRules(rules: CustomRule[], logic: 'and' | 'or', side: 'buy' | 'sell') {
   return rules.map(rule => {
+    if (rule.type === 'drawdown') return describeDrawdown(rule)
     const def = RULE_DEFS[rule.type]
     const defaults = def.defaultRule(side)
     const args = [def.p1Label ? rule.param1 ?? defaults.param1 : undefined, def.p2Label ? rule.param2 ?? defaults.param2 : undefined].filter(v => v != null)

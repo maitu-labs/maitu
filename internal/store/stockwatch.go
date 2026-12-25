@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"log"
 	"time"
 )
 
@@ -26,9 +27,30 @@ func (s *Store) migrateStockWatch() error {
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS stock_watch_code ON stock_watch(code)`); err != nil {
 		return err
 	}
-	// 自动把历史 fund_watch 中的自选场外基金同步进统一自选表
-	_, _ = s.db.Exec(`INSERT INTO stock_watch(kind, code, added_at)
-		SELECT 'ofund', code, added_at FROM fund_watch ON CONFLICT(kind, code) DO NOTHING`)
+	// 旧版写两张表可能只成功一半。只补一次，之后以统一自选表为准。
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('stock_watch.fund_backfill_v1','1') ON CONFLICT(key) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	result, err = tx.Exec(`INSERT INTO stock_watch(kind, code, added_at)
+ SELECT 'ofund', code, added_at FROM fund_watch WHERE TRUE ON CONFLICT(kind, code) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		log.Printf("从旧自选表补入 %d 只场外基金，旧版删除未同步的记录无法区分，请核对自选", n)
+	}
 	return nil
 }
 
@@ -59,14 +81,23 @@ func (s *Store) StockWatched(ctx context.Context) ([]StockWatch, error) {
 }
 
 func (s *Store) WatchStock(ctx context.Context, kind, code string, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO stock_watch(kind, code, added_at) VALUES(?,?,?)
-		ON CONFLICT(kind, code) DO UPDATE SET added_at=excluded.added_at`, kind, code, ts(now)); err != nil {
+	const q = `INSERT INTO stock_watch(kind, code, added_at) VALUES(?,?,?) ON CONFLICT(kind, code) DO UPDATE SET added_at=excluded.added_at`
+	if kind != SecOFund {
+		_, err := s.db.ExecContext(ctx, q, kind, code, ts(now))
 		return err
 	}
-	if kind == SecOFund {
-		_, _ = s.db.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, q, kind, code, ts(now)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // WatchMarketStocks 批量加入股票与场内基金，并保留已有记录的加入时间。
@@ -100,13 +131,23 @@ func (s *Store) WatchMarketStocks(ctx context.Context, items []StockWatch, now t
 }
 
 func (s *Store) UnwatchStock(ctx context.Context, kind, code string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM stock_watch WHERE kind=? AND code=?`, kind, code); err != nil {
+	const q = `DELETE FROM stock_watch WHERE kind=? AND code=?`
+	if kind != SecOFund {
+		_, err := s.db.ExecContext(ctx, q, kind, code)
 		return err
 	}
-	if kind == SecOFund {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, q, kind, code); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // IntlWatched 返回某个海外证券类别（目前只有美股 us）的自选，按加入时间倒序。名称在分析库的 intl_security 里，
@@ -126,4 +167,37 @@ func (s *Store) IntlWatched(ctx context.Context, kind string) ([]StockWatch, err
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+// MineStockCodes 合并自选、目标组合和模拟账户已成交净持仓。三路独立，读失败只跳过该来源。
+// 同一股票在不同账户的数量不能相抵，待成交委托不算持仓。
+func (s *Store) MineStockCodes(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	for _, query := range []string{
+		`SELECT code FROM stock_watch WHERE kind='stock'`,
+		`SELECT i.code FROM portfolio_item i JOIN portfolio p ON p.id=i.portfolio_id WHERE i.kind='stock'`,
+		`SELECT o.code FROM sim_order o JOIN sim_account a ON a.id=o.account_id
+		 WHERE o.kind='stock' AND o.status='filled' GROUP BY o.account_id, o.code
+		 HAVING SUM(CASE o.side WHEN 'buy' THEN o.qty WHEN 'sell' THEN -o.qty ELSE 0 END)>0`,
+	} {
+		rows, err := s.readDB.QueryContext(ctx, query)
+		if err != nil {
+			continue
+		}
+		var codes []string
+		for rows.Next() {
+			var code string
+			if err = rows.Scan(&code); err != nil {
+				break
+			}
+			codes = append(codes, code)
+		}
+		rows.Close()
+		if err == nil && rows.Err() == nil {
+			for _, code := range codes {
+				out[code] = true
+			}
+		}
+	}
+	return out
 }

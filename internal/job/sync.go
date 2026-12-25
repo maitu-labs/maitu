@@ -50,6 +50,7 @@ type Status struct {
 	// planned、processed 是本次要处理和已处理的数量，只用来估算剩余时间；为 0 时按 Total、Done 估。
 	// 首次回填分片执行，Total、Done 是整体进度（不随分片重新计数），不能直接当本次的速度用。
 	planned, processed int
+	yield              bool // 有其他任务尝试启动，后台估值订正在本批提交后让路
 }
 
 // Runner 串行执行后台任务：同一时刻只允许一个。
@@ -90,6 +91,16 @@ type Runner struct {
 	// extMu / extPending：已从数据源取走、但还没落盘的扩展字段（保存失败时放回，下次一起提交，不丢开高低）。
 	extMu      sync.Mutex
 	extPending map[string][]ds.StockExt
+
+	// 财报文件服务器拒绝或限速后的冷却（见 syncFinFiles）。
+	finBlockMu    sync.Mutex
+	finBlockUntil time.Time
+	finBlockWhy   string
+
+	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
+	stockRoundMu    sync.Mutex
+	stockRoundDay   string
+	stockRoundCodes map[string]bool
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
@@ -277,7 +288,11 @@ func (r *Runner) RunSyncCore(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.runSync(ctx, id, false, true), nil
+	st := r.runSync(ctx, id, false, true)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return st, fmt.Errorf("核心同步超时：%w", ctx.Err())
+	}
+	return st, nil
 }
 
 func syncKind(full bool) string {
@@ -293,6 +308,9 @@ func (r *Runner) begin(parent context.Context, kind string) (context.Context, in
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil && r.cur.State == "running" {
+		if r.cur.Kind == valuationHistoryJob {
+			r.cur.yield = true
+		}
 		return nil, 0, ErrBusy
 	}
 	if !r.life.acquire() {
@@ -592,7 +610,14 @@ func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	}
 	finished := r.now()
 	if r.jobContext.Err() != nil {
-		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		switch {
+		case errors.Is(r.jobContext.Err(), context.DeadlineExceeded):
+			state, detail = "failed", "任务执行超时，已提交的数据可继续使用"
+		case r.life.Closing():
+			state, detail = "canceled", "服务正在关闭，已提交的数据可继续使用"
+		default:
+			state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		}
 		appendJobLog(r.cur, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
 	}
 	if err := r.store.JobFinish(context.Background(), id, state, detail, finished); err != nil {
@@ -689,7 +714,8 @@ func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) 
 		return
 	}
 	last, err := r.store.LastDate(ctx, m.ID)
-	expected := expectedTradingDate(r.now())
+	day, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(r.now()))
+	expected, _ := r.store.PrevTradingDay(ctx, day.AddDate(0, 0, 1).Format(time.DateOnly))
 	if err != nil || last == "" || expected == "" || last >= expected {
 		return
 	}

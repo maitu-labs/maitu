@@ -359,6 +359,13 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			adj[i] = hfq[d]
 		}
 		out["dates"], out["close"], out["adjusted"] = dates, closes, adj
+		// 只有日线与报价相邻时，快照昨收才能作为复权衔接基准。
+		today := s.now().In(ds.Shanghai).Format(time.DateOnly)
+		if len(dates) > 0 && dates[len(dates)-1] < today && s.cnTradingDay(r.Context(), today) {
+			if prev, err := s.store.PrevTradingDay(r.Context(), today); err == nil && prev == dates[len(dates)-1] {
+				out["nextSession"] = today
+			}
+		}
 		// 扩展字段（OHLC、成交量、估值）按日期对齐；没有的日子为 null
 		ext, err := s.store.StockExt(r.Context(), code)
 		if err != nil {
@@ -396,30 +403,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 					a := e.Amount
 					amount[i] = &a
 				}
-				if e.High > 0 {
-					o, h, l, v := e.Open, e.High, e.Low, e.Volume
-					c := closes[i]
-					// 修复历史前复权 OHLC 与不复权收盘价口径不一致导致的倒挂 K 线
-					if c > 0 && (h < c*0.985 || l > c*1.015) {
-						qfqC := adj[i] * qfqFactor
-						if qfqC > 0 && l <= qfqC*1.02 && h >= qfqC*0.98 {
-							scale := c / qfqC
-							o, h, l = o*scale, h*scale, l*scale
-						}
-					}
-					if c > 0 {
-						if o <= 0 {
-							o = c
-						}
-						h = max(h, max(o, c))
-						if l <= 0 {
-							l = min(o, c)
-						} else {
-							l = min(l, min(o, c))
-						}
-					}
-					open[i], high[i], low[i], vol[i] = &o, &h, &l, &v
-				}
+				open[i], high[i], low[i], vol[i] = stockOHLC(e, closes[i], adj[i]*qfqFactor)
 			}
 			out["open"], out["high"], out["low"], out["volume"], out["peTtm"], out["pb"], out["totalMv"] = open, high, low, vol, pe, pb, totalMv
 			out["floatMv"] = floatMv
@@ -463,15 +447,41 @@ func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, cod
 	}
 	needsRefresh := false
 	if localOnly {
-		now := s.now()
-		end, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
-		if def.Global != nil {
-			end = now.UTC().AddDate(0, 0, -1)
+		end, err := s.runner.StrategyIndexEnd(r.Context(), code, "", s.now())
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
 		}
-		end = latestWeekday(end)
-		needsRefresh = len(dates) == 0 || dates[len(dates)-1] < end.Format(time.DateOnly) || (from != "" && dates[0] > from)
+		needsRefresh = len(dates) == 0 || dates[len(dates)-1] < end || (from != "" && dates[0] > from)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kind": "index", "code": code, "name": def.Name, "dates": dates, "close": close, "adjusted": close, "needsRefresh": needsRefresh,
 	})
+}
+
+// stockOHLC 与看盘、云图共用；没有扩展行情的日期保留 null。
+func stockOHLC(e ds.StockExt, c, qfqC float64) (open, high, low, volume *float64) {
+	if e.High <= 0 {
+		return nil, nil, nil, nil
+	}
+	o, h, l, v := e.Open, e.High, e.Low, e.Volume
+	// 修复历史前复权 OHLC 与不复权收盘价口径不一致导致的倒挂 K 线
+	if c > 0 && (h < c*0.985 || l > c*1.015) {
+		if qfqC > 0 && l <= qfqC*1.02 && h >= qfqC*0.98 {
+			scale := c / qfqC
+			o, h, l = o*scale, h*scale, l*scale
+		}
+	}
+	if c > 0 {
+		if o <= 0 {
+			o = c
+		}
+		h = max(h, max(o, c))
+		if l <= 0 {
+			l = min(o, c)
+		} else {
+			l = min(l, min(o, c))
+		}
+	}
+	return &o, &h, &l, &v
 }

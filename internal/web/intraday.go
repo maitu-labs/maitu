@@ -44,22 +44,23 @@ type QuoteLevel struct {
 
 // LiveQuote 是单只 A 股 / 场内 ETF 的盘中实时行情快照。
 type LiveQuote struct {
-	Kind      string  `json:"kind"`
-	Code      string  `json:"code"`
-	Name      string  `json:"name"`
-	Price     float64 `json:"price"`
-	PreClose  float64 `json:"preClose"`
-	Open      float64 `json:"open"`
-	High      float64 `json:"high"`
-	Low       float64 `json:"low"`
-	Change    float64 `json:"change"`
-	ChangePct float64 `json:"changePct"`
-	Volume    float64 `json:"volume"` // 股
-	Amount    float64 `json:"amount"` // 元
-	Date      string  `json:"date"`   // YYYY-MM-DD
-	Time      string  `json:"time"`   // YYYY-MM-DD HH:MM:SS
-	Trading   bool    `json:"trading"`
-	Source    string  `json:"source"`
+	Kind         string  `json:"kind"`
+	Code         string  `json:"code"`
+	Name         string  `json:"name"`
+	Price        float64 `json:"price"`
+	PreClose     float64 `json:"preClose"`
+	Open         float64 `json:"open"`
+	High         float64 `json:"high"`
+	Low          float64 `json:"low"`
+	Change       float64 `json:"change"`
+	ChangePct    float64 `json:"changePct"`
+	Volume       float64 `json:"volume"`       // 股
+	Amount       float64 `json:"amount"`       // 元
+	Date         string  `json:"date"`         // YYYY-MM-DD
+	Time         string  `json:"time"`         // YYYY-MM-DD HH:MM:SS
+	ExchangeTime bool    `json:"exchangeTime"` // 与 quote.Quote 同口径。
+	Trading      bool    `json:"trading"`
+	Source       string  `json:"source"`
 	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
 	Suspect bool `json:"suspect,omitempty"`
 	// Halted：停牌（与 quote.Quote.Halted 同口径）。
@@ -472,12 +473,9 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		change = price - preClose
 		changePct = change / preClose
 	}
-	// f[30]: 20261130161448
-	tsRaw := strings.TrimSpace(f[30])
-	dateStr, timeStr := now.In(ds.Shanghai).Format("2006-01-02"), now.In(ds.Shanghai).Format("2006-01-02 15:04:05")
-	if dt, perr := time.ParseInLocation("20060102150405", tsRaw, ds.Shanghai); perr == nil {
-		dateStr = dt.Format("2006-01-02")
-		timeStr = dt.Format("2006-01-02 15:04:05")
+	stamp, err := quote.TencentExchangeTime(f[30])
+	if err != nil {
+		return LiveQuote{}, fmt.Errorf("腾讯报价快照时间无效")
 	}
 	// 成交额（f[37] 单位为万元；f[35] 为 price/vol/amount 元）
 	amount := pf(37) * 1e4
@@ -496,24 +494,25 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		}
 	}
 	return LiveQuote{
-		Kind:      kind,
-		Code:      code,
-		Price:     price,
-		PreClose:  preClose,
-		Open:      open,
-		High:      high,
-		Low:       low,
-		Change:    change,
-		ChangePct: changePct,
-		Volume:    tencent.VolumeToShares(code, pf(6)), // 科创板为股，其余手 → 股
-		Amount:    amount,
-		Date:      dateStr,
-		Time:      timeStr,
-		Trading:   isCNTradingSession(now),
-		Halted:    kind != "index" && len(f) > 40 && strings.TrimSpace(f[40]) == quote.TencentHalted && open == 0 && pf(6) == 0,
-		Source:    "tencent",
-		Bids:      bids,
-		Asks:      asks,
+		Kind:         kind,
+		Code:         code,
+		Price:        price,
+		PreClose:     preClose,
+		Open:         open,
+		High:         high,
+		Low:          low,
+		Change:       change,
+		ChangePct:    changePct,
+		Volume:       tencent.VolumeToShares(code, pf(6)), // 科创板为股，其余手 → 股
+		Amount:       amount,
+		Date:         stamp.Format(time.DateOnly),
+		Time:         stamp.Format(time.DateTime),
+		ExchangeTime: true,
+		Trading:      isCNTradingSession(now),
+		Halted:       kind != "index" && len(f) > 40 && strings.TrimSpace(f[40]) == quote.TencentHalted && open == 0 && pf(6) == 0,
+		Source:       "tencent",
+		Bids:         bids,
+		Asks:         asks,
 	}, nil
 }
 

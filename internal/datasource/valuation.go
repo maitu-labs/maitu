@@ -19,6 +19,7 @@ type ShareChange struct {
 
 // FinReport 是一只股票一个报告期的财报摘要。净利润为报告期累计值（一季报为 1–3 月、半年报为 1–6 月……）。
 type FinReport struct {
+	KnownOn         int // 仅本地留存的更正版本指定实际可用日（YYYYMMDD，次日生效），0 时按公告日判断
 	Code            string
 	Period          string   // 报告期 YYYY-MM-DD（季末）
 	Published       string   // 公告日 YYYY-MM-DD；未知时为空（按法定披露截止日处理）

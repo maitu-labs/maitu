@@ -243,3 +243,36 @@ test('v7-W5：挑刺回复里“修改建议”一节的条目做成“按这条
   assert.deepEqual(reviewSuggestions(`## 修改建议\n- ${'很长'.repeat(50)}\n- [止损](https://x.example) 放宽到 10%`), ['止损 放宽到 10%'])
   assert.deepEqual(reviewSuggestions('### 修改建议\n- 同一条\n- 同一条'), ['同一条'])
 })
+
+test('回撤在改动说明、保存备注和编辑器中统一显示正数幅度和反向比较', async () => {
+  await import('../../../test/registerTsx.mjs')
+  const { RULE_DEFS, describeRules, RuleRow } = await import('../backtest/CustomStrategyRules.tsx')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const dip = (op, value) => ({ type: 'drawdown', param1: 60, op, value })
+  for (const [op, direction] of Object.entries({ lte: '≥', gte: '≤', lt: '>', gt: '<', cross_up: '下穿', cross_down: '上穿' })) {
+    const expected = '距60日高点回撤 ' + direction + ' 12.25%'
+    for (const value of [12.25, -12.25]) {
+      const r = dip(op, value)
+      assert.equal(ruleShort(r), expected)
+      assert.equal(describeRules([r], 'or', 'buy'), expected)
+      assert.equal(RULE_DEFS.drawdown.ops.find(o => o.id === op)?.label, '回撤 ' + direction)
+      const html = renderToStaticMarkup(createElement(RuleRow, { rule: r, side: 'buy' }))
+      assert.match(html, /value="12\.25"/)
+      assert.equal(r.value, value)
+    }
+  }
+  const resp = (op, v) => ({ kind: 'rule', spec: rule({ buyRules: [dip(op, v)] }), via: 'rules', complete: true })
+  const base = versionFromDraft(1, resp('lte', -12.25), null)
+  assert.deepEqual(specDiff(base.spec, resp('lte', 12.25).spec), [])
+  const next = versionFromDraft(2, resp('cross_down', -13.75), base, 2)
+  assert.equal(saveRequest(next, '回撤', '', {}, 'cs:1').body.note, 'v2：买入 距60日高点回撤 ≥ 12.25% → 距60日高点回撤 上穿 13.75%')
+})
+
+test('年化样本不足时不显示零收益或虚构的超额', () => {
+  const c = conclusionParts(check({ backtest: { ...check().backtest, cagr: null, benchCagr: null, oosCagr: null, oosBenchCagr: null } }))
+  assert.equal(c.cagr, '—')
+  assert.equal(c.bench, '—')
+  assert.equal(c.excessPP, null)
+  assert.equal(c.oos, null)
+})

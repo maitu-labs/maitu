@@ -65,6 +65,7 @@ type Store struct {
 	tickRead          *sql.DB    // 盘口库读取，同上
 	scans             *scanGate  // 普通版全市场扫描的名额（sqlite_scan.go）
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
+	tickPruneGen      atomic.Uint64
 	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
 	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
 	cryptoSourceMu    sync.RWMutex
@@ -73,6 +74,7 @@ type Store struct {
 	cryptoPrimary     string   // X3 默认交易所（auto/okx/binance），空按 auto
 	path              string
 	duckPath          string
+	legacyTickPath    string      // 显式指定的旧 SQLite 盘口库
 	tickPath          string      // 高频盘口库路径
 	names             nameCache   // 证券名称进程内缓存（SecurityNames）
 	pinyin            pinyinIndex // 拼音首字母搜索索引（V7 键盘精灵）
@@ -80,7 +82,9 @@ type Store struct {
 	newsIndustry      []string
 	newsIndustryAt    time.Time
 	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
-	dataGen atomic.Uint64
+	dataGen        atomic.Uint64
+	shareGen       atomic.Uint64 // 已提交的股本变更，使云图基数失效
+	factorFallback atomic.Pointer[factorResearchFallback]
 	// offDayStock：指数日线非交易日检查里“某天全市场个股日线有没有数据”的缓存（index_offdays.go）。
 	offDayStock offDayStockCache
 }
@@ -183,6 +187,18 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, err
 	}
 	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
+	legacyTick := explicitLegacyTick(tickOverride)
+	if legacyTick != "" {
+		legacyTick, err = filepath.Abs(legacyTick)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(legacyTick); os.IsNotExist(err) && legacyTickCompleted(path, legacyTick, tickPath) {
+			legacyTick = ""
+		} else if err != nil {
+			return nil, fmt.Errorf("请核对旧盘口库路径，迁移完成后可移除 -tick-db 配置: %w", err)
+		}
+	}
 	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
 		if !isMemoryPath(p) {
 			p = "file:" + filepath.ToSlash(p) + "?" + pragmas
@@ -220,7 +236,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
 	}
 	st := &Store{db: db, readDB: db, duck: duck, tick: tick, duckRead: duck, tickRead: tick,
-		scans: newScanGate(1), path: path, duckPath: duckPath, tickPath: tickPath}
+		scans: newScanGate(1), path: path, duckPath: duckPath, tickPath: tickPath, legacyTickPath: legacyTick}
 	closeAll := func() {
 		tick.Close()
 		duck.Close()
@@ -338,7 +354,17 @@ func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // ---- raw_metric (DuckDB) ----
 
 func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time) (int, error) {
-	if len(pts) == 0 {
+	return s.writePoints(ctx, metric, source, pts, fetchedAt, false)
+}
+
+// ReplacePoints 在同一事务中替换指定来源的整段指标，包括重算后没有有效点的情况。
+func (s *Store) ReplacePoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time) error {
+	_, err := s.writePoints(ctx, metric, source, pts, fetchedAt, true)
+	return err
+}
+
+func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source string, pts []ds.Point, fetchedAt time.Time, replace bool) (int, error) {
+	if !replace && len(pts) == 0 {
 		return 0, nil
 	}
 	defer s.bumpData()
@@ -365,6 +391,11 @@ func (s *Store) UpsertPoints(ctx context.Context, metric ds.MetricID, source str
 
 	f := ts(fetchedAt)
 	mStr := string(metric)
+	if replace {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM raw_metric WHERE metric=? AND source=?`, mStr, source); err != nil {
+			return 0, err
+		}
+	}
 	const chunk = 500
 	for i := 0; i < len(dedup); i += chunk {
 		part := dedup[i:min(i+chunk, len(dedup))]

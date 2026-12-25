@@ -18,22 +18,35 @@ import (
 
 // ---- 预测市场模拟盘 ----
 
-func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
+func (s *Server) configuredPMSim() *pmtrade.Sim {
 	s.mu.RLock()
 	broker, pm := s.pmSim, s.opt.PM
 	s.mu.RUnlock()
-	if broker == nil || (pm != nil && !pm.Configured()) {
-		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
+	if !pm.Configured() {
+		return nil
+	}
+	return broker
+}
+
+// 关闭行情后只回放本地账本，未结算持仓不尝试取价。
+func (s *Server) readPMSim() (broker *pmtrade.Sim, readOnly bool) {
+	if broker := s.configuredPMSim(); broker != nil {
+		return broker, false
+	}
+	return pmtrade.NewSim(s.store, nil), true
+}
+
+func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
+	broker := s.configuredPMSim()
+	if broker == nil {
+		writeErr(w, http.StatusBadRequest, "预测市场行情未启用或不可用，模拟账户当前只读。请启用行情后再操作。")
 		return nil
 	}
 	return broker
 }
 
 func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
-	broker := s.getPMSim(w)
-	if broker == nil {
-		return
-	}
+	broker, readOnly := s.readPMSim()
 	ctx := r.Context()
 	accts, err := s.store.PMSimAccounts(ctx)
 	if err != nil {
@@ -55,7 +68,7 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "globalHalt": halt, "defaults": pmsim.DefaultParams()})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "readOnly": readOnly, "globalHalt": halt, "defaults": pmsim.DefaultParams()})
 }
 
 func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
@@ -94,10 +107,7 @@ func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
-	broker := s.getPMSim(w)
-	if broker == nil {
-		return
-	}
+	broker, readOnly := s.readPMSim()
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
@@ -114,25 +124,38 @@ func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
 	if len(v.Orders) > 300 {
 		v.Orders = v.Orders[:300]
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, struct {
+		pmtrade.AccountView
+		ReadOnly bool `json:"readOnly"`
+	}{v, readOnly})
 }
 
 func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
+	if s.getPMSim(w) == nil {
+		return
+	}
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
 		return
 	}
-	var p pmsim.Params
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	var patch store.PMSimParamsPatch
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&patch); err != nil || patch == (store.PMSimParamsPatch{}) {
+		writeErr(w, http.StatusBadRequest, "请提供要修改的风控参数")
 		return
 	}
-	if err := p.Validate(); err != nil {
+	replace := r.Method == http.MethodPut
+	p, err := s.store.UpdatePMSimParams(r.Context(), id, patch, replace)
+	if errors.Is(err, store.ErrPMSimHaltConflict) {
+		writeErr(w, http.StatusConflict, "旧版风控表单不能改变账户熔断状态，请刷新页面后重试")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidPMSimParams) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
-	}
-	if err := s.store.SetPMSimParams(r.Context(), id, p); errors.Is(err, sql.ErrNoRows) {
+	} else if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	} else if err != nil {
@@ -142,10 +165,17 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), "pm.account.params", strconv.FormatInt(id, 10), map[string]any{
 		"maxOrderUsd": p.MaxOrderUSD, "maxDailyUsd": p.MaxDailyUSD, "maxMarketUsd": p.MaxMarketUSD, "maxAssetUsd": p.MaxAssetUSD, "halted": p.Halted,
 	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if replace {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "params": p})
 }
 
 func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {
+	if s.getPMSim(w) == nil {
+		return
+	}
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")

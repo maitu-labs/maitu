@@ -18,7 +18,7 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
 	capital := spec.startingCapital()
 	ledger := positionLedger{cash: capital}
-	risk := perf.Config{BondYields: spec.BondYields, Periods: spec.periods()}
+	risk := perf.Config{BondYields: spec.BondYields, Periods: spec.Periods()}
 	lag := min(1, max(0, spec.ExecLag))
 	benchmarkBase := 0.0
 	for i, point := range points {
@@ -74,6 +74,19 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 	}
 	result.From, result.To, result.Days = result.Dates[0], result.Dates[n-1], n
 	result.TargetWeight = previousWeight
+	if lag == 1 {
+		if i := sort.Search(len(points), func(i int) bool { return points[i].Date >= result.To }); i < len(target) {
+			choice := target[i]
+			if math.Abs(choice.Weight-previousWeight) > 1e-6 {
+				result.HasPending, result.PendingTargetWeight = true, choice.Weight
+				side := "buy"
+				if choice.Weight < previousWeight {
+					side = "sell"
+				}
+				result.closeSignal = CustomSignalMark{Date: result.To, Side: side, Price: result.Close[n-1], Reason: choice.Reason}
+			}
+		}
+	}
 	metrics := func(period string, from, to int) CustomMetrics {
 		return calcCustomMetrics(period, result.Dates, result.Equity, result.BenchEquity, result.Position, nil, from, to, risk)
 	}

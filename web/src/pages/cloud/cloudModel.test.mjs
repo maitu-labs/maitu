@@ -388,7 +388,9 @@ test('hover tooltip shows the day K without pinning; ranking and mini charts sti
   // 源码断言：浮窗按 tooltipParts 决定取数和渲染，日 K 的取数与区块都不能再挂在 pinned 上。
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./CloudTooltip.tsx', import.meta.url), 'utf8')
-  const klineEffect = src.slice(src.indexOf('useEffect(() => {'), src.indexOf('api.marketCloudKline(code)).then'))
+  const fetchAt = src.indexOf('api.marketCloudKline(code')
+  assert.ok(fetchAt >= 0, 'day K is requested for the hovered code')
+  const klineEffect = src.slice(src.lastIndexOf('useEffect(() => {', fetchAt), fetchAt)
   assert.match(klineEffect, /if \(!parts\.kline\) return/, 'day K fetch is gated by tooltipParts, not by pinned')
   assert.doesNotMatch(klineEffect, /pinned/, 'day K fetch must not wait for pinning')
   assert.match(src, /\{parts\.kline && \(\s*<div className="cloud-tip-k"/, 'day K block renders from tooltipParts')
@@ -555,4 +557,14 @@ test('页面一直开着：午休、盘前停下的云图到点自己接着刷�
     while (t < at('12:58:00')) t += resumeDelay(t)
     assert.ok(t < at('12:59:00'), new Date(t).toISOString())
   }
+})
+
+test('待核股本与缺估值分别计数，旧数据仍可用', () => {
+  const raw = sample()
+  raw.fields = [...FIELDS, 'sharesPending']
+  raw.groups[0].children[0].stocks[2].push(1)
+  const d = decodeCloud(raw)
+  assert.equal(d.stocks.get('920001').sharesPending, true)
+  assert.match(sizeNote(d), /1 只股本待核/)
+  assert.match(sizeNote(d), /1 只缺总市值/)
 })

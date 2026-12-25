@@ -23,40 +23,58 @@ acquire_lock
 log "校验归档 $archive"
 zstd -q -t "$archive" || die "归档损坏：$archive"
 
-was_running=0
-if container_running; then
-	was_running=1
-	stop_container
-fi
-
 ts="$(date +%Y%m%d-%H%M%S)"
-staging="$MT_HOME/data.restoring-$ts"
-mkdir -m 750 "$staging"
+staging="$(mktemp -d "$MT_HOME/data.restoring-$ts.XXXXXX")"
+replaced="$MT_HOME/data.replaced-$ts"
+old_image=""
+moved=0
+switched=0
+cleanup() {
+	local rc=$? active
+	if ((rc != 0)); then
+		# 新目录启动失败：先确认副本已停，不能在状态未知时挪动运行中的数据库。
+		if [[ $switched == 1 && $moved == 1 ]]; then
+			active="$(running_image)" || die "无法安全回退，原目录保留在 $replaced" 2
+			if [[ -n "$active" ]]; then
+				stop_container || die "无法停止恢复副本，原目录保留在 $replaced" 2
+			fi
+			mv -T "$DATA_DIR" "$staging" || die "无法移开恢复副本，原目录保留在 $replaced" 2
+		fi
+		if [[ ! -d "$DATA_DIR" && -d "$replaced" && $moved == 1 ]]; then
+			mv -T "$replaced" "$DATA_DIR" || die "切换失败，原目录仍在 $replaced，请手动复位" 2
+		fi
+		if [[ -n "$old_image" ]] && ! start_healthy "$old_image"; then
+			log "ERROR: 原服务未恢复，请立即检查"
+			rc=2
+		fi
+	fi
+	rm -rf "$staging"
+	exit "$rc"
+}
+trap cleanup EXIT
+
 log "解压到 $staging"
 zstd -q -dc "$archive" | tar -C "$staging" -xpf -
+check_backup_data "$staging"
 chown "$APP_UID:$APP_GID" "$staging"
 chmod 750 "$staging"
 
-if [[ -f "$staging/mt.db" ]] && command -v sqlite3 >/dev/null 2>&1; then
-	# 在副本上检查，避免以 root 身份在正式数据目录里留下 root 所有的 -wal / -shm。
-	probe="$(mktemp -d)"
-	cp -a "$staging"/mt.db* "$probe"/
-	check="$(sqlite3 "$probe/mt.db" 'PRAGMA quick_check;' 2>&1 || true)"
-	rm -rf "$probe"
-	[[ "$check" == "ok" ]] || die "归档里的 mt.db 完整性检查失败：$check（原数据目录未改动，解压结果在 $staging）"
+[[ ! -e "$replaced" ]] || die "已有同名原目录 $replaced，未切换"
+load_health_config
+old_image="$(running_image)"
+if [[ -n "$old_image" ]]; then
+	stop_container
 fi
 
-# 两次改名紧挨着做，中间不写日志：停在中间时数据目录会不在原位。
-replaced=""
+# 只有两次改名需要停机。后一步失败时由 EXIT 把原目录放回去。
 if [[ -d "$DATA_DIR" ]]; then
-	replaced="$MT_HOME/data.replaced-$ts"
-	mv "$DATA_DIR" "$replaced"
+	moved=1
+	mv -T "$DATA_DIR" "$replaced"
 fi
-mv "$staging" "$DATA_DIR"
-[[ -z "$replaced" ]] || log "原数据目录已保留为 $replaced"
+mv -T "$staging" "$DATA_DIR"
+switched=1
+if [[ $start_after == 1 && -n "$old_image" ]]; then
+	start_healthy "$old_image"
+fi
+[[ $moved == 0 ]] || log "原数据目录已保留为 $replaced"
 log "已从 $archive 恢复 $DATA_DIR"
-
-if [[ $start_after == 1 && $was_running == 1 ]]; then
-	log "重新启动容器 $CONTAINER"
-	docker start "$CONTAINER" >/dev/null
-fi

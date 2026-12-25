@@ -283,12 +283,11 @@ func trackBacktestConfig(p engine.Params) backtest.Config {
 }
 
 func runThermometerBacktest(ctx context.Context, s *Server, p engine.Params) (backtest.Result, string) {
-	days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, p)
-	if err != nil || len(days) == 0 {
+	history, _, err := job.Run(ctx, s.store, s.hub, market.CN, p)
+	if err != nil || len(history.Days) == 0 {
 		return backtest.Result{}, "核心指标历史还没同步完，暂时没有回测"
 	}
-	_, events := engine.RunSignals(days, p.SignalRules())
-	res := backtest.Run(days, events, trackBacktestConfig(p))
+	res := backtest.Run(history.Days, history.Events, trackBacktestConfig(p))
 	if res.Days == 0 {
 		return backtest.Result{}, "回测区间内没有数据"
 	}
@@ -335,7 +334,7 @@ func timingBacktest(res backtest.Result, horizon int) (*trackBacktest, string) {
 	}
 	base := *res.BaseRate[hi].Mean
 	var n, hitN int
-	var edge, ret, hits float64
+	var ret, hits float64
 	for _, g := range res.Groups {
 		if g.Source != "thermometer" || g.Period != "all" || hi >= len(g.Horizons) {
 			continue
@@ -347,7 +346,6 @@ func timingBacktest(res backtest.Result, horizon int) (*trackBacktest, string) {
 		side := float64(g.Side)
 		n += st.N
 		ret += side * *st.Mean * float64(st.N)
-		edge += side * (*st.Mean - base) * float64(st.N)
 		if st.WinRate != nil {
 			hits += *st.WinRate * float64(st.N)
 			hitN += st.N
@@ -358,7 +356,7 @@ func timingBacktest(res backtest.Result, horizon int) (*trackBacktest, string) {
 	}
 	avg := ret / float64(n)
 	out := &trackBacktest{Kind: store.SignalTiming, From: res.From, To: res.To, Signals: n, AvgRet: &avg, BaseRet: &base,
-		Excess: edge / float64(n), Horizon: horizon, Note: "方向化收益：底部信号看涨、顶部信号看跌；对比同期任意一天买入的无条件收益"}
+		Excess: job.TimingExcess(avg, base), Horizon: horizon, Note: "方向化收益：底部信号看涨、顶部信号看跌；对比同期任意一天买入的无条件收益"}
 	if hitN > 0 {
 		v := hits / float64(hitN)
 		out.HitRate = &v

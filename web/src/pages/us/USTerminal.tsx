@@ -24,7 +24,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import { stepItem, stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
-import { US_CHINA, US_ETFS, US_INDICES, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
+import { US_CHINA, US_ETFS, US_INDICES, mergeUSQuote, usDigits, usQuoteStatus, usSourceLabel, usTrading, type USRef } from '../watch/usWatchModel'
 import { rememberUSCode } from '../watch/usTarget'
 import { parseUSPeriod, US_PERIODS, USChart, type USPeriod } from './USCharts'
 import { USReadbar } from './USReadbar'
@@ -47,8 +47,9 @@ import { USEarningsBadge } from './USEarningsBadge' // v8-G3
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 import { USAlertButton } from './USAlertButton' // v8-G4
+import { PERIOD_KEY, type USLoad } from './usInitial'
+import { USQuoteWait, USStatusRetry } from './USUnavailable'
 
-const PERIOD_KEY = 'mt-us-watch-period'
 const GROUP_KEY = 'mt-us-watch-group'
 const BOTTOM_KEY = 'mt-us-bottom-tab'
 const TYPE_LABEL: Record<string, string> = { index: '指数', etf: 'ETF', stock: '美股' }
@@ -56,7 +57,7 @@ const RAIL_CODES = [...US_INDICES, ...US_CHINA].map((r) => r.code)
 
 const openUS = (code: string) => { location.hash = usPageHref(code) }
 
-export function USTerminal({ code, initial }: { code: string; initial: USSecurityStatus }) {
+export function USTerminal({ code, initial, load, onRetry }: { code: string; initial: USSecurityStatus; load: USLoad | null; onRetry?: () => void }) {
   const toast = useToast()
   const palette = useUSStockPalette()
   const tone = toneClass(marketPalette(palette))
@@ -99,17 +100,18 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const searching = q.trim() !== ''
 
   // 实时报价：一条推流连接里的 us:quote:{代码}
-  const [quotes, setQuotes] = useState<Record<string, USQuote>>(() => (initial.quote ? { [code]: initial.quote } : {}))
-  useEffect(() => { if (initial.quote) setQuotes((prev) => ({ ...prev, [code]: initial.quote! })) }, [code, initial.quote])
+  const initialQuote = initial.quote?.symbol === code ? initial.quote : undefined
+  const [quotes, setQuotes] = useState<Record<string, USQuote>>(() => mergeUSQuote({}, initialQuote))
+  useEffect(() => { setQuotes(prev => mergeUSQuote(prev, initialQuote)) }, [initialQuote])
   const topics = useMemo(() => usQuoteTopics(code, groupRefs.map((r) => r.code), RAIL_CODES), [code, groupRefs])
   useLiveStream<{ us_quote: USQuote }>(topics, {
-    us_quote: (u) => setQuotes((prev) => (prev[u.symbol]?.ts === u.ts && prev[u.symbol]?.price === u.price ? prev : { ...prev, [u.symbol]: u })),
+    us_quote: (u) => setQuotes(prev => mergeUSQuote(prev, u)),
   }, async () => {
     const r = await api.securityUS(code)
-    return r.quote ? { us_quote: r.quote } : {}
+    return r.quote?.symbol === code ? { us_quote: r.quote } : {}
   }, { fallbackMs: 15_000 })
   // 换股票后第一帧 quotes 里还没有新代码（下面的副作用才写进去）：先用状态接口带回来的报价，报价统计那一行不会闪掉一帧
-  const quote = quotes[code] ?? (initial.quote && initial.quote.symbol === code ? initial.quote : null)
+  const quote = quotes[code] ?? initialQuote ?? null
   useEffect(() => { rememberUSCode(code) }, [code])
 
   // 自选增删
@@ -220,7 +222,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const [technical, setTechnical] = useTechnicalSettings()
-  const trading = !!initial.today.trading || quote?.session === 'regular'
+  const trading = usTrading(initial.today, quote)
 
   // v7（12-21 主人反馈）：告诉 AI 副驾当前是哪只美股、看的周期和图上开着的指标；名称、现价由服务端自己查。
   const indicatorKey = technicalIndicatorTags(technical).join(',')
@@ -253,11 +255,13 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
                     {srcLabel}<Info size={11} aria-hidden="true" /><span className="sr-only">数据授权说明</span>
                   </HoverTip>
                 )}
+              {onRetry && <USStatusRetry onRetry={onRetry} />}
             </div>
+          ) : onRetry ? (
+            <div className="us-qhead-px"><USStatusRetry onRetry={onRetry} /></div>
           ) : (
             <div className="us-qhead-px">
-              <span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || '正在取报价…'}</span>
-              {/* 取不到报价时给一个动作：插件停用、上游断开都在插件页处理（停用的插件目前仍报“已安装”，见 PR 说明） */}
+              <span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || <USQuoteWait key={code} />}</span>
               {initial.quoteError && <a className="us-link-btn" href="#/system/plugins">去插件页</a>}
             </div>
           )}
@@ -298,7 +302,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
           : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
       </div>
-      <USChart code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />
+      {load && <USChart load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
     </div>
   )
 

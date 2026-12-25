@@ -9,6 +9,7 @@ import { useStreamStatus } from '../../hooks/streamHub'
 import { PredictSetup, PredictSyncProblem } from './PredictSetup'
 import { PM_FIRST_SYNC_REFRESH_MS, pmFirstSyncing, pmSyncProblem } from '../../predictSetupModel'
 import { splitUpcoming } from './predictUpcoming'
+import { simTotals } from './simTotals'
 import { HelpTip } from '../../ui/HelpTip'
 import { PageHeader } from '../../ui/PageHeader'
 
@@ -50,12 +51,14 @@ export default function Home() {
   const searchRef = useRef<HTMLDivElement>(null)
   const lastCompletedSync = useRef<string | undefined>(undefined)
 
-  // v4 P15：模拟盘接口在数据源未配置时返回 400（未配置预测市场数据源），先确认已配置再取，页面不再出现 400。
   const load = useCallback(() => {
     api.pm().then((next) => {
       setState(next)
-      if (next.configured) api.pmSim().then(setSimSummary, () => {})
+      api.pmSim().then(setSimSummary, () => setSimSummary(null))
     }, (e: Error) => setError(e.message))
+  }, [])
+  const refreshAccounts = useCallback((accounts: PMAccountView[]) => {
+    setSimSummary(prev => prev && { ...prev, accounts })
   }, [])
   const [refreshTick, setRefreshTick] = useState(0)
   useEffect(() => {
@@ -119,15 +122,18 @@ export default function Home() {
       <div className="page">
         <PageHeader title="Polymarket 预测市场" page="predict" />
         <PredictSetup state={state} onChanged={load} />
+        {!!simSummary?.accounts.length && (
+          <Suspense fallback={<PanelFallback />}>
+            <SimPanel offlineAccounts={simSummary.accounts} />
+          </Suspense>
+        )}
       </div>
     )
   }
 
   const syncProblem = state?.configured ? pmSyncProblem(state, totalEvents) : null
   const totalClosed = state?.configured ? state.stats.reduce((a, s) => a + s.closed, 0) : 0
-  const simEquity = simSummary ? simSummary.accounts.reduce((a, x) => a + x.equity, 0) : 0
-  const simCashInit = simSummary ? simSummary.accounts.reduce((a, x) => a + x.account.cash, 0) : 0
-  const simPnl = simEquity - simCashInit
+  const totals = simSummary && simTotals(simSummary.accounts)
   // 没有模拟账户（且没有熔断要提示）时，权益卡换成一行入口。
   const noSimAccount = !!simSummary && simSummary.accounts.length === 0 && !simSummary.globalHalt
   const book = state?.configured ? state.book : null
@@ -269,10 +275,10 @@ export default function Home() {
               )}
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-xl font-bold tracking-tight mono">${fmtNumber(simEquity,2)}</span>
-              {simSummary && simSummary.accounts.length > 0 && (
-                <span className={`text-xs font-medium mono ${simPnl >= 0 ? 'us-up' : 'us-down'}`}>
-                  {simPnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(simPnl),2)}
+              <span className="text-xl font-bold tracking-tight mono">{totals ? `$${fmtNumber(totals.equity,2)}` : simSummary ? '估值不全' : '—'}</span>
+              {totals && simSummary && simSummary.accounts.length > 0 && (
+                <span className={`text-xs font-medium mono ${totals.pnl >= 0 ? 'us-up' : 'us-down'}`}>
+                  {totals.pnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(totals.pnl),2)}
                 </span>
               )}
             </div>
@@ -514,7 +520,7 @@ export default function Home() {
           </LabSection>
           <LabSection id="sim" open={lab.sim} onToggle={(v) => setLab((cur) => ({ ...cur, sim: v }))} icon={<Wallet className="h-4 w-4" />} title="模拟盘与风控"
             badge={simSummary ? <span className="tag tag-muted">{simSummary.accounts.length} 个账户</span> : undefined}>
-            <SimPanel />
+            <SimPanel onRefresh={refreshAccounts} />
           </LabSection>
         </div>
       )}

@@ -139,16 +139,16 @@ func TestIntradayVolumeIgnoresStaleQuote(t *testing.T) {
 func TestRecordVolumePrintFlagsDrift(t *testing.T) {
 	s := &Server{}
 	local := shAt(t, "2026-12-19 10:39")
-	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.4, "600519": 0.85}, local)
-	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.4, "600519": 0.851}, local.Add(20*time.Minute))
+	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.4, "600519": 0.85}, local, 0)
+	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.4, "600519": 0.851}, local.Add(20*time.Minute), 0)
 	if _, n, drifts := s.home.myday.volumePrint(); n != 2 || len(drifts) != 0 {
 		t.Fatalf("不变或 2%% 以内不算漂移：%d %+v", n, drifts)
 	}
-	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.0}, local.Add(40*time.Minute))
+	s.recordVolumePrint("2026-12-18", map[string]float64{"603191": 2.0}, local.Add(40*time.Minute), 0)
 	if day, _, drifts := s.home.myday.volumePrint(); day != "2026-12-18" || len(drifts) != 1 || drifts[0].Code != "603191" {
 		t.Fatalf("同一交易日倍数变了要记下：%s %+v", day, drifts)
 	}
-	s.recordVolumePrint("2026-12-21", map[string]float64{"603191": 3}, local.AddDate(0, 0, 3))
+	s.recordVolumePrint("2026-12-21", map[string]float64{"603191": 3}, local.AddDate(0, 0, 3), 0)
 	if day, n, drifts := s.home.myday.volumePrint(); day != "2026-12-21" || n != 1 || len(drifts) != 0 {
 		t.Fatalf("换了交易日重新记：%s %d %+v", day, n, drifts)
 	}

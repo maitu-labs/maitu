@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
-import { canReplaceDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
+import { dailyRequests, refreshDaily } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -33,7 +33,7 @@ import { useBottomPanel } from './BottomTabs'
 import { ChartPanel, type AdjustMode, type Fill } from './ChartPanel'
 import { OrderBook, TickList } from './DepthPanels'
 import { useTickFeed } from './feeds'
-import { engineCode, hasDepth, hasRealtime } from './liveModel'
+import { acceptsSearchKey, dailyBasis, dailySnapshot, engineCode, hasDepth, hasRealtime, prevCloseColumn } from './liveModel'
 import { useOtcFunds } from './otcFunds'
 import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
@@ -43,7 +43,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, qfqCloses, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { duePolls, pickFeed, POLL_BATCH, POLL_MS } from './watchFeed'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, rowId, type BottomKey, type WatchCat } from './watchTerminalModel'
 
@@ -99,18 +99,21 @@ function useDailySeries(target: Target | null, quoteDay: string) {
   const [series, setSeries] = useState<SecuritySeries | null>(null)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
-  const req = useRef(0)
+  const daily = useRef<ReturnType<typeof dailyRequests> | null>(null)
   const more = useRef({ hasMore: false, busy: false, earliest: '', retryAt: 0 })
   const toast = useToast()
   const kind = target?.kind, code = target?.code, from = target?.tradeFocus?.from
   useEffect(() => {
-    const id = ++req.current
     setSeries(null)
+    setLoadingMore(false)
     setError('')
     more.current = { hasMore: false, busy: false, earliest: '', retryAt: 0 }
     if (!kind || !code) return
+    const requests = dailyRequests(`${kind}:${code}`)
+    const { signal } = requests
+    daily.current = requests
     const apply = (r: SecuritySeries) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       setSeries(r)
       more.current.hasMore = !!r.hasMore
       more.current.earliest = r.dates[0] ?? ''
@@ -120,53 +123,61 @@ function useDailySeries(target: Target | null, quoteDay: string) {
         rememberPaletteVisit({ href: quoteHash(entry), title: secLabel(entry.code, entry.name), detail: '看盘' })
       }
     }
-    api.securitySeries(kind, code, { from, local: true }).then((r) => {
-      if (id !== req.current) return
+    api.securitySeries(kind, code, { from, local: true, signal }).then((r) => {
+      if (signal.aborted) return
       if (!r.needsRefresh || r.dates.length) apply(r)
-      if (r.needsRefresh) api.securitySeries(kind, code, { from }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
-    }, (e: Error) => { if (id === req.current) setError(e.message) })
+      if (r.needsRefresh) api.securitySeries(kind, code, { from, signal }).then(apply, (e: Error) => { if (!signal.aborted && !r.dates.length) setError(e.message) })
+    }, (e: Error) => { if (!signal.aborted) setError(e.message) })
+    return () => { requests.cancel(); daily.current = null }
   }, [kind, code, from])
   // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
-  // 页面开着过夜时，日 K 才不会缺前一天那根。只在 canReplaceDaily 允许时换，图上已有的历史只多不少。
+  // 页面开着过夜时，日 K 才不会缺前一天那根。同尾日仅更新衔接标记，图上已有的历史只多不少。
   const latest = useRef<SecuritySeries | null>(null)
   useEffect(() => { latest.current = series })
-  const seenDay = useRef<SeenDay>({ key: '', day: '' })
   useEffect(() => {
     if (!kind || !code) return
-    const { seen, rolled } = rollDay(seenDay.current, `${kind}:${code}`, quoteDay)
-    seenDay.current = seen
-    if (!rolled) return
-    const id = req.current
+    const signal = daily.current?.rollover(quoteDay)
+    if (!signal) return
     const askedFirst = more.current.earliest
     const swap = (r: SecuritySeries) => {
-      if (id !== req.current || !canReplaceDaily(latest.current, r, askedFirst)) return
+      if (signal.aborted) return
+      const next = refreshDaily(latest.current, r, askedFirst)
+      if (!next || next === latest.current) return
+      if (next !== r) {
+        setSeries(current => refreshDaily(current, r, askedFirst))
+        return
+      }
       setSeries(r)
       more.current.earliest = r.dates[0]
       if (r.dates[0] < askedFirst) more.current.hasMore = !!r.hasMore
     }
-    api.securitySeries(kind, code, { from: askedFirst || from, local: true }).then((r) => {
-      if (r.needsRefresh && id === req.current) return api.securitySeries(kind, code, { from: askedFirst || from }).then(swap)
+    api.securitySeries(kind, code, { from: askedFirst || from, local: true, signal }).then((r) => {
+      if (!signal.aborted && r.needsRefresh) {
+        if (r.nextSession && r.dates.at(-1) === latest.current?.dates.at(-1)) swap(r)
+        return api.securitySeries(kind, code, { from: askedFirst || from, signal }).then(swap)
+      }
       swap(r)
     }).catch(() => {}) // 取不到就维持原样
   }, [kind, code, from, quoteDay])
   const loadOlder = useCallback(() => {
     const m = more.current
-    if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
+    const signal = daily.current?.signal
+    if (!signal || !kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
     m.busy = true
     setLoadingMore(true)
-    const id = req.current
     const before = m.earliest
-    api.securitySeries(kind, code, { before }).then((r) => {
-      if (id !== req.current) return
+    api.securitySeries(kind, code, { before, signal }).then((r) => {
+      if (signal.aborted) return
       const first = r.dates[0] ?? ''
       if (!first || first >= before) { m.hasMore = false; return }
       m.earliest = first
       m.hasMore = !!r.hasMore
       setSeries(r)
     }, (e: Error) => {
+      if (signal.aborted) return
       m.retryAt = Date.now() + 3000
       toast.error(`加载更早 K 线失败：${e.message}（继续向左拖动可重试）`)
-    }).finally(() => { m.busy = false; if (id === req.current) setLoadingMore(false) })
+    }).finally(() => { m.busy = false; if (!signal.aborted) setLoadingMore(false) })
   }, [kind, code, toast])
   const data = series && series.kind === kind && series.code === code ? series : null
   return { data, error, loadOlder, loadingMore }
@@ -382,7 +393,9 @@ function CNWatchPage() {
   const [q, setQ] = useState('')
   // 装了美股插件时，搜索结果在 A 股之后附上美股（kind=us，打开美股页）；没装时只搜 A 股。
   const { installed: usInstalled } = useUSMarket()
-  const [hits, setHits] = useState<(SecurityHit | (Omit<SecurityHit, 'kind'> & { kind: 'us' }))[]>([])
+  const [answered, setAnswered] = useState('')
+  const [results, setHits] = useState<(SecurityHit | (Omit<SecurityHit, 'kind'> & { kind: 'us' }))[]>([])
+  const hits = useMemo(() => answered === q ? results : [], [answered, q, results])
   const [hitIdx, setHitIdx] = useState(0)
   const [hitPos, setHitPos] = useState<{ left: number; top: number } | null>(null)
   // v7-W7（方案 5.3）：标签搜索只搜证券；搜完没有结果时下拉里给一行“在全站搜索 Ctrl+K”（策略、页面、资讯在 ⌘K 里）。
@@ -398,6 +411,7 @@ function CNWatchPage() {
         if (ctrl.signal.aborted) return
         const usShown = b.slice(0, Math.max(4, 12 - a.length))
         const next = [...a.slice(0, 12 - usShown.length), ...usShown]
+        setAnswered(q)
         setHits(next)
         setHitIdx(0)
         if (!next.length) setNoHit(q.trim())
@@ -509,7 +523,8 @@ function CNWatchPage() {
   // T2：近 30 天的涨跌停与异动原因（专题数据插件；不可用时 available=false，什么都不显示）。
   const [situations, setSituations] = useState<StockSituations | null>(null)
   useEffect(() => {
-    let alive = true
+    const controller = new AbortController()
+    const { signal } = controller
     setFills([])
     setNews([])
     setSituations(null)
@@ -517,17 +532,17 @@ function CNWatchPage() {
     let retry: ReturnType<typeof setTimeout> | undefined
     if (sec.kind === 'stock') {
       const code = sec.code
-      const load = (left: number) => api.stockSituations(code).then((r) => {
-        if (!alive) return
+      const load = (left: number) => api.stockSituations(code, signal).then((r) => {
+        if (signal.aborted) return
         setSituations(r)
         // 后台正在补取近 30 天的异动原因（第一次打开这只股票时）：过几秒再取，次数有限。
         if (r.pending && left > 0) retry = setTimeout(() => { void load(left - 1) }, SITUATIONS_RETRY_MS)
       }, () => {})
       void load(SITUATIONS_RETRY_MAX)
     }
-    api.securityFills(sec.kind, sec.code).then((r) => { if (alive) setFills(r) }, () => {})
-    api.securityNews(sec.kind, sec.code).then((r) => { if (alive) setNews(r) }, () => {})
-    return () => { alive = false; if (retry) clearTimeout(retry) }
+    api.securityFills(sec.kind, sec.code, signal).then((r) => { if (!signal.aborted) setFills(r) }, () => {})
+    api.securityNews(sec.kind, sec.code, 100, signal).then((r) => { if (!signal.aborted) setNews(r) }, () => {})
+    return () => { controller.abort(); if (retry) clearTimeout(retry) }
   }, [sec?.kind, sec?.code]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 估值通道与“跟随日 K”
@@ -552,13 +567,15 @@ function CNWatchPage() {
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
     // v7-W7：52 周区间按前复权收盘（与概况同一口径，除权除息前的高点按今天的价位折算）。
-    const r52 = range52(data.kind === 'ofund' ? data.close : qfqCloses(data.close, data.adjusted))
+    const basis = dailyBasis(data, 'qfq', snap ? dailySnapshot(snap) : null)
+    const r52 = basis.defer ? null : range52(data.kind === 'ofund' ? data.close : basis.prices)
+    const prev = data.kind === 'ofund' ? data.close[n - 2] : prevCloseColumn(data.close, data.adjusted)[n - 1]
     return {
-      lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: n > 1 ? data.close[n - 2] : 0 },
+      lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: prev ?? 0 },
       hi52: r52?.hi ?? null, lo52: r52?.lo ?? null,
       pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
-  }, [data, snap?.date])
+  }, [data, snap])
 
   // 自选开关
   const isWatched = sec && watched ? watched.some((it) => it.kind === sec.kind && it.code === sec.code) : null
@@ -601,8 +618,12 @@ function CNWatchPage() {
         <div className="wtabs-search">
           <Search className="ico" aria-hidden />
           <input ref={searchRef} value={q} placeholder={usInstalled ? '代码 / 名称 / 拼音，含美股' : '代码 / 名称 / 拼音'} aria-label="搜索并打开证券"
-            onChange={(e) => setQ(e.target.value)}
+            role="combobox" aria-autocomplete="list" aria-expanded={!!hitPos && !!(hits.length || noHit)}
+            aria-controls={hitPos ? 'watch-options' : undefined}
+            aria-activedescendant={hitPos && hits[hitIdx] ? `watch-hit-${hitIdx}` : undefined}
+            onChange={(e) => { setHits([]); setNoHit(''); setQ(e.target.value) }}
             onKeyDown={(e) => {
+              if (!acceptsSearchKey(e.nativeEvent, q, answered)) return
               if (e.key === 'Escape') { setQ(''); setHits([]); setNoHit(''); e.currentTarget.blur() }
               else if (e.key === 'Enter' && !hits.length && noHit) { e.preventDefault(); openPalette() }
               else if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); setHitIdx((i) => (i + 1) % hits.length) }
@@ -613,7 +634,7 @@ function CNWatchPage() {
         </div>
       </div>
       {!hits.length && noHit && noHit === q.trim() && hitPos && (
-        <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }} data-watch-part="search-empty">
+        <ul id="watch-options" className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }} data-watch-part="search-empty">
           <li className="wtabs-nohit"><span className="muted">没有找到“{noHit}”的证券</span></li>
           <li>
             <a href="#" aria-selected onClick={(e) => { e.preventDefault(); openPalette() }} title="⌘K 能搜策略、页面、资讯和操作">
@@ -623,10 +644,10 @@ function CNWatchPage() {
         </ul>
       )}
       {hits.length > 0 && hitPos && (
-        <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
+        <ul id="watch-options" className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
           {hits.map((h, i) => (
             <li key={`${h.kind}:${h.code}`}>
-              <a href={quoteHash(h)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
+              <a id={`watch-hit-${i}`} role="option" href={quoteHash(h)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
                 <span className="min-w-0 truncate">{h.name || '名称同步中'} <span className="mono text-[var(--ink-3)]">{h.code}</span></span>
                 <span className={`tag ${h.kind === 'us' ? 'tag-us' : 'tag-muted'}`}>{h.kind === 'us' ? '美股' : h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
               </a>

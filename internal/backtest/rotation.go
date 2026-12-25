@@ -152,6 +152,7 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	var risk perf.Config
 	cash, benchCash := 1.0, 1.0
 	benchmarkCount := 0
+	benchmarkPending := false
 	var lastBucket string
 	for _, date := range calendar {
 		for i := range assets {
@@ -165,8 +166,8 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 			continue
 		}
 		day := len(res.Dates)
-		if day == 0 || pending != nil {
-			benchCash, benchmarkCount = rebalanceRotationBenchmark(assets[:len(spec.Universe)], benchCash, benchmarkCount)
+		if day == 0 || pending != nil || benchmarkPending {
+			benchCash, benchmarkCount, benchmarkPending = rebalanceRotationBenchmark(assets[:len(spec.Universe)], date, benchCash, benchmarkCount)
 		}
 		var turnover float64
 		if pending != nil {
@@ -226,17 +227,22 @@ func RunRotation(spec RotationSpec, universe map[string][]CustomSeriesPoint) Rot
 	return res
 }
 
-// 首日对有行情的标的等权建仓，之后仅在调仓日纳入新上市标的。
-func rebalanceRotationBenchmark(assets []rotationAsset, cash float64, previousCount int) (float64, int) {
+// 首日对有行情的标的等权建仓，之后在调仓日纳入新上市标的。遇停牌整组顺延。
+func rebalanceRotationBenchmark(assets []rotationAsset, date string, cash float64, previousCount int) (float64, int, bool) {
+	blocked := false
 	count, equity := 0, cash
 	for _, asset := range assets {
 		if asset.last > 0 {
 			count++
+			blocked = blocked || !asset.tradable(date)
 			equity += asset.benchShares * asset.last
 		}
 	}
 	if count <= previousCount {
-		return cash, previousCount
+		return cash, previousCount, false
+	}
+	if blocked {
+		return cash, previousCount, true
 	}
 	allocation := equity / float64(count)
 	for i := range assets {
@@ -244,7 +250,7 @@ func rebalanceRotationBenchmark(assets []rotationAsset, cash float64, previousCo
 			assets[i].benchShares = allocation / assets[i].last
 		}
 	}
-	return 0, count
+	return 0, count, false
 }
 
 func rotationAllocationChanged(previous, next map[string]float64) bool {
@@ -298,7 +304,12 @@ func rotationTargets(spec RotationSpec, assets []rotationAsset, date string) map
 		}
 		ranks = append(ranks, rankedRotation{a.code, score, vol})
 	}
-	sort.SliceStable(ranks, func(i, j int) bool { return ranks[i].score > ranks[j].score })
+	sort.Slice(ranks, func(i, j int) bool {
+		if ranks[i].score == ranks[j].score {
+			return ranks[i].code < ranks[j].code
+		}
+		return ranks[i].score > ranks[j].score
+	})
 	weights := map[string]float64{}
 	if len(ranks) == 0 {
 		if spec.SafeAsset != "" && assets[len(assets)-1].bars[date] > 0 {
@@ -355,11 +366,16 @@ func rotationSlope(window []float64) float64 {
 	return cov / varX * cov * cov / (varX * varY)
 }
 
+func (a *rotationAsset) tradable(date string) bool {
+	p := a.points[date]
+	return a.bars[date] > 0 && (!p.VolumeKnown || p.Volume > 0)
+}
+
 // limitBlocked 判断场内标的在 date 收盘是否涨停（买）/ 跌停（卖）。只对带不复权收盘的 A 股 / 场内基金生效，
 // 指数等不受涨跌停约束；与自定义回测同口径。
 func (a *rotationAsset) limitBlocked(date, side string) bool {
 	p, ok := a.points[date]
-	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.KindOf(a.code) == "" {
+	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.TradingKind(a.code) == "" {
 		return false
 	}
 	return priceLimitBlocked(a.code, p.Name, side, CustomSeriesPoint{RawClose: a.prevRaw}, p)
@@ -368,63 +384,61 @@ func (a *rotationAsset) limitBlocked(date, side string) bool {
 // executeRotation 以 date 收盘调仓到目标权重。停牌，或需要加仓却涨停、需要减仓却跌停的标的本次不调整（保持原持仓），
 // 其目标权重对应的资金留作现金；返回现金、换手率与受涨跌停影响未调整的标的数。
 func executeRotation(assets []rotationAsset, target map[string]float64, date string, day int, cash, cost float64, trades *[]RotationTrade) (float64, float64, int) {
-	available := cash
+	// 先按完整净值固定方向。停牌和封板只影响能否成交，不改变其他标的的目标金额。
+	equity := cash
 	for _, a := range assets {
-		if a.bars[date] > 0 {
-			available += a.shares * a.last
-		}
+		equity += a.shares * a.last
 	}
-	if available <= 0 {
+	if equity <= 0 {
 		return cash, 0, 0
 	}
-	frozen := map[string]bool{}
+	var traded, buyTotal float64
+	var limited int
+	buys := make([]float64, len(assets))
+	fill := func(a *rotationAsset, delta float64) {
+		fee := math.Abs(delta) * cost
+		// 卖单可按原目标足额成交，清仓时直接归零，避免金额相减留下碎份。
+		shares := equity * target[a.code] / a.last
+		if delta > 0 {
+			shares = a.shares + delta/a.last
+		}
+		if closed := a.recordTrade(date, day, shares, fee); closed != nil {
+			*trades = append(*trades, *closed)
+		}
+		a.shares = shares
+		cash -= delta + fee
+		traded += math.Abs(delta)
+	}
 	for i := range assets {
 		a := &assets[i]
-		if a.bars[date] <= 0 {
+		if !a.tradable(date) {
 			continue
 		}
-		want := available*target[a.code] - a.shares*a.last
-		if (want > 1e-12*available && a.limitBlocked(date, sim.Buy)) || (want < -1e-12*available && a.limitBlocked(date, sim.Sell)) {
-			frozen[a.code] = true
-			available -= a.shares * a.last
-		}
-	}
-	tradable := func(a *rotationAsset) bool { return a.bars[date] > 0 && !frozen[a.code] }
-	if available <= 0 {
-		return cash, 0, len(frozen)
-	}
-	turnover := 0.0
-	for i := range assets {
-		if a := &assets[i]; tradable(a) {
-			turnover += math.Abs(available*target[a.code] - a.shares*a.last)
-		}
-	}
-	budget := max(0, available-turnover*cost)
-	var volume float64
-	for i := range assets {
-		if asset := &assets[i]; tradable(asset) {
-			volume += math.Abs(budget*target[asset.code] - asset.shares*asset.last)
-		}
-	}
-	cash = budget
-	for i := range assets {
-		asset := &assets[i]
-		if !tradable(asset) {
+		delta := equity*target[a.code] - a.shares*a.last
+		if math.Abs(delta) <= 1e-12*equity && !(delta < 0 && target[a.code] == 0) {
 			continue
 		}
-		desired := budget * target[asset.code]
-		shares := desired / asset.last
-		notional := math.Abs(desired - asset.shares*asset.last)
-		if volume > 0 && (notional > 1e-12*available || (shares == 0 && asset.trade.cost > 0)) {
-			fee := (available - budget) * notional / volume
-			if closed := asset.recordTrade(date, day, shares, fee); closed != nil {
-				*trades = append(*trades, *closed)
+		if (delta > 0 && a.limitBlocked(date, sim.Buy)) || (delta < 0 && a.limitBlocked(date, sim.Sell)) {
+			limited++
+			continue
+		}
+		if delta < 0 {
+			fill(a, delta)
+		} else {
+			buys[i] = delta
+			buyTotal += delta
+		}
+	}
+	// 先卖出，再按可用现金（含买入费用）等比例缩减所有可买的增量。
+	if buyTotal > 0 && cash > 0 {
+		scale := min(1, cash/(buyTotal*(1+cost)))
+		for i, buy := range buys {
+			if buy > 0 {
+				fill(&assets[i], buy*scale)
 			}
 		}
-		asset.shares = shares
-		cash -= desired
 	}
-	return max(0, cash), turnover / available, len(frozen)
+	return max(0, cash), traded / equity, limited
 }
 
 func yearlyStats(dates []string, eq, bench []float64) []YearlyStat {

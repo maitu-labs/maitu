@@ -68,3 +68,28 @@ func TestQuoteLocalHistoryDoesNotWaitForProvider(t *testing.T) {
 		t.Fatalf("online response: dates=%v needsRefresh=%t providerCalls=%d", dates, needed, source.calls)
 	}
 }
+
+func TestLocalIndexRefreshUsesTradingCalendar(t *testing.T) {
+	h, cookies, st, s := newChatServer(t, "", nil)
+	now := time.Date(2024, 12, 25, 19, 0, 0, 0, ds.Shanghai)
+	s.now = func() time.Time { return now }
+	var days []store.CalendarDay
+	for d := 1; d <= 31; d++ {
+		day := time.Date(2024, 12, d, 0, 0, 0, 0, ds.Shanghai)
+		days = append(days, store.CalendarDay{Date: day.Format(time.DateOnly), Open: d != 25 && day.Weekday() != time.Saturday && day.Weekday() != time.Sunday})
+	}
+	if _, err := st.ApplyOfficialCalendar(t.Context(), days, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIndexBars(t.Context(), "399006", "fixture", []ds.IndexDailyBar{{Date: "2024-12-24", Close: 200}}, now); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, http.MethodGet, "/api/securities/index/399006/series?local=1", "", cookies, "")
+	var out struct {
+		NeedsRefresh bool
+		Dates        []string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || len(out.Dates) != 1 || out.NeedsRefresh {
+		t.Fatalf("%d %s %v", rec.Code, rec.Body, err)
+	}
+}

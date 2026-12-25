@@ -261,3 +261,35 @@ func (s *Store) ExtCoveredFrom(ctx context.Context, from string) (map[string]boo
 	}
 	return out, rows.Err()
 }
+
+// StockKlineTail 先截日线再按日期对齐开高低量。只有更早日期有扩展数据时，仍需返回等长空列。
+func (s *Store) StockKlineTail(ctx context.Context, code string, n int) ([]ds.StockBar, []ds.StockExt, error) {
+	high, low := stockExtBounds()
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.d, b.close, COALESCE(e.open,0),
+		CASE WHEN e.open IS NULL AND e.high IS NULL THEN 0 ELSE `+high+` END,`+low+`,COALESCE(e.volume,0),
+		EXISTS (SELECT 1 FROM stock_daily_ext WHERE code=?)
+		FROM (SELECT d, close FROM stock_bar WHERE code=? AND d>0 ORDER BY d DESC LIMIT ?) b
+		LEFT JOIN stock_daily_ext e ON e.code=? AND e.d=b.d ORDER BY b.d`, code, code, n, code)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var bars []ds.StockBar
+	var ext []ds.StockExt
+	for rows.Next() {
+		var d int
+		var b ds.StockBar
+		var e ds.StockExt
+		var hasExt bool
+		if err := rows.Scan(&d, &b.Close, &e.Open, &e.High, &e.Low, &e.Volume, &hasExt); err != nil {
+			return nil, nil, err
+		}
+		b.Date = intDate(d)
+		bars = append(bars, b)
+		if hasExt {
+			e.Date = b.Date
+			ext = append(ext, e)
+		}
+	}
+	return bars, ext, rows.Err()
+}

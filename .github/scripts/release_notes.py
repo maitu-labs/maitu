@@ -75,7 +75,7 @@ def render(changelog, readme, tag, image, commit, build_date):
         "DuckDB 版不能直接换回普通版。\n\n"
         "已经在用旧版本的，先看 README 的“升级与备份”。\n\n"
         "单文件程序：下方附件有 Linux（amd64、arm64）、Windows（amd64）、macOS（arm64），"
-        "都是普通版，用 `SHA256SUMS.txt` 核对。压缩包和两种镜像（`/usr/share/doc/maitu/`）里都附有 "
+        "都是普通版。用 `SHA256SUMS.txt` 检查文件是否完整，再按 README 用 `gh attestation verify` 核对发布工作流和提交。压缩包和两种镜像（`/usr/share/doc/maitu/`）里都附有 "
         "LICENSE 和 THIRD_PARTY_NOTICES。\n"
     )
     parts.append(f"提交 `{commit}`，构建于 {build_date}。\n")

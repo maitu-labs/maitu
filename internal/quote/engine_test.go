@@ -3,8 +3,11 @@ package quote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -359,6 +362,7 @@ func TestEngineClosedFirstFrameBackoff(t *testing.T) {
 		}
 	}
 	h.tdx.fail, h.tencent.fail = false, false
+	h.clock.set(h.clock.now().Add(downFor)) // 两个源均连续失败三次，须等冷却结束
 	h.pollList()
 	qs := h.rec.quotes(h.rec.take())
 	if len(qs) != 1 || qs[0].Source != "tencent" || qs[0].Feed != "closed" || qs[0].Trading {
@@ -836,5 +840,362 @@ func TestEngineHoldAndQuotes(t *testing.T) {
 	}
 	if _, err := h.engine.Quotes(context.Background(), []Key{{KindStock, "600999"}}, time.Second); err == nil {
 		t.Fatal("nothing returned must be an error")
+	}
+}
+
+func TestListRotationAndLaneWait(t *testing.T) {
+	for _, trading := range []bool{true, false} {
+		h := newHarness(t, "10:00:00")
+		h.trading = trading
+		h.engine.cfg.MaxList = 1
+		h.engine.SetInterest([]Key{moutai, pingan}, []Key{shIdx})
+		for _, k := range []Key{moutai, pingan, shIdx} {
+			h.both(k, 10, 100)
+		}
+		if !trading && h.pollFocus() != idleWait {
+			t.Error("focus waiting for list")
+		}
+		if wait := h.pollList(); wait < h.engine.cfg.ListEvery {
+			t.Errorf("fast wake %v", wait)
+		}
+		h.clock.set(h.clock.now().Add(h.engine.cfg.ListEvery))
+		h.pollList()
+		if h.engine.last[moutai].Price == 0 || h.engine.last[pingan].Price == 0 {
+			t.Errorf("starvation trading=%v", trading)
+		}
+		if h.tdx.calls+h.tencent.calls > 3 {
+			t.Error("extra requests")
+		}
+	}
+}
+
+func TestHealthStaleSamples(t *testing.T) {
+	now := time.Now()
+	for _, slow := range []bool{true, false} {
+		h := &sourceHealth{}
+		for i := range 5 {
+			if slow {
+				h.record(now, 2*time.Second, nil)
+			} else if i%2 == 0 {
+				h.record(now, 0, errEmpty)
+			} else {
+				h.record(now, time.Millisecond, nil)
+			}
+		}
+		if h.usable(now) || !h.usable(now.Add(downFor)) {
+			t.Errorf("no recovery slow=%v", slow)
+		}
+		h.record(now.Add(downFor), time.Millisecond, nil)
+		if !h.usable(now.Add(downFor)) {
+			t.Error("expired samples still demote source")
+		}
+	}
+}
+
+func TestTDXQueuedCancellation(t *testing.T) {
+	s := NewTDXSource([]string{"fake"})
+	started, release := make(chan struct{}), make(chan struct{})
+	calls := 0
+	s.dial = func(_ string, _ time.Duration) (tdxClient, error) {
+		calls++
+		if calls == 1 {
+			close(started)
+			<-release
+		}
+		return nil, errEmpty
+	}
+	go func() { _, _ = s.Minute(t.Context(), moutai) }()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { _, err := s.Minute(ctx, pingan); done <- err }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("blocked behind outstanding request")
+	}
+	close(release)
+	s.Close()
+	if _, err := s.Minute(t.Context(), pingan); err == nil {
+		t.Error("accepted after close")
+	}
+	if calls != 1 {
+		t.Errorf("dialed %d times", calls)
+	}
+}
+
+type recoveringSource struct {
+	*fakeSource
+	requests atomic.Int32
+	delay    time.Duration
+}
+
+func (s *recoveringSource) MaxBatch() int { return 1 }
+func (s *recoveringSource) Quotes(ctx context.Context, l Lane, keys []Key) (map[Key]Quote, error) {
+	s.requests.Add(1)
+	time.Sleep(s.delay)
+	return s.fakeSource.Quotes(ctx, l, keys)
+}
+
+func TestRecoveryOneProbeAcrossLanes(t *testing.T) {
+	for _, slow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHarness(t, "10:00:00")
+			h.both(pingan, 10, 100)
+			h.both(moutai, 10, 100)
+			h.tdx.fail = !slow
+			src := &recoveringSource{fakeSource: h.tdx, delay: 2 * time.Second}
+			e := h.engine
+			e.sel = newSelector([]Source{src, h.tencent})
+			for range 5 {
+				e.sel.health["tdx"].record(h.clock.now(), 2*time.Second, nil)
+			}
+			h.clock.set(h.clock.now().Add(downFor))
+			fetch := func(l Lane) { e.fetch(t.Context(), l, []Key{pingan, moutai}, false, nil) }
+			done := make(chan struct{})
+			go func() { fetch(LaneList); close(done) }()
+			synctest.Wait()
+			fetch(LaneFocus)
+			<-done
+			h.clock.set(h.clock.now().Add(downFor - time.Second))
+			fetch(LaneList)
+			if got := src.requests.Load(); got != 1 {
+				t.Errorf("slow=%v: got %d requests during recovery", slow, got)
+			}
+			h.clock.set(h.clock.now().Add(time.Second))
+			src.delay = 0
+			h.tdx.fail = false
+			fetch(LaneList)
+			if got := src.requests.Load(); got != 3 {
+				t.Errorf("healthy probe should resume remaining batch, total=%d", got)
+			}
+		})
+	}
+}
+
+type reusableTDX struct{ tdxClient }
+
+func (*reusableTDX) Disconnect() error { return nil }
+
+func TestTDXShortBudgetDoesNotStick(t *testing.T) {
+	s := NewTDXSource([]string{"fake"})
+	defer s.Close()
+	var timeouts []time.Duration
+	s.dial = func(_ string, timeout time.Duration) (tdxClient, error) {
+		timeouts = append(timeouts, timeout)
+		return &reusableTDX{}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	for _, call := range []context.Context{ctx, t.Context()} {
+		if err := s.do(call, LaneList, func(tdxClient) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(timeouts) != 1 || timeouts[0] != s.timeout {
+		t.Errorf("reused client initialized with %v", timeouts)
+	}
+}
+
+type slowListSource struct{ *fakeSource }
+
+func (s *slowListSource) Quotes(ctx context.Context, lane Lane, keys []Key) (map[Key]Quote, error) {
+	time.Sleep(2 * time.Second)
+	return s.fakeSource.Quotes(ctx, lane, keys)
+}
+
+func TestSlowSingleSourceRotatesAllowedBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, "10:00:00")
+		e := h.engine
+		e.sel = newSelector([]Source{&slowListSource{h.tdx}})
+		keys := make([]Key, 160)
+		for i := range keys {
+			keys[i] = Key{KindStock, fmt.Sprintf("%06d", i+1)}
+		}
+		e.SetInterest(keys, nil)
+		for range 5 {
+			e.sel.health["tdx"].record(h.clock.now(), 2*time.Second, nil)
+		}
+		for round := 1; round <= 4; round++ {
+			for _, k := range keys {
+				h.tdx.set(k, 100+float64(round), 100)
+			}
+			h.clock.set(h.clock.now().Add(downFor - time.Second))
+			h.pollList()
+			if h.tdx.calls != round-1 {
+				t.Fatalf("冷却未到就探测，轮次 %d 请求 %d", round, h.tdx.calls)
+			}
+			h.clock.set(h.clock.now().Add(time.Second))
+			if wait := h.pollList(); wait < e.cfg.ListEvery {
+				t.Fatalf("轮询间隔缩短 %v", wait)
+			}
+			if h.tdx.calls != round {
+				t.Fatalf("每次恢复只应探测一批，轮次 %d 请求 %d", round, h.tdx.calls)
+			}
+			if round%2 == 0 {
+				for _, k := range keys {
+					if got := e.last[k].Price; got < 100+float64(round-1) {
+						t.Fatalf("轮次 %d，%v 未轮到，价格 %v", round, k, got)
+					}
+				}
+			}
+		}
+	})
+}
+
+func TestMinuteRestDay(t *testing.T) {
+	friday := sh("15:00:00")
+	for _, q := range []Quote{
+		{Date: "2026-12-11", Source: "tencent", PreClose: 9},
+		{Date: "2026-12-12", Source: "tdx"},
+		{},
+	} {
+		h := newHarness(t, "10:00:00")
+		h.clock.set(friday.AddDate(0, 0, 1))
+		h.engine.trading = InSession
+		if q.Date != "" {
+			h.engine.last[moutai] = q
+		}
+		h.detail.minute = []RawMinute{{Price: 10, Lots: 1}}
+		got, err := h.engine.MinuteOnce(t.Context(), moutai)
+		if err != nil || got.Date != "2026-12-11" || len(got.Points) != 1 || got.Points[0].T != sh("09:31:00").Unix() {
+			t.Fatalf("source %s: got %+v, err %v", q.Source, got, err)
+		}
+	}
+}
+
+func TestTickGeneration(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.ticks = []RawTick{{Time: "09:31", Price: 10, Lots: 1}}
+	h.engine.detailOne(t.Context(), moutai)
+	first := lastTickEvent(h.rec.take())
+	ticks, _, ok := h.engine.TickSnapshot(moutai, 0, 20)
+	if !ok || first.Generation == "" || ticks.Generation != first.Generation || ticks.Date != "2026-12-11" {
+		t.Fatalf("first event: %+v, snapshot: %+v", first, ticks)
+	}
+	h.clock.set(sh("10:00:00").AddDate(0, 0, 3))
+	h.engine.detailOne(t.Context(), moutai)
+	next := lastTickEvent(h.rec.take())
+	if next.Generation == first.Generation || next.Date != "2026-12-14" || next.Last != 1 {
+		t.Fatalf("next session: %+v", next)
+	}
+}
+
+func TestMinuteRestDayPreOpenPlaceholder(t *testing.T) {
+	h := newHarness(t, "09:02:00")
+	h.engine.trading = InSession
+	h.detail.minute = []RawMinute{{Price: 10}}
+	got, err := h.engine.MinuteOnce(t.Context(), moutai)
+	if err != nil || len(got.Points) != 0 {
+		t.Fatalf("pre-open placeholder: %+v %v", got, err)
+	}
+}
+
+type switchTicks struct {
+	DetailSource
+	change func()
+}
+
+func (d switchTicks) Ticks(ctx context.Context, k Key, start, count int) ([]RawTick, error) {
+	d.change()
+	return d.DetailSource.Ticks(ctx, k, start, count)
+}
+
+func TestTickGenerationChangesDuringPull(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.ticks = []RawTick{{Time: "09:31", Price: 10, Lots: 1}}
+	h.engine.detail = switchTicks{h.detail, func() {
+		h.engine.SetInterest(nil, nil)
+		h.engine.SetInterest(nil, []Key{moutai})
+	}}
+	h.engine.detailOne(t.Context(), moutai)
+	if ev, _, ok := h.engine.TickSnapshot(moutai, 0, 20); ok {
+		t.Fatalf("old tick entered new session: %+v", ev)
+	}
+}
+
+func TestKeepAliveDoesNotRewindVolume(t *testing.T) {
+	h := newHarness(t, "10:00:01")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 100, 10000)
+	h.pollFocus()
+	h.rec.take()
+	h.tdx.fail = true
+	h.tencent.set(moutai, 99, 9000)
+	h.clock.set(sh("10:00:04"))
+	h.pollFocus()
+	if qs := h.rec.quotes(h.rec.take()); len(qs) != 1 || qs[0].Volume != 10000 || qs[0].Price != 100 {
+		t.Errorf("保活不应发布落后快照: %+v", qs)
+	}
+	h.tdx.fail = false
+	h.tdx.set(moutai, 101, 10100)
+	h.clock.set(sh("10:00:07"))
+	h.pollFocus()
+	if b, ok := h.engine.CurrentBar(moutai, "1m"); !ok || b.Bar.V != 100 {
+		t.Fatalf("回切只增加 100 股: %+v", b)
+	}
+}
+
+func TestSeriesVolumeHighWater(t *testing.T) {
+	for _, key := range []Key{moutai, shIdx} {
+		s := newSeries(key, "2026-12-11")
+		for _, v := range []float64{10000, 9000, 10100} {
+			s.apply(Quote{Kind: key.Kind, Volume: v, Amount: v * 10, Price: 10}, sh("10:00:01"))
+		}
+		want := 100.0
+		if key.Kind == KindIndex {
+			want = 1000
+		}
+		if got := s.minutePoint(len(s.points) - 1).Vol; got != want {
+			t.Errorf("%v 分时增量 %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestPreAuctionAndPreviousDayVolume(t *testing.T) {
+	for _, tc := range []struct{ at, date string }{
+		{"09:15:00", "2026-12-10"},
+		{"09:20:00", ""},
+		{"09:24:59", "2026-12-11"},
+		{"09:25:01", "2026-12-10"},
+	} {
+		h := newHarness(t, tc.at)
+		h.engine.SetInterest(nil, []Key{moutai})
+		h.engine.ingest(map[Key]Quote{moutai: {Price: 99, Volume: 10000, Amount: 990000, Date: tc.date, Source: "tencent"}}, true, time.Second)
+		for i, at := range []string{"09:30:01", "09:30:04"} {
+			h.clock.set(sh(at))
+			h.both(moutai, 100, float64((i+1)*100))
+			h.pollFocus()
+		}
+		b, ok := h.engine.CurrentBar(moutai, "1m")
+		if !ok || b.Bar.V != 100 {
+			t.Errorf("%+v 今日两笔间应增加 100 股: %+v", tc, b)
+		}
+	}
+}
+
+func TestCalibrationCannotImportYesterdayVolume(t *testing.T) {
+	h := newHarness(t, "09:16:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.minute = []RawMinute{{Price: 99, Lots: 100}}
+	h.engine.detailOne(t.Context(), moutai)
+	h.clock.set(sh("09:30:01"))
+	h.both(moutai, 100, 100)
+	h.pollFocus()
+	s := h.engine.series[moutai]
+	// 前一交易日发起的分时校准，比今天的第一笔快照晚到。
+	s.calibrate(h.detail.minute, h.clock.now().AddDate(0, 0, -1))
+	h.clock.set(sh("09:30:04"))
+	h.both(moutai, 101, 200)
+	h.pollFocus()
+	if s.shares.end[sessionMinutes] != 200 || s.minutePoint(0).Vol != 100 || s.bars["1m"].V != 100 {
+		t.Fatalf("昨量污染今日高水位或分时: %v %v %+v", s.shares.end[sessionMinutes], s.points[0], s.bars["1m"])
 	}
 }

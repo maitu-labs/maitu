@@ -36,21 +36,31 @@ func hijackHandshake(t *testing.T, w http.ResponseWriter, r *http.Request) (*buf
 
 // readClientFrame 读完客户端一帧（掩码），避免服务端提前关连接。
 func readClientFrame(rw *bufio.ReadWriter) error {
+	_, err := readClientPayload(rw)
+	return err
+}
+
+func readClientPayload(rw *bufio.ReadWriter) ([]byte, error) {
 	header := make([]byte, 2)
 	if _, err := io.ReadFull(rw, header); err != nil {
-		return err
+		return nil, err
 	}
 	n := int(header[1] & 0x7f)
 	if n == 126 {
 		ext := make([]byte, 2)
 		if _, err := io.ReadFull(rw, ext); err != nil {
-			return err
+			return nil, err
 		}
 		n = int(ext[0])<<8 | int(ext[1])
 	}
-	discard := make([]byte, 4+n)
-	_, err := io.ReadFull(rw, discard)
-	return err
+	frame := make([]byte, 4+n)
+	if _, err := io.ReadFull(rw, frame); err != nil {
+		return nil, err
+	}
+	for i := range n {
+		frame[4+i] ^= frame[i%4]
+	}
+	return frame[4:], nil
 }
 
 // X1：现货 WS 主站 451 握手失败时短路并切换镜像；短路期内跳过主站。
@@ -267,7 +277,7 @@ func TestLiveExchangeBinanceRealFixturesPublish(t *testing.T) {
 }
 
 // RO2：连接正常但消息全部不可解析（只有订阅回执）时，watchdog 超时推送一次
-// crypto_unavailable（reason=已连接但无可解析行情）并记入源健康；不断开连接。
+// crypto_unavailable（reason=已连接但无可解析行情）并记入源健康，然后断开重连。
 //
 // 不依赖墙钟节奏（-race 下调度慢、曾偶发失败）：服务端持续发回执直到测试结束，
 // 等待上限放宽到 10 秒；源健康在推送之后才记录，轮询等它落地而不是立即断言。
@@ -339,5 +349,107 @@ func TestLiveExchangeWatchdogPublishesUnavailable(t *testing.T) {
 	case ev := <-ch:
 		t.Fatalf("节流窗口内重复推送：%+v", ev)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestLiveExchangeWatchdogAfterTick(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw, closeConn := hijackHandshake(t, w, r)
+		defer closeConn()
+		if rw == nil || readClientFrame(rw) != nil {
+			return
+		}
+		writeWSText(rw, []byte(`{"e":"24hrTicker","E":1796043000000,"s":"BTCUSDT","c":"96250.1","P":"1.5"}`))
+		// 后续只有 Pong 帧，底层 ReadMessage 持续刷新读超时。
+		for rw.Flush() == nil {
+			time.Sleep(20 * time.Millisecond)
+			if _, err := rw.Write([]byte{0x8a, 0}); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer h.Close()
+	h.parseWatchdog = 250 * time.Millisecond
+	ch, stop := h.Subscribe("crypto:binance:perp:BTCUSDT")
+	defer stop()
+	feed := exchangeFeed{source: "binance", market: "perp", symbols: []string{"BTCUSDT"},
+		urls: []string{"ws" + strings.TrimPrefix(srv.URL, "http")}, args: map[string]any{}, decode: decodeBinanceLive}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go h.runExchange(ctx, feed, "")
+	for _, want := range []string{"crypto_tick", "crypto_unavailable", "crypto_tick"} {
+		select {
+		case ev := <-ch:
+			if ev.Type != want {
+				t.Fatalf("got %s, want %s", ev.Type, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("未等到 %s", want)
+		}
+	}
+}
+
+func TestOKXPerpResubscribesOnlySilentSymbol(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	commands := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw, closeConn := hijackHandshake(t, w, r)
+		defer closeConn()
+		if rw == nil || readClientFrame(rw) != nil {
+			return
+		}
+		go func() {
+			for range 2 {
+				cmd, err := readClientPayload(rw)
+				if err != nil {
+					return
+				}
+				commands <- string(cmd)
+			}
+		}()
+		// BTC 一直活跃，ETH 只有强平推送，不能当成报价。
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writeWSText(rw, []byte(`{"arg":{"channel":"tickers","instId":"BTC-USDT-SWAP"},"data":[{"last":"100","ts":"1796043000000"}]}`))
+				writeWSText(rw, []byte(fmt.Sprintf(`{"arg":{"channel":"liquidation-orders"},"data":[{"instId":"ETH-USDT-SWAP","details":[{"bkPx":"100","posSide":"long","sz":"1","ts":"%d"}]}]}`, time.Now().UnixMilli())))
+				if rw.Flush() != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+	h := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer h.Close()
+	h.parseWatchdog = 300 * time.Millisecond
+	ch, stop := h.Subscribe("crypto:okx:perp:ETHUSDT")
+	defer stop()
+	feed := cryptoPerpFeeds("okx", []string{"BTCUSDT", "ETHUSDT"}, nil)[0]
+	go h.dialExchange(ctx, feed, "ws"+strings.TrimPrefix(srv.URL, "http"), "")
+	select {
+	case ev := <-ch:
+		if ev.Type != "crypto_unavailable" {
+			t.Fatalf("got %+v", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal("BTC 持续推送时没有检测到 ETH 停更")
+	}
+	for _, op := range []string{"unsubscribe", "subscribe"} {
+		select {
+		case cmd := <-commands:
+			if !strings.Contains(cmd, `"op":"`+op+`"`) || !strings.Contains(cmd, "ETH-USDT-SWAP") || strings.Contains(cmd, "BTC") || strings.Contains(cmd, "liquidation-orders") {
+				t.Fatalf("应只重订 ETH ticker: %s", cmd)
+			}
+		case <-ctx.Done():
+			t.Fatalf("没有发出 %s", op)
+		}
 	}
 }

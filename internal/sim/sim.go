@@ -131,7 +131,7 @@ type Input struct {
 	Calendar []string                 // 交易日历（升序）
 	Bars     map[string][]ds.StockBar // 证券 → 本地日线（升序，不复权收盘 + 除权乘数）
 	Orders   []Order                  // 按 ID 升序
-	Names    map[string]string        // 证券代码 → 本地简称，用于识别 ST
+	Names    map[string]string        // 证券代码 → 本地简称，用于识别 ST 与部分场内基金
 }
 
 type pos struct {
@@ -175,14 +175,11 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 		if d < in.Start {
 			continue
 		}
-		// 1. 除权：持股数 × 乘数；更新最新价
+		// 1. 除权：持股数 × 乘数
 		for code, p := range ps {
 			p.boughtToday = 0
-			if b, ok := bar[code][d]; ok {
-				if b.Mult > 0 && b.Mult != 1 {
-					p.qty *= b.Mult
-				}
-				p.lastPrice, p.lastDate = b.Close, d
+			if b := bar[code][d]; b.Mult > 0 && b.Mult != 1 {
+				p.qty *= b.Mult
 			}
 		}
 		// 2. 委托：已成交的按记录回放；待成交的撮合
@@ -220,9 +217,12 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 				cash, st.Realized = cash+dc, st.Realized+dr
 			}
 		}
-		// 3. 净值
+		// 3. 成交后统一按不含滑点的收盘价估值，含当天新建仓的证券。
 		eq := cash
-		for _, p := range ps {
+		for code, p := range ps {
+			if b := bar[code][d]; b.Close > 0 {
+				p.lastPrice, p.lastDate = b.Close, d
+			}
 			eq += p.qty * p.lastPrice
 		}
 		st.Curve = append(st.Curve, Point{Date: d, Equity: eq, Cash: cash})
@@ -247,7 +247,7 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 		}
 		v := p.qty * p.lastPrice
 		st.Equity += v
-		st.Positions = append(st.Positions, Position{Code: c, Kind: p.kind, Qty: round(p.qty, 4), Cost: p.cost, Price: p.lastPrice,
+		st.Positions = append(st.Positions, Position{Code: c, Kind: p.kind, Qty: orderQty(p.qty), Cost: p.cost, Price: p.lastPrice,
 			PriceDate: p.lastDate, Value: v, PnL: v - p.cost})
 		contributions[c].Unrealized = v - p.cost
 	}
@@ -269,31 +269,45 @@ func orderAmounts(o Order, close float64, p Params) (price, amount, fee float64)
 	return price, amount, fee
 }
 
+// orderQty 是账户、策略和委托共用的数量精度。除权和成本分摊保留完整精度。
+func orderQty(q float64) float64 { return round(q, 4) }
+
+// sellQty 在委托精度下卖光时结清实际余量，不改写委托数量。
+func sellQty(q, available float64) float64 {
+	if available > 0 && orderQty(available) > 0 && orderQty(q) == orderQty(available) {
+		return available
+	}
+	return q
+}
+
 // match 按当日收盘价撮合一笔待成交委托；成交时填写成交字段并返回 ""，否则返回拒绝原因。
 func match(o *Order, b ds.StockBar, d string, cash float64, ps map[string]*pos, p Params) string {
 	lot := float64(p.LotSize)
-	price, amount, fee := orderAmounts(*o, b.Close, p)
+	execution := *o
 	switch o.Side {
 	case Buy:
 		if o.Qty <= 0 || math.Mod(o.Qty, lot) != 0 {
 			return fmt.Sprintf("买入数量须为 %d 的整数倍", p.LotSize)
-		}
-		if amount+fee > cash+1e-6 {
-			return fmt.Sprintf("资金不足：需要 %.2f，可用 %.2f", amount+fee, cash)
 		}
 	case Sell:
 		avail := 0.0
 		if q := ps[o.Code]; q != nil {
 			avail = q.qty - q.boughtToday
 		}
-		if o.Qty <= 0 || o.Qty > avail+1e-6 {
+		qty := sellQty(o.Qty, avail)
+		if orderQty(o.Qty) <= 0 || qty > avail {
 			return fmt.Sprintf("可卖数量不足：委托 %.0f，可卖 %.0f", o.Qty, avail)
 		}
-		if math.Mod(o.Qty, lot) != 0 && math.Abs(o.Qty-avail) > 1e-6 {
+		if math.Mod(o.Qty, lot) != 0 && qty != avail {
 			return fmt.Sprintf("卖出数量须为 %d 的整数倍，或一次卖出全部可卖数量", p.LotSize)
 		}
+		execution.Qty = qty
 	default:
 		return "未知的买卖方向"
+	}
+	price, amount, fee := orderAmounts(execution, b.Close, p)
+	if o.Side == Buy && amount+fee > cash+1e-6 {
+		return fmt.Sprintf("资金不足：需要 %.2f，可用 %.2f", amount+fee, cash)
 	}
 	o.Status, o.FillDate, o.FillPrice, o.Amount, o.Fee, o.Reason = StatusFilled, d, round(price, 4), round(amount, 2), round(fee, 2), ""
 	return ""
@@ -303,21 +317,25 @@ func match(o *Order, b ds.StockBar, d string, cash float64, ps map[string]*pos, 
 func applyFill(ps map[string]*pos, o *Order) (cashDelta, realized float64) {
 	p := ps[o.Code]
 	if p == nil {
-		p = &pos{kind: o.Kind, lastPrice: o.FillPrice, lastDate: o.FillDate}
+		p = &pos{kind: o.Kind}
 		ps[o.Code] = p
 	}
 	if o.Side == Buy {
+		if p.qty == 0 {
+			p.lastPrice, p.lastDate = o.FillPrice, o.FillDate
+		}
 		p.qty += o.Qty
 		p.boughtToday += o.Qty
 		p.cost += o.Amount + o.Fee
 		return -(o.Amount + o.Fee), 0
 	}
+	qty := sellQty(o.Qty, p.qty-p.boughtToday)
 	part := 0.0
 	if p.qty > 0 {
-		part = p.cost * math.Min(o.Qty/p.qty, 1)
+		part = p.cost * math.Min(qty/p.qty, 1)
 	}
 	p.cost -= part
-	p.qty -= o.Qty
+	p.qty -= qty
 	if p.qty < 1e-6 {
 		p.qty, p.cost = 0, 0
 	}

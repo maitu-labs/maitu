@@ -4,16 +4,18 @@ import { api, ApiError, type AppConfigResp, type AppConfigSaveResp } from '../ap
 import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
-import { SettingRow } from '../ui/SettingRow'
+import { SettingRow, SwitchRow } from '../ui/SettingRow'
 import { settingText } from './settingsIndex'
 import { Desc } from './SettingInfo'
 
 const draftOf = (resp: AppConfigResp): NetworkDraft => ({
   httpProxy: resp.config.httpProxy ?? '',
+  disableUpdateCheck: resp.config.disableUpdateCheck ?? false,
   listen: resp.config.listen ?? '',
   allowedHosts: resp.config.allowedHosts?.join(', ') ?? '',
 })
-const sameDraft = (a: NetworkDraft, b: NetworkDraft) => a.httpProxy.trim() === b.httpProxy.trim() && a.listen.trim() === b.listen.trim() && a.allowedHosts.trim() === b.allowedHosts.trim()
+const sameDraft = (a: NetworkDraft, b: NetworkDraft) => a.disableUpdateCheck === b.disableUpdateCheck &&
+  a.httpProxy.trim() === b.httpProxy.trim() && a.listen.trim() === b.listen.trim() && a.allowedHosts.trim() === b.allowedHosts.trim()
 
 /** 网络：代理、访问地址与端口、允许的主机名。改错会打不开页面或断掉推送，所以要显式保存（方案 7.10、决策 D5）。 */
 export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; onSaved: (r: AppConfigSaveResp) => void; onAudit: () => void }) {
@@ -69,6 +71,7 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
   }
 
   const proxy = settingText('httpProxy')
+  const updates = settingText('disableUpdateCheck')
   const listen = settingText('listen')
   const hosts = settingText('allowedHosts')
 
@@ -82,13 +85,15 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
         reason: dirty ? '改错访问地址或主机名会打不开页面，改错代理会让推送和海外资讯中断，所以这一组要核对后再保存。' : '这一组改错会影响访问，所以要显式保存；现在没有未保存的改动。',
       }}>
       <SettingRow settingKey="httpProxy" title={proxy.title} htmlFor="net-proxy"
-        description={proxyResult ? (proxyResult.ok ? <span className="ok-text">{proxyResult.text}</span> : <span className="bad-text"><Desc text="连不上" more={proxyResult.text} /></span>) : <Desc text={proxy.desc} more={`${proxy.more ?? ''}代理改了立即用于下一次请求。`} />}
+        description={proxyResult ? (proxyResult.ok ? <span className="ok-text">{proxyResult.text}</span> : <span className="bad-text"><Desc text="连不上" more={proxyResult.text} /></span>) : <Desc text={proxy.desc} more={proxy.more} />}
         control={<span className="setting-inline">
           <input id="net-proxy" className="setting-input mono w-64" placeholder="例如 http://127.0.0.1:7890" value={draft.httpProxy} onChange={(e) => setDraft({ ...draft, httpProxy: e.target.value })} />
           <button type="button" className="btn h-8 px-2.5 text-xs" disabled={testing || !draft.httpProxy.trim()} onClick={() => { void testProxy() }}>
             <Wifi className="h-3.5 w-3.5" aria-hidden />{testing ? '测速中…' : '测速'}
           </button>
         </span>} />
+      <SwitchRow settingKey="disableUpdateCheck" title={updates.title} description={<Desc text={updates.desc} more={updates.more} />}
+        checked={!draft.disableUpdateCheck} onChange={checked => setDraft({ ...draft, disableUpdateCheck: !checked })} />
       <SettingRow settingKey="listen" title={listen.title} description={<Desc text={listen.desc} more={listen.more} />} badge="需重启" htmlFor="net-listen"
         control={<input id="net-listen" className="setting-input mono w-48" value={draft.listen} onChange={(e) => setDraft({ ...draft, listen: e.target.value })} />} />
       <SettingRow settingKey="allowedHosts" title={hosts.title} description={<Desc text={hosts.desc} more={hosts.more} />} badge="需重启" htmlFor="net-hosts"
