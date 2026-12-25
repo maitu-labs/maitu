@@ -172,7 +172,7 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 	for _, item := range local {
 		byCode[item.Code] = item
 	}
-	latest := ds.LatestFinalDate(r.now())
+	latest := r.latestBarDay(ctx)
 	start := min(cfg.start.Format(time.DateOnly), stockFetchFrom)
 	var tasks []stockBarTask
 	var newCodes []string
