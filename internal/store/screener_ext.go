@@ -89,9 +89,9 @@ type ScreenerBacktestSummary struct {
 
 // FillScreenerForwardReturns 为历史截面选中的股票批量计算后验 20 / 60 / 120 个交易日真实复权收益率及沪深300超额收益。
 // 目标日按全市场统一交易日历（stock_bar 出现过的交易日）确定为截面后第 N 个交易日；
-// 基准价取截面日（含）之前最后一根日线，目标价取目标日（含）之前最后一根日线，
+// 沪深 300 按 route 优先级合并，起止日均须有收盘。个股按截面日、目标日（含）之前最后一根日线计价，
 // 因此中途退市/长期停牌的标的按其最后可用复权价计入样本，消除幸存者偏差与停牌日期错位。
-func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, rows []ScreenerRow) (*ScreenerBacktestSummary, error) {
+func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, rows []ScreenerRow, route []string) (*ScreenerBacktestSummary, error) {
 	if asOf == "" || len(rows) == 0 {
 		return &ScreenerBacktestSummary{AsOf: asOf}, nil
 	}
@@ -209,7 +209,7 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 			return nil, err
 		}
 		to := intDate(maxTarget)
-		order := MetricSourceOrder(ds.CNHS300Close, nil, cov, asOf, to)
+		order := MetricSourceOrder(ds.CNHS300Close, route, cov, asOf, to)
 		pts, _, err := s.metricRange(ctx, ds.CNHS300Close, order, asOf, to, func(v float64) bool { return v > 0 && finite(v) })
 		if err != nil {
 			return nil, err

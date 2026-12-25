@@ -21,7 +21,7 @@ func TestScreenerForwardRequiresFullMarketDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []ScreenerRow{{Code: codes[0]}}
-	out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), rows)
+	out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestScreenerForwardExactBenchmark(t *testing.T) {
 		}
 	}
 	read := func() ScreenerHorizonStat {
-		out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), []ScreenerRow{{Code: "600001"}})
+		out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), []ScreenerRow{{Code: "600001"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
