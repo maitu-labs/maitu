@@ -114,10 +114,17 @@ type Server struct {
 	startedAt    time.Time
 	allowedHosts map[string]bool
 
-	pmSim            *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource      string       // 个股数据源名称，仅用于展示
-	compact          compactJob   // 最近一次“整理空间”
-	screenerCache    screenerCache
+	pmSim         *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource   string       // 个股数据源名称，仅用于展示
+	compact       compactJob   // 最近一次“整理空间”
+	screenerCache screenerCache
+	// screenerPrep：选股预备截面的短缓存（见 loadScreenerPrep）。
+	screenerPrep struct {
+		mu   sync.Mutex
+		rows []store.ScreenerRow
+		asOf string
+		at   time.Time
+	}
 	warmupScan       atomic.Pointer[store.BackgroundScan] // 正在进行的后台预算（warmup.go）
 	boardIndex       boardIndex
 	marketBreadth    marketBreadthCache

@@ -168,7 +168,7 @@ func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery)
 	if res == nil {
 		recomputed = q.Offset > 0
 		var err error
-		if res, err = s.runScreen(ctx, filter, "", false); err != nil {
+		if res, err = s.runScreen(ctx, filter, "", false, false); err != nil {
 			var notFound *store.BoardNotFoundError
 			var unknown *store.ExcludeNotFoundError
 			if errors.As(err, &notFound) || errors.As(err, &unknown) {

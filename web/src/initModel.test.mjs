@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
+import { formatDuration, initHasProgress, initHeadline, initNow, initPrepNote, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -65,4 +65,22 @@ test('durations', () => {
   assert.equal(formatDuration(45), '约 45 秒')
   assert.equal(formatDuration(61), '约 2 分钟')
   assert.equal(formatDuration(7260), '约 2 小时 1 分')
+})
+
+test('after the screener prep the page says what already works and what still waits for the full history', () => {
+  const prep = phase('prep', 'running', { done: 1200, total: 5200 })
+  const first = status('running', [prep, phase('stocks', 'pending', { done: 14, total: 7800 })], { etaSec: 600 })
+  assert.equal(initHasProgress(prep), true)
+  assert.equal(initPhaseNote(prep, first), '已取最近日线 1200 / 5200 只 · 预计还需约 10 分钟')
+  assert.equal(initPrepNote(first), '', 'not usable yet while the prep is still running')
+
+  const filling = status('running', [phase('prep', 'done'), phase('stocks', 'running', { done: 900, total: 7800 }), phase('valuation', 'pending')], { etaSec: 3000 })
+  assert.equal(initPrepNote(filling), '选股可以先用了（用的是每只股票最近一年多的日线）；完整历史还在取，回测、因子、市场广度和近 5 年估值分位约还要 50 分钟')
+  assert.equal(initNow(filling), initPrepNote(filling), 'the progress band carries the same sentence')
+  assert.match(initPrepNote(status('paused', [phase('prep', 'done'), phase('stocks', 'pending')])), /要等它取完$/)
+
+  for (const none of [status('running', [phase('prep', 'skipped'), phase('stocks', 'running')]), status('running', [phase('prep', 'done'), phase('stocks', 'done')]),
+    status('done', [phase('prep', 'done'), phase('stocks', 'failed')]), status('running', [phase('stocks', 'running')])]) {
+    assert.equal(initPrepNote(none), '')
+  }
 })

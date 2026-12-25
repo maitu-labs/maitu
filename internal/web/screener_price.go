@@ -129,14 +129,50 @@ type screenResult struct {
 	NoIndustry    int           // 有排除条件时，命中的股票里没有行业信息、因此保留的只数
 	Pricing       screenPricing
 	NoData        []string // 条件选了、但本地一只都没有的上市板块名称（例如还没有北交所日线）
+	// Prep：这次的截面来自选股预备的临时表（新装时全市场日线还没取完）。HistoryLacking 不为空表示条件用到了
+	// 要多年历史的字段，这次的空结果不能当成“没有符合条件的”。
+	Prep           bool
+	HistoryLacking string
+}
+
+// loadScreenerPrep 取选股预备的截面（缓存一分钟：预备和正式回填期间临时表只在预备阶段变）。没有临时表时 ok=false。
+func (s *Server) loadScreenerPrep(ctx context.Context) ([]store.ScreenerRow, string, bool) {
+	c := &s.screenerPrep
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !s.store.ScreenerPrepActive(ctx) {
+		c.rows = nil
+		return nil, "", false
+	}
+	if c.rows != nil && time.Since(c.at) < time.Minute {
+		return c.rows, c.asOf, true
+	}
+	rows, asOf, ok, err := s.store.BuildScreenerPrepSnapshot(ctx)
+	if err != nil || !ok {
+		return nil, "", false
+	}
+	c.rows, c.asOf, c.at = rows, asOf, time.Now()
+	return rows, asOf, true
 }
 
 // runScreen 执行筛选（未排序）：选股页与 AI / MCP 的 query_screener 共用。asOf 非空时看历史截面，价格就是那天的收盘价。
 // 行业 / 板块不存在时返回 *store.BoardNotFoundError。
-func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh bool) (*screenResult, error) {
+// prep 为 true（只有选股页传）并且是最新一天的截面时，新装的全市场日线还没取完就先读选股预备的临时表
+// （见 store/screener_prep.go）。AI / MCP 的 query_screener、历史截面都不读它，和没有这一步时一样。
+func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh, prep bool) (*screenResult, error) {
 	res := &screenResult{}
 	var err error
-	if asOf != "" {
+	if asOf == "" && prep {
+		began := time.Now()
+		if res.Rows, res.AsOf, res.Prep = s.loadScreenerPrep(ctx); res.Prep {
+			res.ElapsedMs = time.Since(began).Milliseconds()
+			if filter.PEPctMax != nil || filter.PBPctMax != nil {
+				res.HistoryLacking = "条件用到了近 5 年估值分位。现在用的是每只股票最近一年多的日线，完整的历史还在取，取完后才有分位"
+			}
+		}
+	}
+	if res.Prep {
+	} else if asOf != "" {
 		began := time.Now()
 		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
 		res.ElapsedMs = time.Since(began).Milliseconds()

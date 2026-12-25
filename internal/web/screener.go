@@ -40,6 +40,9 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
 	s.screenerCache.mu.Unlock()
+	s.screenerPrep.mu.Lock()
+	s.screenerPrep.rows = nil // 选股预备的截面也重建
+	s.screenerPrep.mu.Unlock()
 	// 清理持久化快照需要投研写锁，放在缓存锁之外，避免长写期间拖住所有读请求。
 	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
@@ -88,7 +91,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.runScreen(ctx, filter, asOfReq, refresh)
+	res, err := s.runScreen(ctx, filter, asOfReq, refresh, true)
 	if err != nil {
 		var notFound *store.BoardNotFoundError
 		var unknown *store.ExcludeNotFoundError
@@ -175,6 +178,13 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	if weights != nil {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
+	}
+	// 选股预备：这次用的是每只股票最近一年多的日线。页面据此写“历史还在补”，近 5 年分位这类列不出数。
+	if res.Prep {
+		response["prep"] = true
+	}
+	if res.HistoryLacking != "" {
+		response["historyLacking"] = res.HistoryLacking
 	}
 	response["industryCoverage"] = res.IndustryCount
 	if len(res.Excluded) > 0 {

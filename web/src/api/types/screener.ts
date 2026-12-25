@@ -48,6 +48,10 @@ export type ScreenerResp = {
   valuationCoverage?: { covered: number; total: number }
   dividendCoverage?: { covered: number; total: number }
   valuationSource?: boolean
+  /** 选股预备：新装时全市场日线还没取完，这次的结果用的是每只股票最近一年多的日线（近 5 年分位这类列为空）。 */
+  prep?: boolean
+  /** 预备期间条件用到了要多年历史的字段（近 5 年分位）时的原因；这时结果为空不代表没有符合条件的。 */
+  historyLacking?: string
   industryCoverage?: number; boardNote?: string
   industry?: BoardInfo; board?: BoardInfo
   /** 按条件去掉的行业 / 概念；noIndustry 是命中的股票里没有行业信息、因此保留的只数。 */

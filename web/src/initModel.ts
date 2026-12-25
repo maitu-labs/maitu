@@ -45,9 +45,9 @@ export function percentOf(done: number, total: number): number {
   return Math.max(0, Math.min(100, Math.floor((done / total) * 100)))
 }
 
-/** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
+/** 有进度条的阶段：选股预备、全市场日线（只）与行业分类（个行业）。 */
 export function initHasProgress(phase: InitPhase): boolean {
-  return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
+  return (phase.key === 'prep' || phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
 }
 
 /** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
@@ -73,14 +73,32 @@ export function initHeadline(status: InitStatus): string {
   }
 }
 
-/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了。 */
+/**
+ * 选股预备做完、全市场日线还没取完：选股已经能用（最近一年多的数据），完整历史还要等。
+ * 返回一句话：现在能用什么、还要等什么、大约多久；不在这个状态时为空。
+ */
+export function initPrepNote(status: InitStatus | null | undefined): string {
+  if (!status || (status.state !== 'running' && status.state !== 'paused')) return ''
+  const prep = status.phases.find((p) => p.key === 'prep')
+  const stocks = status.phases.find((p) => p.key === 'stocks')
+  if (prep?.state !== 'done' || !stocks || stocks.state === 'done' || stocks.state === 'skipped' || stocks.state === 'failed') return ''
+  const eta = status.state === 'running' && stocks.state === 'running' ? formatDuration(status.etaSec) : ''
+  return `选股可以先用了（用的是每只股票最近一年多的日线）；完整历史还在取，回测、因子、市场广度和近 5 年估值分位${eta ? eta.replace('约 ', '约还要 ') : '要等它取完'}`
+}
+
+/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了；选股预备做完后写明现在能用什么。 */
 export function initNow(status: InitStatus): string {
   const phase = status.phases.find((p) => p.key === 'valuation' && p.state === 'running')
-  return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
+  if (status.state === 'running' && phase?.detail?.startsWith('正在')) return phase.detail
+  return initPrepNote(status)
 }
 
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
+  if (phase.key === 'prep' && phase.total && phase.state === 'running') {
+    const eta = formatDuration(status.etaSec)
+    return `已取最近日线 ${phase.done ?? 0} / ${phase.total} 只${eta ? ` · 预计还需${eta}` : ''}`
+  }
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
     const eta = formatDuration(status.etaSec)
     return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`
