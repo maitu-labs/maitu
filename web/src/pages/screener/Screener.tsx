@@ -16,8 +16,6 @@ import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
-import { useInitStatus } from '../../hooks/useInitStatus'
-import { initPrepNote } from '../../initModel'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
@@ -407,8 +405,7 @@ export default function Screener() {
   // 收盘后当天日线还没同步齐：多数行还是上一个交易日。逐行取价：有当天日线的用入库的收盘价，没有的用今天的收盘报价。
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   // 选股预备期间（新装时全市场日线还没取完）：结果用的是最近一年多的日线，近 5 年分位这类列写“历史还在补”。
-  const initStatus = useInitStatus(!!data?.prep)
-  const prepNote = data?.prep ? (initPrepNote(initStatus) || '现在用的是每只股票最近一年多的日线，完整历史取完后才有近 5 年分位和股息率') : undefined
+  const prepNote = data?.prep ? `新装预备截面（${data.asOf}）：股票用的是每只最近一年多的日线，完整历史取完后才有近 5 年分位、股息率和综合排名` : undefined
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },

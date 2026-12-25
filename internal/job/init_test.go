@@ -902,3 +902,28 @@ func TestInitializerSnapshotSkipsProgressChecks(t *testing.T) {
 		t.Fatalf("snapshot checks: core=%d board=%d", core, board)
 	}
 }
+
+// 选股预备的 60 分钟时限从它第一次开始算：分片返回后再进来、进程重启后，这个时间都不变。
+func TestInitPrepStartTimeSurvivesSlicesAndRestart(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, st, fake := newTestInitializer(t, &clock)
+	fake.results["prep"] = []phaseResult{{state: "done", more: true, progress: true}, {state: "done", more: true, progress: true}}
+	in.Start(t.Context(), "测试")
+	for range 5 {
+		in.step(t.Context()) // core、names、watchlist、indices、prep 的第一片
+	}
+	first := in.phaseStarted("prep")
+	if !first.Equal(clock) || phaseState(in.Status(t.Context()), "prep").State == PhaseDone {
+		t.Fatalf("预备第一片之后：开始时间 %v，状态 %+v", first, phaseState(in.Status(t.Context()), "prep"))
+	}
+	clock = clock.Add(10 * time.Minute)
+	in.step(t.Context()) // 第二片
+	if got := in.phaseStarted("prep"); !got.Equal(first) {
+		t.Fatalf("第二片不该刷新开始时间：%v → %v", first, got)
+	}
+	clock = clock.Add(10 * time.Minute)
+	restarted := NewInitializer(NewRunner(st, nil, r.mkt, clock))
+	if got := restarted.phaseStarted("prep"); !got.Equal(first) {
+		t.Fatalf("重启后开始时间应还是第一次开始的时间：%v → %v", first, got)
+	}
+}

@@ -73,24 +73,10 @@ export function initHeadline(status: InitStatus): string {
   }
 }
 
-/**
- * 选股预备做完、全市场日线还没取完：选股已经能用（最近一年多的数据），完整历史还要等。
- * 返回一句话：现在能用什么、还要等什么、大约多久；不在这个状态时为空。
- */
-export function initPrepNote(status: InitStatus | null | undefined): string {
-  if (!status || (status.state !== 'running' && status.state !== 'paused')) return ''
-  const prep = status.phases.find((p) => p.key === 'prep')
-  const stocks = status.phases.find((p) => p.key === 'stocks')
-  if (prep?.state !== 'done' || !stocks || stocks.state === 'done' || stocks.state === 'skipped' || stocks.state === 'failed') return ''
-  const eta = status.state === 'running' && stocks.state === 'running' ? formatDuration(status.etaSec) : ''
-  return `选股可以先用了（用的是每只股票最近一年多的日线）；完整历史还在取，回测、因子、市场广度和近 5 年估值分位${eta ? eta.replace('约 ', '约还要 ') : '要等它取完'}`
-}
-
-/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了；选股预备做完后写明现在能用什么。 */
+/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了。 */
 export function initNow(status: InitStatus): string {
   const phase = status.phases.find((p) => p.key === 'valuation' && p.state === 'running')
-  if (status.state === 'running' && phase?.detail?.startsWith('正在')) return phase.detail
-  return initPrepNote(status)
+  return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
 }
 
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */

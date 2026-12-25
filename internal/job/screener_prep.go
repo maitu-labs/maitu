@@ -20,11 +20,12 @@ import (
 // 和正式数据隔开：不写 stock_bar、stock_daily_ext，不动 stock_list 的日期，全市场回填照旧一只一次取全。
 // 同批取到的股本、分红和后台下的财报照常写正式表，它们本来就是完整的。
 //
-// 进度只在内存里：中断（暂停、重启）、失败、跨了截止日，整份作废重来，最多 screenerPrepTries 次，从这一阶段开始算
-// 总共不超过 screenerPrepLimit，到了就放弃、直接进正式回填。正式回填不等它。
+// 进度只在内存里：中断（暂停、重启）、失败、跨了截止日，整份作废重来，最多重来 screenerPrepRetries 次；从这一阶段
+// 第一次开始算（时间记在初始化状态里，重启不重置）总共不超过 screenerPrepLimit，到了就放弃、直接进正式回填。
+// 正式回填不等它。
 const (
 	screenerPrepDays     = 560 // 只取最近这么多自然日（约 385 个交易日），够算 200 日均线和近期涨跌
-	screenerPrepTries    = 2
+	screenerPrepRetries  = 2
 	screenerPrepLimit    = 60 * time.Minute
 	screenerPrepCoverage = 95 // 百分比：取到日线的股票、其中算出估值的股票都要达到，才发布
 	screenerPrepOnDay    = 90 // 百分比：截止日当天有日线的股票至少这么多（数据源还没出当天的日线时不发布）
@@ -32,8 +33,9 @@ const (
 
 // screenerPrepRun 是一轮预备在内存里的进度。
 type screenerPrepRun struct {
-	day   string // 这一轮的截止日：所有行都按这一天算
-	tries int
+	day   string               // 这一轮的截止日：所有行都按这一天算
+	tries int                  // 之前作废重来过几次
+	why   string               // 上一轮为什么作废
 	asked map[string]bool      // 已经向数据源问过的股票（有没有日线都算）
 	items map[string]*prepItem // 取到日线的股票 → 它的那一行
 }
@@ -66,27 +68,19 @@ func (r *Runner) initScreenerPrep(ctx context.Context, slice time.Duration, yiel
 	}
 	day := r.latestBarDay(ctx)
 	run := r.prep
-	// 作废重来：次数用完就放弃。
-	restart := func(why string) (phaseResult, bool) {
-		tries := 1
-		if run != nil {
-			tries = run.tries + 1
-		}
-		if tries >= screenerPrepTries {
-			return giveUp(why + "，已重来过"), true
-		}
-		run = &screenerPrepRun{day: day, tries: tries, asked: map[string]bool{}, items: map[string]*prepItem{}}
+	// discard 把这一轮整份作废，换成空的下一轮；重来次数用完时在下面放弃。
+	discard := func(why string) {
+		run = &screenerPrepRun{day: day, tries: run.tries + 1, why: why, asked: map[string]bool{}, items: map[string]*prepItem{}}
 		r.prep = run
-		return phaseResult{}, false
 	}
-	switch {
-	case run == nil:
-		run = &screenerPrepRun{day: day, asked: map[string]bool{}, items: map[string]*prepItem{}}
-		r.prep = run
-	case run.day != day:
-		if res, gone := restart("取到一半过了收盘，截止日变了"); gone {
-			return res
-		}
+	if run == nil {
+		run = &screenerPrepRun{day: day, tries: -1}
+		discard("")
+	} else if run.day != day {
+		discard("取到一半过了收盘，截止日变了")
+	}
+	if run.tries > screenerPrepRetries {
+		return giveUp(fmt.Sprintf("%s，已重来 %d 次", run.why, screenerPrepRetries))
 	}
 	sliceCtx, cancel := context.WithTimeout(ctx, slice)
 	defer cancel()
@@ -114,14 +108,12 @@ func (r *Runner) initScreenerPrep(ctx context.Context, slice time.Duration, yiel
 	}
 	switch {
 	case ctx.Err() != nil: // 暂停或关停：这一轮作废，继续时重来
-		restart("被中断")
+		discard("被中断")
 		return phaseResult{state: "partial", detail: "已中断"}
 	case sliceCtx.Err() != nil:
 		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true, progress: true}
 	case err != nil:
-		if res, gone := restart(err.Error()); gone {
-			return res
-		}
+		discard(err.Error())
 		return phaseResult{state: "done", more: true, detail: progress + "；" + err.Error() + "，整份作废重来"}
 	case !fin:
 		return giveUp("财报文件没下齐，算不了当天的市值与估值")
@@ -134,9 +126,7 @@ func (r *Runner) initScreenerPrep(ctx context.Context, slice time.Duration, yiel
 	}
 	if len(run.items)*100 < total*screenerPrepCoverage || onDay*100 < total*screenerPrepOnDay || valued*100 < onDay*screenerPrepCoverage || r.latestBarDay(ctx) != day {
 		why := fmt.Sprintf("%d 只股票里取到日线 %d 只、%s 当天有日线 %d 只、算出估值 %d 只，不够数或已过截止日", total, len(run.items), day, onDay, valued)
-		if res, gone := restart(why); gone {
-			return res
-		}
+		discard(why)
 		return phaseResult{state: "done", more: true, detail: why + "，整份作废重来"}
 	}
 	rows := make([]store.ScreenerRow, 0, len(run.items))

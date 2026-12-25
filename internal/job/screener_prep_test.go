@@ -129,8 +129,8 @@ func TestScreenerPrepPublishesOnlyWhenComplete(t *testing.T) {
 	}
 }
 
-// 中途过了收盘（截止日变了）：整份作废重来；重来之后还不够数（这里数据源没有新一天的日线）就放弃，不发布。
-func TestScreenerPrepRestartsOnceThenGivesUp(t *testing.T) {
+// 中途过了收盘（截止日变了）：整份作废重来；重来两次还不够数（这里数据源没有新一天的日线）就放弃，不发布。
+func TestScreenerPrepRestartsTwiceThenGivesUp(t *testing.T) {
 	r, st, src, now := newPrepRunner(t)
 	ctx := r.withRuntime(t.Context())
 	src.hangAt = 1
@@ -144,10 +144,15 @@ func TestScreenerPrepRestartsOnceThenGivesUp(t *testing.T) {
 	src.hangAt = 0
 	src.mu.Unlock()
 	// 截止日变了：之前取的 1 只作废、2 只按新的截止日重新取（第一次重来）；数据源没有 11-04 的日线，不够数，
-	// 再重来就超过次数了：放弃。
+	// 再整份重来一次（第二次重来）还是不够数；重来次数用完：放弃。
+	for i := range 2 {
+		if res := r.initScreenerPrep(ctx, time.Minute, nil, started); !res.more || !strings.Contains(res.detail, "作废重来") || r.prep == nil || len(r.prep.asked) != 0 {
+			t.Fatalf("第 %d 次重来后不够数，应整份作废：%+v %+v", i+1, res, r.prep)
+		}
+	}
 	res := r.initScreenerPrep(ctx, time.Minute, nil, started)
-	if res.state != PhaseSkipped || !strings.Contains(res.detail, "放弃") || src.requests() != 3 {
-		t.Fatalf("应重来一次后放弃：%+v，请求 %d 次", res, src.requests())
+	if res.state != PhaseSkipped || !strings.Contains(res.detail, "已重来 2 次") || src.requests() != 5 {
+		t.Fatalf("重来两次后应放弃：%+v，请求 %d 次", res, src.requests())
 	}
 	if _, _, ok := prepPublished(t, st); ok || r.prep != nil {
 		t.Fatal("放弃时不该发布，内存里的进度应清掉")
@@ -167,12 +172,14 @@ func TestScreenerPrepGivesUpInsteadOfBlockingBackfill(t *testing.T) {
 		r, st, src, now := newPrepRunner(t)
 		ctx := r.withRuntime(t.Context())
 		src.failing = true
-		if res := r.initScreenerPrep(ctx, time.Minute, nil, *now); !res.more {
-			t.Fatalf("第一次失败应重来：%+v", res)
+		for i := range 1 + screenerPrepRetries {
+			if res := r.initScreenerPrep(ctx, time.Minute, nil, *now); !res.more {
+				t.Fatalf("第 %d 次失败应作废重来：%+v", i+1, res)
+			}
 		}
 		res := r.initScreenerPrep(ctx, time.Minute, nil, *now)
-		if _, _, ok := prepPublished(t, st); res.state != PhaseSkipped || ok {
-			t.Fatalf("第二次失败应放弃：%+v", res)
+		if _, _, ok := prepPublished(t, st); res.state != PhaseSkipped || ok || r.prep != nil {
+			t.Fatalf("重来两次都失败应放弃：%+v", res)
 		}
 	})
 	t.Run("已有一多半正式日线", func(t *testing.T) {

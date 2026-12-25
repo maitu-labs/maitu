@@ -37,7 +37,7 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 	cookies := do(h, http.MethodPost, "/api/auth/login", `{"password":"correct-horse"}`, nil, "").Result().Cookies()
 	get := func(query string) map[string]any {
 		t.Helper()
-		w := do(h, http.MethodGet, "/api/screener?refresh=1&"+query, "", cookies, "")
+		w := do(h, http.MethodGet, "/api/screener?"+query, "", cookies, "")
 		var out map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("%s：%d %s", query, w.Code, w.Body)
@@ -67,6 +67,10 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 		if lacking, _ := out["historyLacking"].(string); out["prep"] != true || lacking == "" || out["total"] != float64(0) || len(items) != 0 {
 			t.Fatalf("%s：应不给名单并说明原因：%v", name, out)
 		}
+	}
+	// 被拦过之后，普通的查询照常给名单（拦截只对那一次请求）
+	if out := get("kind=all&limit=9&sort=ret20"); out["prep"] != true || out["total"] != float64(3) || out["historyLacking"] != nil {
+		t.Fatalf("不用留空列的排序应照常给名单：%v", out)
 	}
 	// 历史截面、AI / MCP 的 query_screener：不读预备截面
 	if out := get("kind=all&limit=9&asOf=" + day); out["prep"] != nil || out["total"] != float64(1) {
