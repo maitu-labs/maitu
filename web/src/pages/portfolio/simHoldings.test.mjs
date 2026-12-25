@@ -128,7 +128,7 @@ test('v6 W5: 持仓页按钮文字带“模拟”；“持仓”分段是资产�
   const quick = read('./SimQuickOrder.tsx')
   const review = read('./ReviewTab.tsx')
   assert.match(drawer, /data-ux-block="rebalance"[\s\S]{0,200}模拟调仓/, '页头菜单写“模拟调仓”')
-  assert.match(drawer, /批准并提交模拟委托/)
+  assert.match(read('../../ProposalPreview.tsx'), /批准并提交模拟委托/)
   assert.match(drawer, /rebalanceConfirmText\(sellOthers, outsideSells\.length\)/, '确认按钮用 RebalancePreview 的文字，N 按清单里实际的目标之外卖单只数（v6-W7）')
   assert.match(drawer, /unconfirmedOutsideSells\(/, '提交前的前端防线：没勾选却有目标之外的卖单时不提交')
   assert.match(drawer, /if \(withOthers\) setSellOthers\(false\)/, '勾选后重新测算失败时复位勾选')
@@ -159,7 +159,7 @@ test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async (
   }
   const drawer = read('./RebalanceDrawer.tsx')
   // v6 W5b：抽屉和提案预览的内容都是 W1a 的 ui/RebalancePreview（自带 data-rebalance-preview 与“不会动 / 目标之外”两块），测算走 planSimRebalanceScoped。
-  assert.equal(drawer.match(/<RebalancePreview\b/g)?.length, 2)
+  for (const file of [drawer, read('../../ProposalPreview.tsx')]) assert.equal(file.match(/<RebalancePreview\b/g)?.length, 1)
   assert.match(drawer, /api\.planSimRebalanceScoped\(/)
   assert.doesNotMatch(drawer, /api\.planSimRebalance\(/)
 })

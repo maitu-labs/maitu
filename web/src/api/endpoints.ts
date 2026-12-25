@@ -735,6 +735,8 @@ export const strategyApi = {
   list: (hidden = false, signal?: AbortSignal) =>
     request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
   get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
+  /** 首页在用的那条；没有对应的策略时 404。 */
+  home: (signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', '/api/strategies/home', undefined, signal),
   create: (body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('POST', '/api/strategies', body),
   update: (key: string, body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('PUT', strategyPath(key), body),
   remove: (key: string) => request<{ ok: boolean }>('DELETE', strategyPath(key)),
