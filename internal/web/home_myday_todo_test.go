@@ -101,6 +101,9 @@ func TestMyDayPendingProposals(t *testing.T) {
 // v11-P2：首页依据和策略库是同一条策略、同一份摘要。
 func TestHomeStrategyMatchesLibrary(t *testing.T) {
 	req := strategyRequester(t, newTestServer(t))
+	// 测试服务的参数不对应任何一条策略（真实启动时会先迁到“估值档持仓”）：404，页面不写依据。
+	req("GET", "/api/strategies/home", "", 404)
+	req("POST", "/api/strategies/builtin:thermo-valuation/activate", `{"confirm":true}`, 200)
 	var got registry.Strategy
 	if err := json.Unmarshal(req("GET", "/api/strategies/home", "", 200), &got); err != nil {
 		t.Fatal(err)
