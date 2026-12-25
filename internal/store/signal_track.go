@@ -35,6 +35,14 @@ func (f SignalFilter) sql() (string, []any) {
 	return " AND " + strings.Join(conds, " AND "), args
 }
 
+// 旧口径与缺全收益的结果保留位置供回填，任何一项平均值都不能混入旧数。
+const outcomeStats = `COUNT(o.signal_id) FILTER (WHERE ` + currentOutcome + `),
+ AVG(o.ret) FILTER (WHERE ` + currentOutcome + `), AVG(o.excess) FILTER (WHERE ` + currentOutcome + `),
+ AVG(o.hit) FILTER (WHERE ` + currentOutcome + `), COUNT(o.hit) FILTER (WHERE ` + currentOutcome + `),
+ AVG(o.max_dd) FILTER (WHERE ` + currentOutcome + `), COUNT(*) FILTER (WHERE o.equal_estimate=1 AND ` + currentOutcome + `),
+ COUNT(o.signal_id) FILTER (WHERE o.tr_ready IS NULL AND NOT ` + currentOutcome + `),
+ COUNT(o.signal_id) FILTER (WHERE o.tr_ready=0)`
+
 // SignalStatsFiltered 与 SignalStats 同口径（只统计 source=live、未被修正替代的记录），另按 filter 过滤 payload。
 func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version string, horizon int, filter SignalFilter) (SignalStats, error) {
 	var st SignalStats
@@ -50,9 +58,9 @@ func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version 
 		return st, nil
 	}
 	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
-	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
-		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+currentOutcome+` AND `+where,
-		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD, &st.Estimated)
+	err := s.readDB.QueryRowContext(ctx, `SELECT `+outcomeStats+`
+		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+where,
+		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn)
 	if err != nil {
 		return st, err
 	}
@@ -92,9 +100,8 @@ func (s *Store) EarliestSignalEmitted(ctx context.Context, kind, subject, versio
 
 // ScreenerSignalStats 一次汇总所有内置方案。期限条件放在 JOIN 中，让尚未到期的信号仍计入记录数。
 func (s *Store) ScreenerSignalStats(ctx context.Context, horizon int) (map[string]SignalStats, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT s.subject, COUNT(*), MIN(s.trade_date), COUNT(o.signal_id),
-		AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
-		FROM signal_log s LEFT JOIN signal_outcome o ON o.signal_id=s.id AND o.horizon=? AND `+currentOutcome+`
+	rows, err := s.readDB.QueryContext(ctx, `SELECT s.subject, COUNT(*), MIN(s.trade_date), `+outcomeStats+`
+		FROM signal_log s LEFT JOIN signal_outcome o ON o.signal_id=s.id AND o.horizon=?
 		WHERE s.source=? AND s.kind=? AND `+signalActive+` GROUP BY s.subject`, horizon, SignalSourceLive, SignalScreener)
 	if err != nil {
 		return nil, err
@@ -104,7 +111,7 @@ func (s *Store) ScreenerSignalStats(ctx context.Context, horizon int) (map[strin
 	for rows.Next() {
 		var id string
 		var st SignalStats
-		if err := rows.Scan(&id, &st.Count, &st.Since, &st.N, &st.AvgRet, &st.AvgExcess, &st.HitRate, &st.HitN, &st.MaxDD, &st.Estimated); err != nil {
+		if err := rows.Scan(&id, &st.Count, &st.Since, &st.N, &st.AvgRet, &st.AvgExcess, &st.HitRate, &st.HitN, &st.MaxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn); err != nil {
 			return nil, err
 		}
 		out[id] = st

@@ -120,6 +120,7 @@ func RecordStrategySignal(ctx context.Context, st *store.Store, def StrategyDef,
 
 // StrategyLive 是策略的上线记录摘要（/api/strategies 的 live、“策略跟踪”分段每行的上线表现）。
 type StrategyLive struct {
+	Note       string   `json:"note,omitempty"`
 	Estimated  int      `json:"estimated,omitempty"`
 	Tracking   bool     `json:"tracking"` // 有没有绑在模拟盘上（含“只记录”）
 	Since      string   `json:"since,omitempty"`
@@ -141,7 +142,7 @@ func LiveStrategyRecord(ctx context.Context, st *store.Store, cal *TrackCalendar
 		return StrategyLive{}, err
 	}
 	out := StrategyLive{Estimated: live.Estimated, Tracking: tracking, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: TrackMinSamples,
-		Horizon: horizon, HitRate: live.HitRate, AvgExcess: live.AvgExcess, Verdict: TrackLiveVerdict(live)}
+		Note: live.Note, Horizon: horizon, HitRate: live.HitRate, AvgExcess: live.AvgExcess, Verdict: TrackLiveVerdict(live)}
 	if !tracking && live.Count == 0 {
 		out.Verdict = TrackLiveNone
 	}

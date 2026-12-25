@@ -15,7 +15,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里和因子研究共用一个名额，
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；沪深 300 交易日历，对照中证发布的全收益实值。小内存容器里和因子研究共用一个名额，
 // 同一时刻只算一份（见 compute_gate.go）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
 	return r.runMultiFactor(ctx, spec, nil)
@@ -33,7 +33,7 @@ func multiFactorTask(ctx context.Context, label string) *ComputeTask {
 // preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：
 // 小内存容器里不和别的计算叠着占内存，用户点了什么就让路，算好的期数留着。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
 func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
-	cal, bench, err := r.multiFactorBacktestCalendar(ctx)
+	cal, bench, err := r.multiFactorBacktestCalendar(ctx, spec)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -59,7 +59,7 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 	}
 	var out backtest.MultiFactorResult
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
-		cal, bench, err := r.multiFactorBacktestCalendar(ctx)
+		cal, bench, err := r.multiFactorBacktestCalendar(ctx, spec)
 		if err != nil {
 			return err
 		}
@@ -90,8 +90,8 @@ func (r *Runner) multiFactorCalendar(ctx context.Context) ([]string, map[string]
 
 // multiFactorBacktestCalendar 是回测用的交易日历：只到全市场日线够数的那一天。指数当天的点位先到、股票还没同步完时，
 // 按当天那几只选股会把整期换错。
-func (r *Runner) multiFactorBacktestCalendar(ctx context.Context) ([]string, map[string]float64, error) {
-	cal, bench, err := r.multiFactorCalendar(ctx)
+func (r *Runner) multiFactorBacktestCalendar(ctx context.Context, spec backtest.MultiFactorSpec) ([]string, map[string]float64, error) {
+	cal, _, err := r.multiFactorCalendar(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,7 +102,29 @@ func (r *Runner) multiFactorBacktestCalendar(ctx context.Context) ([]string, map
 	if full != "" {
 		cal = slices.DeleteFunc(cal, func(d string) bool { return d > full })
 	}
+	// 日历不能随全收益缺值缩短，尤其不能跳过成交日或退回价格外推的估计值。
+	bench, err := totalReturnCloses(ctx, r.store, spec.From, spec.To)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range cal {
+		if d >= spec.From && (spec.To == "" || d <= spec.To) && !(bench[d] > 0) {
+			return nil, nil, fmt.Errorf("%s 缺少 %s 的中证实值，暂不能比较", backtest.MultiFactorBenchmark, d)
+		}
+	}
 	return cal, bench, nil
+}
+
+func totalReturnCloses(ctx context.Context, st *store.Store, from, to string) (map[string]float64, error) {
+	pts, err := st.Series(ctx, ds.CNHS300TRClose, "csindex", from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(pts))
+	for _, p := range pts {
+		out[p.Date] = p.Value
+	}
+	return out, nil
 }
 
 // MultiFactorProposal 是多因子方案最新一期的目标持仓与调仓预览。

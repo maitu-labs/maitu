@@ -241,10 +241,10 @@ export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
 }
 
 /** 历史日历被修订后，同一组条件也要重新计算。 */
-export function backtestKey(req: ScreenerBacktestRequest, calendarRevision: number): string {
+export function backtestKey(req: ScreenerBacktestRequest, calendarRevision: number, dataVersion = ''): string {
   const filters = Object.keys(req.filters).sort().map((k) => `${k}=${req.filters[k]}`).join('&')
   const weights = req.factorWeights ? Object.keys(req.factorWeights).sort().map((k) => `${k}:${req.factorWeights![k]}`).join(',') : ''
-  return `${calendarRevision}|${filters}|${req.sort}|${req.desc}|${weights}`
+  return `${calendarRevision}|${dataVersion}|${filters}|${req.sort}|${req.desc}|${weights}`
 }
 
 /** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */

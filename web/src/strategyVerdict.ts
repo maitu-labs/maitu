@@ -96,6 +96,8 @@ export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo &
   bench: string
   /** 哪一类策略，例如“大盘择时”；写“……还没接上”时用。 */
   kindLabel?: string
+  /** 选股方案将正负 0.1 个百分点两个端点也算作持平。 */
+  inclusiveTie?: boolean
   from?: string
   to?: string
   /** 样本外从哪天开始。 */
@@ -146,7 +148,8 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   const { bench, split, live } = bt
   const check = bt.check ?? null
   const waiting = !check && !!bt.checkPending
-  const diff = annualExcess(bt.cagr, bt.benchCagr)
+  const delta = annualExcess(bt.cagr, bt.benchCagr)
+  const diff = bt.inclusiveTie && Math.abs(delta) <= TIE ? 0 : delta
   const oos = bt.oosCagr
   const oosBench = bt.oosBenchCagr
   const since = sinceText(split)

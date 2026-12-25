@@ -208,7 +208,7 @@ func TestTimingPushLine(t *testing.T) {
 func TestPresetBacktestWithoutPicksIsNotATrackRecord(t *testing.T) {
 	h, st := newTestServerStore(t)
 	ck := testAdminCookies(t, h)
-	empty, _ := json.Marshal(job.PresetBacktest{Preset: "big-value", Factor: "value", From: "2023-12-11", To: "2026-12-10",
+	empty, _ := json.Marshal(job.PresetBacktest{DataVersion: testScreenerVersion(t, st), Preset: "big-value", Factor: "value", From: "2023-12-11", To: "2026-12-10",
 		BenchCAGR: 0.055, ExcessCAGR: -0.055, Rebalances: 36, Universe: 5000, Version: job.PresetBacktestVersion, ComputedAt: "2026-12-10T10:00:00Z"})
 	if err := st.SetSetting(t.Context(), "track.backtest.screener.big-value", string(empty)); err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 	ck := testAdminCookies(t, h)
 	p, _ := screen.FindPreset("big-value")
 	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
-	ok, _ := json.Marshal(job.PresetBacktest{Preset: p.ID, Factor: p.Factor, From: "2023-12-12", To: "2026-12-10", CAGR: 0.08,
+	ok, _ := json.Marshal(job.PresetBacktest{DataVersion: testScreenerVersion(t, st), Preset: p.ID, Factor: p.Factor, From: "2023-12-12", To: "2026-12-10", CAGR: 0.08,
 		BenchCAGR: 0.055, ExcessCAGR: 0.025, MaxDD: -0.21, Rebalances: 37, Picked: 35, Eligible: 35, Universe: 5000, Spec: &spec,
 		Version: job.PresetBacktestVersion, ComputedAt: "2026-12-10T10:00:00Z"})
 	if err := st.SetSetting(t.Context(), "track.backtest.screener.big-value", string(ok)); err != nil {
@@ -259,7 +259,7 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 	for _, row := range overview.Rows {
 		if row.Subject == "big-value" {
 			bt := row.Backtest
-			if !bt.Available || bt.Approx || !bt.Annual || bt.Unit != "期" || bt.N != 37 || bt.Verdict != btWin || bt.Baseline != "沪深300" ||
+			if !bt.Available || bt.Approx || !bt.Annual || bt.Unit != "期" || bt.N != 37 || bt.Verdict != btWin || bt.Baseline != "沪深300 全收益（含分红）" ||
 				bt.AvgExcess == nil || !near(*bt.AvgExcess, 0.025) {
 				t.Fatalf("preset backtest = %+v", bt)
 			}

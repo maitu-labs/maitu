@@ -35,6 +35,7 @@ export type SectorETFRow = {
 }
 export type ScreenerResp = {
   calendarRevision: number
+  backtestVersion: string
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
@@ -84,6 +85,7 @@ export type ScreenerConditionBacktest = {
   spec: MultiFactorSpec
 }
 export type ScreenerBacktestJob = {
+  completedAt?: string
   id: string
   state: 'queued' | 'running' | 'done' | 'failed'
   /** 排队时前面还有几个任务（含正在跑的）。 */
@@ -95,7 +97,7 @@ export type ScreenerBacktestJob = {
   error?: string
   result?: ScreenerConditionBacktest
 }
-export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; desc: '1' | '0'; factorWeights?: Record<string, number>; replaces?: string }
+export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; desc: '1' | '0'; factorWeights?: Record<string, number>; replaces?: string; force?: boolean }
 
 // v7-W5 ----
 /**

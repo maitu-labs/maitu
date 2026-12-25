@@ -21,7 +21,7 @@ func TestScreenerForwardRequiresFullMarketDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []ScreenerRow{{Code: codes[0]}}
-	out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), rows, nil)
+	out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,12 +35,12 @@ func TestScreenerForwardExactBenchmark(t *testing.T) {
 	days := dayRange("2024-01-01", 61)
 	insertDatedBars(t, st, "600001", days, constSeries(61, 10), constSeries(61, 1))
 	write := func(src string, pts ...ds.Point) {
-		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, src, pts, time.Now()); err != nil {
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, src, pts, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read := func() ScreenerHorizonStat {
-		out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), []ScreenerRow{{Code: "600001"}}, nil)
+		out, err := st.FillScreenerForwardReturns(ctx, intDate(days[0]), []ScreenerRow{{Code: "600001"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,8 +56,8 @@ func TestScreenerForwardExactBenchmark(t *testing.T) {
 	}
 	write("csindex", ds.Point{Date: intDate(days[20]), Value: 0})
 	write("eastmoney", ds.Point{Date: intDate(days[20]), Value: 110})
-	if h := read(); h.BenchRet == nil || *h.BenchRet != .1 || h.Alpha == nil || *h.Alpha != -.1 {
-		t.Errorf("跨来源补齐 %+v", h)
+	if h := read(); h.BenchRet != nil || h.Alpha != nil {
+		t.Errorf("不得混入非中证数据 %+v", h)
 	}
 	write("csindex", ds.Point{Date: intDate(days[20]), Value: 120})
 	if h := read(); h.BenchRet == nil || *h.BenchRet != .2 {

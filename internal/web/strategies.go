@@ -1539,7 +1539,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 			return out, err
 		}
 		out.curve.Dates, out.curve.Equity = res.Dates, res.Equity
-		out.bench = registry.Curve{Name: "沪深300", Dates: res.Dates, Equity: res.Bench}
+		out.bench = registry.Curve{Name: backtest.MultiFactorBenchmark, Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
 		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, *it.params)
@@ -1689,11 +1689,14 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	benchLabel := "第一条策略的标的买入持有"
+	if bench != nil && bench.Name == backtest.MultiFactorBenchmark {
+		benchLabel = bench.Name
+	}
 	if req.Benchmark != "" {
-		bench, benchLabel = nil, benchDef.Name
+		bench, benchLabel = nil, benchDef.Name+"（不含分红）"
 		bars, err := s.runner.LoadStrategyIndex(r.Context(), benchDef.Code, req.From, req.To, false)
 		if err == nil && len(bars) > 1 {
-			b := registry.Curve{Key: benchDef.Code, Name: benchDef.Name, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
+			b := registry.Curve{Key: benchDef.Code, Name: benchLabel, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
 			for i, bar := range bars {
 				b.Dates[i], b.Equity[i] = bar.Date, bar.Close
 			}

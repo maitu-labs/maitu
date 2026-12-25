@@ -706,6 +706,14 @@ type StrategyStat struct {
 // 旧版摘要和体检失效，自动跟踪的策略启动时重算，其余在访问策略库时重算。
 const strategyStatPrefix = "v2:"
 
+// 多因子单独隔离价格指数时代的摘要和体检，不改变策略版本或其他引擎的缓存。
+func statPrefixFor(key string) string {
+	if strings.HasPrefix(key, StrategyKeyMF) {
+		return strategyStatPrefix + "tr:"
+	}
+	return strategyStatPrefix
+}
+
 // StrategyStats 返回某些 key 的全部缓存行（按 key 分组，新的在前）。
 func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]StrategyStat, error) {
 	out := map[string][]StrategyStat{}
@@ -760,9 +768,9 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		if err := rows.Scan(&st.Key, &st.SpecVersion, &st.DataTo, &bt, &ck, &st.ComputedAt); err != nil {
 			return err
 		}
-		version, ok := strings.CutPrefix(st.SpecVersion, strategyStatPrefix)
+		version, ok := strings.CutPrefix(st.SpecVersion, statPrefixFor(st.Key))
 		if !ok {
-			visit(StrategyStat{Key: st.Key, SpecVersion: st.SpecVersion, Outdated: true})
+			visit(StrategyStat{Key: st.Key, SpecVersion: strings.TrimPrefix(st.SpecVersion, strategyStatPrefix), Outdated: true})
 			continue
 		}
 		st.SpecVersion = version
@@ -780,7 +788,7 @@ func (s *Store) SaveStrategyBacktestStat(ctx context.Context, key, specVersion, 
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,?,'null',?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET backtest_json=excluded.backtest_json, computed_at=excluded.computed_at,
 		check_json=CASE WHEN strategy_stat.data_to=excluded.data_to THEN strategy_stat.check_json ELSE 'null' END,
-		data_to=excluded.data_to`, key, strategyStatPrefix+specVersion, dataTo, string(backtest), ts(now))
+		data_to=excluded.data_to`, key, statPrefixFor(key)+specVersion, dataTo, string(backtest), ts(now))
 	return err
 }
 
@@ -792,7 +800,7 @@ func (s *Store) SaveStrategyCheckStat(ctx context.Context, key, specVersion, dat
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,'null',?,?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET check_json=excluded.check_json, computed_at=excluded.computed_at,
 		backtest_json=CASE WHEN strategy_stat.data_to=excluded.data_to THEN strategy_stat.backtest_json ELSE 'null' END,
-		data_to=excluded.data_to`, key, strategyStatPrefix+specVersion, dataTo, string(check), ts(now))
+		data_to=excluded.data_to`, key, statPrefixFor(key)+specVersion, dataTo, string(check), ts(now))
 	return err
 }
 
@@ -807,7 +815,7 @@ func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo s
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET backtest_json=excluded.backtest_json, check_json=excluded.check_json,
-		data_to=excluded.data_to, computed_at=excluded.computed_at`, key, strategyStatPrefix+specVersion, dataTo, string(backtest), string(check), ts(now))
+		data_to=excluded.data_to, computed_at=excluded.computed_at`, key, statPrefixFor(key)+specVersion, dataTo, string(backtest), string(check), ts(now))
 	return err
 }
 

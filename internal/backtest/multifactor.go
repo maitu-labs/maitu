@@ -290,7 +290,7 @@ type MultiFactorResult struct {
 	Spec         MultiFactorSpec    `json:"spec"`
 	Dates        []string           `json:"dates"`
 	Equity       []float64          `json:"equity"`
-	Bench        []float64          `json:"bench"` // 沪深 300，起点归一为 1
+	Bench        []float64          `json:"bench"` // 沪深 300 全收益，起点归一为 1
 	Drawdown     []float64          `json:"drawdown"`
 	Summary      MultiFactorMetrics `json:"summary"`
 	Yearly       []YearlyStat       `json:"yearly"`
@@ -527,6 +527,8 @@ type mfHolding struct {
 	lastDate  string // 最后一根已计价日线的日期（长期停牌 / 数据截断提示用）
 }
 
+const MultiFactorBenchmark = "沪深300 全收益（含分红）"
+
 // RunMultiFactor 运行多因子截面回测。cal 为交易日历（升序），bench 为基准收盘价。
 func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, cal []string, bench map[string]float64) (MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
@@ -564,6 +566,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	bars := map[string]map[string]MFBar{}
 	names := map[string]string{} // 截面中的当前简称，用于 ST 涨跌幅判断
 	var pending []MFPick
+	var prevClose map[string]float64
 	pendingRebalance := -1
 	turnover := make([]float64, n)
 	costRate, stampRate := spec.CostBps/1e4, spec.StampDutyBps/1e4
@@ -572,14 +575,6 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	for i, d := range days {
 		if err := ctx.Err(); err != nil {
 			return MultiFactorResult{}, err
-		}
-		// 成交日的前收：决策日日线（随调仓一起加载），决策日停牌的持仓取更新前的最后收盘
-		var prevClose map[string]float64
-		if _, ok := execAt[i]; ok {
-			prevClose = make(map[string]float64, len(holdings))
-			for code, h := range holdings {
-				prevClose[code] = h.lastClose
-			}
 		}
 		// 1. 按复权涨跌更新持仓市值（停牌日不变）
 		for code, h := range holdings {
@@ -618,9 +613,6 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 					return false
 				}
 				prev := prevClose[code]
-				if b, ok := bars[code][days[i-1]]; ok && b.Close > 0 {
-					prev = b.Close
-				}
 				b := bars[code][d]
 				return sim.AtPriceLimit(code, names[code], d, side, prev, b.Close, b.Mult)
 			}
@@ -673,7 +665,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				if amount <= 1e-12 {
 					continue
 				}
-				if !tradable(p.Code) {
+				if !tradable(p.Code) || !(prevClose[p.Code] > 0) {
 					reb.BlockedBuys = append(reb.BlockedBuys, p.Code)
 					continue
 				}
@@ -789,6 +781,32 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				}
 				bars[code] = m
 			}
+			// 新目标可能在决策日停牌。只为次日有行情、又没有持仓前收的目标补读，不用固定天数截断长期停牌。
+			prevClose = make(map[string]float64, len(codes))
+			var missing []string
+			for _, code := range codes {
+				if prev := bars[code][d].Close; prev > 0 {
+					prevClose[code] = prev
+				} else if h := holdings[code]; h != nil {
+					prevClose[code] = h.lastClose
+				} else if bars[code][days[i+1]].Close > 0 {
+					missing = append(missing, code)
+				}
+			}
+			if len(missing) > 0 {
+				history, err := data.Bars(ctx, missing, "1990-01-01", d)
+				if err != nil {
+					return MultiFactorResult{}, err
+				}
+				for _, code := range missing {
+					latest := ""
+					for _, b := range history[code] {
+						if b.Date <= d && b.Date > latest && b.Close > 0 {
+							latest, prevClose[code] = b.Date, b.Close
+						}
+					}
+				}
+			}
 		}
 	}
 	res.Summary.Liquidations = len(res.Liquidations)
@@ -826,10 +844,10 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 	}
 	res.Yearly = yearlyStats(res.Dates, res.Equity, res.Bench)
 	res.Warnings = append(res.Warnings,
-		"ST 识别使用当前证券简称、行业使用当前通达信主行业成分，历史区间存在一定后视偏差",
+		"库里可能缺少已退市股票，财报用的是更正后的数，历史 ST 按现在的名称判断，实际结果可能更差。行业按当前成分划分。",
 		"成交按调仓次日收盘价与复权价格计算，成交日收盘涨停不买、跌停不卖，未模拟整手与成交量约束")
 	if s.BlockedBuys+s.BlockedSells > 0 {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("调仓日停牌：%d 次买不进（资金留作现金）、%d 次卖不出（顺延持有）", s.BlockedBuys, s.BlockedSells))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("调仓日停牌或缺少有效前收：%d 次买不进（资金留作现金）、%d 次卖不出（顺延持有）", s.BlockedBuys, s.BlockedSells))
 	}
 	if s.LimitBuys+s.LimitSells > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("受涨跌停影响未成交 %d 次：涨停买不进 %d 次（资金留作现金）、跌停卖不出 %d 次（顺延持有）", s.LimitBuys+s.LimitSells, s.LimitBuys, s.LimitSells))
@@ -852,7 +870,7 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 				empty++
 			}
 		}
-		res.Warnings = append(res.Warnings, "每个决策日先按选股条件在当日截面上过滤股票池（与选股页「历史截面」同口径，只用决策日及以前的数据）")
+		res.Warnings = append(res.Warnings, "每个决策日先按选股条件在当日截面上过滤股票池（与选股页「历史截面」同口径，财报按发布日期筛选，更正值可能覆盖原值）")
 		if res.Spec.Screen.UsesCurrentState() {
 			res.Warnings = append(res.Warnings, "行业 / 板块成分、自选清单与名称关键字只有当前值，历史各期按当前值筛选，存在后视偏差")
 		}

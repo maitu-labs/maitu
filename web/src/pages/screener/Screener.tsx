@@ -848,7 +848,7 @@ export default function Screener() {
           />
           {isBacktest && (
             <span className="text-xs text-[var(--ink-3)]">
-              已无未来函数还原当时截面（含退市股防幸存者偏差），并自动统计入选股票后续真实涨跌
+              按库中历史数据筛选，统计入选股票后续复权涨跌
             </span>
           )}
         </div>
@@ -884,7 +884,7 @@ export default function Screener() {
                 </div>
                 <div className="mt-2 flex items-center justify-between border-t border-[var(--line)] pt-2 text-[11px] mono text-[var(--ink-2)]">
                   <span>中位数：{fmtPct(h.medianRet)}</span>
-                  <span>超额(vs沪深300)：{fmtPct(h.alpha)}</span>
+                  <span>超额（对照沪深300 全收益，含分红）{h.alpha == null && h.sample > 0 ? '缺中证实值' : fmtPct(h.alpha)}</span>
                 </div>
               </div>
             ))}
@@ -927,7 +927,7 @@ export default function Screener() {
           </div>
         </div>
         {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复）；v7 W4 起点按钮才跑 */}
-        {!activeDef && <ConditionBacktest filter={f} calendarRevision={data?.calendarRevision} total={data?.total} ready={!!data && !busy}
+        {!activeDef && <ConditionBacktest filter={f} calendarRevision={data?.calendarRevision} dataVersion={data?.backtestVersion} total={data?.total} ready={!!data && !busy}
           disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">

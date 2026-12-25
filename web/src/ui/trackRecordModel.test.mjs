@@ -58,7 +58,7 @@ test('择时与选股方案的回测文案', () => {
   const timing = position({ kind: 'timing', backtest: { kind: 'timing', from: '2014-01-02', to: '2026-12-09', excess: -0.004, signals: 18, hitRate: 0.61, horizon: 20 } })
   assert.equal(backtestText(timing), '回测 2014–2026 共 18 次信号 · 20 日方向命中 61% · 比任意一天买入少 0.4 个百分点')
   const screener = position({ kind: 'screener', backtest: { kind: 'screener', from: '2023-12-01', to: '2026-12-09', excess: 0.031, strategy: { name: 'garp', label: 'GARP', cagr: 0.08, totalRet: 0.3, maxDD: -0.2 } } })
-  assert.equal(backtestText(screener), '回测 2023–2026 年化 +8.0% · 跑赢沪深300 3.1 个百分点')
+  assert.equal(backtestText(screener), '回测 2023–2026 年化 +8.0% · 跑赢沪深300 全收益（含分红） 3.1 个百分点')
 })
 
 test('liveDays：含当天、非法日期返回 null', () => {

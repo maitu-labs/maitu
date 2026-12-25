@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"strconv"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 const screenerDataVersionKey = "screener.data_version"
@@ -74,4 +76,16 @@ func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 // AnalyticsVersion 是选股、市场广度等全市场计算所依赖数据的版本，任何一次写入都会变。
 func (s *Store) AnalyticsVersion(ctx context.Context) (string, error) {
 	return s.screenerDataVersion(ctx)
+}
+
+// ScreenerBacktestVersion 同日补齐财报、估值或中证全收益后，旧回测也要失效。
+func (s *Store) ScreenerBacktestVersion(ctx context.Context) (string, error) {
+	v, err := s.AnalyticsVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	var count int
+	var fetched string
+	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(fetched_at),'') FROM raw_metric WHERE metric=? AND source='csindex'`, string(ds.CNHS300TRClose)).Scan(&count, &fetched)
+	return v + "|" + strconv.Itoa(count) + "|" + fetched, err
 }

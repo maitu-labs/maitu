@@ -24,18 +24,20 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   const suffix = liveText ? ` · ${liveText}` : ''
   if (record?.status !== 'matched' || !bt?.strategy || !bt.baseline || !period || bt.spec?.presetId !== p.id ||
     !Number.isFinite(bt.strategy.cagr) || !Number.isFinite(bt.baseline.cagr)) {
-    const reason = !record ? '读取失败' : record.status === 'matched' ? '口径不同' : reasons[record.status]
+    const reason = !record ? '读取失败' : record.status === 'matched' ? '口径不同'
+      : record.reason?.includes('缺少') && record.reason.includes('中证实值') ? '缺沪深300 全收益实值'
+      : record.reason?.includes('规则更新') ? '规则更新，正在重算' : reasons[record.status]
     return { ...base, excess: null, label: VERDICT_LABEL.none, result: reason + suffix,
-      tip: [p.desc, from && to && `${from} 至 ${to}，对照沪深300`, record?.reason].filter(Boolean).join('\n') }
+      tip: [p.desc, from && to && `${from} 至 ${to}，对照沪深300 全收益（含分红）`, record?.reason].filter(Boolean).join('\n') }
   }
   const excess = annualExcess(bt.strategy.cagr, bt.baseline.cagr)
   const avg = live?.avgExcess
   const verdict = judgeBacktest({
-    cagr: bt.strategy.cagr, benchCagr: bt.baseline.cagr, bench: '沪深300', from, to, trades: bt.periods,
+    cagr: bt.strategy.cagr, benchCagr: bt.baseline.cagr, bench: '沪深300 全收益（含分红）', inclusiveTie: true, from, to, trades: bt.periods,
     maxDD: bt.strategy.maxDD, benchMaxDD: bt.baseline.maxDD || undefined, kindLabel: '选股方案',
     live: { matured: live?.n, minSamples: record.minSamples, verdict: !avg ? undefined : avg > 0 ? 'win' : 'lose' },
   })
-  const comparison = Math.abs(excess) < TIE ? '与沪深300 差不多'
+  const comparison = Math.abs(excess) <= TIE ? '与沪深300 全收益持平'
     : `${excess > 0 ? '跑赢' : '跑输'} ${Math.abs(excess * 100).toFixed(1)} 个百分点`
   return { ...base, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
     tip: [p.desc, verdict.text, trackRecordView(record, now).title].join('\n') }
@@ -43,8 +45,8 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
 
 export function rankPresets(records: Record<string, PresetTrack>, now = new Date()) {
   const views = PRESETS.map((p) => presetView(p, records[p.id], now))
-  const winners = views.filter((v) => v.excess != null && v.excess >= TIE).sort((a, b) => b.excess! - a.excess!)
-  const more = views.filter((v) => v.excess == null || v.excess < TIE)
-  const empty = views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300' : '暂无可与沪深300 比较的回测结果'
+  const winners = views.filter((v) => v.excess != null && v.excess > TIE).sort((a, b) => b.excess! - a.excess!)
+  const more = views.filter((v) => v.excess == null || v.excess <= TIE)
+  const empty = views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300 全收益（含分红）' : '暂无可与沪深300 全收益（含分红）比较的回测结果'
   return { winners, more, empty }
 }

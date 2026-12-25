@@ -1,7 +1,7 @@
 // 信号战绩条（TrackRecordChip）的文案逻辑：纯函数，可在 Node 里直接测试。
 // 规则（方案第 10 节）：回测与上线分开写；跑输基线要直接说；样本不足只写累计次数，不用 0 或“—”冒充比率。
 import type { MultiFactorSpec, TrackRecord } from '../api/types'
-import { VERDICT_LABEL } from '../strategyVerdict.ts'
+import { TIE, VERDICT_LABEL } from '../strategyVerdict.ts'
 import { replayPrefill } from '../multiFactor.ts'
 
 export type TrackTone = 'warn' | 'ok' | 'muted'
@@ -60,13 +60,16 @@ export function backtestText(data: TrackRecord): string {
     }
     default: {
       const cagr = bt.strategy ? `年化 ${signedPct(bt.strategy.cagr)}` : ''
-      return `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}沪深300 ${points(bt.excess)}`
+      const tied = Math.abs(Math.round(bt.excess * 1e9) / 1e9) <= TIE
+      const base = '沪深300 全收益（含分红）'
+      return tied ? `回测 ${span} ${cagr} · 与${base}持平` : `回测 ${span} ${cagr} · ${beat ? '跑赢' : '跑输'}${base} ${points(bt.excess)}`
     }
   }
 }
 
 export function liveText(data: TrackRecord, now: Date): string {
   const live = data.live
+  if (live.note) return live.note
   if (live.count === 0) return '上线跟踪：收盘后开始自动记录'
   const days = liveDays(live.since, now)
   const head = days == null ? '上线' : `上线 ${days} 天`
@@ -92,6 +95,8 @@ export function trackRecordView(data: TrackRecord, now: Date): TrackRecordView {
   }
   if (bt?.periods) lines.push(`${bt.periods} 次调仓，其中 ${bt.picked ?? 0} 次选出股票（其余期空仓，按现金计）`)
   if (bt?.note) lines.push(bt.note)
+  if (bt?.warnings) lines.push(...bt.warnings)
+  if (data.live.note) lines.push(data.live.note)
   if (data.live.since) lines.push(`上线记录自 ${data.live.since} 起；满 ${data.minSamples} 次到期样本后给出命中率与平均收益`)
   const replay = bt?.kind === 'screener' ? replayPrefill(bt.spec) : undefined
   return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n'), replay }
@@ -137,6 +142,7 @@ export function compactTrackView(data: TrackRecord, now: Date): TrackCompactView
 /** 预设和其他紧凑徽章共用。未到期的记录不占上线样本进度。 */
 export function compactLiveView(data: TrackRecord): Pick<TrackCompactView, 'text' | 'progress'> {
   const { live, minSamples } = data
+  if (live.note) return { text: live.note, progress: null }
   if (!live.n) return { text: '', progress: null }
   if (!data.sufficient && minSamples > 0) {
     return { text: `上线 ${live.n}/${minSamples}`, progress: { count: Math.min(live.n, minSamples), min: minSamples } }

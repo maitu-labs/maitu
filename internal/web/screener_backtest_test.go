@@ -42,7 +42,7 @@ func TestScreenerBacktestSpecFromFilters(t *testing.T) {
 	a, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100"}}, "2026-12-11")
 	b, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100", "kind": "stock"}}, "2026-12-11")
 	c, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100"}}, "2026-12-12")
-	if sbtID(a, 0) != sbtID(b, 0) || sbtID(a, 0) == sbtID(c, 0) {
+	if sbtID(a, 0, "v") != sbtID(b, 0, "v") || sbtID(a, 0, "v") == sbtID(c, 0, "v") {
 		t.Fatal("job id must distinguish data dates for the same conditions")
 	}
 }
@@ -64,7 +64,7 @@ func TestScreenerBacktestWeights(t *testing.T) {
 func TestScreenerBacktestQueue(t *testing.T) {
 	q := &screenerBacktestQueue{jobs: map[string]*screenerBacktestJob{}}
 	now := time.Date(2026, 12, 11, 20, 0, 0, 0, time.UTC)
-	j, start, err := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now)
+	j, start, err := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now, false)
 	if err != nil || !start || j.State != "queued" {
 		t.Fatalf("%+v %v %v", j, start, err)
 	}
@@ -72,23 +72,23 @@ func TestScreenerBacktestQueue(t *testing.T) {
 	if run == nil || run.ID != "a" || q.next(now) != nil {
 		t.Fatal("only one job runs at a time")
 	}
-	if _, start, _ := q.submit("b", backtest.MultiFactorSpec{}, "r", "", now); start {
+	if _, start, _ := q.submit("b", backtest.MultiFactorSpec{}, "r", "", now, false); start {
 		t.Fatal("worker already running; must not start another")
 	}
-	c, _, _ := q.submit("c", backtest.MultiFactorSpec{}, "r", "", now)
+	c, _, _ := q.submit("c", backtest.MultiFactorSpec{}, "r", "", now, false)
 	if c.Position != 2 {
 		t.Fatalf("position %d, want 2 (running a + queued b)", c.Position)
 	}
 	// 被新条件取代：排队中的撤掉，正在跑的不动。
-	d, _, _ := q.submit("d", backtest.MultiFactorSpec{}, "r", "c", now)
+	d, _, _ := q.submit("d", backtest.MultiFactorSpec{}, "r", "c", now, false)
 	if _, ok := q.get("c", now); ok || d.Position != 2 {
 		t.Fatalf("replaced queued job must be dropped; d=%+v", d)
 	}
-	if _, _, _ = q.submit("e", backtest.MultiFactorSpec{}, "r", "a", now); q.jobs["a"].State != "running" {
+	if _, _, _ = q.submit("e", backtest.MultiFactorSpec{}, "r", "a", now, false); q.jobs["a"].State != "running" {
 		t.Fatal("running job must not be cancelled by replaces")
 	}
-	q.submit("f", backtest.MultiFactorSpec{}, "r", "", now)
-	if _, _, err := q.submit("g", backtest.MultiFactorSpec{}, "r", "", now); err == nil {
+	q.submit("f", backtest.MultiFactorSpec{}, "r", "", now, false)
+	if _, _, err := q.submit("g", backtest.MultiFactorSpec{}, "r", "", now, false); err == nil {
 		t.Fatal("queue limit")
 	}
 	q.finish(run, &screenerBacktestSummary{Usable: true}, "", now.Add(90*time.Second), true)
@@ -96,7 +96,7 @@ func TestScreenerBacktestQueue(t *testing.T) {
 	if got.State != "done" || got.ElapsedMs != 90000 || got.Result == nil {
 		t.Fatalf("%+v", got)
 	}
-	if again, start, _ := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now); start || again.State != "done" {
+	if again, start, _ := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now, false); start || again.State != "done" {
 		t.Fatal("finished job is reused as cache")
 	}
 	for i := 0; i < sbtMaxKept+2; i++ {
@@ -188,6 +188,14 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	if start() != old {
 		t.Fatal("同一修订号应复用任务")
 	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	if next := start(); next == old {
+		t.Fatal("同日行情回填后仍复用旧任务")
+	} else {
+		old = next
+	}
 	if n, err := st.DeleteIndexOffDays(ctx, []store.IndexOffDayRow{{Table: "raw_metric", Key: string(ds.CNHS300Close), Source: "csindex", Date: "2025-01-01"}}); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
@@ -203,7 +211,7 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	}
 }
 
-func TestScreenerHistoryUsesConfiguredRoute(t *testing.T) {
+func TestScreenerHistoryUsesOfficialTotalReturn(t *testing.T) {
 	s, _, st := newTestServerWithStore(t)
 	ctx, now := t.Context(), time.Now()
 	if err := s.hub.Reload(ds.Env{}, []string{"csindex", "eastmoney"}, map[string][]string{string(ds.CNHS300Close): {"eastmoney", "csindex"}}, nil); err != nil {
@@ -222,7 +230,7 @@ func TestScreenerHistoryUsesConfiguredRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	for source, price := range map[string]float64{"csindex": 120, "eastmoney": 110} {
-		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, source, []ds.Point{{Date: bars[0].Date, Value: 100}, {Date: bars[20].Date, Value: price}}, now); err != nil {
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, source, []ds.Point{{Date: bars[0].Date, Value: 100}, {Date: bars[20].Date, Value: price}}, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,8 +243,8 @@ func TestScreenerHistoryUsesConfiguredRoute(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Backtest.Horizons) == 0 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if got := res.Backtest.Horizons[0].BenchRet; got == nil || *got != .1 {
-		t.Error("未按配置优先取东财收盘价", w.Body.String())
+	if got := res.Backtest.Horizons[0].BenchRet; got == nil || *got != .2 {
+		t.Error("未取中证全收益", w.Body.String())
 	}
 	if res.CalendarRevision == nil || *res.CalendarRevision != 0 {
 		t.Error("缺少日历修订号")
@@ -257,8 +265,32 @@ func TestScreenerBacktestMatchesStockPresets(t *testing.T) {
 			t.Errorf("%s: %+v %s", p.ID, spec, msg)
 		}
 		req.Desc = map[string]string{"0": "1", "1": "0"}[req.Desc]
-		if other, _, _, _ := sbtSpec(req, "2026-12-25"); other.PresetID != "" || sbtID(spec, 0) == sbtID(other, 0) {
+		if other, _, _, _ := sbtSpec(req, "2026-12-25"); other.PresetID != "" || sbtID(spec, 0, "v") == sbtID(other, 0, "v") {
 			t.Errorf("%s: 反向排序误用预设", p.ID)
 		}
+	}
+}
+
+func TestScreenerBacktestForce(t *testing.T) {
+	now := time.Now()
+	q := screenerBacktestQueue{jobs: map[string]*screenerBacktestJob{}}
+	submit := func(force bool) screenerBacktestJob {
+		j, _, err := q.submit("a", backtest.MultiFactorSpec{}, "", "", now, force)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	submit(false)
+	j := q.next(now)
+	if submit(true).State != "running" {
+		t.Fatal("不重复启动运行中的任务")
+	}
+	q.finish(j, &screenerBacktestSummary{}, "", now, true)
+	if got := submit(false); got.State != "done" || got.CompletedAt == "" {
+		t.Fatal(got)
+	}
+	if got := submit(true); got.State != "queued" || got.Result != nil || len(q.kept) != 0 {
+		t.Fatal(got)
 	}
 }

@@ -28,6 +28,7 @@ type View = { k: 'idle' } | { k: 'loading'; text: string } | { k: 'job'; job: Sc
 type Props = {
   filter: ScreenerFilter
   calendarRevision: number | undefined
+  dataVersion: string | undefined
   /** 当前结果已按这组条件筛完（没有在加载）；没筛完时按钮不可点。 */
   ready: boolean
   /** 不回测的原因（场内基金、历史截面等）；为空时可以回测。 */
@@ -36,9 +37,9 @@ type Props = {
   total?: number
 }
 
-export default function ConditionBacktest({ filter, calendarRevision, ready, disabledReason, total }: Props) {
+export default function ConditionBacktest({ filter, calendarRevision, dataVersion, ready, disabledReason, total }: Props) {
   const req = useMemo(() => backtestRequest(filter), [filter])
-  const key = useMemo(() => calendarRevision == null ? '' : backtestKey(req, calendarRevision), [req, calendarRevision])
+  const key = useMemo(() => calendarRevision == null || !dataVersion ? '' : backtestKey(req, calendarRevision, dataVersion), [req, calendarRevision, dataVersion])
   const [view, setView] = useState<View>({ k: 'idle' })
   const [doneAt, setDoneAt] = useState('')
   const lastId = useRef('')
@@ -53,7 +54,7 @@ export default function ConditionBacktest({ filter, calendarRevision, ready, dis
     setView({ k: 'job', job: j })
     if (j.state === 'queued' || j.state === 'running') { follow(j.id, k, POLL_MS); return }
     if (j.state === 'done' && j.result) {
-      const day = beijingDay(Date.now())
+      const day = j.completedAt ? beijingDay(Date.parse(j.completedAt)) : ''
       setDoneAt(day)
       remember(k, { id: j.id, result: j.result, doneAt: day, at: Date.now() })
     } else {
@@ -101,7 +102,7 @@ export default function ConditionBacktest({ filter, calendarRevision, ready, dis
     const t = token.current
     const k = key
     // 撤掉本组件上一次发起、已被这次取代的排队任务（已在跑的服务端会跑完留作缓存；同一任务服务端不撤）。
-    api.startScreenerBacktest({ ...req, replaces: lastId.current || undefined }).then((j) => {
+    api.startScreenerBacktest({ ...req, force: view.k === 'job' && view.job.state === 'done', replaces: lastId.current || undefined }).then((j) => {
       lastId.current = j.id
       if (j.state === 'queued' || j.state === 'running') remember(k, { id: j.id, at: Date.now() })
       settle(j, k, t)
@@ -143,7 +144,7 @@ export default function ConditionBacktest({ filter, calendarRevision, ready, dis
       <>
         <span className="text-[var(--ink)]">
           <Term k="cagr">年化</Term> <b className={`mono ${r.cagr >= 0 ? 'up' : 'down'}`}>{signedPct(r.cagr, 1)}</b>
-          ，沪深300 <span className="mono">{signedPct(r.benchCAGR, 1)}</span>
+          ，沪深300 全收益（含分红）<span className="mono">{signedPct(r.benchCAGR, 1)}</span>
           ，<Term k="excess">超额</Term> <b className={`mono ${r.excessCAGR >= 0 ? 'up' : 'down'}`}>{signedPct(r.excessCAGR, 1)}</b>
           ，<Term k="maxDD">最大回撤</Term> <span className="mono">{pct(r.maxDD, 1)}</span>
         </span>
@@ -154,7 +155,7 @@ export default function ConditionBacktest({ filter, calendarRevision, ready, dis
   const finished = job?.state === 'done' && !disabledReason
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-xs"
-      data-ux-block="condition-backtest" data-help-key="condition-backtest" title={r?.note}>
+      data-ux-block="condition-backtest" data-help-key="condition-backtest" title={r ? [r.note, ...(r.warnings ?? [])].join('\n') : undefined}>
       <History className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
       <strong className="text-[var(--ink)]">这组条件过去 3 年回测</strong>
       <HelpTip helpKey="condition-backtest" label="这组条件过去 3 年回测" />

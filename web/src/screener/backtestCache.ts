@@ -7,7 +7,7 @@ import type { ScreenerConditionBacktest } from '../api'
 export type BacktestEntry = { id: string; result?: ScreenerConditionBacktest; doneAt?: string; at: number }
 
 // a4 与历史选股截面同步换版，旧成交额口径的条件回测需重新发起。
-export const BACKTEST_CACHE_KEY = 'mt-screener-backtests-a4'
+export const BACKTEST_CACHE_KEY = 'mt-screener-backtests-a6'
 /** 最多记多少组条件（服务端也只留 32 个已完成任务）。 */
 export const BACKTEST_CACHE_MAX = 32
 /** 命中多于这么多只时提示条件较宽（仍然可以回测）。 */

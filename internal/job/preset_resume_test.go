@@ -56,6 +56,9 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", points, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
 	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
 	preset, ok := screen.FindPreset("ma200-up") // 大盘股走强：每期入选的股票都在变

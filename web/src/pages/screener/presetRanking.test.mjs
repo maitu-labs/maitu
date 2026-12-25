@@ -11,7 +11,7 @@ const record = (id, excess, n = 0) => ({
 
 test('只展示同口径且达到共用跑赢门槛的方案，按年化超额降序', () => {
   const { winners, more } = rankPresets({
-    garp: record('garp', 0.001, 7), 'ma200-up': record('ma200-up', 0.05), 'big-value': record('big-value', -0.2),
+    garp: record('garp', 0.0011, 7), 'ma200-up': record('ma200-up', 0.05), 'big-value': record('big-value', -0.2),
     'low-pct': record('low-pct', 0.0009), 'deep-pb': record('garp', 0.4),
     'etf-mom': { status: 'unsupported' }, 'dividend-low-vol': { status: 'insufficient' },
   })
@@ -27,7 +27,7 @@ test('只展示同口径且达到共用跑赢门槛的方案，按年化超额�
   assert.equal(row('big-value').label, '不建议')
   assert.match(row('big-value').result, /跑输/)
   assert.match(row('dividend-low-vol').result, /样本不足/)
-  assert.match(row('low-pct').result, /差不多/)
+  assert.match(row('low-pct').result, /持平/)
   for (const id of ['deep-pb', 'etf-mom']) {
     assert.match(row(id).result, /口径不同/)
     assert.doesNotMatch(row(id).result + row(id).tip, /跑赢|跑输/)
@@ -39,5 +39,18 @@ test('没有跑赢的方案或尚无回测，保留全部入口且说明不同�
   assert.deepEqual(winners, [])
   assert.equal(more.length, 7)
   assert.match(empty, /暂无方案跑赢/)
-  assert.match(rankPresets({}).empty, /暂无可与沪深300 比较/)
+  assert.match(rankPresets({}).empty, /暂无可与沪深300 全收益/)
+})
+
+test('正负 0.1 个百分点及以内都持平，警告随回测展示', () => {
+  for (const delta of [-0.001, -0.0005, 0, 0.0005, 0.001]) {
+    const row = record('garp', delta)
+    row.backtest.warnings = ['历史 ST 按现在的名称判断']
+    const { winners, more } = rankPresets({ garp: row })
+    assert.equal(winners.length, 0)
+    const view = more.find((v) => v.p.id === 'garp')
+    assert.match(view.result, /持平/)
+    assert.match(view.tip, /历史 ST/)
+    assert.doesNotMatch(view.tip, /跑输|跑赢/)
+  }
 })

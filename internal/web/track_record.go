@@ -23,6 +23,7 @@ import (
 // （告警、资讯、异动）在上线样本 ≥30 时按平均超额判断；都没有时为 insufficient。sufficient 只描述上线样本是否充足。
 
 const (
+	verdictTie          = "ties_baseline"
 	verdictBeats        = "beats_baseline"
 	verdictLags         = "lags_baseline"
 	verdictInsufficient = "insufficient"
@@ -56,9 +57,10 @@ type trackBacktest struct {
 	Note    string   `json:"note,omitempty"`
 	Config  any      `json:"config,omitempty"`
 	// screener：调仓次数、其中选出股票的次数，以及可在多因子回测页复算的原样方案。
-	Periods int                       `json:"periods,omitempty"`
-	Picked  int                       `json:"picked,omitempty"`
-	Spec    *backtest.MultiFactorSpec `json:"spec,omitempty"`
+	Warnings []string                  `json:"warnings,omitempty"`
+	Periods  int                       `json:"periods,omitempty"`
+	Picked   int                       `json:"picked,omitempty"`
+	Spec     *backtest.MultiFactorSpec `json:"spec,omitempty"`
 }
 
 type trackRecordResponse struct {
@@ -179,6 +181,9 @@ func (s *Server) trackRecord(w http.ResponseWriter, r *http.Request) {
 
 func trackVerdict(bt *trackBacktest, live job.TrackLive, sufficient bool) string {
 	if bt != nil {
+		if bt.Kind == store.SignalScreener && presetTied(bt.Excess) {
+			return verdictTie
+		}
 		if bt.Excess >= 0 {
 			return verdictBeats
 		}
@@ -365,8 +370,8 @@ func presetTrackBacktest(p screen.Preset, cached *job.PresetBacktest) (*trackBac
 	}
 	return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
 		Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
-		Baseline: &trackStrategy{Name: "hs300", Label: "沪深300", CAGR: cached.BenchCAGR},
-		Excess:   cached.ExcessCAGR, Note: cached.Note, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
+		Baseline: &trackStrategy{Name: "hs300tr", Label: backtest.MultiFactorBenchmark, CAGR: cached.BenchCAGR},
+		Excess:   cached.ExcessCAGR, Note: cached.Note, Warnings: cached.Warnings, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
 }
 
 type presetTrack struct {

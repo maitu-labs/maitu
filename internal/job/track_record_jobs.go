@@ -240,8 +240,9 @@ type PresetBacktest struct {
 	// Eligible 是候选股达到持股数 2 倍的调仓期数（与多因子回测页的样本判定同一规则，见 backtest.EligiblePeriods）。
 	Eligible int `json:"eligible"`
 	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
-	Universe         int   `json:"universe"`
-	CalendarRevision int64 `json:"calendarRevision"`
+	Universe         int    `json:"universe"`
+	DataVersion      string `json:"dataVersion"`
+	CalendarRevision int64  `json:"calendarRevision"`
 	// Spec 保留计算前的原始参数，读取时与当前预设核对。
 	Spec       *backtest.MultiFactorSpec `json:"spec,omitempty"`
 	Version    int                       `json:"version"`
@@ -255,7 +256,8 @@ type PresetBacktest struct {
 // （v2 缓存多是估值、财报历史回填前算出的空仓结果，升版本后立即重算）。
 // v4 按清理后的沪深 300 交易日历重算，避免把休市日当成调仓成交日。
 // v5 按选股页原始列排序，不再用单因子近似或额外剔除 ST。
-const PresetBacktestVersion = 5
+// v6 复牌前收判限，基准改为中证全收益实值，并校验选股数据版本。
+const PresetBacktestVersion = 6
 
 // MatchesPreset 防止把近似排序、额外剔除 ST 或已改条件的摘要当作当前方案展示。
 func (b *PresetBacktest) MatchesPreset() bool {
@@ -276,7 +278,7 @@ func (b *PresetBacktest) Usable() (bool, string) {
 	case b == nil:
 		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
 	case b.Version < PresetBacktestVersion:
-		return false, "回测口径已更新，后台正在重算（数据齐全时约半小时内全部出结果）"
+		return false, "规则更新，正在重算"
 	case b.From == "":
 		reason := "回测没有算出结果"
 		if len(b.Warnings) > 0 {
@@ -318,6 +320,13 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	rev, err := st.HS300CalendarRevision(ctx)
 	if err != nil || rev != out.CalendarRevision {
 		return nil, err
+	}
+	v, err := st.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if out.DataVersion != v {
+		return &PresetBacktest{}, nil
 	}
 	return &out, nil
 }
@@ -384,6 +393,10 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		v, err := st.ScreenerBacktestVersion(bctx)
+		if err != nil {
+			return err
+		}
 		to := stats.Last
 		day, _ := time.Parse(time.DateOnly, to)
 		from := day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly)
@@ -410,8 +423,8 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
 			Eligible: eligible,
-			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, CalendarRevision: rev, Warnings: res.Warnings,
-			Note:       "按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。单边成本 10bp，卖出另收印花税 5bp，对照沪深300",
+			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, DataVersion: v, CalendarRevision: rev, Warnings: res.Warnings,
+			Note:       "按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。单边成本 10bp，卖出另收印花税 5bp，对照" + backtest.MultiFactorBenchmark,
 			ComputedAt: now.UTC().Format(time.RFC3339)}
 		if len(res.Dates) > 0 {
 			summary.From, summary.To = res.Dates[0], res.Dates[len(res.Dates)-1]
@@ -465,6 +478,10 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 	if err != nil {
 		return nil, err
 	}
+	v, err := st.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]*PresetBacktest{}
 	for _, p := range screen.Presets {
 		value := raw[prefix+p.ID]
@@ -474,6 +491,8 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		var b PresetBacktest
 		if json.Unmarshal([]byte(value), &b) != nil || b.Preset != p.ID {
 			out[p.ID] = &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"摘要损坏，等待重算"}}
+		} else if b.CalendarRevision == rev && b.DataVersion != v {
+			out[p.ID] = &PresetBacktest{}
 		} else if b.CalendarRevision == rev {
 			out[p.ID] = &b
 		}

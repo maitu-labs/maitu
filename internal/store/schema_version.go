@@ -15,7 +15,9 @@ import (
 // 什么时候加 1：改动会让上一版程序读错或写坏数据时——删改表或列、改主键或约束、改已有字段的含义或单位、一次性改写已有数据。
 // 只新增表或可空列、旧程序不碰也不会出错的，不用加。加 1 以后，部署失败的自动回滚会走“恢复部署前快照”这条路（deploy/deploy.sh），
 // 所以不要顺手加。
-const SchemaVersion = 1
+// 版本 2 的选股和多因子 signal_outcome.excess 及相应命中改按含分红基准计算。
+// 旧程序不会排除待补全收益的结果，也会把新旧两种口径混在一起。
+const SchemaVersion = 2
 
 // schemaFingerprint 是建表语句（metaSchema、duckSchema、tickSchema、notifySchema）与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
 // 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。
