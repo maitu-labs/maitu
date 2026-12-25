@@ -192,7 +192,7 @@ const V4_SCENARIOS = [
       const block = await h.find(POSITION, { timeout: 10000 })
       if (!block) return h.note('首页找不到仓位建议')
       await h.shot('position', { locator: block })
-      const verdict = (await block.locator('[data-ux-block="advice-verdict"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      const verdict = (await block.locator('.advice-verdict').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       const nearby = await block.innerText().catch(() => '')
       h.note(verdict ? `依据「${verdict}」` : '仓位区块里没有依据一句话')
       h.note(`仓位区块文字：${nearby.replace(/\s+/g, ' ').slice(0, 160)}`)

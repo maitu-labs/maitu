@@ -9,7 +9,7 @@ export function AdviceVerdict({ item }: { item: StrategyItem & StrategyPendingIn
   const [open, setOpen] = useState(false)
   const verdict = strategyVerdict(item)
   return <>
-    <button type="button" className="advice-verdict" data-ux-block="advice-verdict" data-verdict={verdict.level} aria-haspopup="dialog" title={`${item.name}：点开看怎么判断的`} onClick={() => setOpen(true)}>
+    <button type="button" className="advice-verdict" data-verdict={verdict.level} aria-haspopup="dialog" title={`${item.name}：点开看怎么判断的`} onClick={() => setOpen(true)}>
       <b>{verdict.label}</b>{verdict.text}
     </button>
     {open && <Suspense fallback={null}><VerdictDialog name={item.name} verdict={verdict} onClose={() => setOpen(false)} /></Suspense>}

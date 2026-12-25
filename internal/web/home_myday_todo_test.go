@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
@@ -100,10 +101,13 @@ func TestMyDayPendingProposals(t *testing.T) {
 
 // v11-P2：首页依据和策略库是同一条策略、同一份摘要。
 func TestHomeStrategyMatchesLibrary(t *testing.T) {
-	req := strategyRequester(t, newTestServer(t))
+	h, st := newTestServerStore(t)
+	req := strategyRequester(t, h)
 	// 测试服务用的是没调过的初始参数，不对应任何一条策略：404，页面不写依据。零配置新装写入的是推荐参数，对应“估值档持仓”。
 	req("GET", "/api/strategies/home", "", 404)
-	req("POST", "/api/strategies/builtin:thermo-valuation/activate", `{"confirm":true}`, 200)
+	if err := st.SaveParams(t.Context(), job.DefaultPositionRuleName, engine.CalibratedParams(), true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	var got registry.Strategy
 	if err := json.Unmarshal(req("GET", "/api/strategies/home", "", 200), &got); err != nil {
 		t.Fatal(err)

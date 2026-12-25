@@ -42,7 +42,7 @@ export function ProposalTodo({ items, onChanged }: { items: MyDayProposal[]; onC
   const text = proposalTodoText(items)
   return <>
     {text && (
-      <button type="button" className="proposal-todo" data-ux-block="proposal-todo" aria-haspopup="dialog" disabled={loading} title={text.title} onClick={() => void preview()}>
+      <button type="button" className="proposal-todo" aria-haspopup="dialog" disabled={loading} title={text.title} onClick={() => void preview()}>
         <b>{text.head}</b><span>{text.names}</span><em>{loading ? '正在打开…' : '预览 →'}</em>
       </button>
     )}
