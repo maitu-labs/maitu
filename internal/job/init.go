@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
@@ -102,6 +103,8 @@ type phaseResult struct {
 	state, detail string
 	more          bool
 	progress      bool // 本次有实际进展（全市场日线覆盖增加）：失败计数从头算，只数连续无进展的失败
+	// retryAt 不为零：这次没做完是因为在等（例如数据源拒绝后的冷却），到这个时间再试，不算一次失败。
+	retryAt time.Time
 }
 
 // Initializer 驱动首次初始化。所有阶段都经 Runner 的任务槽执行，与其他任务串行。
@@ -641,6 +644,9 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		if phase.State == "done" {
 			phase.State = PhaseDone
 		}
+	case !res.retryAt.IsZero() && res.retryAt.After(in.now()):
+		// 在等冷却结束：这段时间本来就不发请求，按退避间隔去试只会白白用掉重试次数。
+		phase.State, phase.RetryAt = PhasePartial, res.retryAt.UTC().Format(time.RFC3339)
 	default:
 		if res.progress {
 			phase.Attempts = 0
@@ -975,11 +981,19 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0
 	detail := fmt.Sprintf("已有估值 %d / %d 只；%s", valuedCount(after), len(after), res.summary())
 	r.noteDomainResult(ctx, HealthDomainValuation, err)
+	if until, why := r.finBlocked(); err == nil && r.now().Before(until) {
+		return phaseResult{state: "partial", progress: progress, retryAt: until,
+			detail: fmt.Sprintf("财报文件服务器%s，%s 之后再试；%s", why, until.In(ds.Shanghai).Format("15:04"), detail)}
+	}
 	switch {
 	case err == nil && res.complete:
 		return phaseResult{state: "done", detail: "个股估值已完成，" + detail, progress: progress}
-	case ctx.Err() == nil && sliceCtx.Err() != nil: // 到时，或让路给一键修复
+	case ctx.Err() == nil && sliceCtx.Err() != nil && progress: // 到时，或让路给一键修复
 		return phaseResult{state: "done", detail: "本片结束，" + detail + "，稍后继续", more: true, progress: progress}
+	case ctx.Err() == nil && sliceCtx.Err() != nil:
+		// 整片没有进展（财报文件一个也没下完）：不算“稍后继续”。那样不累计次数，会每 15 秒从头再来一遍、
+		// 一直不停；按部分完成处理，退避重试，连续几次都没有进展就停下并在清单里写明。
+		return phaseResult{state: "partial", detail: "这一片没有进展（财报文件一个也没下完，可能是下载被卡住），稍后重试；" + detail}
 	case err != nil:
 		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, detail), progress: progress}
 	default:

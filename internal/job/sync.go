@@ -95,6 +95,11 @@ type Runner struct {
 	stockRoundMu    sync.Mutex
 	stockRoundDay   string
 	stockRoundCodes map[string]bool
+
+	// 财报文件服务器拒绝或限速后的冷却（见 syncFinFiles）。
+	finBlockMu    sync.Mutex
+	finBlockUntil time.Time
+	finBlockWhy   string
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.
