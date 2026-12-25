@@ -47,8 +47,9 @@ import { USEarningsBadge } from './USEarningsBadge' // v8-G3
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 import { USAlertButton } from './USAlertButton' // v8-G4
+import { PERIOD_KEY, type USLoad } from './usInitial'
+import { USQuoteWait } from './USUnavailable'
 
-const PERIOD_KEY = 'mt-us-watch-period'
 const GROUP_KEY = 'mt-us-watch-group'
 const BOTTOM_KEY = 'mt-us-bottom-tab'
 const TYPE_LABEL: Record<string, string> = { index: '指数', etf: 'ETF', stock: '美股' }
@@ -56,7 +57,7 @@ const RAIL_CODES = [...US_INDICES, ...US_CHINA].map((r) => r.code)
 
 const openUS = (code: string) => { location.hash = usPageHref(code) }
 
-export function USTerminal({ code, initial }: { code: string; initial: USSecurityStatus }) {
+export function USTerminal({ code, initial, load }: { code: string; initial: USSecurityStatus; load: USLoad | null }) {
   const toast = useToast()
   const palette = useUSStockPalette()
   const tone = toneClass(marketPalette(palette))
@@ -256,7 +257,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
             </div>
           ) : (
             <div className="us-qhead-px">
-              <span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || '正在取报价…'}</span>
+              <span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || <USQuoteWait key={code} />}</span>
               {/* 取不到报价时给一个动作：插件停用、上游断开都在插件页处理（停用的插件目前仍报“已安装”，见 PR 说明） */}
               {initial.quoteError && <a className="us-link-btn" href="#/system/plugins">去插件页</a>}
             </div>
@@ -298,7 +299,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
           : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
       </div>
-      <USChart code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />
+      {load && <USChart load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
     </div>
   )
 
