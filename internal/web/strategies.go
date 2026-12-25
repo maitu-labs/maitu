@@ -348,29 +348,63 @@ func (s *Server) writeStrategyLookupErr(w http.ResponseWriter, err error) {
 	writeInternal(w, http.StatusInternalServerError, err)
 }
 
+func (r *resolvedStrategy) autoBound() bool {
+	return slices.ContainsFunc(r.env.Bindings, func(b registry.Binding) bool { return b.Mode == store.SimFollowAuto })
+}
+
+// 自动模拟在收盘时必须有有效体检，升级后不能依赖用户打开策略库才重算。
+func (s *Server) refreshAutoStrategyStats(ctx context.Context) {
+	bindings, err := s.store.AllSimBindings(ctx)
+	if err != nil {
+		log.Printf("读取自动跟踪绑定失败：%v", err)
+		return
+	}
+	if !slices.ContainsFunc(bindings, func(b store.SimBinding) bool { return b.Mode == store.SimFollowAuto }) {
+		return
+	}
+	date, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		log.Printf("读取自动跟踪数据日期失败：%v", err)
+		return
+	}
+	var jobs []strategyStatJob
+	for _, b := range bindings {
+		if b.Mode != store.SimFollowAuto {
+			continue
+		}
+		def, err := job.ResolveStrategy(ctx, s.store, b.StrategyKey, s.now())
+		if err != nil {
+			log.Printf("自动跟踪策略 %s 重算排队失败：%v", b.StrategyKey, err)
+			continue
+		}
+		if def.Check == job.CheckUpdating || def.Check == job.CheckNone {
+			jobs = append(jobs, strategyStatJob{key: def.Key, specVersion: def.SpecVersion, dataDate: date, kind: def.Kind, auto: true})
+		}
+	}
+	s.enqueueStrategyStats(jobs)
+}
+
 // attachStrategyStats 把 strategy_stat 里当前版本、当前数据日期的摘要挂到信封上；没有或过期的放进后台队列，字段保持 null。
 func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy, enqueue bool) (string, error) {
 	dataDate, err := s.store.StrategyDataDate(ctx)
 	if err != nil {
 		return "", err
 	}
-	keys := make([]string, len(rs))
-	for i, r := range rs {
-		keys[i] = r.env.Key
+	versions := make(map[string]string, len(rs))
+	for _, r := range rs {
+		versions[r.env.Key] = r.env.SpecVersion
 	}
-	stats, err := s.store.StrategyStats(ctx, keys)
+	stats, err := s.store.CurrentStrategyStats(ctx, versions)
 	if err != nil {
 		return "", err
 	}
 	var jobs []strategyStatJob
 	for _, r := range rs {
 		fresh := false
-		for _, st := range stats[r.env.Key] {
+		st, ok := stats[r.env.Key]
+		if ok && !st.Outdated {
 			// v7-W5：同一版本、旧数据日期的摘要也先挂上（卡片写“数据截至 mm-dd · 正在更新”），不让卡片在重算期间空着；
 			// 回测摘要里的 dataTo 就是它的数据日期，页面据此区分。
-			if st.SpecVersion != r.env.SpecVersion {
-				continue
-			}
 			var bt registry.BacktestSummary
 			if string(st.Backtest) != "null" && json.Unmarshal(st.Backtest, &bt) == nil {
 				if bt.DataTo == "" {
@@ -381,18 +415,20 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 			if string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
 			}
-			break
 		}
 		if !fresh && enqueue {
 			r.env.Pending = true
-			jobs = append(jobs, strategyStatJob{key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate, kind: r.env.Kind})
+			if st.Outdated {
+				r.env.PendingNote = job.StrategyUpdatingText
+			}
+			jobs = append(jobs, strategyStatJob{auto: r.autoBound(), key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate, kind: r.env.Kind})
 		}
 	}
 	s.enqueueStrategyStats(jobs)
 	if len(jobs) > 0 {
 		if note := s.strategyStatPendingNote(); note != "" {
 			for _, r := range rs {
-				if r.env.Pending {
+				if r.env.Pending && r.env.PendingNote == "" {
 					r.env.PendingNote = note
 				}
 			}
@@ -1081,15 +1117,23 @@ func (s *Server) activateStrategy(w http.ResponseWriter, r *http.Request) {
 // ---- 卡片摘要：后台排队计算（列表接口不同步跑回测） ----
 
 // strategyStatJob 是一条摘要任务；kind 只用来排序（多因子一条要几分钟，排在其余之后，v7-W5）。
-type strategyStatJob struct{ key, specVersion, dataDate, kind string }
+type strategyStatJob struct {
+	key, specVersion, dataDate, kind string
+	auto                             bool
+}
 
 // slow 报告这条任务是不是慢的那一类（多因子：每期要读全市场截面）。
 func (j strategyStatJob) slow() bool { return j.kind == registry.KindMultiFactor }
 
-// orderStrategyStatJobs 把快的排前面、同类保持原顺序：一条多因子要算几分钟，不能让后面十几条零点几秒的规则策略陪着等（v7-W5）。
+// 自动跟踪优先，同组内把快的排在多因子之前。
 func orderStrategyStatJobs(jobs []strategyStatJob) {
 	slices.SortStableFunc(jobs, func(a, b strategyStatJob) int {
 		switch {
+		case a.auto != b.auto:
+			if a.auto {
+				return -1
+			}
+			return 1
 		case a.slow() == b.slow():
 			return 0
 		case b.slow():

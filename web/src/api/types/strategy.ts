@@ -113,7 +113,7 @@ export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
   holdDays: number; ret: number; buyWhy: string; sellWhy: string; tranches?: number; open?: boolean; crossSplit?: boolean
 }
-export type CustomSignalMark = { date: string; signalDate?: string; side: 'buy' | 'sell'; price: number; reason: string }
+export type CustomSignalMark = { date: string; signalDate?: string; side: 'buy' | 'sell' | 'cancel'; price: number; reason: string }
 export type CustomMetrics = {
   period: string; from: string; to: string; days: number
   totalRet: number; cagr: Num; maxDD: number; sharpe: number; exposure: number

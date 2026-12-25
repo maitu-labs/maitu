@@ -89,11 +89,13 @@ var ErrStrategyGone = errors.New("策略不存在或已删除")
 
 // 体检结论（W4a 写进 strategy_stat.check_json；none 表示当前版本还没有体检）。
 const (
-	CheckPass        = "pass"
-	CheckCaution     = "caution"
-	CheckFail        = "fail"
-	CheckUnsupported = "unsupported"
-	CheckNone        = "none"
+	CheckPass            = "pass"
+	CheckCaution         = "caution"
+	CheckFail            = "fail"
+	CheckUnsupported     = "unsupported"
+	CheckNone            = "none"
+	CheckUpdating        = "updating"
+	StrategyUpdatingText = "规则更新，正在重算"
 )
 
 // StrategyDef 是按 key 解析出的可执行策略。与 /api/strategies 的信封同一口径（key、kind、source、specVersion），
@@ -216,14 +218,15 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) 
 	if def.Kind == registry.KindThermo {
 		return CheckUnsupported, nil
 	}
-	stats, err := st.StrategyStats(ctx, []string{def.Key})
+	stats, err := st.CurrentStrategyStats(ctx, map[string]string{def.Key: def.SpecVersion})
 	if err != nil {
 		return "", err
 	}
-	for _, s := range stats[def.Key] {
-		if s.SpecVersion != def.SpecVersion || len(s.Check) == 0 || string(s.Check) == "null" {
-			continue
-		}
+	s := stats[def.Key]
+	if s.Outdated {
+		return CheckUpdating, nil
+	}
+	if len(s.Check) > 0 && string(s.Check) != "null" {
 		var c struct {
 			Status string `json:"status"`
 		}
@@ -244,6 +247,8 @@ func AutoSimBlock(def StrategyDef) string {
 		return "AI 生成的策略（含它的副本）在 v6 只开放“只记录”和“提案审批”"
 	case def.Kind == registry.KindThermo:
 		return ""
+	case def.Check == CheckUpdating:
+		return StrategyUpdatingText
 	case def.Check == CheckFail:
 		return "这条策略体检未通过，不能无人值守地自动下单"
 	case def.Check == CheckPass || def.Check == CheckCaution:

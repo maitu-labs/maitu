@@ -115,3 +115,10 @@ test('v7-W5b：多因子等体检结果时写“体检计算中，约几分钟�
   assert.equal(pendingCheckText({ kind: 'multifactor', pending: false, check: null }), '', '不在排队时照常写未体检')
   assert.equal(pendingCheckText({ kind: 'rule', pending: true, check: null }), '', '规则策略体检一两秒就算完')
 })
+
+test('规则更新的旧摘要和体检统一提示重算', () => {
+  const pendingNote = '规则更新，正在重算'
+  const strategy = item('cs:1', { pending: true, pendingNote })
+  assert.equal(backtestEmptyText(strategy), pendingNote)
+  assert.equal(pendingCheckText(strategy), pendingNote)
+})

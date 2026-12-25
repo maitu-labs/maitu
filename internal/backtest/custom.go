@@ -104,7 +104,7 @@ func (tr CustomTrade) closedBetween(from, to string) bool {
 type CustomSignalMark struct {
 	SignalDate string  `json:"signalDate,omitempty"`
 	Date       string  `json:"date"`
-	Side       string  `json:"side"` // buy | sell
+	Side       string  `json:"side"` // buy | sell | cancel
 	Price      float64 `json:"price"`
 	Reason     string  `json:"reason"`
 }
@@ -192,10 +192,13 @@ func ValidateCustomSpec(s *CustomSpec) error {
 	switch {
 	case s.Target.isExchangeSecurity():
 		s.Target.Code = strings.TrimSpace(s.Target.Code)
-		if !validRotationCode(s.Target.Code) || datasource.KindOf(s.Target.Code) != s.Target.Kind {
+		if !validRotationCode(s.Target.Code) || datasource.TradingKind(s.Target.Code) != s.Target.Kind {
 			return fmt.Errorf("请输入与标的类型匹配的 6 位股票或场内基金代码")
 		}
-		s.InitialCash = s.startingCapital()
+		// 旧基金策略省略默认资金，写回会改变策略版本和备份去重键。
+		if s.Target.Kind == datasource.KindStock {
+			s.InitialCash = s.startingCapital()
+		}
 	case s.Target.IsCrypto():
 		if err := validateCryptoTarget(s); err != nil {
 			return err
@@ -860,7 +863,8 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	ledger := positionLedger{cash: capital}
 	lag := min(1, max(0, spec.ExecLag))
 	bench := 1.0
-	pos := 0.0
+	// pos 是最近一次成交对应的目标。未满一手的减仓只累计目标，不触发冷却或跟随。
+	pos, sellTarget := 0.0, 0.0
 	entryIdx, entryPeak := -1, 0.0
 	lastBuyIdx, lastBuyPrice, lastSellIdx := -999999, 0.0, -999999
 	tranches := 0
@@ -897,7 +901,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				entryPeak = max(entryPeak, signal.Close)
 				gain := (signal.Close/ledger.avgCost() - 1) * 100
 				drawdown := (1 - signal.Close/entryPeak) * 100
-				reason, target := "", max(0, pos-sellStep*spec.PositionPct)
+				reason, target := "", max(0, sellTarget-sellStep*spec.PositionPct)
 				switch {
 				case spec.StopLossPct > 0 && gain <= -spec.StopLossPct:
 					reason, target = fmt.Sprintf("触发止损（%.1f%%）", gain), 0
@@ -957,11 +961,17 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				lot := spec.executionLot(p)
 				cashBefore := ledger.cash
 				switch {
-				case order.side == "sell" && order.target < weight:
+				case order.side == "sell":
+					if lot > 0 {
+						sellTarget = order.target
+					}
+					if order.target >= weight {
+						break
+					}
 					cost := ledger.avgCost()
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) < 0 {
 						received += ledger.cash - cashBefore
-						pos, lastSellIdx = order.target, i
+						pos, sellTarget, lastSellIdx = order.target, order.target, i
 						label := order.reason
 						if pos > 1e-6 {
 							label = fmt.Sprintf("减仓至 %.0f%%（%s）", pos*100, order.reason)
@@ -977,7 +987,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				case order.side == "buy" && order.target > weight:
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) > 0 {
 						spent += cashBefore - ledger.cash
-						pos = order.target
+						pos, sellTarget = order.target, order.target
 						if entryIdx < 0 {
 							entryIdx, entryPeak, entryWhy, tranches = i, p.Close, order.reason, 1
 						} else {

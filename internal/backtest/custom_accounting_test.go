@@ -21,10 +21,28 @@ func TestCustomExecutionAndMetrics(t *testing.T) {
 		return pts
 	}
 
+	t.Run("fund partial sells accumulate before cooldown", func(t *testing.T) {
+		s := rules
+		s.Target = CustomTarget{Kind: "fund", Code: "510300"}
+		s.InitialCash, s.SellStepPct, s.CooldownDays = 400, .5, 3
+		pts := points([]float64{4, 4, 4, 4, 4, 4, 4, 4}, []float64{2, 1, 3, 3, 3, 3, 3, 3})
+		if r := RunCustom(pts[:3], s); len(r.Marks) != 1 || r.Position[2] != 1 || r.TargetWeight != 1 {
+			t.Fatalf("未满一手不应记成交或改变跟随仓位: %+v", r)
+		}
+		if r := RunCustom(pts[:4], s); len(r.Marks) != 2 || r.Position[3] != 0 || r.Summary.Trades != 1 {
+			t.Errorf("两次减半应清仓: %+v", r.Marks)
+		}
+		s.InitialCash, s.SellStepPct = 800, .25
+		r := RunCustom(pts, s)
+		if len(r.Marks) != 3 || r.Position[3] != .5 || r.Position[6] != .5 || r.Position[7] != 0 {
+			t.Errorf("整手成交后才冷却: %+v, %v", r.Marks, r.Position)
+		}
+	})
+
 	t.Run("fund", func(t *testing.T) {
 		s := rules
 		s.Target = CustomTarget{Kind: "fund", Code: "510300"}
-		if err := ValidateCustomSpec(&s); err != nil || s.InitialCash != defaultStockCapital {
+		if err := ValidateCustomSpec(&s); err != nil || s.InitialCash != 0 || s.startingCapital() != defaultStockCapital {
 			t.Errorf("基金默认资金 %g, err=%v", s.InitialCash, err)
 		}
 		for _, target := range []CustomTarget{{Kind: "fund", Code: "600000"}, {Kind: "fund", Code: "51a300"}, {Kind: "other", Code: "510300"}} {

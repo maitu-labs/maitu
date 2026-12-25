@@ -22,6 +22,7 @@ import { TermLabel } from '../../../ui/Term'
 import { isInsufficient } from '../../../ui/stateViewsModel'
 import EChart, { type EChartsOption } from '../../../EChart'
 import BacktestVisuals from './BacktestVisuals'
+import { customMark } from './backtestVisualData'
 import { useLatest } from '../../../hooks/useLatest'
 import { useChartTheme } from '../../../hooks/useChartTheme'
 import StrategyWatch from './StrategyWatch'
@@ -264,14 +265,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
     if (!result || result.dates.length === 0) return null
     const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
     const buyColor = chartTheme.css('--cn-up'), sellColor = chartTheme.css('--cn-down'), accent = chartTheme.css('--accent')
-    const marks = (result.marks ?? []).map((m) => ({
-      coord: [m.date, m.price],
-      symbol: m.side === 'buy' ? 'triangle' : 'path://M0,0 L10,0 L5,10 Z',
-      symbolSize: 10,
-      symbolOffset: [0, m.side === 'buy' ? 11 : -11],
-      itemStyle: { color: m.side === 'buy' ? buyColor : sellColor },
-      name: `${m.date}${m.signalDate && m.signalDate !== m.date ? `（信号 ${m.signalDate}）` : ''} ${m.side === 'buy' ? '买' : '卖'} · ${m.reason}`,
-    }))
+    const marks = (result.marks ?? []).map((m) => customMark(m, buyColor, sellColor, ink))
     return {
       animation: false,
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
@@ -816,7 +810,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
                 <strong>标的买卖点与分批仓位阶梯图</strong>
-                <span className="muted text-xs">红三角 ▲ 建仓/加仓 · 绿倒三角 ▼ 减仓/清仓（悬停查看具体仓位与触发因子）</span>
+                <span className="muted text-xs">▲ 建仓/加仓 · ▼ 减仓/清仓{result.marks?.some((m) => m.side === 'cancel') && ' · ● 撤单'}</span>
               </div>
               <div className="p-3">
                 <EChart option={signalOption} height={360} />

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimAccount, type SimBindableStrategy, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimCheckStatus } from '../api'
+import { STRATEGY_UPDATING } from '../pages/strategy/library/libraryModel'
 import { money } from '../fmt'
 import { Modal } from './Modal'
 import { RebalancePreview } from './RebalancePreview'
@@ -20,10 +21,11 @@ export const DEFAULT_BIND_ALLOC = 30
 const INDEX_ETF: Record<string, string> = { '000300': '510300' }
 
 /** “自动模拟”不可选的原因（与服务端 AutoSimBlock 同一规则）；空串表示可选。 */
-export function autoSimBlockReason(s: Pick<SimBindableStrategy, 'source' | 'kind'> | null, check: SimCheckStatus | undefined): string {
+export function autoSimBlockReason(s: Pick<SimBindableStrategy, 'source' | 'kind' | 'pendingNote'> | null, check: SimCheckStatus | undefined): string {
   if (!s) return ''
   if (s.source === 'ai') return 'AI 生成的策略（含它的副本）在 v6 只开放“只记录”和“提案审批”'
   if (s.kind === 'thermo') return ''
+  if (check === 'updating' || s.pendingNote === STRATEGY_UPDATING) return STRATEGY_UPDATING
   if (check === 'fail') return '这条策略体检未通过，不能无人值守地自动下单'
   if (check === 'pass' || check === 'caution') return ''
   // v7-W5b：多因子有了 3 项体检（随策略库卡片在后台算，没有“重新体检”按钮），和服务端 AutoSimBlock 同一句。

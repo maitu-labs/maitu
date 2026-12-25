@@ -96,12 +96,15 @@ export function backtestSpan(bt: Pick<StrategyBacktestSummary, 'from' | 'to'> | 
   return y1 === y2 ? `回测 ${y1}` : `回测 ${y1}–${y2}`
 }
 
+export const STRATEGY_UPDATING = '规则更新，正在重算'
+
 /** 回测摘要不可用时那一行写什么（方案 6.1：null 时“尚未回测 · 打开后自动计算”）。可用时返回 null。 */
 export function backtestEmptyText(item: Pick<StrategyItem, 'backtest' | 'pending'> & StrategyPendingInfo): string | null {
   const bt = item.backtest
   if (bt?.available) return null
   if (bt && !bt.available) return bt.reason ? `算不出：${bt.reason}` : '历史数据补齐后可回测'
   if (!item.pending) return '尚未回测 · 打开后自动计算'
+  if (item.pendingNote === STRATEGY_UPDATING) return item.pendingNote
   return item.pendingNote ? `尚未回测 · ${item.pendingNote}` : '尚未回测 · 正在后台计算'
 }
 
@@ -154,7 +157,8 @@ export function checkText(check: StrategyCheckSummary): { text: string; status: 
  * v7-W5b：多因子的体检随卡片摘要在后台算（要跑两次全市场回测）。还在排队、当前版本没有体检结果时，体检一格写这句，
  * 不写“未体检”（Fable 评审 #149 建议）。其余情况返回空串，照常用 checkText。
  */
-export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | 'check'>): string {
+export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | 'check'> & StrategyPendingInfo): string {
+  if (item.pending && item.pendingNote === STRATEGY_UPDATING) return item.pendingNote
   const status = item.check?.status ?? 'none'
   return item.kind === 'multifactor' && item.pending && status === 'none' ? '体检计算中，约几分钟' : ''
 }

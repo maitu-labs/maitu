@@ -164,7 +164,7 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 		return "", "", err
 	}
 	mark := res.Marks[len(res.Marks)-1]
-	if mark.Date != date {
+	if mark.Date != date || (mark.Side != "buy" && mark.Side != "sell") {
 		return "", "", nil
 	}
 	previous := 0.0
