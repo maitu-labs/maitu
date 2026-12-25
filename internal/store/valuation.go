@@ -394,11 +394,28 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 			values = append(values, []any{code, r.D, np(r.PETTM), np(r.PB), np(r.TotalMV), np(r.FloatMV)})
 		}
 	}
-	if len(values) == 0 {
+	// rows 中出现的股票都已算完，空结果也出队。按本批代码清理，后续批次和新版本不动。
+	var conditions []string
+	var args []any
+	for code := range rows {
+		if versions[code] > 0 {
+			conditions = append(conditions, "(code=? AND revision=?)")
+			args = append(args, code, versions[code])
+		}
+	}
+	if len(values) == 0 && len(conditions) == 0 {
 		return 0, nil
 	}
 	var updated int64
 	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		if len(conditions) > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_pending WHERE `+strings.Join(conditions, " OR "), args...); err != nil {
+				return err
+			}
+		}
+		if len(values) == 0 {
+			return nil
+		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS valuation_stage (code TEXT, d INTEGER, pe DOUBLE, pb DOUBLE, tmv DOUBLE, fmv DOUBLE)`); err != nil {
 			return err
 		}
@@ -423,23 +440,10 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 		}
 		inserted, _ := res.RowsAffected()
 		updated += inserted
-		var conditions []string
-		var args []any
-		for c, list := range rows {
-			if len(list) > 0 && versions[c] > 0 {
-				conditions = append(conditions, "(code=? AND revision=?)")
-				args = append(args, c, versions[c])
-			}
-		}
-		if len(conditions) > 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_pending WHERE `+strings.Join(conditions, " OR "), args...); err != nil {
-				return err
-			}
-		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM valuation_stage`)
 		return err
 	})
-	if err != nil {
+	if err != nil || len(values) == 0 {
 		return 0, err
 	}
 	minDay := math.MaxInt
@@ -563,18 +567,15 @@ func (s *Store) loadShares(ctx context.Context, where string, args ...any) (map[
 	return out, nil
 }
 
-// ValuationHistoryTargets 只读升级时排入的股票。每片限制股票数，整只提交，超时可从上一片继续。
+// ValuationHistoryTargets 读取升级时排入的股票。即使原料已被清理，也要让它们有机会出队。
 func (s *Store) ValuationHistoryTargets(ctx context.Context) ([]ValuationTarget, error) {
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, revision FROM valuation_pending p WHERE after_day=0
-		AND EXISTS (SELECT 1 FROM stock_share h WHERE h.code=p.code)
-		AND EXISTS (SELECT 1 FROM stock_bar b WHERE b.code=p.code AND b.d>=20150101)
-		ORDER BY code`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, revision FROM valuation_pending WHERE after_day=0 ORDER BY code`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var targets []ValuationTarget
-	for len(targets) < 20 && rows.Next() {
+	for rows.Next() {
 		var t ValuationTarget
 		if err := rows.Scan(&t.Code, &t.Revision); err != nil {
 			return nil, err

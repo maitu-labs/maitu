@@ -273,6 +273,8 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	}
 }
 
+const valuationHistoryJob = "valuation-history"
+
 // 每日同步、当日全市场任务和核心重试全部收尾后才订正。每片重新检查，其他任务先占用时让路。
 func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
 	now := s.now().In(ds.Shanghai)
@@ -298,7 +300,7 @@ func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
 		s.nextValuation = atShanghai(today, 24*time.Hour)
 		return
 	}
-	jobCtx, id, err := r.begin(ctx, "valuation")
+	jobCtx, id, err := r.begin(ctx, valuationHistoryJob)
 	if err != nil {
 		return
 	}
@@ -306,7 +308,7 @@ func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
 	defer cancel()
 	r.update(func(st *Status) { st.Phase = "valuation" })
 	var res valuationResult
-	err = r.computeValuation(slice, slice, targets, true, true, &res)
+	err = r.computeValuation(slice, slice, targets, valuationOpts{full: true, history: true}, true, &res)
 	state, detail := "done", res.summary()
 	s.nextValuation = s.now().Add(15 * time.Second)
 	if err != nil && slice.Err() == nil {

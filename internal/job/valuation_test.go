@@ -414,7 +414,7 @@ func TestLateReportRecomputesWithoutNewBars(t *testing.T) {
 	}
 }
 
-func upgradeValuationFixture(t *testing.T) (*Runner, *store.Store, *valSource) {
+func upgradeValuationFixture(t *testing.T, emptyBatch bool) (*Runner, *store.Store, *valSource) {
 	t.Helper()
 	ctx := t.Context()
 	_, st, src := newValuationRunner(t)
@@ -446,7 +446,17 @@ func upgradeValuationFixture(t *testing.T) (*Runner, *store.Store, *valSource) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{"UPDATE stock_daily_ext SET total_mv=1, pb=1", "DELETE FROM valuation_pending", "DELETE FROM analytical_migration WHERE name='valuation_pending_v1'"} {
+	stmts := []string{"UPDATE stock_daily_ext SET total_mv=1, pb=1", "DELETE FROM valuation_pending", "DELETE FROM analytical_migration WHERE name='valuation_pending_v1'"}
+	if emptyBatch {
+		// 模拟入队后丢失了日线的股票，队尾只留一只可算的 600519。
+		stmts = append(stmts, "DELETE FROM stock_daily_ext WHERE code='000001'", "DELETE FROM stock_bar WHERE code='000001'")
+		var values []string
+		for i := 1; i <= 20; i++ {
+			values = append(values, fmt.Sprintf("('%06d',0,1)", i))
+		}
+		stmts = append(stmts, "INSERT INTO valuation_pending(code,after_day,revision) VALUES "+strings.Join(values, ","))
+	}
+	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
 			db.Close()
 			t.Fatal(err)
@@ -482,9 +492,54 @@ func TestDailyValuationWaitsForMissingPeriods(t *testing.T) {
 	}
 }
 
+func TestUpgradeValuationEmptyFirstBatch(t *testing.T) {
+	ctx := t.Context()
+	r, st, _ := upgradeValuationFixture(t, true)
+	const today = "2024-11-04"
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return at(today, "18:00") }
+	if err := st.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingStocksSuccess: today}); err != nil {
+		t.Fatal(err)
+	}
+	s.tickValuationHistory(ctx, today)
+	if job := r.Current(); job == nil || job.Done != 21 || job.State != "done" {
+		t.Fatalf("一片内应越过前 20 只空结果，处理第 21 只：%+v", job)
+	}
+	if pending, err := st.ValuationHistoryTargets(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("空结果也应出队：%+v %v", pending, err)
+	}
+	if rows, err := st.StockExt(ctx, "600519"); err != nil || len(rows) != 3 || rows[2].PETTM == nil || *rows[2].PETTM != 1200.0/46 {
+		t.Fatalf("第 21 只估值未订正：%+v %v", rows, err)
+	}
+}
+
+func TestUpgradeValuationYieldsAfterBatch(t *testing.T) {
+	ctx := t.Context()
+	r, st, _ := upgradeValuationFixture(t, true)
+	targets, err := st.ValuationHistoryTargets(ctx)
+	if err != nil || len(targets) != 21 {
+		t.Fatalf("targets=%+v %v", targets, err)
+	}
+	jobCtx, id, err := r.begin(ctx, valuationHistoryJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.finish(id, "done", "")
+	if _, _, err := r.begin(ctx, "sync"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("同步应先请求让路：%v", err)
+	}
+	var res valuationResult
+	if err := r.computeValuation(jobCtx, jobCtx, targets, valuationOpts{full: true, history: true}, true, &res); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := st.ValuationHistoryTargets(ctx); err != nil || len(left) != 1 || left[0].Code != "600519" {
+		t.Fatalf("应只提交第一批，保留第 21 只：%v %v", left, err)
+	}
+}
+
 func TestUpgradeValuationAfterRetries(t *testing.T) {
 	ctx := t.Context()
-	r, st, src := upgradeValuationFixture(t)
+	r, st, src := upgradeValuationFixture(t, false)
 	if in := NewInitializer(r); in.Status(ctx).State != InitDone || in.Filling(ctx, "valuation") {
 		t.Fatal("升级不能重开初始化")
 	}
