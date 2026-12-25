@@ -3,8 +3,10 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,19 +29,32 @@ type valSource struct {
 	shareReqs []string
 	listErr   error
 	failFiles map[string]bool
+	// httpErr：这些文件返回 HTTP 状态码错误；waitCtx：这些文件一直等到下载被取消。
+	httpErr   map[string]int
+	waitCtx   map[string]bool
 	collected map[string][]ds.ShareChange
 	// onDownload 在下载每个财报文件时调用。
 	onDownload func(ds.FinFile)
 }
 
 func (v *valSource) FinFiles(context.Context) ([]ds.FinFile, error) { return v.files, v.listErr }
-func (v *valSource) FinReports(_ context.Context, f ds.FinFile) ([]ds.FinReport, error) {
+func (v *valSource) FinReports(ctx context.Context, f ds.FinFile) ([]ds.FinReport, error) {
 	if v.onDownload != nil {
 		v.onDownload(f)
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.downloads = append(v.downloads, f.Name)
+	status, wait := v.httpErr[f.Name], v.waitCtx[f.Name]
+	v.mu.Unlock()
+	if wait {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if status != 0 {
+		return nil, fmt.Errorf("tdxfin %s：%w", f.Name, &ds.HTTPError{Status: status})
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.failFiles[f.Name] {
 		return nil, errors.New("download stalled")
 	}
@@ -408,28 +423,124 @@ func TestFinFilesDownloadInParallel(t *testing.T) {
 	}
 }
 
-// 分片到时打断下载：已经下好的照常入库，被打断的不算失败，下一片只下剩下的。
-func TestFinFilesInterruptedKeepsFinished(t *testing.T) {
+// #280 复审：分片到时（或让路）的那一刻，已经下好、解析好的文件都要入库，不能丢掉让下一片整个重下。
+// 三个文件同时在下，都等到分片结束之后才返回成功。
+func TestFinFilesFinishedDownloadsSurviveSliceEnd(t *testing.T) {
 	r, st, src := newValuationRunner(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	src.onDownload = func(f ds.FinFile) {
-		if f.Name == "gpcw20231231.zip" {
-			cancel()
+	var mu sync.Mutex
+	inflight := 0
+	all := make(chan struct{})
+	src.onDownload = func(ds.FinFile) {
+		mu.Lock()
+		inflight++
+		if inflight == 3 {
+			cancel() // 三个都在下的时候分片到时
+			close(all)
 		}
+		mu.Unlock()
+		<-all
 	}
-	src.failFiles = map[string]bool{"gpcw20231231.zip": true} // 被打断的那个返回错误
 	var res valuationResult
 	ok, err := r.syncFinFiles(ctx, t.Context(), src, &res)
-	if err != nil || ok || res.filesFailed != 0 {
+	if err != nil || ok || res.files != 3 || res.filesFailed != 0 {
+		t.Fatalf("分片到时：ok=%v err=%v res=%+v，三个下好的都应入库", ok, err, res)
+	}
+	if known, _ := st.FinFiles(t.Context()); len(known) != 3 {
+		t.Fatalf("入库 %d 个，应为 3 个：%+v", len(known), known)
+	}
+	// 下一片：一个都不用再下
+	src.onDownload, src.downloads = nil, nil
+	res = valuationResult{}
+	if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || !ok || res.files != 0 || len(src.downloads) != 0 {
+		t.Fatalf("下一片不该重下：ok=%v err=%v res=%+v %v", ok, err, res, src.downloads)
+	}
+}
+
+// 分片到时打断的下载（还没下完的）不算失败，下一片只下剩下的。
+func TestFinFilesInterruptedDownloadIsNotAFailure(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	src.waitCtx = map[string]bool{"gpcw20231231.zip": true} // 这一个一直没下完
+	var once sync.Once
+	src.onDownload = func(f ds.FinFile) {
+		if f.Name == "gpcw20231231.zip" {
+			once.Do(cancel)
+		}
+	}
+	var res valuationResult
+	ok, err := r.syncFinFiles(ctx, t.Context(), src, &res)
+	if err != nil || ok || res.filesFailed != 0 || res.files != 2 {
 		t.Fatalf("ok=%v err=%v res=%+v", ok, err, res)
 	}
-	known, _ := st.FinFiles(t.Context())
-	if len(known) != res.files || known["gpcw20231231.zip"].Hash != "" {
-		t.Fatalf("入库 %d 个，结果里记了 %d 个：%+v", len(known), res.files, known)
+	if known, _ := st.FinFiles(t.Context()); len(known) != 2 || known["gpcw20231231.zip"].Hash != "" {
+		t.Fatalf("入库：%+v", known)
 	}
-	src.onDownload, src.failFiles, src.downloads = nil, nil, nil
+	src.onDownload, src.waitCtx, src.downloads = nil, nil, nil
 	res = valuationResult{}
-	if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || !ok || res.files+len(known) != 3 {
-		t.Fatalf("续做：ok=%v err=%v res=%+v", ok, err, res)
+	if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || !ok || res.files != 1 || !slices.Equal(src.downloads, []string{"gpcw20231231.zip"}) {
+		t.Fatalf("续做：ok=%v err=%v res=%+v %v", ok, err, res, src.downloads)
+	}
+}
+
+// #280 复审：服务器回 403 / 429 时，停掉同时在下的其余文件，半小时内不再请求；过后照常续做。
+func TestFinFilesBackOffWhenServerRefuses(t *testing.T) {
+	for _, status := range []int{403, 429} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			r, st, src := newValuationRunner(t)
+			now := r.now()
+			r.now = func() time.Time { return now }
+			src.httpErr = map[string]int{"gpcw20230930.zip": status}
+			src.waitCtx = map[string]bool{"gpcw20231231.zip": true, "gpcw20240930.zip": true} // 被停掉之前一直在下
+			var res valuationResult
+			ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res)
+			if err != nil || ok || res.files != 0 || res.filesFailed != 1 {
+				t.Fatalf("被拒绝：ok=%v err=%v res=%+v（被停掉的另外两个不算失败）", ok, err, res)
+			}
+			// 冷却期内：一个请求也不发（清单也不取）
+			src.downloads, src.httpErr, src.waitCtx = nil, nil, nil
+			src.listErr = errors.New("冷却期内不该取清单")
+			res = valuationResult{}
+			if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || ok || len(src.downloads) != 0 || res.filesFailed != 1 {
+				t.Fatalf("冷却期内：ok=%v err=%v res=%+v %v", ok, err, res, src.downloads)
+			}
+			// 冷却期内估值阶段是“部分完成”，不做首次计算
+			if status, err := r.RunValuation(t.Context(), false); err != nil || status.State != "partial" {
+				t.Fatalf("冷却期内的估值任务：%+v %v", status, err)
+			}
+			if ext, _ := st.StockExt(t.Context(), "600519"); slices.ContainsFunc(ext, func(e ds.StockExt) bool { return e.TotalMV != nil }) {
+				t.Fatalf("财报没下齐时不该算估值：%+v", ext)
+			}
+			// 半小时之后照常
+			now = now.Add(finBlockCooldown + time.Minute)
+			src.listErr = nil
+			res = valuationResult{}
+			if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || !ok || res.files != 3 {
+				t.Fatalf("冷却之后：ok=%v err=%v res=%+v", ok, err, res)
+			}
+		})
+	}
+}
+
+// #280 复审：整片一个文件也没下完时不算“稍后继续”（那样不累计次数、每 15 秒从头再来），按部分完成退避重试。
+func TestInitValuationStalledSliceBacksOff(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(t.Context(), "tdx", src.bars); err != nil {
+		t.Fatal(err)
+	}
+	src.waitCtx = map[string]bool{"gpcw20230930.zip": true, "gpcw20231231.zip": true, "gpcw20240930.zip": true}
+	res := r.initValuation(t.Context(), 200*time.Millisecond, nil)
+	if res.more || res.state != "partial" || res.progress || !strings.Contains(res.detail, "没有进展") {
+		t.Fatalf("没有进展的一片：%+v", res)
+	}
+	// 有进展的一片照旧是“稍后继续”
+	src.mu.Lock()
+	src.waitCtx = map[string]bool{"gpcw20240930.zip": true}
+	src.mu.Unlock()
+	if res := r.initValuation(t.Context(), 300*time.Millisecond, nil); !res.more || res.state != "done" || !res.progress {
+		t.Fatalf("下完两个的一片：%+v", res)
 	}
 }

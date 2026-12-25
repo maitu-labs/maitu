@@ -875,8 +875,12 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	switch {
 	case err == nil && res.complete:
 		return phaseResult{state: "done", detail: "个股估值已完成，" + detail, progress: progress}
-	case ctx.Err() == nil && sliceCtx.Err() != nil: // 到时，或让路给一键修复
+	case ctx.Err() == nil && sliceCtx.Err() != nil && progress: // 到时，或让路给一键修复
 		return phaseResult{state: "done", detail: "本片结束，" + detail + "，稍后继续", more: true, progress: progress}
+	case ctx.Err() == nil && sliceCtx.Err() != nil:
+		// 整片没有进展（财报文件一个也没下完）：不算“稍后继续”。那样不累计次数，会每 15 秒从头再来一遍、
+		// 一直不停；按部分完成处理，退避重试，连续几次都没有进展就停下并在清单里写明。
+		return phaseResult{state: "partial", detail: "这一片没有进展（财报文件一个也没下完，可能是下载被卡住），稍后重试；" + detail}
 	case err != nil:
 		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, detail), progress: progress}
 	default:

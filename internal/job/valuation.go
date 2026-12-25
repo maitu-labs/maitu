@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ const (
 	// 每次挂起都整段算进总时间。2026-12-25 在测试机上用 curl 量过：4 条同时下 12 个文件全部 200，
 	// 每条 2–4.5 秒，和单条时一样快；其中一条慢到 21 秒时另外三条不受影响。没有试更高的并发，不往上加。
 	finFileConc = 4
+	// finBlockCooldown：财报文件服务器回 403 或 429（拒绝、限速）之后，这么久之内不再向它发请求。
+	// 继续发只会让限制更久；这些文件不急，隔半小时再试。
+	finBlockCooldown = 30 * time.Minute
 	// valuationDailyBudget：日常同步后顺带做估值的时间上限（首次回填没做完时分几天做完，不长时间占用任务槽）。
 	valuationDailyBudget = 10 * time.Minute
 )
@@ -214,6 +218,12 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 // syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全：每个报告期本地都有某个版本（更新失败的沿用旧版本；
 // 清单暂时不可用时沿用本地财报）。清单不可用、本地也没有任何财报时报错。
 func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSource, res *valuationResult) (bool, error) {
+	if until, why := r.finBlocked(); r.now().Before(until) {
+		// 不知道清单就不知道财报齐不齐：按“不齐”返回，只续算已有估值的股票，不做首次计算。
+		res.filesFailed++
+		r.logf("财报文件服务器之前%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
+		return false, nil
+	}
 	r.update(func(s *Status) { s.Current = "财报文件清单" })
 	files, err := src.FinFiles(ctx)
 	if err != nil {
@@ -250,7 +260,8 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
 	r.update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
 	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
-	// 下载与解析并行，入库仍然一个一个来（写库本来就串行）。workers 只在 fetchCtx 结束时丢结果。
+	// 下载与解析并行，入库仍然一个一个来（写库本来就串行）。下好的结果一定交到下面的循环里：
+	// 分片到时、让路时别的文件正在入库，这个结果只是在排队，丢掉的话下一片要整个重下。
 	type fetched struct {
 		file    ds.FinFile
 		reports []ds.FinReport
@@ -267,11 +278,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 				if err == nil && len(reports) == 0 {
 					err = errors.New("文件里没有任何股票")
 				}
-				select {
-				case results <- fetched{f, reports, err}:
-				case <-fetchCtx.Done():
-					return
-				}
+				results <- fetched{f, reports, err}
 			}
 		})
 	}
@@ -286,17 +293,28 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		}
 	}()
 	go func() { wg.Wait(); close(results) }()
-	defer func() { // 提前返回（入库出错）时等 workers 退出，不留下还在改任务状态的协程
+	defer func() { // 提前返回（入库出错）时停掉下载、收走还在路上的结果，不留下还在改任务状态的协程
 		stop()
 		for range results {
 		}
 	}()
-	missing := 0
+	missing, blocked := 0, false
 	for got := range results {
 		f := got.file
 		if got.err != nil {
-			if ctx.Err() != nil {
-				continue // 分片到时或取消打断的下载不算失败
+			if fetchCtx.Err() != nil {
+				continue // 分片到时、取消，或服务器拒绝后停掉的下载：不算失败
+			}
+			var he *ds.HTTPError
+			if errors.As(got.err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusTooManyRequests) {
+				// 被拒绝或限速：其余几个同时在下的也停掉，过一阵再来。
+				blocked = true
+				why := fmt.Sprintf("拒绝了请求（HTTP %d）", he.Status)
+				until := r.blockFin(why)
+				stop()
+				res.filesFailed++
+				r.logf("✗ 财报 %s：服务器%s，已停掉其余下载，%s 之前不再请求", f.Period, why, until.In(ds.Shanghai).Format("15:04"))
+				continue
 			}
 			res.filesFailed++
 			if known[f.Name].Hash == "" {
@@ -313,10 +331,24 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		res.files++
 		r.update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || blocked {
 		return false, nil
 	}
 	return missing == 0, nil
+}
+
+// finBlocked 返回财报文件服务器的冷却截止时间与原因（没有在冷却时截止时间为零值）。
+func (r *Runner) finBlocked() (time.Time, string) {
+	r.finBlockMu.Lock()
+	defer r.finBlockMu.Unlock()
+	return r.finBlockUntil, r.finBlockWhy
+}
+
+func (r *Runner) blockFin(why string) time.Time {
+	r.finBlockMu.Lock()
+	defer r.finBlockMu.Unlock()
+	r.finBlockUntil, r.finBlockWhy = r.now().Add(finBlockCooldown), why
+	return r.finBlockUntil
 }
 
 // syncShares 补齐还没有股本记录的股票（日常同步拉日线时会顺带更新已有的）。
