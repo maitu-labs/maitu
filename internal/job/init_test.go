@@ -254,6 +254,7 @@ type slowStockSource struct {
 	mu       sync.Mutex
 	fast     map[string]bool
 	listDown bool
+	onBars   func(string, bool)
 }
 
 func (*slowStockSource) Name() string { return "test-slow-stock" }
@@ -272,11 +273,48 @@ func (s *slowStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.Sto
 	s.mu.Lock()
 	fast := s.fast[code]
 	s.mu.Unlock()
+	if s.onBars != nil {
+		s.onBars(code, fast)
+	}
 	if !fast {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
 	return []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}, {Date: "2026-12-10", Close: 10.5, Mult: 1}}, nil
+}
+
+// 单个抓取 worker 到达第一只慢证券时，前面的结果都已交给消费端。
+// 由假源发出让路信号，独立的截止时间只负责发现测试本身卡住。
+func (s *slowStockSource) runSlice(t *testing.T, ctx context.Context, r *Runner, blocked string, observe func()) phaseResult {
+	t.Helper()
+	yield := make(chan struct{}, 1)
+	var got string
+	s.onBars = func(code string, fast bool) {
+		if observe != nil {
+			observe()
+		}
+		if !fast {
+			got = code
+			yield <- struct{}{}
+		}
+	}
+	defer func() { s.onBars = nil }()
+	run, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res := r.initStocks(run, time.Minute, yield)
+	if got != blocked || run.Err() != nil || !res.more || res.state != "done" {
+		t.Fatalf("yield at %q, want %q: %+v (%v)", got, blocked, res, run.Err())
+	}
+	return res
+}
+
+func TestInitStocksSliceDeadline(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	r.SetStocks([]ds.StockSource{&slowStockSource{}}, 1)
+	if res := r.initStocks(t.Context(), time.Nanosecond, nil); !res.more || res.state != "done" || res.progress {
+		t.Fatalf("expired slice should resume: %+v", res)
+	}
 }
 
 // V3：全市场分片到时只停止拉取，已拉到、还没凑满一批（100 只）的日线照样写入，下一片接着做。
@@ -285,7 +323,7 @@ func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
 	_, r, st, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	res := r.initStocks(t.Context(), 300*time.Millisecond, nil)
+	res := src.runSlice(t, t.Context(), r, "600003", nil)
 	if !res.more || res.state != "done" {
 		t.Fatalf("slice result: %+v", res)
 	}
@@ -313,7 +351,7 @@ func TestInitDerivedNeedsMarketCoverage(t *testing.T) {
 	_, r, _, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	r.initStocks(t.Context(), 200*time.Millisecond, nil)
+	src.runSlice(t, t.Context(), r, "600002", nil)
 	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "1 / 4") {
 		t.Fatalf("derived with 25%% coverage: %+v", res)
 	}
@@ -391,16 +429,7 @@ func TestInitStocksYieldEndsSliceEarly(t *testing.T) {
 	}
 	src := &slowStockSource{fast: map[string]bool{"600001": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	yield := make(chan struct{}, 1)
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		yield <- struct{}{}
-	}()
-	started := time.Now()
-	res := r.initStocks(t.Context(), time.Minute, yield)
-	if !res.more || res.state != "done" || time.Since(started) > 20*time.Second {
-		t.Fatalf("yield should end the slice early and continue later: %+v after %v", res, time.Since(started))
-	}
+	src.runSlice(t, t.Context(), r, "600002", nil)
 	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 1 {
 		t.Fatalf("bars fetched before yielding must be saved: %+v", stats)
 	}
