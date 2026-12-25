@@ -103,10 +103,15 @@ func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) 
 	if targetShares <= 0 {
 		targetShares = 50
 	}
+	minSize := 5.0
 	capShares := targetShares
 	var active []ds.PMMarket
 	for _, m := range ev.Markets {
 		if m.Closed {
+			// 只有确定 No 胜出的二元子市场才能从买全组合中去掉。
+			if m.Winner != 1 || len(m.Outcomes) != 2 || m.Outcomes[0] != "Yes" || m.Outcomes[1] != "No" {
+				return Opportunity{}, false
+			}
 			continue
 		}
 		if len(m.Tokens) == 0 {
@@ -116,6 +121,7 @@ func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) 
 		if !ok || len(b.Asks) == 0 {
 			return Opportunity{}, false // 缺任一腿卖一不能误报套利
 		}
+		minSize = max(minSize, m.MinSize)
 		active = append(active, m)
 		capShares = min(capShares, totalDepth(b.Asks))
 	}
@@ -123,7 +129,7 @@ func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) 
 		return Opportunity{}, false
 	}
 	capShares = math.Floor(capShares*100) / 100
-	if capShares < 5 {
+	if capShares < minSize {
 		return Opportunity{}, false
 	}
 	var rawSum, cost float64
@@ -132,7 +138,7 @@ func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) 
 		b := books[m.Tokens[0]]
 		fee := pmsim.Fee{Rate: m.FeeRate, Exp: m.FeeExp}
 		f := pmsim.Match(b, pmsim.Buy, capShares, 0, 0, fee)
-		if f.Shares < capShares-0.01 {
+		if f.Shares < capShares {
 			return Opportunity{}, false
 		}
 		rawSum += b.Asks[0].Price

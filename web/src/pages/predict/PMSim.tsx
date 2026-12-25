@@ -178,9 +178,9 @@ export function SimPanel() {
                 }}
               >
                 <td className="font-medium text-[var(--accent)]">{v.account.name}</td>
-                <td className="num mono font-semibold">{usdMoney(v.equity)}</td>
+                <td className="num mono font-semibold">{v.equity == null ? '估值不全' : usdMoney(v.equity)}</td>
                 <td className="num mono">{usdMoney(v.state.cash)}</td>
-                <td className="num mono">{signed(v.unrealized)}</td>
+                <td className="num mono">{v.unrealized == null ? '—' : signed(v.unrealized)}</td>
                 <td className="num mono">{signed(v.state.realized)}</td>
                 <td className="num mono text-[var(--ink-2)]">{usdMoney(v.state.fees)}</td>
                 <td className="num mono">{v.state.orders}</td>
@@ -305,9 +305,9 @@ export function AccountPage({ id }: { id: number }) {
         size="md"
         className="grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
         items={[
-          { label: '账户权益', value: usdMoney(v.equity), sub: <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
+          { label: '账户权益', value: v.equity == null ? '估值不全' : usdMoney(v.equity), sub: v.equity == null ? '部分持仓缺少盘口' : <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
           { label: '可用现金', value: usdMoney(v.state.cash), sub: `初始 ${usdMoney(v.account.cash)}` },
-          { label: '浮动盈亏', value: signed(v.unrealized), sub: '按买一估值' },
+          { label: '浮动盈亏', value: v.unrealized == null ? '—' : signed(v.unrealized), sub: '按买一估值' },
           { label: '已实现盈亏', value: signed(v.state.realized), sub: `成交额 ${usdMoney(v.state.volume)}` },
           { label: '累计手续费', value: usdMoney(v.state.fees), sub: `${v.state.orders} 笔成交` },
         ]}
@@ -322,7 +322,7 @@ export function AccountPage({ id }: { id: number }) {
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
           <strong>风控参数</strong>
-          <span className="muted small">核心强制执行；买入金额按成交额（不含手续费）计</span>
+          <span className="muted small">单笔、单日按成交额，市场、资产按含费成本</span>
         </div>
         <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
           {num('maxOrderUsd')}
@@ -364,7 +364,7 @@ export function AccountPage({ id }: { id: number }) {
             </thead>
             <tbody>
               {open.map((x) => {
-                const val = x.shares * (x.mark ?? 0)
+                const val = x.mark == null ? null : x.shares * x.mark
                 return (
                   <tr key={x.token} onClick={() => { location.hash = `#/predict/${x.slug}` }}>
                     <td className="font-medium">{x.question}</td>
@@ -372,9 +372,9 @@ export function AccountPage({ id }: { id: number }) {
                     <td className="num mono">{fmtNumber(x.shares,2)}</td>
                     <td className="num mono">{usdMoney(x.cost)}</td>
                     <td className="num mono">{cents(x.cost / x.shares)}</td>
-                    <td className="num mono">{x.mark ? cents(x.mark) : '—'}</td>
-                    <td className="num mono">{usdMoney(val)}</td>
-                    <td className="num mono">{signed(val - x.cost)}</td>
+                    <td className="num mono" title={x.markTime ? hms(x.markTime) : undefined}>{x.mark == null ? '缺价' : cents(x.mark)}</td>
+                    <td className="num mono">{val == null ? '—' : usdMoney(val)}</td>
+                    <td className="num mono">{val == null ? '—' : signed(val - x.cost)}</td>
                     <td className="mono small text-[var(--ink-2)]">{hms(x.end)}</td>
                   </tr>
                 )

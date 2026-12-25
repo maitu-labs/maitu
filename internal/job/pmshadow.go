@@ -285,10 +285,16 @@ func (p *PMShadow) dispatchExec(ctx context.Context, cfg PMExecConfig, sigs []st
 	broker, pusher := p.broker, p.pusher
 	p.mu.Unlock()
 	equity := 1000.0
-	if broker != nil && cfg.AccountID > 0 {
-		if v, err := broker.Account(ctx, cfg.AccountID); err == nil && v.Equity > 0 {
-			equity = v.Equity
+	if cfg.AccountID > 0 {
+		// 指定账户缺价时无法按权益限仓，不能回退到未指定账户的试算本金。
+		if broker == nil {
+			return
 		}
+		v, err := broker.Account(ctx, cfg.AccountID)
+		if err != nil || v.Equity == nil || *v.Equity <= 0 {
+			return
+		}
+		equity = *v.Equity
 	}
 	for _, s := range sigs {
 		if s.Edge < cfg.MinEdge-1e-12 {

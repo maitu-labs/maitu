@@ -346,7 +346,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
           </label>
           <label className="flex flex-col gap-1 text-xs text-[var(--ink-2)]">
             <span>执行方式</span>
-            <select className={inputCls} value={cfg.execMode} onChange={(e) => setCfg({ ...cfg, execMode: e.target.value as 'taker' | 'maker' })}>
+            <select title="被动挂单会冻结预算，首次穿价按可见深度估算成交并撤销余量。实际排队顺序未知。" className={inputCls} value={cfg.execMode} onChange={(e) => setCfg({ ...cfg, execMode: e.target.value as 'taker' | 'maker' })}>
               <option value="taker">吃单（Taker 扣费）</option>
               <option value="maker">被动挂单（Maker 0费）</option>
             </select>

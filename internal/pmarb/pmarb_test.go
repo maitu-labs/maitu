@@ -44,3 +44,18 @@ func TestScanBinaryAndNegRisk(t *testing.T) {
 		t.Fatal("should reject incomplete negrisk books")
 	}
 }
+
+func TestNegRiskRequiresCoverageAndMinimum(t *testing.T) {
+	ev := ds.PMEvent{NegRisk: true, Markets: []ds.PMMarket{{Tokens: []string{"a"}}, {Tokens: []string{"b"}}, {Closed: true, Winner: 0, Outcomes: []string{"Yes", "No"}}}}
+	books := map[string]ds.Book{"a": {Asks: []ds.BookLevel{{Price: .1, Size: 20}}}, "b": {Asks: []ds.BookLevel{{Price: .2, Size: 20}}}}
+	for _, winner := range []int{0, -1, 1} {
+		ev.Markets[2].Winner = winner
+		if _, ok := ScanNegRisk(ev, books, 10); ok != (winner == 1) {
+			t.Errorf("winner=%d, got %t", winner, ok)
+		}
+	}
+	ev.Markets[0].MinSize = 11
+	if _, ok := ScanNegRisk(ev, books, 10); ok {
+		t.Error("below minimum")
+	}
+}

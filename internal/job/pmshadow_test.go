@@ -9,6 +9,8 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/pmsim"
+	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
@@ -93,5 +95,33 @@ func TestPMShadow(t *testing.T) {
 	sh.Tick(ctx, now.Add(40*time.Second), []PMBookTarget{target}, books, nil)
 	if e := sh.Status().Evals[0]; e.KSrc != "exact" || e.K != 60010 {
 		t.Fatalf("exact %+v", e)
+	}
+}
+
+type shadowSizingBroker struct {
+	view    pmtrade.AccountView
+	amounts []float64
+}
+
+func (b *shadowSizingBroker) Account(context.Context, int64) (pmtrade.AccountView, error) {
+	return b.view, nil
+}
+func (b *shadowSizingBroker) Place(_ context.Context, req pmtrade.OrderReq) (pmsim.Order, error) {
+	b.amounts = append(b.amounts, req.Amount)
+	return pmsim.Order{}, fmt.Errorf("仅记录试算金额")
+}
+func TestPMShadowRequiresCompleteEquity(t *testing.T) {
+	broker := &shadowSizingBroker{}
+	sh := NewPMShadow(nil, .03).WithBroker(broker, nil)
+	cfg := PMExecConfig{Mode: "auto_sim", AccountID: 1, Sizing: "fixed", OrderUSD: 20}
+	run := func() { sh.dispatchExec(t.Context(), cfg, []store.PMSignal{{P: .7, Ask: .5, Edge: .2}}, time.Now()) }
+	run()
+	if len(broker.amounts) != 0 {
+		t.Fatalf("missing equity generated orders: %v", broker.amounts)
+	}
+	broker.view.Equity = new(30.0)
+	run()
+	if len(broker.amounts) != 1 || broker.amounts[0] != 15 {
+		t.Fatalf("orders: %v", broker.amounts)
 	}
 }

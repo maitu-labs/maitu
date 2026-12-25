@@ -9,6 +9,7 @@ import { useStreamStatus } from '../../hooks/streamHub'
 import { PredictSetup, PredictSyncProblem } from './PredictSetup'
 import { PM_FIRST_SYNC_REFRESH_MS, pmFirstSyncing, pmSyncProblem } from '../../predictSetupModel'
 import { splitUpcoming } from './predictUpcoming'
+import { simTotals } from './simTotals'
 import { HelpTip } from '../../ui/HelpTip'
 import { PageHeader } from '../../ui/PageHeader'
 
@@ -125,9 +126,7 @@ export default function Home() {
 
   const syncProblem = state?.configured ? pmSyncProblem(state, totalEvents) : null
   const totalClosed = state?.configured ? state.stats.reduce((a, s) => a + s.closed, 0) : 0
-  const simEquity = simSummary ? simSummary.accounts.reduce((a, x) => a + x.equity, 0) : 0
-  const simCashInit = simSummary ? simSummary.accounts.reduce((a, x) => a + x.account.cash, 0) : 0
-  const simPnl = simEquity - simCashInit
+  const totals = simSummary && simTotals(simSummary.accounts)
   // 没有模拟账户（且没有熔断要提示）时，权益卡换成一行入口。
   const noSimAccount = !!simSummary && simSummary.accounts.length === 0 && !simSummary.globalHalt
   const book = state?.configured ? state.book : null
@@ -269,10 +268,10 @@ export default function Home() {
               )}
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-xl font-bold tracking-tight mono">${fmtNumber(simEquity,2)}</span>
-              {simSummary && simSummary.accounts.length > 0 && (
-                <span className={`text-xs font-medium mono ${simPnl >= 0 ? 'us-up' : 'us-down'}`}>
-                  {simPnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(simPnl),2)}
+              <span className="text-xl font-bold tracking-tight mono">{totals ? `$${fmtNumber(totals.equity,2)}` : simSummary ? '估值不全' : '—'}</span>
+              {totals && simSummary && simSummary.accounts.length > 0 && (
+                <span className={`text-xs font-medium mono ${totals.pnl >= 0 ? 'us-up' : 'us-down'}`}>
+                  {totals.pnl >= 0 ? '+' : '−'}${fmtNumber(Math.abs(totals.pnl),2)}
                 </span>
               )}
             </div>

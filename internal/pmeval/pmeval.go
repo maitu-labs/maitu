@@ -460,8 +460,6 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		cost  float64
 		endMs int64
 		pnl   float64
-		won   bool
-		t     int64
 	}
 	cash := cfg.InitialCash
 	peak := cfg.InitialCash
@@ -510,9 +508,18 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		return sum
 	}
 
+	// 定价快照可能晚于另一个信号的快照，先按实际可挂单时间排序。
+	type pricedOrder struct {
+		signal    Signal
+		asset     string
+		index     int
+		at, endMs int64
+		book      ds.Book
+	}
+	var priced []pricedOrder
 	for _, s := range list {
 		execMs := s.T + cfg.DelayMs
-		settleUntil(execMs)
+
 		tr := ReplayTrade{
 			ID: s.ID, T: s.T, Slug: s.Slug, Series: s.Series, Outcome: s.Outcome,
 			KSrc: s.KSrc, Tau: s.Tau, P: round4(s.P), SignalAsk: round4(s.Ask), Status: "skipped",
@@ -580,103 +587,18 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			allTrades = append(allTrades, tr)
 			continue
 		}
-		bestAsk := ob.Asks[0].Price
-		// 仓位计算
-		curEquity := cash + openCost
-		usd := pmstrat.SizeUSD(curEquity, s.P, bestAsk, s.FeeRate, pmstrat.SizingConfig{
-			Mode: cfg.Sizing, FixedUSD: cfg.OrderUSD, KellyFrac: cfg.KellyFrac, MinUSD: 5,
-		})
-		if usd <= 0 {
-			res.SkippedNoFill++
-			tr.SkipReason = "no_fill"
-			allTrades = append(allTrades, tr)
-			continue
-		}
-		// 单资产同时在途敞口检查
-		asset := assetOf(s.Series, s.Slug)
-		if cfg.MaxAssetUSD > 0 && assetOpenCost(asset)+usd > cfg.MaxAssetUSD+1e-9 {
-			res.SkippedRisk++
-			tr.SkipReason = "risk_cap"
-			allTrades = append(allTrades, tr)
-			continue
-		}
-		var fill pmsim.Fill
-		minSize := s.MinSize
-		if minSize <= 0 {
-			minSize = 5
-		}
+		at := execMs
 		if cfg.ExecMode == "maker" {
-			// Maker 被动挂单（0 手续费）：挂在本方买一 + MakerOffset（不超过卖一减 1¢ 且不超公允价），
-			// 若后续快照出现对侧卖一 ≤ 挂单价则视为被动成交。
-			if len(ob.Bids) == 0 || feed.BooksInRange == nil {
-				res.SkippedNoFill++
-				tr.SkipReason = "no_fill"
-				allTrades = append(allTrades, tr)
-				continue
-			}
-			myBid := ob.Bids[0].Price + cfg.MakerOffset
-			if myBid >= bestAsk {
-				myBid = bestAsk - 0.01
-			}
-			if cfg.UseFairLimit && myBid > s.P-cfg.MinEdge {
-				myBid = s.P - cfg.MinEdge
-			}
-			myBid = math.Floor(myBid*100) / 100
-			if myBid <= 0.01 || myBid >= 0.99 {
-				res.SkippedNoFill++
-				tr.SkipReason = "no_fill"
-				allTrades = append(allTrades, tr)
-				continue
-			}
-			// 定价快照用于挂单，成交只能由之后的快照触发。
-			fromMs := max(execMs, book.Time.UnixMilli()+1)
-			if fromMs >= endMs {
-				res.SkippedNoFill++
-				tr.SkipReason = "no_fill"
-				allTrades = append(allTrades, tr)
-				continue
-			}
-			snaps, err := feed.BooksInRange(s.Token0, fromMs, endMs-1)
-			if err != nil {
-				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的 Maker 盘口序列: %w", s.ID, err)
-			}
-			crossed := false
-			for _, sn := range snaps {
-				sob := pmsim.OutcomeBook(sn, s.Outcome)
-				if len(sob.Asks) > 0 && sob.Asks[0].Price <= myBid+1e-9 {
-					crossed = true
-					break
-				}
-			}
-			if !crossed {
-				res.SkippedNoFill++
-				tr.SkipReason = "no_fill"
-				allTrades = append(allTrades, tr)
-				continue
-			}
-			shares := math.Floor((usd/myBid)*100) / 100
-			fill = pmsim.Fill{Shares: shares, Gross: round4(shares * myBid), Fee: 0}
-			tr.BookSource = "maker"
-		} else {
-			limit := 0.0
-			if cfg.UseFairLimit {
-				feeAtP := pmsim.Fee{Rate: s.FeeRate, Exp: s.FeeExp}.Of(bestAsk, 1)
-				limit = s.P - feeAtP
-				if limit <= 0 {
-					res.SkippedNoFill++
-					tr.SkipReason = "no_fill"
-					allTrades = append(allTrades, tr)
-					continue
-				}
-			}
-			fill = pmsim.Match(ob, pmsim.Buy, 0, usd, limit, pmsim.Fee{Rate: s.FeeRate, Exp: s.FeeExp})
+			at = max(at, book.Time.UnixMilli())
 		}
-		if fill.Shares < minSize || fill.Gross+fill.Fee > cash+1e-9 {
-			res.SkippedNoFill++
-			tr.SkipReason = "no_fill"
-			allTrades = append(allTrades, tr)
-			continue
-		}
+		priced = append(priced, pricedOrder{signal: s, asset: assetOf(s.Series, s.Slug), index: len(allTrades), at: at, endMs: endMs, book: ob})
+		allTrades = append(allTrades, tr)
+	}
+	sort.SliceStable(priced, func(i, j int) bool { return priced[i].at < priced[j].at })
+
+	recordFill := func(order pricedOrder, fill pmsim.Fill) {
+		s, tr := order.signal, &allTrades[order.index]
+		asset, endMs := order.asset, order.endMs
 		cost := fill.Gross + fill.Fee
 		cash -= cost
 		openCost += cost
@@ -699,7 +621,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		addReplayPnL(edgePnL, edgeBucket(s.Edge), pnl)
 		addReplayPnL(askPnL, askBucket(s.Ask), pnl)
 		addReplayPnL(dayPnL, time.UnixMilli(s.T).UTC().Format(time.DateOnly), pnl)
-		open = append(open, openPos{asset: asset, cost: cost, endMs: endMs, pnl: pnl, won: won, t: s.T})
+		open = append(open, openPos{asset: asset, cost: cost, endMs: endMs, pnl: pnl})
 		tr.Status = "filled"
 		tr.FillAvg = round4(avg)
 		tr.Slippage = round4(slip)
@@ -708,9 +630,161 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		tr.Fee = round4(fill.Fee)
 		tr.PnL = round2(pnl)
 		tr.Won = won
-		allTrades = append(allTrades, tr)
 	}
-	settleUntil(1 << 62)
+	// 预读穿价快照只决定待处理事件的时间。到该时刻才撤销冻结、入账成交，
+	// 未穿价则一直占用到期；穿价后未成交的余量立即撤销。
+	type makerEvent struct {
+		order               pricedOrder
+		at                  int64
+		budget, bid, shares float64
+		asks                []ds.BookLevel
+	}
+	var pending []makerEvent
+	var frozen float64
+	byAsset := map[string]float64{}
+	advance := func(now int64) {
+		sort.SliceStable(pending, func(i, j int) bool { return pending[i].at < pending[j].at })
+		// 同一快照同一方向的可见深度只能用一次。按挂单先后估算，真实队列未知。
+		type quote struct {
+			token   string
+			outcome int
+			at      int64
+		}
+		remaining := map[quote][]ds.BookLevel{}
+		for len(pending) > 0 && pending[0].at <= now {
+			e := pending[0]
+			pending = pending[1:]
+			settleUntil(e.at)
+			frozen -= e.budget
+			byAsset[e.order.asset] -= e.budget
+			s := e.order.signal
+			key := quote{s.Token0, s.Outcome, e.at}
+			if _, ok := remaining[key]; !ok {
+				remaining[key] = append([]ds.BookLevel(nil), e.asks...)
+			}
+			asks := remaining[key]
+			fill := pmsim.Match(ds.Book{Asks: asks}, pmsim.Buy, e.shares, 0, e.bid, pmsim.Fee{})
+			if fill.Shares <= 0 {
+				res.SkippedNoFill++
+				allTrades[e.order.index].SkipReason = "no_fill"
+				continue
+			}
+			for i, j := 0, 0; i < len(asks) && j < len(fill.Levels); i++ {
+				if asks[i].Size > 0 {
+					asks[i].Size -= fill.Levels[j].Size
+					j++
+				}
+			}
+			// 被动成交按自己的挂价，允许合法挂单只成交一部分。
+			fill.Gross = round4(fill.Shares * e.bid)
+			recordFill(e.order, fill)
+		}
+		settleUntil(now)
+	}
+	for _, order := range priced {
+		advance(order.at)
+		s, ob, asset := order.signal, order.book, order.asset
+		tr := &allTrades[order.index]
+		overCap := func(cost float64) bool {
+			if cfg.MaxAssetUSD > 0 && assetOpenCost(asset)+byAsset[asset]+cost > cfg.MaxAssetUSD+1e-9 {
+				res.SkippedRisk++
+				tr.SkipReason = "risk_cap"
+				return true
+			}
+			return false
+		}
+		bestAsk := ob.Asks[0].Price
+		// 仓位计算
+		curEquity := cash + openCost
+		usd := pmstrat.SizeUSD(curEquity, s.P, bestAsk, s.FeeRate, pmstrat.SizingConfig{
+			Mode: cfg.Sizing, FixedUSD: cfg.OrderUSD, KellyFrac: cfg.KellyFrac, MinUSD: 5,
+		})
+		if usd <= 0 {
+			res.SkippedNoFill++
+			tr.SkipReason = "no_fill"
+			continue
+		}
+		minSize := s.MinSize
+		if minSize <= 0 {
+			minSize = 5
+		}
+		if cfg.ExecMode == "maker" {
+			// Maker 被动挂单（0 手续费）：挂在本方买一 + MakerOffset（不超过卖一减 1¢ 且不超公允价），
+			// 首次穿价仅按可见卖盘估算部分成交。
+			if len(ob.Bids) == 0 || feed.BooksInRange == nil {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				continue
+			}
+			myBid := ob.Bids[0].Price + cfg.MakerOffset
+			if myBid >= bestAsk {
+				myBid = bestAsk - 0.01
+			}
+			if cfg.UseFairLimit && myBid > s.P-cfg.MinEdge {
+				myBid = s.P - cfg.MinEdge
+			}
+			myBid = math.Floor(myBid*100) / 100
+			if myBid <= 0.01 || myBid >= 0.99 {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				continue
+			}
+			shares := math.Floor(usd/myBid*100+1e-9) / 100
+			budget := round4(shares * myBid)
+			if shares < minSize || budget > cash-frozen+1e-9 {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				continue
+			}
+			if overCap(budget) {
+				continue
+			}
+			e := makerEvent{order: order, at: order.endMs, budget: budget, bid: myBid, shares: shares}
+			fromMs := order.at + 1
+			if fromMs < order.endMs {
+				snaps, err := feed.BooksInRange(s.Token0, fromMs, order.endMs-1)
+				if err != nil {
+					return ReplaySummary{}, fmt.Errorf("读取信号 %d 的 Maker 盘口序列: %w", s.ID, err)
+				}
+				for _, sn := range snaps {
+					at := sn.Time.UnixMilli()
+					if at < fromMs || at >= order.endMs {
+						continue
+					}
+					asks := pmsim.OutcomeBook(sn, s.Outcome).Asks
+					if len(asks) > 0 && asks[0].Price <= myBid+1e-9 {
+						e.at, e.asks = at, asks
+						break
+					}
+				}
+			}
+			frozen += budget
+			byAsset[asset] += budget
+			pending = append(pending, e)
+			tr.BookSource = "maker"
+			continue
+		}
+		limit := 0.0
+		if cfg.UseFairLimit {
+			feeAtP := pmsim.Fee{Rate: s.FeeRate, Exp: s.FeeExp}.Of(bestAsk, 1)
+			limit = s.P - feeAtP
+			if limit <= 0 {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				continue
+			}
+		}
+		fill := pmsim.Match(ob, pmsim.Buy, 0, usd, limit, pmsim.Fee{Rate: s.FeeRate, Exp: s.FeeExp})
+		if fill.Shares < minSize || fill.Gross+fill.Fee > cash+1e-9 {
+			res.SkippedNoFill++
+			tr.SkipReason = "no_fill"
+			continue
+		}
+		if !overCap(fill.Gross + fill.Fee) {
+			recordFill(order, fill)
+		}
+	}
+	advance(1 << 62)
 
 	res.FinalEquity = round2(cash)
 	res.NetPnL = round2(cash - cfg.InitialCash)

@@ -116,13 +116,13 @@ export type PMOrder = {
 }
 export type PMPosition = {
   conditionId: string; slug: string; question: string; token: string; outcome: number; outcomeName: string
-  shares: number; cost: number; end: string; settled: boolean; payout?: number; mark?: number
+  shares: number; cost: number; end: string; settled: boolean; payout?: number; mark: number | null; markTime?: string
 }
 export type PMSimAccount = { id: number; name: string; cash: number; params: PMSimParams; note: string; createdAt: string }
 export type PMAccountView = {
   account: PMSimAccount
   state: { cash: number; positions: PMPosition[] | null; realized: number; fees: number; volume: number; orders: number }
-  equity: number; unrealized: number; orders: PMOrder[] | null; globalHalt: boolean
+  equity: number | null; unrealized: number | null; orders: PMOrder[] | null; globalHalt: boolean
 }
 export type PMOrderReq = {
   account: number; slug: string; conditionId?: string; outcome: number; side: 'buy' | 'sell'

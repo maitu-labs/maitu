@@ -243,7 +243,7 @@ func TestEvaluateAndReplay(t *testing.T) {
 	// Maker 模式测试（0 手续费，需后续快照卖一穿越我方买一）
 	feed.BooksInRange = func(tok string, fromMs, toMs int64) ([]ds.Book, error) {
 		if tok == "t1" {
-			return []ds.Book{{Bids: []ds.BookLevel{{Price: 0.50, Size: 50}}, Asks: []ds.BookLevel{{Price: 0.52, Size: 50}}}}, nil
+			return []ds.Book{{Time: time.UnixMilli(fromMs + 1), Bids: []ds.BookLevel{{Price: 0.50, Size: 50}}, Asks: []ds.BookLevel{{Price: 0.52, Size: 50}}}}, nil
 		}
 		return nil, nil
 	}
@@ -262,5 +262,84 @@ func TestEvaluateAndReplay(t *testing.T) {
 	}
 	if len(mrep.Replay.ByEdge) != 1 || mrep.Replay.ByEdge[0].NetPnL != mrep.Replay.NetPnL {
 		t.Fatalf("maker attribution %+v", mrep.Replay.ByEdge)
+	}
+}
+
+func TestReplayCostAfterDepth(t *testing.T) {
+	s := Signal{T: 1_700_000_000_000, EndT: 1_700_000_060, Token0: "up", P: .7, Ask: .5, Edge: .2, Winner: 0, FeeRate: .05}
+	for _, tc := range []struct {
+		size, cap float64
+		executed  int
+	}{{40, 20, 0}, {40, 20.5, 1}, {10, 6, 1}} {
+		cfg := DefaultConfig()
+		cfg.MaxAssetUSD = tc.cap
+		feed := &Feed{NextBook: func(string, int64, int64) (ds.Book, bool, error) {
+			return ds.Book{Asks: []ds.BookLevel{{Price: .5, Size: tc.size}}}, true, nil
+		}}
+		r := requireEvaluation(t, []Signal{s}, cfg, feed).Replay
+		if r.Executed != tc.executed || r.SkippedRisk != 1-tc.executed {
+			t.Errorf("size %g cap %g: %+v", tc.size, tc.cap, r)
+		}
+	}
+}
+
+func TestMakerBudgetAndDepth(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	var signals []Signal
+	for i, token := range []string{"a", "b", "c"} {
+		at := base + []int64{0, 10_000, 60_000}[i]
+		signals = append(signals, Signal{ID: int64(i + 1), T: at, Cond: token, Token0: token, Series: "btc-up-or-down-5m", EndT: at/1000 + 60, P: .7, Ask: .55, Edge: .15, Winner: 0})
+	}
+	cfg := DefaultConfig()
+	cfg.ExecMode = "maker"
+	cfg.MaxAssetUSD = 20
+	feed := &Feed{NextBook: func(_ string, at, _ int64) (ds.Book, bool, error) {
+		return ds.Book{Time: time.UnixMilli(at), Bids: []ds.BookLevel{{Price: .5, Size: 40}}, Asks: []ds.BookLevel{{Price: .55, Size: 40}}}, true, nil
+	},
+		BooksInRange: func(token string, from, _ int64) ([]ds.Book, error) {
+			if token == "a" {
+				return nil, nil
+			}
+			return []ds.Book{{Time: time.UnixMilli(from + 100), Asks: []ds.BookLevel{{Price: .49, Size: 1}, {Price: .51, Size: 40}}}}, nil
+		}}
+	r := requireEvaluation(t, signals, cfg, feed).Replay
+	if len(r.Trades) != 3 || r.Trades[1].SkipReason != "risk_cap" || r.Trades[0].ID != 3 || r.Trades[0].Shares != 1 || r.SkippedRisk != 1 || r.SkippedNoFill != 1 || r.Executed != 1 || r.TotalGross != .5 || r.FinalEquity != 1000.5 {
+		t.Errorf("replay: %+v", r)
+	}
+	cfg.MaxAssetUSD = 0
+	// 仓位函数限制单笔不超过权益的一半，再挂一笔未穿价委托占满另一半。
+	cfg.InitialCash = 20
+	another := signals[0]
+	another.ID, another.Cond = 4, "another"
+	r = requireEvaluation(t, append([]Signal{another}, signals...), cfg, feed).Replay
+	if r.Executed != 1 || r.FinalEquity != 20.5 {
+		t.Errorf("cash: %+v", r)
+	}
+}
+
+func TestMakerSharedDepthAndRelease(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	cfg := DefaultConfig()
+	cfg.ExecMode = "maker"
+	cfg.FirstPerMarket = false
+	cfg.MaxAssetUSD = 41
+	s := Signal{ID: 1, T: base, Cond: "a", Token0: "a", P: .7, Ask: .55, Edge: .15, EndT: base/1000 + 60}
+	second, third := s, s
+	second.ID, second.T = 2, base+1000
+	third.ID, third.T, third.Token0 = 3, base+10000, "b"
+	feed := &Feed{
+		NextBook: func(_ string, at, _ int64) (ds.Book, bool, error) {
+			return ds.Book{Time: time.UnixMilli(at), Bids: []ds.BookLevel{{Price: .5, Size: 100}}, Asks: []ds.BookLevel{{Price: .55, Size: 100}}}, true, nil
+		},
+		BooksInRange: func(token string, from, _ int64) ([]ds.Book, error) {
+			at, size := base+5000, 2.
+			if token == "b" {
+				at, size = from+1, 40
+			}
+			return []ds.Book{{Time: time.UnixMilli(at), Asks: []ds.BookLevel{{Price: .5, Size: size}}}}, nil
+		}}
+	r := requireEvaluation(t, []Signal{s, second, third}, cfg, feed).Replay
+	if r.Executed != 2 || r.SkippedNoFill != 1 || r.TotalGross != 21 || r.FinalEquity != 1021 {
+		t.Fatalf("shared depth and released budget: %+v", r)
 	}
 }
