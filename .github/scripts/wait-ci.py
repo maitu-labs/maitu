@@ -1,4 +1,4 @@
-"""只等待当前 main 提交的 CI。重跑沿用相同 SHA，支持在 main 手工补跑。"""
+"""只等待产生镜像的那次 main 提交的 CI。重跑沿用相同 SHA，支持在 main 手工补跑。"""
 import json
 import os
 import subprocess
@@ -15,7 +15,7 @@ def conclusion(runs, repo, sha):
 
 
 if __name__ == "__main__":
-    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["CI_SHA"]
     endpoint = f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&branch=main"
     while True:  # job 自身有截止时间
         data = json.loads(subprocess.check_output(["gh", "api", endpoint]))
@@ -25,4 +25,4 @@ if __name__ == "__main__":
         if state != "pending":
             raise SystemExit(f"CI {sha} 为 {state}。请重新运行该提交的 CI，成功后重跑失败任务。")
         print(f"等待 CI {sha}", flush=True)
-        time.sleep(15)
+        time.sleep(5)

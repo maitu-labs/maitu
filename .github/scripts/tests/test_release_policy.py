@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 RELEASE = (ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
@@ -22,8 +23,18 @@ class ReleasePolicy(unittest.TestCase):
         for override in (dict(head_sha="xyz"), dict(head_branch="other"), dict(event="pull_request"),
                          dict(head_repository={"full_name": "fork/b"})):
             self.assertEqual(state([run | override], "a/b", "abc"), "missing")
+        self.assertEqual(state([run | dict(status="in_progress")], "a/b", "abc"), "pending")
+        self.assertEqual(state([run | dict(event="workflow_dispatch")], "a/b", "abc"), "success")
         for value in ("success", "failure", "cancelled"):
             self.assertEqual(state([run | dict(conclusion=value)], "a/b", "abc"), value)
+
+    def test_gate_checks_built_commit_even_if_main_has_advanced(self):
+        run = dict(head_sha="built", head_branch="main", head_repository={"full_name": "a/b"},
+                   status="completed", event="push", conclusion="success")
+        with patch.dict(os.environ, GITHUB_REPOSITORY="a/b", GITHUB_SHA="newer", CI_SHA="built"), \
+                patch("subprocess.check_output", return_value=json.dumps({"workflow_runs": [run]})) as api:
+            runpy.run_path(str(ROOT / ".github/scripts/wait-ci.py"), run_name="__main__")
+            self.assertIn("head_sha=built&branch=main", api.call_args.args[0][-1])
 
     def test_plugin_skip_not_hidden_by_subtest(self):
         module = runpy.run_path(str(ROOT / ".github/scripts/race-report.py"))
@@ -50,7 +61,12 @@ class ReleasePolicy(unittest.TestCase):
 
     def test_gates(self):
         self.assertIn("uses: ./.github/workflows/ci.yml", RELEASE)
-        self.assertIn("wait-ci.py", DUCK)
+        deploy = (ROOT / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        gate = deploy.split("      - name: Deploy over SSH")[0].split("      - name: ")[-1]
+        self.assertIn("if: github.event_name == 'workflow_run'", gate)
+        self.assertIn("CI_SHA: ${{ github.event.workflow_run.head_sha }}", gate)
+        self.assertIn("run: python3 .github/scripts/wait-ci.py", gate)
+        self.assertNotIn("wait-ci.py", DUCK)
         self.assertIn("needs: [version, build-binaries, verify-go", RELEASE)
 
     def test_smoke_digest(self):
