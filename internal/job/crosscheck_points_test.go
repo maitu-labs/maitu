@@ -38,10 +38,14 @@ func (s *refExtStocks) Bars(ctx context.Context, code, from, to string) ([]ds.St
 	if s.taken == nil {
 		s.taken = map[string][]ds.StockExt{}
 	}
+	var rows []ds.StockExt
 	for _, e := range s.ext[code] {
 		if e.Date >= from && (to == "" || e.Date <= to) {
-			s.taken[code] = append(s.taken[code], e)
+			rows = append(rows, e)
 		}
+	}
+	if !ds.ReturnRequestExt(ctx, rows) {
+		s.taken[code] = append(s.taken[code], rows...)
 	}
 	return out, nil
 }

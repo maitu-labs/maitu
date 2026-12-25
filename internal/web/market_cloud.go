@@ -36,7 +36,7 @@ const (
 )
 
 // cloudFields 是个股数组每一列的含义（接口里一并返回，前端按名取列）。
-var cloudFields = []string{"code", "name", "pct", "price", "amount", "mv", "floatMv", "amp"}
+var cloudFields = []string{"code", "name", "pct", "price", "amount", "mv", "floatMv", "amp", "sharesPending"}
 
 // cloudScope 是云图左栏的一个范围。
 type cloudScope struct {
@@ -308,7 +308,7 @@ func sortCloudNodes(nodes []*cloudNode) {
 	})
 }
 
-// cloudStockRow 把一只股票压成数组：[代码, 名称, 涨跌(小数，停牌为 null), 现价, 成交额(元), 总市值(元), 流通市值(元), 振幅(小数)]。
+// cloudStockRow 把一只股票压成数组：[代码, 名称, 涨跌(小数，停牌为 null), 现价, 成交额(元), 总市值(元), 流通市值(元), 振幅(小数), 股本待核(1/0)]。
 // 没有的数值写 null（不用 0 冒充）。
 func cloudStockRow(code, name string, st job.HomeStock) []any {
 	var pct, amp, mv, fmv any
@@ -328,7 +328,11 @@ func cloudStockRow(code, name string, st job.HomeStock) []any {
 	if price <= 0 {
 		price = st.PreClose
 	}
-	return []any{code, name, pct, roundTo(price, 3), math.Round(st.Amount), mv, fmv, amp}
+	pending := 0
+	if st.SharesPending {
+		pending = 1
+	}
+	return []any{code, name, pct, roundTo(price, 3), math.Round(st.Amount), mv, fmv, amp, pending}
 }
 
 // ---- 状态与缓存 ----
@@ -492,7 +496,7 @@ func codeSetStamp(set map[string]bool) string {
 }
 
 // cloudKeepers 返回每个范围的过滤函数与状态（指数名单缺失时 available=false）。
-func (s *Server) cloudKeepers(ctx context.Context, mine map[string]bool) (map[string]func(string, job.HomeStock) bool, map[string]cloudScopeView, string) {
+func cloudKeepers(members map[string]job.CloudMembers, mine map[string]bool) (map[string]func(string, job.HomeStock) bool, map[string]cloudScopeView, string) {
 	keep := map[string]func(string, job.HomeStock) bool{}
 	views := map[string]cloudScopeView{}
 	var stamp []string
@@ -501,9 +505,9 @@ func (s *Server) cloudKeepers(ctx context.Context, mine map[string]bool) (map[st
 		key := sc.Key
 		switch {
 		case sc.Index != "":
-			set, meta, err := s.store.IndexMembers(ctx, sc.Index)
+			set, meta := members[sc.Index].Codes, members[sc.Index].Meta
 			stamp = append(stamp, fmt.Sprintf("%s:%d", sc.Index, meta.UpdatedAt))
-			if err != nil || len(set) == 0 {
+			if len(set) == 0 {
 				v.Available = false
 				v.Reason = indexScopeReason(meta)
 				break
@@ -564,7 +568,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		top = v
 	}
 	cs := s.cloudState()
-	cs.syncer.EnsureFresh(ctx, s.goBackground)
+	members := cs.syncer.EnsureFresh(ctx, s.goBackground)
 
 	st := s.home.market.Status()
 	base := map[string]any{"scope": scopeKey, "size": size, "fields": cloudFields, "groups": []any{}, "scanning": st.Scanning, "fix": ""}
@@ -589,7 +593,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	// v7 W1：自选与持仓在任何范围下都要读——左栏那一行要显示它的涨跌与只数。以前只在 scope=mine 时读，
 	// 其他范围下传进 cloudKeepers 的是空集，左栏就写成“没有自选”（12-21 主实例 10 只自选、5 只持仓）。
 	mine := s.mineStockCodes(ctx)
-	keepers, views, idxStamp := s.cloudKeepers(ctx, mine)
+	keepers, views, idxStamp := cloudKeepers(members, mine)
 	// 市值还会不会变多：估值刚写入过，或首次初始化的估值阶段没做完。页面据此决定要不要接着重取；
 	// 初始化暂停着也算，否则点“继续”之后，暂停时打开的页面不会再来取。
 	capsFilling := snap.LacksCaps() && (st.CapsPending || s.domainFilling(ctx, job.HealthDomainValuation, "valuation") ||
@@ -716,7 +720,7 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 const cloudTopMax = 50
 
 // cloudTopFields 是 top=N 时个股数组的列（小图不用流通市值与振幅）。
-var cloudTopFields = []string{"code", "name", "pct", "price", "amount", "mv"}
+var cloudTopFields = []string{"code", "name", "pct", "price", "amount", "mv", "sharesPending"}
 
 // trimCloudStocks 每个二级行业只留面积最大的前 top 只（行已按面积降序），并去掉小图用不到的列。
 // 行业的只数、成交额、涨跌家数仍是全部成分的。

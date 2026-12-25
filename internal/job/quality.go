@@ -447,7 +447,7 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 		if len(local) < 2 {
 			continue
 		}
-		sb, err := src.Bars(ctx, code, from, "")
+		sb, ext, err := ds.BarsWithExt(ctx, src, code, from, "")
 		if err != nil {
 			fails++
 			r.logf("✗ %s：%v", code, err)
@@ -476,24 +476,7 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 		case exRight:
 			r.logf("%s：缺口期间有除权，跳过（需人工处理）", code)
 		default:
-			// 先存同批拉到的开高低与成交，再插日线：不留下“只有收盘价”的日线。
-			ext := r.takeExt(ctx)
-			if ec, ok := src.(ds.ExtCollector); ok && !r.isRuntimeStock(ctx, src.Name()) {
-				// T2 参考源不在运行时的个股数据源里，takeExt 取不到它顺带记下的扩展字段，这里单独取。
-				for c, rows := range ec.TakeExt() {
-					if ext == nil {
-						ext = map[string][]ds.StockExt{}
-					}
-					ext[c] = append(ext[c], rows...)
-				}
-			}
-			if len(ext) > 0 {
-				if err := r.store.SaveStockExt(ctx, ext); err != nil {
-					r.keepExt(ext)
-					return total, err
-				}
-			}
-			n, err := r.store.InsertMissingBars(ctx, code, src.Name(), add)
+			n, err := r.store.InsertMissingBars(ctx, code, src.Name(), add, ext)
 			if err != nil {
 				return total, err
 			}
@@ -529,13 +512,4 @@ func (r *Runner) referenceStockSources(ctx context.Context) []ds.StockSource {
 		}
 	}
 	return out
-}
-
-func (r *Runner) isRuntimeStock(ctx context.Context, name string) bool {
-	for _, s := range r.runtime(ctx).stocks {
-		if s.Name() == name {
-			return true
-		}
-	}
-	return false
 }

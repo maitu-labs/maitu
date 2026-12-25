@@ -168,3 +168,36 @@ func (s *Store) IntlWatched(ctx context.Context, kind string) ([]StockWatch, err
 	}
 	return out, rows.Err()
 }
+
+// MineStockCodes 合并自选、目标组合和模拟账户已成交净持仓。三路独立，读失败只跳过该来源。
+// 同一股票在不同账户的数量不能相抵，待成交委托不算持仓。
+func (s *Store) MineStockCodes(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	for _, query := range []string{
+		`SELECT code FROM stock_watch WHERE kind='stock'`,
+		`SELECT i.code FROM portfolio_item i JOIN portfolio p ON p.id=i.portfolio_id WHERE i.kind='stock'`,
+		`SELECT o.code FROM sim_order o JOIN sim_account a ON a.id=o.account_id
+		 WHERE o.kind='stock' AND o.status='filled' GROUP BY o.account_id, o.code
+		 HAVING SUM(CASE o.side WHEN 'buy' THEN o.qty WHEN 'sell' THEN -o.qty ELSE 0 END)>0`,
+	} {
+		rows, err := s.readDB.QueryContext(ctx, query)
+		if err != nil {
+			continue
+		}
+		var codes []string
+		for rows.Next() {
+			var code string
+			if err = rows.Scan(&code); err != nil {
+				break
+			}
+			codes = append(codes, code)
+		}
+		rows.Close()
+		if err == nil && rows.Err() == nil {
+			for _, code := range codes {
+				out[code] = true
+			}
+		}
+	}
+	return out
+}

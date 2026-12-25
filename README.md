@@ -49,12 +49,21 @@ sleep 5; sudo cat data/setup-token
 <details>
 <summary><b>不用 Docker：直接运行单个程序文件</b></summary>
 
-从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以 Linux 为例，ARM 机器把 `linux_amd64` 换成 `linux_arm64`：
+从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以下示例用于有来源证明的正式版，需先登录 GitHub CLI（`gh`）。在空目录放好同一版的两个下载文件，按实际版本修改 `version`。Linux ARM 机器把 `linux_amd64` 换成 `linux_arm64`。校验和能发现文件损坏，来源证明还会核对仓库、main 发布工作流和版本对应的提交。老版本没有证明，无法完成这一步。
 
 ```bash
-sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf mt_*_linux_amd64.tar.gz
-./mt serve
+(
+  set -eu
+  version=v1.0.1
+  archive="mt_${version}_linux_amd64.tar.gz"
+  repo=maitu-labs/maitu
+  sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
+  test -n "$sha"
+  awk -v f="$archive" '$2 == f { print }' SHA256SUMS.txt | sha256sum -c -
+  gh attestation verify "$archive" --repo "$repo" --signer-workflow "$repo/.github/workflows/build-release.yml" --source-ref refs/heads/main --source-digest "$sha"
+  tar -xzf "$archive"
+  ./mt serve
+)
 ```
 
 浏览器打开 <http://127.0.0.1:8080>。在本机直接访问不需要初始化令牌。数据存在当前目录的 `data/` 里。
@@ -243,7 +252,9 @@ sleep 5; sudo cat data/setup-token
 
 **能用来实盘交易吗？** 不能。没有接任何券商，所有下单都是模拟。
 
-**有问题或建议去哪里说？** 点 ⚙ 菜单底部的“反馈问题”，会打开 GitHub 的填写页面，需要 GitHub 账号。只自动带上版本号，其他内容由你自己写。那里的内容是公开的，不要写口令、密钥和真实持仓。
+**怎么检查数据库、配置和网络？** 在程序目录里运行 `./mt doctor`，Docker 安装运行 `docker exec maitu /usr/local/bin/mt doctor`。只想检查本机，可以在命令末尾加 `-offline`，跳过网络探测。
+
+**有问题或建议去哪里说？** 点 ⚙ 菜单底部的“反馈问题”，会打开 GitHub 的填写页面，需要 GitHub 账号。只自动带上版本号。需要排查时，可点同一菜单里的“复制诊断信息”，检查后自行粘贴版本、数据库大小、异常项和最近的错误摘要。那里的内容是公开的，不要写口令、密钥和真实持仓。
 
 **数据会传到外面吗？** 程序没有统计和上报。它只会访问数据源、你自己配置的 AI 服务和机器人，以及检查和安装插件时访问 GitHub。用 AI 时，相关的行情、资讯和你的持仓、笔记可能会作为上下文发给那个 AI 服务。
 

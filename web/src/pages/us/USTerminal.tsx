@@ -24,7 +24,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import { stepItem, stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
-import { US_CHINA, US_ETFS, US_INDICES, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
+import { US_CHINA, US_ETFS, US_INDICES, mergeUSQuote, usDigits, usQuoteStatus, usSourceLabel, usTrading, type USRef } from '../watch/usWatchModel'
 import { rememberUSCode } from '../watch/usTarget'
 import { parseUSPeriod, US_PERIODS, USChart, type USPeriod } from './USCharts'
 import { USReadbar } from './USReadbar'
@@ -100,17 +100,18 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
   const searching = q.trim() !== ''
 
   // 实时报价：一条推流连接里的 us:quote:{代码}
-  const [quotes, setQuotes] = useState<Record<string, USQuote>>(() => (initial.quote ? { [code]: initial.quote } : {}))
-  useEffect(() => { if (initial.quote) setQuotes((prev) => ({ ...prev, [code]: initial.quote! })) }, [code, initial.quote])
+  const initialQuote = initial.quote?.symbol === code ? initial.quote : undefined
+  const [quotes, setQuotes] = useState<Record<string, USQuote>>(() => mergeUSQuote({}, initialQuote))
+  useEffect(() => { setQuotes(prev => mergeUSQuote(prev, initialQuote)) }, [initialQuote])
   const topics = useMemo(() => usQuoteTopics(code, groupRefs.map((r) => r.code), RAIL_CODES), [code, groupRefs])
   useLiveStream<{ us_quote: USQuote }>(topics, {
-    us_quote: (u) => setQuotes((prev) => (prev[u.symbol]?.ts === u.ts && prev[u.symbol]?.price === u.price ? prev : { ...prev, [u.symbol]: u })),
+    us_quote: (u) => setQuotes(prev => mergeUSQuote(prev, u)),
   }, async () => {
     const r = await api.securityUS(code)
-    return r.quote ? { us_quote: r.quote } : {}
+    return r.quote?.symbol === code ? { us_quote: r.quote } : {}
   }, { fallbackMs: 15_000 })
   // 换股票后第一帧 quotes 里还没有新代码（下面的副作用才写进去）：先用状态接口带回来的报价，报价统计那一行不会闪掉一帧
-  const quote = quotes[code] ?? (initial.quote && initial.quote.symbol === code ? initial.quote : null)
+  const quote = quotes[code] ?? initialQuote ?? null
   useEffect(() => { rememberUSCode(code) }, [code])
 
   // 自选增删
@@ -221,7 +222,7 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const [technical, setTechnical] = useTechnicalSettings()
-  const trading = !!initial.today.trading || quote?.session === 'regular'
+  const trading = usTrading(initial.today, quote)
 
   // v7（12-21 主人反馈）：告诉 AI 副驾当前是哪只美股、看的周期和图上开着的指标；名称、现价由服务端自己查。
   const indicatorKey = technicalIndicatorTags(technical).join(',')

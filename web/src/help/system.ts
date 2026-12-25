@@ -45,7 +45,7 @@ export const SYSTEM_HELP: Record<string, HelpEntry> = {
     terms: ['newsImportance', 'mineRelated'],
   },
   // v4 P16：数据健康与插件页的面板 ⓘ。
-  // v5 W10（设计稿 06）：数据健康首屏的异常表与底部“高级维护”。
+  // v5 W10（设计稿 06）：数据健康首屏的异常表与页头“高级维护”。
   'anomaly-table': {
     title: '异常数据',
     what: '落后、缺失、不完整或数值对不上的数据项，一行一项：状态、缺口与原因、影响哪些结论、一键修复。',
@@ -112,7 +112,7 @@ export const SYSTEM_PAGES: Record<string, PageHelpEntry> = {
     steps: [
       '首屏的异常表一行一项：状态、缺口与原因、影响哪些结论；悬停原因可以看原始错误。',
       '点每行的修复按钮，或页头“修复全部”按顺序逐项修；进度在下方任务行里，日志默认折叠。',
-      '正常的项折叠成一行；手动回填、换数据源、多源核对在底部“高级维护”里。',
+      '正常项收在一行里，点开看明细。点页头“高级维护”可查看最近任务、补数据或切换来源。',
     ],
     blocks: ['anomaly-table', 'health-fix', 'job-log', 'advanced-maint'],
   },

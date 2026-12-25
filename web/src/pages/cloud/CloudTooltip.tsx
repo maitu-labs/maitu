@@ -170,9 +170,9 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         </div>
       </header>
       <div className="cloud-tip-meta">
-        总市值 {stock.mv != null ? moneyText(stock.mv) : '缺估值'} · 成交额 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
+        总市值 {stock.mv != null ? moneyText(stock.mv) : stock.sharesPending ? '股本待核' : '缺估值'} · 成交额 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
       </div>
-      {stock.approx && <p className="cloud-tip-note">缺{stock.mv == null ? '总市值' : '所选口径的数值'}，面积按成交额折算</p>}
+      {stock.approx && <p className="cloud-tip-note">{stock.sharesPending ? '昨收与历史收盘价差异较大' : stock.mv == null ? '缺总市值' : '缺所选口径的数值'}，面积按成交额折算</p>}
       {parts.kline && (
       <div className="cloud-tip-k" data-cloud-tip-kline="">
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>

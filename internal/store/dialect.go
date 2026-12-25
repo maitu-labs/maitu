@@ -88,20 +88,6 @@ func isActiveMarketStock(code string) bool {
 	return strings.Contains(activeMarketStockPrefixes3, "'"+code[:3]+"'") || strings.Contains(activeMarketStockPrefixes2, "'"+code[:2]+"'")
 }
 
-// sqlStddevSampOver 返回窗口内样本标准差（n<2 时为 NULL）。over 为完整的 "OVER (...)" 子句。
-// SQLite 没有 STDDEV_SAMP，用 Σx²、Σx、n 计算并在开方前夹到 0，避免浮点抵消出现负数。
-func sqlStddevSampOver(expr, over string) string {
-	if duckDialect() {
-		return "STDDEV_SAMP(" + expr + ")\n\t\t\t\t" + over
-	}
-	x := "(" + expr + ")"
-	n := "COUNT(" + x + ") " + over
-	sum := "SUM(" + x + ") " + over
-	sumSq := "SUM(" + x + "*" + x + ") " + over
-	return "(CASE WHEN " + n + " > 1 THEN SQRT(MAX(0.0, (" + sumSq + " - " + sum + " * " + sum + " / " + n +
-		") / (" + n + " - 1.0))) END)"
-}
-
 // sqlVarPopFilter 返回带 FILTER 的总体方差聚合；filter 为 FILTER 内的条件（不含 WHERE）。
 // SQLite 用 E[x²]-E[x]² 计算，调用方负责把可能的微小负数夹到 0。
 func sqlVarPopFilter(expr, filter string) string {

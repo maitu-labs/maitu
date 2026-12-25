@@ -4,6 +4,11 @@ import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorH
 import { SCREENER_INIT } from './screenerFilters.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS, QUEUED_TIMEOUT_MS } from './api/timeouts.ts'
 
+test('多因子回测按北京日历减三年，闰日回退到二月末', () => {
+  assert.equal(defaultMultiFactorSpec(new Date('2026-12-23T17:00:00Z')).from, '2023-12-24')
+  assert.equal(defaultMultiFactorSpec(new Date('2024-02-29T10:00:00Z')).from, '2021-02-28')
+})
+
 test('多因子默认方案与权重清洗', () => {
   const spec = defaultMultiFactorSpec(new Date('2026-12-05T00:00:00Z'))
   assert.equal(spec.from, '2023-12-05')

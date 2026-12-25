@@ -1,0 +1,12 @@
+/* 点结论打开的判断规则 */
+.strat-rule { display: grid; gap: 14px; font-size: 13px; line-height: 1.5; }
+.strat-rule p { margin: 0; color: var(--ink-3); }
+.strat-rule-checks { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.strat-rule-checks li { display: flex; gap: 10px; }
+.strat-rule-checks li > b { flex: none; width: 3.5em; color: var(--ink-3); font-weight: 600; }
+.strat-rule-checks li[data-state="no"] > b { color: var(--warn); }
+.strat-rule-checks small { display: block; color: var(--ink-3); font-size: 12px; }
+.strat-rule-levels { display: grid; gap: 6px; margin: 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.strat-rule-levels > div { display: flex; gap: 10px; }
+.strat-rule-levels dt { flex: none; width: 4.5em; font-weight: 600; }
+.strat-rule-levels dd { margin: 0; color: var(--ink-2); }
