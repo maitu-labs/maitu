@@ -202,8 +202,11 @@ func TestFetchCloseAndPESharePerfRequest(t *testing.T) {
 	}
 }
 
+// 仅用于本地夹具，进程级限速和取消另有独立用例。
+func offlinePace(ctx context.Context) error { return ctx.Err() }
+
 func TestPerfCacheDoesNotKeep403(t *testing.T) {
-	var cache PerfCache
+	cache := PerfCache{pace: offlinePace}
 	now := time.Now()
 	_, err := cache.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
 		return nil, &ds.HTTPError{Status: 403}
@@ -247,6 +250,8 @@ func TestSourceUsesSharedPerfCache(t *testing.T) {
 func TestPerfCacheRetriesTransientFailures(t *testing.T) {
 	cache := PerfCache{backoff: []time.Duration{0, 0, 0}}
 	now := time.Now()
+	paced := 0
+	cache.pace = func(ctx context.Context) error { paced++; return ctx.Err() }
 	calls := 0
 	rows, err := cache.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
 		calls++
@@ -255,11 +260,11 @@ func TestPerfCacheRetriesTransientFailures(t *testing.T) {
 		}
 		return []Row{{Date: now.Format(time.DateOnly), Close: new(100.0)}}, nil
 	})
-	if err != nil || len(rows) != 1 || calls != 3 {
-		t.Fatalf("rows=%v err=%v calls=%d", rows, err, calls)
+	if err != nil || len(rows) != 1 || calls != 3 || paced != 3 {
+		t.Fatalf("rows=%v err=%v calls=%d paced=%d", rows, err, calls, paced)
 	}
 
-	blocked := PerfCache{backoff: []time.Duration{0, 0, 0}}
+	blocked := PerfCache{pace: offlinePace, backoff: []time.Duration{0, 0, 0}}
 	calls = 0
 	if _, err := blocked.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
 		calls++
@@ -268,7 +273,7 @@ func TestPerfCacheRetriesTransientFailures(t *testing.T) {
 		t.Fatalf("403 must not be retried: err=%v calls=%d", err, calls)
 	}
 
-	failing := PerfCache{backoff: []time.Duration{0, 0}}
+	failing := PerfCache{pace: offlinePace, backoff: []time.Duration{0, 0}}
 	calls = 0
 	if _, err := failing.Fetch(t.Context(), "000300", now, now, func(context.Context) ([]Row, error) {
 		calls++
@@ -320,7 +325,7 @@ func TestPerfSegmentsSplitLongRanges(t *testing.T) {
 }
 
 func TestFetchPerfSegmentsMergesAndRetriesPerSegment(t *testing.T) {
-	cache := PerfCache{backoff: []time.Duration{0, 0}}
+	cache := PerfCache{pace: offlinePace, backoff: []time.Duration{0, 0}}
 	from := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
 	calls := map[string]int{}
@@ -342,7 +347,7 @@ func TestFetchPerfSegmentsMergesAndRetriesPerSegment(t *testing.T) {
 
 // V3：同一时刻只有一个中证官网请求在途（不同指数、不同区间也一样）。
 func TestPerfCacheSerializesRequests(t *testing.T) {
-	var cache PerfCache
+	cache := PerfCache{pace: offlinePace}
 	var inFlight, peak atomic.Int32
 	var wg sync.WaitGroup
 	now := time.Now()
@@ -387,7 +392,7 @@ func TestFetchReturnsPartialHistoryOnBlockedSegment(t *testing.T) {
 }
 
 func TestPerfCacheFetchOnceDoesNotRetry(t *testing.T) {
-	cache := PerfCache{backoff: []time.Duration{0, 0, 0}}
+	cache := PerfCache{pace: offlinePace, backoff: []time.Duration{0, 0, 0}}
 	now := time.Now()
 	calls := 0
 	if _, err := cache.FetchOnce(t.Context(), "000922", now, now, func(context.Context) ([]Row, error) {

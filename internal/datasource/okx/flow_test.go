@@ -54,7 +54,7 @@ func TestTakerVolumeColumnsAndPaging(t *testing.T) {
 		return []string{"1529.5854", "1796.4524"}
 	}, &requests)
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return now }}
+	s := offlinePages(srv, func() time.Time { return now })
 	from := now.Add(-7 * 24 * time.Hour).UnixMilli()
 	pts, err := s.TakerVolume(context.Background(), "BTCUSDT", "1H", from, now.UnixMilli())
 	if err != nil {
@@ -105,7 +105,7 @@ func TestTopTraderPositionRatioOKX(t *testing.T) {
 		return []string{"0.8824742323706916"}
 	}, &requests)
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return now }}
+	s := offlinePages(srv, func() time.Time { return now })
 	pts, err := s.TopTraderPositionRatio(context.Background(), "BTCUSDT", "1h", now.Add(-24*time.Hour).UnixMilli(), now.UnixMilli())
 	if err != nil || len(pts) == 0 {
 		t.Fatalf("pts=%d err=%v", len(pts), err)

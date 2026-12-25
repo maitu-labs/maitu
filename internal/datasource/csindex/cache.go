@@ -39,6 +39,7 @@ type PerfCache struct {
 	group singleflight.Group
 	// backoff 为空时使用 perfRetryBackoff（测试注入零等待）。
 	backoff []time.Duration
+	pace    func(context.Context) error // 离线缓存测试可注入；线上统一走进程级限速
 }
 
 type perfCacheItem struct {
@@ -104,6 +105,10 @@ func (c *PerfCache) fetchCached(ctx context.Context, code string, from, to time.
 
 // fetchWithRetry 按退避表重试临时失败（超时、网络错误、5xx）；封禁与其他确定性错误直接返回。
 func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
+	pace := c.pace
+	if pace == nil {
+		pace = ds.PaceCSIndex
+	}
 	var lastErr error
 	for i, wait := range backoff {
 		if wait > 0 {
@@ -121,7 +126,7 @@ func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration,
 			return nil, errors.Join(lastErr, ctx.Err())
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, perfAttemptTimeout)
-		err := ds.PaceCSIndex(attemptCtx)
+		err := pace(attemptCtx)
 		var rows []Row
 		if err == nil {
 			rows, err = fetch(attemptCtx)
