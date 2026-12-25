@@ -58,6 +58,8 @@
 
 /* ---- 策略卡 ---- */
 .strat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+/* 有卡片展开了数字时，同一行其他卡片保持原高，不跟着拉出空白 */
+.strat-grid:has(.strat-card-more[open]) { align-items: start; }
 .strat-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: visible; }
 .strat-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .strat-card-name { margin: 0; font-size: 14px; font-weight: 600; }

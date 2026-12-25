@@ -16,6 +16,7 @@ test('每一条都满足才写“可以跟”，理由写年化差和回撤差',
   const v = strategyVerdict(item())
   assert.deepEqual([v.level, v.label, v.text, v.gap], ['follow', '可以跟', '年化比一直拿着沪深300 高 3.0 个百分点，最大回撤小 25.0 个百分点', ''])
   assert.ok(v.checks.every((c) => c.state === 'ok'))
+  assert.equal(v.checks[0].detail, '策略 +8.0%，基准 +5.0%（一直拿着沪深300）')
 })
 
 test('任何一条不满足或缺数据都不能写“可以跟”', () => {

@@ -27,7 +27,7 @@ export const MIN_TRADES = 10
 
 /** 点结论看到的规则，和下面的判断逐条对应。 */
 export const VERDICT_RULES: readonly { level: VerdictLevel; text: string }[] = [
-  { level: 'follow', text: `全部满足才写：全程年化比基准高；全程和样本外都赚钱；样本外不输基准；最大回撤不比基准大；调仓满 ${MIN_TRADES} 次；回测满 ${MIN_YEARS} 年、样本外满 ${MIN_OOS_YEARS} 年；体检全部通过；上线满次数后没有跑输。缺数据也算不满足。` },
+  { level: 'follow', text: `全部满足才写：全程年化比基准高；全程和样本外都赚钱；样本外不输基准；最大回撤不比基准大；调仓满 ${MIN_TRADES} 次；回测满 ${MIN_YEARS} 年、样本外满 ${MIN_OOS_YEARS} 年；体检全部通过；上线满 30 次后没有跑输；AI 生成的还要上线跑赢。缺数据也算不满足。` },
   { level: 'reference', text: '全程没有跑输基准，但有一条不满足或缺数据；或者年化只比基准低 0.5 个百分点以内，而最大回撤至少小三分之一。' },
   { level: 'avoid', text: '全程年化比基准低，也没有稳到上面那种程度。' },
   { level: 'none', text: '回测或体检还没算出来。' },
@@ -144,7 +144,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
     if (state !== 'ok' && gap) gaps.push(gap)
   }
 
-  add('full', '全程年化比基准高', diff >= TIE ? 'ok' : 'no', `策略 ${pct(bt.cagr)}，${join(bench, pct(bt.benchCagr))}`)
+  add('full', '全程年化比基准高', diff >= TIE ? 'ok' : 'no', `策略 ${pct(bt.cagr)}，基准 ${pct(bt.benchCagr)}（${bench}）`)
 
   const lost = bt.cagr <= 0
   if (!finite(oos)) add('earn', '全程和样本外都赚钱', lost ? 'no' : 'missing', `全程 ${pct(bt.cagr)}，缺样本外年化`, lost ? { rank: 4, text: '全程没赚钱', gap: '全程没赚钱' } : { rank: 6, text: '缺样本外的数字', gap: '缺样本外的数字' })
@@ -179,7 +179,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   const need = live?.minSamples || 30
   const matured = live?.matured ?? 0
   const settled = matured >= need ? live?.verdict : undefined
-  add('live', '上线后没有跑输', settled === 'lose' ? 'no' : 'ok',
+  add('live', `上线满 ${need} 次后没有跑输`, settled === 'lose' ? 'no' : 'ok',
     settled === 'lose' ? `上线 ${matured} 次，跑输基准` : settled === 'win' ? `上线 ${matured} 次，跑赢基准` : `上线样本 ${Math.min(matured, need)}/${need}，还少，先不计`,
     { rank: 1, text: '上线以来跑输基准', gap: '上线跑输基准' })
 
