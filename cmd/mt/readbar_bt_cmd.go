@@ -57,6 +57,10 @@ func cmdReadbarBacktest(args []string) error {
 	defer ext.CloseAll()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	// 读盘回测要用多年日线：全市场更早的历史还没补完时，本地每只只有一年多，回测出来的统计不能当结论。
+	if pending, deep, total := a.runner.HistoryPending(ctx); pending {
+		return fmt.Errorf("全市场更早的历史日线还在补（%d / %d 只已补全），补完后再回测", deep, total)
+	}
 
 	var ths []int
 	for _, s := range strings.Split(*thresholds, ",") {

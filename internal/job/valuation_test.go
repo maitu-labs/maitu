@@ -755,3 +755,49 @@ func TestInitValuationYieldIsNotAStall(t *testing.T) {
 		t.Fatalf("让路的一片应是“稍后继续”：%+v", res)
 	}
 }
+
+// 首次初始化取全市场日线时，后台先把财报文件下好：不动当前任务的进度；估值阶段到了不再重下。
+func TestFinFilesPrefetchDuringStocksPhase(t *testing.T) {
+	in, r, st, src, _ := valuationOnlyInit(t)
+	in.mu.Lock()
+	for i := range in.status.Phases {
+		if in.status.Phases[i].Key == "stocks" {
+			in.status.Phases[i].State = PhasePending
+		}
+	}
+	in.mu.Unlock()
+	// 日线阶段：等到后台把三个财报文件都下好再结束；期间任务自己的进度不能被预取改掉
+	var progress []int
+	in.run = func(ctx context.Context, key string) phaseResult {
+		if key != "stocks" {
+			return in.runPhase(ctx, key)
+		}
+		r.update(func(s *Status) { s.Phase, s.Total, s.Done, s.Current = "stocks", 7800, 1234, "stocks" })
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+			known, _ := st.FinFiles(ctx)
+			cur := r.Current()
+			progress = append(progress, cur.Total, cur.Done)
+			if len(known) == 3 {
+				break
+			}
+		}
+		return phaseResult{state: "done", detail: "stocks ok"}
+	}
+	in.step(t.Context())
+	if known, _ := st.FinFiles(t.Context()); len(known) != 3 {
+		t.Fatalf("日线阶段结束时财报应已在后台下好：%d 个", len(known))
+	}
+	for i := 0; i+1 < len(progress); i += 2 {
+		if progress[i] != 7800 || progress[i+1] != 1234 {
+			t.Fatalf("预取改动了日线任务的进度：%d / %d", progress[i+1], progress[i])
+		}
+	}
+	// 估值阶段：财报不再下，直接算完
+	downloads := len(src.downloads)
+	for range 3 {
+		in.step(t.Context())
+	}
+	if phase := phaseState(in.Status(t.Context()), "valuation"); phase.State != PhaseDone || len(src.downloads) != downloads {
+		t.Fatalf("估值阶段不该重下财报：%+v，下载 %d → %d", phase, downloads, len(src.downloads))
+	}
+}

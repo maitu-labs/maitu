@@ -100,6 +100,7 @@ type Runner struct {
 	finBlockMu    sync.Mutex
 	finBlockUntil time.Time
 	finBlockWhy   string
+	finSlot       chan struct{} // 下载财报文件的互斥名额，见 finSem
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.

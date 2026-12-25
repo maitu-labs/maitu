@@ -35,6 +35,11 @@ func portfolioInput(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	if err != nil {
 		return portfolio.Input{}, err
 	}
+	// 组合分析要用多年日线：成分里有只取了最近一年多的证券时不算，免得出一份只覆盖一年多、看上去正常的结果。
+	shallow, err := st.ShallowCodes(ctx)
+	if err != nil {
+		return portfolio.Input{}, err
+	}
 	in := portfolio.Input{Bench: map[string]float64{}}
 	for _, pt := range bench {
 		in.Calendar = append(in.Calendar, pt.Date)
@@ -47,6 +52,9 @@ func portfolioInput(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		}
 		switch it.Kind {
 		case store.SecStock, store.SecFund:
+			if shallow[it.Code] {
+				return portfolio.Input{}, fmt.Errorf("%s 更早的历史日线还没取到（本地只有最近一年多），补完后才能分析；全市场历史补完后会自动补上", a.Label)
+			}
 			bars, err := st.StockBars(ctx, it.Code, "")
 			if err != nil {
 				return portfolio.Input{}, err

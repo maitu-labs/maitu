@@ -128,8 +128,11 @@ type Initializer struct {
 	valuing  string           // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration    // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	control  int              // 每次开始、暂停、继续加 1：正在收尾的旧阶段据此知道之后又有过操作，不覆盖它
-	wake     chan struct{}
-	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
+	// 财报文件后台预取（取全市场日线时顺便下，见 startFinPrefetch）：正在下时 prefetchStop 不为 nil；下齐后 prefetched 为 true。
+	prefetchStop context.CancelFunc
+	prefetched   bool
+	wake         chan struct{}
+	yield        chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
@@ -439,6 +442,9 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
 		target = job.ID
 	}
+	if in.prefetchStop != nil {
+		in.prefetchStop() // 暂停时后台的财报预取也停
+	}
 	in.mu.Unlock()
 	if target != 0 {
 		_ = in.runner.Cancel(target) // 按任务号取消：它已经结束的话这里什么也不做
@@ -604,6 +610,9 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	in.current, in.waiting = key, ""
 	control := in.control
 	in.save(ctx)
+	if key == "stocks" {
+		in.startFinPrefetch()
+	}
 	in.mu.Unlock()
 
 	res := in.run(jobCtx, key)
@@ -662,6 +671,28 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	}
 	in.save(ctx)
 	return 0
+}
+
+// startFinPrefetch 在全市场日线第一遍开始时，后台先下个股估值要用的财报文件（约 55 个，走 HTTP，不占任务槽）。
+// 这样日线取完时财报多半已经在本地，估值阶段不用再等几分钟到十几分钟的下载。每片开始都会走到这里：
+// 正在下、或已经下齐就不再启动。调用方持有 in.mu。
+func (in *Initializer) startFinPrefetch() {
+	if in.prefetchStop != nil || in.prefetched || in.phaseSettled("valuation") {
+		return
+	}
+	ctx, stop := context.WithCancel(in.runner.life.Context())
+	in.prefetchStop = stop
+	run := func(context.Context) {
+		ok := in.runner.PrefetchFinFiles(ctx)
+		stop()
+		in.mu.Lock()
+		in.prefetchStop, in.prefetched = nil, ok
+		in.mu.Unlock()
+	}
+	if !in.runner.life.Go(run) {
+		stop()
+		in.prefetchStop = nil
+	}
 }
 
 func (in *Initializer) setWaiting(reason string) {

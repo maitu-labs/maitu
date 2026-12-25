@@ -809,7 +809,7 @@ func initPhaseDomains(phase string) []string {
 		return []string{job.HealthDomainNames}
 	case "indices":
 		return []string{job.HealthDomainCNIndices, job.HealthDomainGlobal}
-	case "stocks", "derived":
+	case "stocks", "history", "derived":
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "valuation":
 		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
