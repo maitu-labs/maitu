@@ -90,3 +90,39 @@ func TestSimFlow(t *testing.T) {
 		t.Fatalf("plan: %+v %v", plan, err)
 	}
 }
+
+func TestSimFundLimitFromLocalName(t *testing.T) {
+	ctx, st := t.Context(), openNamesStore(t)
+	hub, _ := ds.NewHub(ds.Env{}, nil, nil, nil)
+	now := time.Date(2026, 1, 9, 10, 0, 0, 0, ds.Shanghai)
+	const code = "159915"
+	if err := st.SaveNames(ctx, map[string]string{code: "创业板ETF"}, now); err != nil {
+		t.Fatal(err)
+	}
+	days := []string{"2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"}
+	var bars []ds.StockBar
+	var bench []ds.Point
+	for i, price := range []float64{2.243, 2.467, 2.221, 1.998} {
+		bars = append(bars, ds.StockBar{Date: days[i], Close: price, Mult: 1})
+		bench = append(bench, ds.Point{Date: days[i], Value: 4000})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", bench, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "mock", map[string][]ds.StockBar{code: bars}); err != nil {
+		t.Fatal(err)
+	}
+	acc := store.SimAccount{Start: days[0], Cash: 10000, Params: sim.DefaultParams()}
+	orders := []sim.Order{
+		{ID: 1, Code: code, Kind: ds.KindFund, Side: sim.Buy, Qty: 100, PlacedDate: days[0], Status: sim.StatusPending},
+		{ID: 2, Code: code, Kind: ds.KindFund, Side: sim.Sell, Qty: 100, PlacedDate: days[2], Status: sim.StatusPending},
+	}
+	in, _, _, _, err := simInputs(ctx, st, hub, market.CN, acc, orders, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := sim.Replay(in)
+	if got[0].FillDate != days[1] || got[1].FillDate != days[3] {
+		t.Fatalf("names=%v orders=%+v", in.Names, got)
+	}
+}

@@ -18,7 +18,7 @@ import { FlashCell } from '../../ui/FlashCell'
 import { EmptyState } from '../../ui/StateViews'
 import { readStorage, writeStorage } from '../../safeStorage'
 import {
-  basisBadge, basisTip, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownChange, shownPrice, sourceText, atCloseNote, atCloseTip, atCloseWhy, AT_CLOSE_TEXT, type AtCloseReason,
+  basisBadge, basisTip, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownChange, shownPrice, sourceValuation, sourceText, atCloseNote, atCloseTip, atCloseWhy, AT_CLOSE_TEXT, type AtCloseReason,
 } from './portfolioModel'
 
 const simDir = (x: number | null | undefined) => dir(x, 0.005)
@@ -166,20 +166,22 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
   const atClose = est ? atCloseNote(live.atClose ?? 0) : ''
   const cols = est ? 10 : 8
   const tradeButtons = (p: HoldingRow, lr: SimLiveRow | undefined) => {
-    const sellable = lr ? lr.sellable : p.qty
+    if (groups) return <td className="ph-trade nowrap"><button type="button" className="btn btn-ghost"
+      title="手工买卖按账户执行，切换到全部持仓后操作" onClick={() => { setGrouping('all'); writeStorage(GROUPING_KEY, 'all') }}>看整仓</button></td>
+    const sellable = lr?.sellable ?? 0
     const label = `${p.name || p.code} ${p.code}`
     return (
       <td className="ph-trade nowrap">
         <button type="button" className="btn btn-ghost" aria-label={`模拟买入 ${label}（预填右侧快捷下单）`} title="预填右侧快捷下单，不会直接提交"
           onClick={() => onTrade({ code: p.code, name: p.name, kind: p.kind, side: 'buy', sellable })}>买</button>
         <button type="button" className="btn btn-ghost" aria-label={`模拟卖出 ${label}（预填可卖数量）`} disabled={!(sellable > 0)}
-          title={sellable > 0 ? `预填可卖 ${qtyText(sellable)}，不会直接提交` : '没有可卖数量（已有待成交卖单）'}
+          title={sellable > 0 ? `预填可卖 ${qtyText(sellable)}，不会直接提交` : lr ? '没有可卖数量（已有待成交卖单）' : '暂未取得可卖数量'}
           onClick={() => onTrade({ code: p.code, name: p.name, kind: p.kind, side: 'sell', sellable })}>卖</button>
       </td>
     )
   }
   const row = (p: HoldingRow, src: string, key: string) => {
-    const lr = liveBy.get(p.code)
+    const lr = groups ? sourceValuation(liveBy.get(p.code), p.qty) : liveBy.get(p.code)
     if (est) return <LiveHoldingRow key={key} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} basis={live.basis} trade={tradeButtons(p, lr)} />
     return (
       <tr key={key}>

@@ -95,18 +95,24 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	return out, nil
 }
 
+// 落盘失败时只保留最近一次结果。使用同一版本键，轮询也能拿到刚完成的计算。
+type factorResearchFallback struct{ key, payload string }
+
 // factorResearchSaveTimeout 是落结果的时间上限。
 const factorResearchSaveTimeout = 10 * time.Second
 
 // saveFactorResearch 落下算好的结果。这时才取消（给用户的计算让路、停机）也写完：算了几十秒到几分钟，不能白算。
-// 写不进去不影响这次返回，只记日志：下次进页要重算。
+// 写不进去不影响这次返回，最近一份结果留在内存。
 func (s *Store) saveFactorResearch(ctx context.Context, q factorResearchQueryKey, payload string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), factorResearchSaveTimeout)
 	defer cancel()
 	if err := s.saveFactorResearchCache(ctx, q.version, q.key, payload); err != nil {
-		log.Printf("store: 因子研究结果没有写进缓存，下次进页要重算：%v", err)
+		s.factorFallback.Store(&factorResearchFallback{q.key, payload})
+		log.Printf("store: 因子研究结果没有写进缓存，暂存于内存：%v", err)
 	}
-	if err := s.saveFactorResearchLast(ctx, q.rangeKey, q.asOf, payload); err != nil {
+	lastCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), factorResearchSaveTimeout)
+	defer finish()
+	if err := s.saveFactorResearchLast(lastCtx, q.rangeKey, q.asOf, payload); err != nil {
 		log.Printf("store: 因子研究的上次结果没有保存：%v", err)
 	}
 }
@@ -168,7 +174,9 @@ func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (facto
 func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQueryKey) (FactorResearch, bool) {
 	// 表还没建时查询报错，按没有缓存处理；不在这里建表：建表要抢写锁，同步写库时页面会跟着等。
 	var cached string
-	if err := s.duckRead.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, q.key).Scan(&cached); err != nil {
+	if recent := s.factorFallback.Load(); recent != nil && recent.key == q.key {
+		cached = recent.payload
+	} else if err := s.duckRead.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, q.key).Scan(&cached); err != nil {
 		return FactorResearch{}, false
 	}
 	var out FactorResearch
@@ -264,20 +272,15 @@ func (s *Store) FactorResearchLastResult(ctx context.Context, from, to string) (
 	return last, true, nil
 }
 
-func (s *Store) ensureFactorResearchCache(ctx context.Context) error {
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-	_, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`)
-	return err
-}
-
-// saveFactorResearchCache 写入当前版本结果并清理旧数据版本的缓存（写锁内执行）。
+// 缓存可选，整理或同步占用写锁时直接返回计算结果。
 func (s *Store) saveFactorResearchCache(ctx context.Context, version, key, payload string) error {
-	if err := s.ensureFactorResearchCache(ctx); err != nil {
+	if !s.duckWriteMu.TryLock() {
+		return errors.New("行情库正在写入")
+	}
+	defer s.duckWriteMu.Unlock()
+	if _, err := s.duck.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_cache(cache_key VARCHAR PRIMARY KEY, payload VARCHAR, created_at TIMESTAMP)`); err != nil {
 		return err
 	}
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
 	prefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(version+"|") + "%"
 	if _, err := s.duck.ExecContext(ctx, `DELETE FROM factor_research_cache WHERE cache_key NOT LIKE ? ESCAPE '\'`, prefix); err != nil {
 		return err
