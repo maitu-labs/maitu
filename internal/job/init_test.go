@@ -1039,8 +1039,8 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	if _, err := r.RunMultiFactorBacktest(t.Context(), backtest.MultiFactorSpec{From: "2020-01-01", To: "2026-12-10", TopN: 3, Weights: map[string]float64{"momentum": 100}}); !errors.As(err, &pendingErr) {
 		t.Fatalf("历史没补完时多因子回测应说明原因：%v", err)
 	}
-	if fr, err := st.FactorResearchMonthly(t.Context(), "", ""); err != nil || fr.Sufficient || !strings.Contains(fr.Reason, "历史还在补") || len(fr.Factors) != 0 {
-		t.Fatalf("历史没补完时因子研究应写样本不足：%+v %v", fr, err)
+	if fr, err := st.FactorResearchMonthly(t.Context(), "", ""); !IsHistoryPending(err) || len(fr.Factors) != 0 {
+		t.Fatalf("历史没补完时因子研究的取数应返回“历史还在补”：%+v %v", fr, err)
 	}
 
 	// —— 第二天盘中开始第二遍（目标日还是前一天），每片只来得及补 1 只 ——

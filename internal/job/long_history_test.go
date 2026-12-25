@@ -170,8 +170,8 @@ func TestLongHistoryReadyOnlyAfterEverythingFinishes(t *testing.T) {
 	}
 	for _, code := range []string{"600519", "000001"} {
 		ext, _ := st.StockExt(ctx, code)
-		if len(ext) != 5 {
-			t.Fatalf("%s 应有 5 天的估值：%+v", code, ext)
+		if len(ext) != len(older(code)) {
+			t.Fatalf("%s 应有 %d 天的估值：%+v", code, len(older(code)), ext)
 		}
 		for _, e := range ext {
 			if e.TotalMV == nil {
