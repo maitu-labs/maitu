@@ -133,7 +133,7 @@ test('v7 W4 没点过的条件进页、改条件、刷新列表都不自动发�
   assert.match(src, /\}, \[key, disabledReason\]\)/, '进页 / 换条件的副作用不依赖 ready，列表刷新不会重新发起')
   assert.ok(!/useEffect\([^]*?startScreenerBacktest[^]*?\}, \[/.test(src.slice(0, startFn)), '副作用里没有发起回测')
   assert.match(src, /status === 404\) \{ remember\(k, null\); setView\(\{ k: 'idle' \}\)/, '接着查的任务没了时回到按钮，不卡在“正在查询”')
-  assert.match(src, /回测这组条件（过去 3 年，约 3–4 分钟）/)
+  assert.match(src, /回测这组条件（过去 3 年，约 2–3 分钟）/)
 })
 
 test('v11 条件回测算完只记“算过”：回到同一组条件自动提交一次非强制回测，失败回到按钮；没点过、键变了的不自动跑', async () => {
