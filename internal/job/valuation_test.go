@@ -167,7 +167,7 @@ func TestCollectExtSavesShares(t *testing.T) {
 	ctx := context.Background()
 	r, st, src := newValuationRunner(t)
 	src.collected = map[string][]ds.ShareChange{"600519": {{Date: "2001-08-27", Total: 100, Float: 100}}}
-	if err := r.saveStockBatch(r.withRuntime(ctx), nil); err != nil {
+	if err := r.saveStockBatch(r.withRuntime(ctx), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if codes, err := st.ShareCodes(ctx); err != nil || !codes["600519"] || codes["000001"] {
