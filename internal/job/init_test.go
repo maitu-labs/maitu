@@ -582,3 +582,70 @@ func TestInitStocksSlicesFinishWhenNoNewBars(t *testing.T) {
 		t.Fatalf("新的一轮：%+v，请求 %v", res, src.calls)
 	}
 }
+
+// histStockSource 的每只证券都有 2010 年以来的日线，按 from 返回，并记下每次请求的起点。
+type histStockSource struct {
+	mu    sync.Mutex
+	froms map[string][]string
+}
+
+func (*histStockSource) Name() string { return "test-hist-stock" }
+
+func (*histStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}}, nil
+}
+
+func (s *histStockSource) Bars(_ context.Context, code, from, to string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	s.froms[code] = append(s.froms[code], from)
+	s.mu.Unlock()
+	var out []ds.StockBar
+	for _, d := range []string{"2010-01-04", "2015-06-01", "2020-06-01", "2023-06-01", "2026-12-09", "2026-12-10"} {
+		if d >= from && (to == "" || d <= to) {
+			out = append(out, ds.StockBar{Date: d, Close: 10, Mult: 1})
+		}
+	}
+	return out, nil
+}
+
+// R2-12：全市场回填之前先在个股页打开过一只股票，只取了最近五年。回填不能因为它“已到最新”就跳过，
+// 要从头补一遍；补过之后恢复成普通的增量。
+func TestStocksBackfillDeepensOnDemandHistory(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &histStockSource{froms: map[string][]string{}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	// 个股页：最近五年
+	if n, err := r.FetchStockRange(t.Context(), "600001", ds.KindStock, "2021-12-10", ""); err != nil || n != 3 {
+		t.Fatalf("按需取数：%d %v", n, err)
+	}
+	if bars, _ := st.StockBars(t.Context(), "600001", ""); len(bars) != 3 || bars[0].Date != "2023-06-01" {
+		t.Fatalf("按需取数后：%+v", bars)
+	}
+	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+		t.Fatalf("回填：%+v", res)
+	}
+	for _, code := range []string{"600001", "600002"} {
+		bars, err := st.StockBars(t.Context(), code, "")
+		if err != nil || len(bars) != 6 || bars[0].Date != "2010-01-04" {
+			t.Fatalf("%s 回填后应有 2010 年以来的 6 根：%+v %v", code, bars, err)
+		}
+	}
+	if got := src.froms["600001"]; len(got) != 2 || got[1] != stockFetchFrom {
+		t.Fatalf("600001 的请求起点 %v，第二次应从 %s 取", got, stockFetchFrom)
+	}
+	// 补过之后：已到最新就不再请求
+	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || len(src.froms["600001"]) != 2 || len(src.froms["600002"]) != 1 {
+		t.Fatalf("补完再跑：%+v %v", res, src.froms)
+	}
+	// 取全之后再按需取最近一段
+	if _, err := r.FetchStockRange(t.Context(), "600001", ds.KindStock, "2026-12-01", ""); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := st.StockList(t.Context()); len(list) < 2 || list[0].Shallow() {
+		t.Fatalf("取全之后的按需增量不该把它标回只有近期一段：%+v", list)
+	}
+}

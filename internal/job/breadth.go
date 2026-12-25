@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	stockFetchFrom = "2008-06-01" // 个股日线最晚起点：保证 2010 年初已有 200 根（backfill_start 更早则用它）
-	stockBatch     = 100          // 同步时每多少只股票提交一次
+	stockFetchFrom = store.HistDeepBefore // 2008-06-01，个股日线最晚起点：保证 2010 年初已有 200 根（backfill_start 更早则用它）
+	stockBatch     = 100                  // 同步时每多少只股票提交一次
 	// stockRevisitDays：每次同步往回重拉的自然日数（约 10 个交易日），覆盖本地已有数据。
 	// 数据源当日先发布临时数据、事后校对（stockdb 盘后 15:00 更新、24:00 校对入库），不重拉会把临时值永久留在本地。
 	stockRevisitDays = 15
@@ -159,7 +159,7 @@ func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to strin
 		if len(bars) > 0 {
 			saveCtx := context.WithoutCancel(ctx)
 			// 日线与开高低同一个事务提交：不会留下“只有收盘价”的日线。
-			if err := r.saveStockBatch(saveCtx, map[string]map[string][]ds.StockBar{s.Name(): {code: bars}}); err != nil {
+			if err := r.saveStockBatch(saveCtx, map[string]map[string][]ds.StockBar{s.Name(): {code: bars}}, map[string]store.BarCover{code: {From: from, To: to}}); err != nil {
 				return 0, err
 			}
 			defer r.stocksUpdated()
@@ -374,7 +374,9 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) {
 			continue
 		}
-		if s.LastDate != "" && s.LastDate >= latestFinal {
+		// 只有近期一段的（例如先在个股页打开过，只取了最近几年）：即使已到最新，也要从头补一遍。
+		shallow := s.Shallow()
+		if s.LastDate != "" && s.LastDate >= latestFinal && !shallow {
 			skippedUpToDate++
 			continue
 		}
@@ -383,7 +385,7 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 			continue
 		}
 		from := start
-		if s.LastDate != "" {
+		if s.LastDate != "" && !shallow {
 			t, err := time.Parse("2006-01-02", s.LastDate)
 			if err != nil {
 				return fmt.Errorf("%s 最后日期异常：%w", s.Code, err)
@@ -545,6 +547,12 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 	defer func() { cancel(); <-workersDone }()
 
 	batch, rows, pending := map[string]map[string][]ds.StockBar{}, 0, 0 // 来源 → 代码 → 日线
+	// cover：代码 → 这次向数据源要的是哪一段（记进 stock_list.hist_from）
+	cover := map[string]store.BarCover{}
+	fromOf := make(map[string]string, len(tasks))
+	for _, t := range tasks {
+		fromOf[t.code] = t.from
+	}
 	bySrc := map[string]int{}
 	flush := func() error {
 		if err := saveCtx.Err(); err != nil {
@@ -552,13 +560,13 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		}
 		// 日线与同批拉到的开高低、成交在同一个事务里提交：分开提交时，取消或重启落在两次提交之间
 		// 会留下“只有收盘价”的历史日线，而之后的增量同步只回看最近 15 天，再也补不回来。
-		if err := r.saveStockBatch(saveCtx, batch); err != nil {
+		if err := r.saveStockBatch(saveCtx, batch, cover); err != nil {
 			return err
 		}
 		if len(batch) > 0 {
 			*changed = true
 		}
-		batch, pending = map[string]map[string][]ds.StockBar{}, 0
+		batch, cover, pending = map[string]map[string][]ds.StockBar{}, map[string]store.BarCover{}, 0
 		return nil
 	}
 	var failed []string
@@ -597,6 +605,7 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 				batch[res.src] = map[string][]ds.StockBar{}
 			}
 			batch[res.src][res.code] = res.bars
+			cover[res.code] = store.BarCover{From: fromOf[res.code]}
 			rows += len(res.bars)
 			bySrc[res.src]++
 			pending++

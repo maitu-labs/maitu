@@ -182,11 +182,12 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 			continue
 		}
 		info, exists := byCode[code]
-		if info.Delisted || info.LastDate >= latest {
+		shallow := info.Shallow() // 只有近期一段：从头补一遍
+		if info.Delisted || (info.LastDate >= latest && !shallow) {
 			continue
 		}
 		from := start
-		if info.LastDate != "" {
+		if info.LastDate != "" && !shallow {
 			previous, err := time.Parse(time.DateOnly, info.LastDate)
 			if err != nil {
 				return err

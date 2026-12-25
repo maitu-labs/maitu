@@ -20,9 +20,14 @@ DROP TABLE IF EXISTS stock_close;
 DROP TABLE IF EXISTS stock_meta;
 CREATE TABLE IF NOT EXISTS stock_list (
   code TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'stock', delisted INT NOT NULL DEFAULT 0,
-  last_date INT, source TEXT, updated_at TEXT
+  last_date INT, source TEXT, updated_at TEXT,
+  hist_from INT
 ) WITHOUT ROWID;
 `
+
+// stock_list.hist_from：本地日线从哪天起是连续取全的（YYYYMMDD）。只在知道取了哪一段时才写（全市场同步、
+// 按需取一段）；NULL 表示不知道，按“历史已取全”对待（这一列出现之前的库、导入的数据都是这样）。
+// 晚于 HistDeepBefore 的算“只有近期一段”：全市场同步会把它从头补一遍。
 
 func (s *Store) migrateBreadth() error {
 	if _, err := s.db.Exec(breadthMetaSchema); err != nil {
@@ -33,11 +38,22 @@ func (s *Store) migrateBreadth() error {
 		return err
 	}
 	if n == 0 {
-		_, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN kind TEXT NOT NULL DEFAULT 'stock'`)
+		if _, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN kind TEXT NOT NULL DEFAULT 'stock'`); err != nil {
+			return err
+		}
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('stock_list') WHERE name='hist_from'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN hist_from INT`)
 		return err
 	}
 	return nil
 }
+
+// HistDeepBefore：历史起点不晚于这一天的算取全了。全市场同步的起点最晚就是这一天（job.stockFetchFrom）。
+const HistDeepBefore = "2008-06-01"
 
 func dateInt(d string) int {
 	n, _ := strconv.Atoi(strings.ReplaceAll(d, "-", ""))
@@ -55,7 +71,14 @@ func intDate(n int) string {
 type StockInfo struct {
 	ds.Stock
 	LastDate string
+	HistFrom string // 本地日线从哪天起是取全的；空为不知道（按取全对待）
 }
+
+// Shallow 表示这只证券本地只有近期一段日线，更早的历史还没取（见 stock_list.hist_from）。
+func (x StockInfo) Shallow() bool { return x.LastDate != "" && x.HistFrom > HistDeepBefore }
+
+// BarCover 是一次取数覆盖的日期范围：From 起、To 止（含）都向数据源要过；To 为空表示一直到最新。
+type BarCover struct{ From, To string }
 
 func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -101,7 +124,7 @@ func (s *Store) StocksListedSince(ctx context.Context, since time.Time) ([]ds.St
 }
 
 func (s *Store) StockList(ctx context.Context) ([]StockInfo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT code, kind, delisted, COALESCE(last_date,0) FROM stock_list ORDER BY code`)
+	rows, err := s.db.QueryContext(ctx, `SELECT code, kind, delisted, COALESCE(last_date,0), COALESCE(hist_from,0) FROM stock_list ORDER BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -109,12 +132,15 @@ func (s *Store) StockList(ctx context.Context) ([]StockInfo, error) {
 	var out []StockInfo
 	for rows.Next() {
 		var x StockInfo
-		var last int
-		if err := rows.Scan(&x.Code, &x.Kind, &x.Delisted, &last); err != nil {
+		var last, hist int
+		if err := rows.Scan(&x.Code, &x.Kind, &x.Delisted, &last, &hist); err != nil {
 			return nil, err
 		}
 		if last > 0 {
 			x.LastDate = intDate(last)
+		}
+		if hist > 0 {
+			x.HistFrom = intDate(hist)
 		}
 		out = append(out, x)
 	}
@@ -127,7 +153,7 @@ func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[strin
 
 // InsertStockBarsKeepExisting 只插入本地尚无的 (code, d) 日线，已有行（含其除权 mult）一律保留（P10-A1 盘后包）。
 func (s *Store) InsertStockBarsKeepExisting(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
-	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil, ` ON CONFLICT(code,d) DO NOTHING`)
+	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
 const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
@@ -136,7 +162,13 @@ const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close,
 // （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
 // “有收盘价、没有开高低”的日线：之后的增量同步只回看最近 15 天，历史 K 线就永远画不出蜡烛。
 func (s *Store) SaveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt) error {
-	return s.saveStockBatch(ctx, bySource, ext, stockBarUpsert)
+	return s.saveStockBatch(ctx, bySource, ext, nil, stockBarUpsert)
+}
+
+// SaveStockBatchCovering 同 SaveStockBatch，并记下每只证券这次向数据源要的是哪一段（代码 → 范围），
+// 用来维护 stock_list.hist_from。没列出的代码不动它的 hist_from。
+func (s *Store) SaveStockBatchCovering(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, cover map[string]BarCover) error {
+	return s.saveStockBatch(ctx, bySource, ext, cover, stockBarUpsert)
 }
 
 type barRow struct {
@@ -171,7 +203,7 @@ func flattenStockBars(bars map[string][]ds.StockBar) ([]barRow, map[string]int) 
 	return flat, lastByCode
 }
 
-func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, conflict string) error {
+func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, cover map[string]BarCover, conflict string) error {
 	type sourceRows struct {
 		source string
 		flat   []barRow
@@ -228,7 +260,7 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	}
 	// 日线已经提交：日期索引没推进成功也要加版本号，否则按版本缓存的结果会一直是旧的。
 	for _, b := range batches {
-		err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last))
+		err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last, cover))
 	}
 	minDay := math.MaxInt
 	for _, b := range batches {
@@ -243,7 +275,12 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 }
 
 // advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。
-func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastByCode map[string]int) error {
+// hist_from 与 last_date 在同一条语句里写：分开写的话，中间重启会留下“有日线、看着像取全了”的证券。
+//   - 第一次有日线：记这次取数的起点；
+//   - 原来是 NULL（不知道，按取全对待）：保持 NULL；
+//   - 这次的起点更早、并且和本地已有的一段接得上（取到的终点不早于原起点的前一天）：前移到这次的起点；
+//   - 其余（普通的增量、接不上的一段）：不动。
+func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastByCode map[string]int, cover map[string]BarCover) error {
 	if len(lastByCode) == 0 {
 		return nil
 	}
@@ -254,13 +291,26 @@ func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastBy
 		return err
 	}
 	defer tx.Rollback()
-	upd, err := tx.PrepareContext(ctx, `UPDATE stock_list SET last_date=MAX(COALESCE(last_date,0), ?), source=? WHERE code=?`)
+	upd, err := tx.PrepareContext(ctx, `UPDATE stock_list SET
+		hist_from=CASE WHEN ?1=0 THEN hist_from
+			WHEN last_date IS NULL THEN ?1
+			WHEN hist_from IS NULL THEN NULL
+			WHEN ?1<hist_from AND ?2>=hist_from THEN ?1
+			ELSE hist_from END,
+		last_date=MAX(COALESCE(last_date,0), ?3), source=?4 WHERE code=?5`)
 	if err != nil {
 		return err
 	}
 	defer upd.Close()
 	for code, last := range lastByCode {
-		if _, err := upd.ExecContext(ctx, last, source, code); err != nil {
+		from, reach := 0, 0
+		if c, ok := cover[code]; ok && c.From != "" {
+			from, reach = dateInt(c.From), 99991231
+			if t, err := time.Parse(time.DateOnly, c.To); err == nil {
+				reach = dateInt(t.AddDate(0, 0, 1).Format(time.DateOnly))
+			}
+		}
+		if _, err := upd.ExecContext(ctx, from, reach, last, source, code); err != nil {
 			return err
 		}
 	}
