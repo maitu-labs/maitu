@@ -185,7 +185,7 @@ func TestLongHistoryReadyOnlyAfterEverythingFinishes(t *testing.T) {
 // 源被换成只供日线的（不再提供估值原料）也照样在本地把估值重算掉，不会把待重算的任务删了了事。
 func TestInitHistoryNotReadyWhileOneStockIsMissing(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	_, r, st, _ := newTestInitializer(t, &clock)
+	_, r, _, _ := newTestInitializer(t, &clock)
 	src := &passSource{now: func() time.Time { return clock }, froms: map[string][]string{}, full: map[string][]ds.StockBar{
 		"600001": passBars(800, "2026-12-10"), "600002": passBars(800, "2026-12-10"), "600003": passBars(800, "2026-12-10"),
 	}}
