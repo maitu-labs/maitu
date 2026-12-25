@@ -9,3 +9,8 @@ export function savedDraft(current: NoteEditor | null, sent: NoteEditor, saved: 
   if (current.draft === sent.draft) return null
   return { original: saved, draft: { ...current.draft, id: saved.id } }
 }
+
+// 保存回包先于列表刷新到达。立即替换旧正文，让下次编辑基于刚保存的内容。
+export function mergeSavedNote(notes: ResearchNote[], saved: ResearchNote) {
+  return [saved, ...notes.filter(note => note.id !== saved.id)]
+}

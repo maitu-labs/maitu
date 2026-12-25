@@ -8,7 +8,7 @@ import { EmptyState, ErrorState } from '../../ui/StateViews'
 import { PageHeader } from '../../ui/PageHeader'
 import { cryptoNoteHits, NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from '../../notesTargets'
 import { pairLabel } from '../../cryptoListModel'
-import { savedDraft, type NoteDraft, type NoteEditor } from './noteDraft'
+import { mergeSavedNote, savedDraft, type NoteDraft, type NoteEditor } from './noteDraft'
 import { useLatest } from '../../hooks/useLatest'
 
 type Category = NoteCategory
@@ -100,7 +100,8 @@ export default function NotesPage() {
   const [tag, setTag] = useState('')
   const [editor, setEditor] = useState<NoteEditor | null>(null)
   const editing = editor?.draft
-  const [saving, setSaving] = useState(false)
+  const [savingId, setSavingId] = useState<number | null>(null)
+  const saving = savingId !== null
   const pending = useRef(false)
   const [loadError, setLoadError] = useState('')
   const reads = useLatest()
@@ -169,7 +170,7 @@ export default function NotesPage() {
       return
     }
     pending.current = true
-    setSaving(true)
+    setSavingId(editing.id)
     setEditor({ ...editor, error: undefined })
     try {
       const saved = await api.saveNote({
@@ -179,6 +180,7 @@ export default function NotesPage() {
         content: editing.content,
         tags: editing.tags.trim(),
       })
+      setNotes(list => mergeSavedNote(list, saved))
       setEditor(cur => savedDraft(cur, editor, saved))
       toast.success('已保存提交时的笔记内容')
       load()
@@ -186,7 +188,7 @@ export default function NotesPage() {
       setEditor(cur => cur?.original === editor.original ? { ...cur, error: (e as Error).message } : cur)
     } finally {
       pending.current = false
-      setSaving(false)
+      setSavingId(null)
     }
   }
 
@@ -336,10 +338,11 @@ export default function NotesPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="mono text-[11px] text-[var(--ink-3)]">
-                        {bjDateTime(n.updatedAt)}
+                        {n.updatedAt && bjDateTime(n.updatedAt)}
                       </span>
                       <button
                         className="btn btn-ghost text-xs"
+                        disabled={savingId === n.id}
                         onClick={() => open({ id: n.id, target: n.target, title: n.title, content: n.content, tags: n.tags })}
                       >
                         编辑
