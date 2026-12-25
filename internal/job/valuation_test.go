@@ -342,3 +342,46 @@ func TestInitValuationShowsFileProgress(t *testing.T) {
 		t.Fatalf("做完后：%+v", got)
 	}
 }
+
+func TestLateReportRecomputesWithoutNewBars(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	ctx := t.Context()
+	run := func(full bool) {
+		t.Helper()
+		if status, err := r.RunValuation(ctx, full); err != nil || status.State != "done" {
+			t.Fatalf("%v %v", status, err)
+		}
+	}
+	// 年报漏了一只，11 月日线、市值都已写完，次月才补到。
+	file := src.files[2]
+	original := src.reports[file.Name]
+	src.reports[file.Name] = original[1:]
+	run(false)
+	src.reports[file.Name] = original
+	src.files[2].Hash = "b2"
+	now := r.now().AddDate(0, 0, 31)
+	r.now = func() time.Time { return now }
+	run(false)
+	check := func(index int, wantPE, wantPB float64) {
+		t.Helper()
+		e, err := st.StockExt(ctx, "600519")
+		if err != nil || len(e) <= index || e[index].PETTM == nil || *e[index].PETTM != wantPE || e[index].PB == nil || *e[index].PB != wantPB {
+			t.Errorf("第 %d 根应为 PE %g PB %g，实际 %+v %v", index, wantPE, wantPB, e, err)
+		}
+	}
+	check(0, 1000.0/40, 1000.0/420)
+	check(2, 1200.0/46, 1200.0/500)
+	// 同一公告日的数字事后更正，不能回写到更正前。全量重算也要一致。
+	src.files[2].Hash = "b3"
+	profit := 44.0
+	original[0].NetProfitParent = &profit
+	now = now.AddDate(0, 0, 31)
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: now.Format(time.DateOnly), Close: 12, Mult: 1}, {Date: now.AddDate(0, 0, 1).Format(time.DateOnly), Close: 12, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		run(full)
+		check(3, 1200.0/46, 1200.0/500)
+		check(4, 1200.0/50, 1200.0/500)
+	}
+}

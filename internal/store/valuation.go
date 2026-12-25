@@ -170,6 +170,9 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 	}
 	funds := finFundamentalRows(reports, now)
 	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		if err := markReportChanges(ctx, tx, rows, dateInt(now.In(ds.Shanghai).Format(time.DateOnly))); err != nil {
+			return err
+		}
 		// 财务指标：只补东财（source=''）没有的报告期；已是通达信来源的行随文件更新。
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at,source) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at, roe=excluded.roe,
@@ -229,6 +232,8 @@ func (s *Store) FinReportStats(ctx context.Context) (codes int, latest string, e
 type ValuationTarget struct {
 	Code             string
 	LastBar, LastVal int
+	DirtyAfter       int   // 实际可用日，次日起重算，0 为升级后全量
+	Revision         int64 // 非零表示尚有未计算的财报
 }
 
 // ValuationTargets 返回 from 之后有日线的股票（只含 A 股，不含场内基金）及其估值进度，按代码排序。
@@ -245,10 +250,28 @@ func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationT
 	if err != nil {
 		return nil, err
 	}
+	pending, err := s.duckRead.QueryContext(ctx, `SELECT code,after_day,revision FROM valuation_pending`)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.Close()
+	changed := map[string]ValuationTarget{}
+	for pending.Next() {
+		var t ValuationTarget
+		if err := pending.Scan(&t.Code, &t.DirtyAfter, &t.Revision); err != nil {
+			return nil, err
+		}
+		changed[t.Code] = t
+	}
+	if err := pending.Err(); err != nil {
+		return nil, err
+	}
 	maps.DeleteFunc(bars, func(code string, _ int) bool { return ds.KindOf(code) != ds.KindStock })
 	out := make([]ValuationTarget, 0, len(bars))
 	for c, d := range bars {
-		out = append(out, ValuationTarget{Code: c, LastBar: d, LastVal: vals[c]})
+		t := changed[c]
+		t.Code, t.LastBar, t.LastVal = c, d, vals[c]
+		out = append(out, t)
 	}
 	slices.SortFunc(out, func(a, b ValuationTarget) int { return strings.Compare(a.Code, b.Code) })
 	return out, nil
@@ -291,7 +314,7 @@ type ValuationInputs struct {
 
 // LoadValuationInputs 读取一批股票 from（YYYYMMDD）起的不复权收盘价、全部股本记录与财报摘要。
 func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from map[string]int) (*ValuationInputs, error) {
-	out := &ValuationInputs{Bars: map[string][]valuation.Bar{}, Shares: map[string][]ds.ShareChange{}, Reports: map[string][]ds.FinReport{}}
+	out := &ValuationInputs{Bars: map[string][]valuation.Bar{}, Reports: map[string][]ds.FinReport{}}
 	if len(codes) == 0 {
 		return out, nil
 	}
@@ -323,41 +346,27 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, d, kind, total_shares, float_shares, bonus FROM stock_share WHERE `+in+` ORDER BY code, d, kind DESC`, args...)
+	out.Shares, err = s.loadShares(ctx, in, args...)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var c string
-		var d, kind int
-		var total, float, bonus sql.NullFloat64
-		if err := rows.Scan(&c, &d, &kind, &total, &float, &bonus); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		sc := ds.ShareChange{Date: intDate(d), Total: total.Float64, Float: float.Float64}
-		if kind == shareKindBonus {
-			sc = ds.ShareChange{Date: intDate(d), Bonus: bonus.Float64}
-		}
-		out.Shares[c] = append(out.Shares[c], sc)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, period, published, np_parent, equity_parent, total_shares FROM stock_fin_report WHERE `+in+` ORDER BY code, period`, args...)
+	rows, err = s.duckRead.QueryContext(ctx, `SELECT code,period,published,np_parent,equity_parent,total_shares,0 AS known_on
+		FROM stock_fin_report f WHERE `+in+`
+		AND NOT EXISTS(SELECT 1 FROM stock_fin_revision r WHERE r.code=f.code AND r.period=f.period)
+		UNION ALL SELECT code,period,'',np_parent,equity_parent,total_shares,known_on FROM stock_fin_revision WHERE `+in+`
+		ORDER BY code,period,known_on`, append(slices.Clone(args), args...)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c, pub string
-		var p int
+		var p, known int
 		var npv, eq, sh sql.NullFloat64
-		if err := rows.Scan(&c, &p, &pub, &npv, &eq, &sh); err != nil {
+		if err := rows.Scan(&c, &p, &pub, &npv, &eq, &sh, &known); err != nil {
 			return nil, err
 		}
-		out.Reports[c] = append(out.Reports[c], ds.FinReport{Code: c, Period: intDate(p), Published: pub,
+		out.Reports[c] = append(out.Reports[c], ds.FinReport{Code: c, Period: intDate(p), Published: pub, KnownOn: known,
 			NetProfitParent: nptr(npv), EquityParent: nptr(eq), TotalShares: nptr(sh)})
 	}
 	return out, rows.Err()
@@ -367,6 +376,11 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 // （例如转为亏损后 PE 清空），不动开高低与成交；没有扩展行的日子（日线来源不带扩展字段）插入只有估值的行。
 // 返回写入的行数。
 func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.Row) (int64, error) {
+	return s.SaveComputedValuation(ctx, rows, nil)
+}
+
+// SaveComputedValuation 仅在估值落库成功时清理本次读取的版本，保留计算期间新到的财报。
+func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64) (int64, error) {
 	values := make([][]any, 0, 1024)
 	for code, list := range rows {
 		for _, r := range list {
@@ -402,6 +416,19 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 		}
 		inserted, _ := res.RowsAffected()
 		updated += inserted
+		var conditions []string
+		var args []any
+		for c, list := range rows {
+			if len(list) > 0 && versions[c] > 0 {
+				conditions = append(conditions, "(code=? AND revision=?)")
+				args = append(args, c, versions[c])
+			}
+		}
+		if len(conditions) > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_pending WHERE `+strings.Join(conditions, " OR "), args...); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM valuation_stage`)
 		return err
 	})
@@ -500,4 +527,31 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 	}
 	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code) FROM stock_share`).Scan(&cov.ShareCodes)
 	return cov, err
+}
+
+func (s *Store) loadShares(ctx context.Context, where string, args ...any) (map[string][]ds.ShareChange, error) {
+	out := map[string][]ds.ShareChange{}
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, kind, total_shares, float_shares, bonus FROM stock_share WHERE `+where+` ORDER BY code, d, kind DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c string
+		var d, kind int
+		var total, float, bonus sql.NullFloat64
+		if err := rows.Scan(&c, &d, &kind, &total, &float, &bonus); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sc := ds.ShareChange{Date: intDate(d), Total: total.Float64, Float: float.Float64}
+		if kind == shareKindBonus {
+			sc = ds.ShareChange{Date: intDate(d), Bonus: bonus.Float64}
+		}
+		out[c] = append(out[c], sc)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

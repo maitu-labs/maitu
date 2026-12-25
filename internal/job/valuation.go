@@ -357,6 +357,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	}
 	start := dateInt(ValuationFrom)
 	from := map[string]int{}
+	versions := map[string]int64{}
 	var codes []string
 	for _, t := range targets {
 		if !have[t.Code] {
@@ -369,10 +370,18 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 			if !finOK {
 				continue
 			}
-		case t.LastVal >= t.LastBar:
+		case t.LastVal >= t.LastBar && (t.Revision == 0 || t.DirtyAfter >= t.LastBar):
 			continue
 		default:
 			f = max(start, addDaysInt(t.LastVal, -valuationRevisitDays))
+		}
+		if t.Revision != 0 {
+			versions[t.Code] = t.Revision
+			if t.DirtyAfter == 0 {
+				f = start
+			} else {
+				f = max(start, min(f, addDaysInt(t.DirtyAfter, 1)))
+			}
 		}
 		from[t.Code] = f
 		codes = append(codes, t.Code)
@@ -408,7 +417,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 				out[code] = stockval.Compute(bars, in.Shares[code], in.Reports[code])
 			}
 		}
-		n, err := r.store.SaveValuation(saveCtx, out)
+		n, err := r.store.SaveComputedValuation(saveCtx, out, versions)
 		if err != nil {
 			return err
 		}

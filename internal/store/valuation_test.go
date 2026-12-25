@@ -170,3 +170,61 @@ func TestSaveFinFileWritesFundamentals(t *testing.T) {
 		t.Fatalf("coverage: %+v %v", cov, err)
 	}
 }
+
+func TestValuationPendingSurvivesRestartAndStaleBatch(t *testing.T) {
+	ctx := t.Context()
+	name := filepath.Join(t.TempDir(), "pending.db")
+	open := func() *Store {
+		s, err := storetest.Open(t, name, Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	st := open()
+	const c = "600000"
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{c: {{Date: "2025-05-01", Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	save := func(published string, profit float64) {
+		t.Helper()
+		f := ds.FinFile{Name: "annual", Period: "2024-12-31"}
+		if err := st.SaveFinFile(ctx, f, []ds.FinReport{{Code: c, Period: f.Period, Published: published, NetProfitParent: vf(profit)}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	progress := func() ValuationTarget {
+		v, err := st.ValuationTargets(ctx, "2015-01-01")
+		if err != nil || len(v) != 1 {
+			t.Fatalf("%v %v", v, err)
+		}
+		return v[0]
+	}
+	save("2025-03-01", 10)
+	first := progress()
+	st.Close()
+	st = open()
+	defer st.Close()
+	save("2025-03-01", 10)
+	if v := progress(); v.Revision == 0 || v.Revision != first.Revision || v.DirtyAfter != 20250301 {
+		t.Fatalf("重启或重复文件改变进度 %+v", v)
+	}
+	save("2025-04-01", 11)
+	next := progress()
+	if next.DirtyAfter != 20250301 || next.Revision == first.Revision {
+		t.Fatalf("未保留最早日期 %+v", next)
+	}
+	write := func(version int64) {
+		if _, err := st.SaveComputedValuation(ctx, map[string][]valuation.Row{c: {{D: 20250501, TotalMV: vf(100)}}}, map[string]int64{c: version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(first.Revision)
+	if progress().Revision != next.Revision {
+		t.Fatal("旧批次误删新任务")
+	}
+	write(next.Revision)
+	if progress().Revision != 0 {
+		t.Fatal("已写入，仍重复计算")
+	}
+}

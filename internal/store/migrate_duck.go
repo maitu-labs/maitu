@@ -122,6 +122,23 @@ CREATE TABLE IF NOT EXISTS stock_fin_report (
   PRIMARY KEY (code, period)
 );
 
+CREATE TABLE IF NOT EXISTS stock_fin_revision (
+  code TEXT NOT NULL, period INTEGER NOT NULL, known_on INTEGER NOT NULL,
+  np_parent DOUBLE, equity_parent DOUBLE, total_shares DOUBLE,
+  PRIMARY KEY (code, period, known_on)
+);
+
+CREATE TABLE IF NOT EXISTS valuation_pending (
+  code TEXT PRIMARY KEY, after_day INTEGER NOT NULL, revision BIGINT NOT NULL
+);
+
+-- 升级前的估值无法判断是否漏算了旧财报，首次按股票排入重算，不在启动时改行情。
+INSERT INTO valuation_pending(code,after_day,revision)
+  SELECT DISTINCT code,0,1 FROM stock_fin_report
+  WHERE NOT EXISTS (SELECT 1 FROM analytical_migration WHERE name='valuation_pending_v1')
+  ON CONFLICT DO NOTHING;
+INSERT INTO analytical_migration(name) VALUES ('valuation_pending_v1') ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS fin_file (
   name      TEXT PRIMARY KEY,
   period    TEXT NOT NULL,
