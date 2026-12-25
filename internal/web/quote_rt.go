@@ -92,7 +92,7 @@ func minuteResponse(ev quote.MinuteEvent, now time.Time) map[string]any {
 		points = []quote.MinutePoint{}
 	}
 	return map[string]any{
-		"kind": ev.Kind, "code": ev.Code, "date": ev.Date, "preClose": ev.PreClose, "seq": ev.Seq,
+		"kind": ev.Kind, "code": ev.Code, "date": ev.Date, "preClose": ev.PreClose, "seq": ev.Seq, "generation": ev.Generation,
 		"synthetic": ev.Synthetic, "trading": isCNTradingSession(now), "points": points,
 	}
 }
@@ -117,11 +117,12 @@ func (s *Server) securityTicks(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
-	if ticks, last, truncated, ok := s.quoteEngine.TicksSince(k, since, limit); ok {
+	if ev, truncated, ok := s.quoteEngine.TickSnapshot(k, since, limit); ok {
+		ticks := ev.Ticks
 		if ticks == nil {
 			ticks = []quote.Tick{}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"kind": k.Kind, "code": k.Code, "available": true, "focus": true, "last": last, "truncated": truncated, "ticks": ticks})
+		writeJSON(w, http.StatusOK, map[string]any{"kind": k.Kind, "code": k.Code, "available": true, "focus": true, "date": ev.Date, "generation": ev.Generation, "last": ev.Last, "truncated": truncated, "ticks": ticks})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)

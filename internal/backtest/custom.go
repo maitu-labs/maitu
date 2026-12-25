@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"market-thermometer/internal/datasource"
@@ -753,10 +754,18 @@ func fundamentalValue(p CustomSeriesPoint, kind string) float64 {
 	return *value
 }
 
-func describeRule(r CustomRule) string {
-	opText := map[string]string{
+// drawdown 在引擎里比较带符号的跌幅，展示正数回撤幅度时方向相反。
+func ruleOpText(r CustomRule) string {
+	if r.Type == "drawdown" {
+		return map[string]string{"cross_up": "下穿", "cross_down": "上穿", "gt": "<", "gte": "≤", "lt": ">", "lte": "≥"}[r.Op]
+	}
+	return map[string]string{
 		"cross_up": "上穿", "cross_down": "下穿", "gt": ">", "gte": "≥", "lt": "<", "lte": "≤",
 	}[r.Op]
+}
+
+func describeRule(r CustomRule) string {
+	opText := ruleOpText(r)
 	switch r.Type {
 	case "ma_cross":
 		return fmt.Sprintf("MA%d %s MA%d", r.Param1, opText, r.Param2)
@@ -793,7 +802,7 @@ func describeRule(r CustomRule) string {
 		}
 		return fmt.Sprintf("KDJ(%d) J %s %.0f", r.Param1, opText, r.Value)
 	case "drawdown":
-		return fmt.Sprintf("距%d日高点回撤 %s %.0f%%", r.Param1, opText, math.Abs(r.Value))
+		return fmt.Sprintf("距%d日高点回撤 %s %s%%", RuleWithEngineDefaults(r).Param1, opText, strconv.FormatFloat(math.Abs(r.Value), 'f', -1, 64))
 	case "breakout":
 		if r.Op == "gt" || r.Op == "gte" || r.Op == "cross_up" {
 			return fmt.Sprintf("突破%d日新高", r.Param1)

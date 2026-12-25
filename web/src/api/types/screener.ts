@@ -34,6 +34,7 @@ export type SectorETFRow = {
   temp: number; status: 'cold' | 'cool' | 'warm' | 'hot'
 }
 export type ScreenerResp = {
+  calendarRevision: number
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights

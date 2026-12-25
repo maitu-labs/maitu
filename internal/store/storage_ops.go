@@ -373,16 +373,18 @@ func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) 
 	if err != nil {
 		return SnapshotImport{}, err
 	}
-	s.bumpData()
-	if err := s.bumpScreenerDataVersion(ctx, 0); err != nil {
-		return report, fmt.Errorf("行情已导入，版本未更新，请重新导入同一快照: %w", err)
-	}
+	// 先补证券清单，再发布版本，避免因子研究用新版本缓存旧名单。
+	// 行情已提交，即使清单失败或快照只补估值也要让旧缓存失效。
 	if info.Tables["stock_bar"] > 0 {
-		if err := s.syncSnapshotStocks(ctx, now); err != nil {
-			return report, fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", err)
+		if syncErr := s.syncSnapshotStocks(ctx, now); syncErr != nil {
+			err = fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", syncErr)
 		}
 	}
-	return report, nil
+	s.bumpData()
+	if versionErr := s.bumpScreenerDataVersion(ctx, 0); versionErr != nil {
+		err = errors.Join(err, fmt.Errorf("行情已导入，版本未更新，请重新导入同一快照: %w", versionErr))
+	}
+	return report, err
 }
 
 func (s *Store) importSnapshotTables(ctx context.Context, dir string, tables map[string]int) (SnapshotImport, error) {
