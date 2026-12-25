@@ -477,7 +477,7 @@ type stockBarTask struct{ code, kind, from string }
 type stockCoverage struct {
 	covered, total int
 	empty          map[string]bool
-	asked          func(code string) // 数据源答复了（有没有日线都算）：这一轮不再问它
+	asked          func(code string) // 数据源答复过、该落库的也落库了：这一轮不再问它
 }
 
 func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
@@ -566,6 +566,15 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		if len(batch) > 0 {
 			*changed = true
 		}
+		// 有日线的证券写成功了才记“这一轮问过”：先记的话，暂停或写库失败时这一批没落库，
+		// 续跑却会跳过它们，缺着数报完成。
+		if base != nil && base.asked != nil {
+			for _, codes := range batch {
+				for code := range codes {
+					base.asked(code)
+				}
+			}
+		}
 		batch, cover, pending = map[string]map[string][]ds.StockBar{}, map[string]store.BarCover{}, 0
 		return nil
 	}
@@ -610,8 +619,8 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 			bySrc[res.src]++
 			pending++
 		}
-		if base != nil && base.asked != nil && res.err == nil {
-			base.asked(res.code)
+		if base != nil && base.asked != nil && res.err == nil && len(res.bars) == 0 {
+			base.asked(res.code) // 数据源答复了、但没有日线：没有东西要落库，直接记
 		}
 		handled++
 		r.update(func(s *Status) {
