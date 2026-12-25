@@ -133,3 +133,39 @@ func TestCloudKlineMatchesLocalSeries(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudKeepersReuseCurrentMembers(t *testing.T) {
+	srv, st, _, _ := newCloudTestServer(t)
+	ctx := t.Context()
+	now := time.Now()
+	syncer := srv.cloudState().syncer
+	syncer.SetNow(func() time.Time { return now })
+	noRefresh := func(func(context.Context)) bool {
+		t.Fatal("fresh members must not start a refresh")
+		return false
+	}
+	var lastStamp string
+	for i, code := range []string{"600519", "000001"} {
+		for _, idx := range job.CloudIndices {
+			if err := st.ReplaceIndexMembers(ctx, idx.Code, "test", []string{code}, now.UnixMilli()+int64(i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		members := syncer.EnsureFresh(ctx, noRefresh)
+		keep, views, stamp := cloudKeepers(members, nil)
+		if stamp == lastStamp {
+			t.Fatal("changed membership must invalidate the payload")
+		}
+		lastStamp = stamp
+		for _, scope := range cloudScopes {
+			if scope.Index == "" {
+				continue
+			}
+			set, meta, err := st.IndexMembers(ctx, scope.Index)
+			if err != nil || !reflect.DeepEqual(set, members[scope.Index].Codes) || meta != members[scope.Index].Meta ||
+				!views[scope.Key].Available || !keep[scope.Key](code, job.HomeStock{}) {
+				t.Fatalf("scope %s differs from a fresh read: %+v %v", scope.Key, views[scope.Key], err)
+			}
+		}
+	}
+}
