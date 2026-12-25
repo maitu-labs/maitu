@@ -2,6 +2,7 @@
 import type {
   CustomRule, CustomSpec, RotationSpec, StrategyCheckResult, StrategyDraftResp, StrategyDraftSaveBody,
 } from '../../../api/types'
+import { describeDrawdown } from '../drawdown.ts'
 
 /** 句式芯片（方案 4.7；W4a 的规则解析器有测试保证每一句都能完整识别）。方括号处可改。 */
 export const DRAFT_CHIPS = [
@@ -107,12 +108,13 @@ export function conclusionParts(check: StrategyCheckResult | undefined) {
 const OP_TEXT: Record<string, string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', cross_up: '上穿', cross_down: '下穿' }
 const TYPE_TEXT: Record<string, string> = {
   ma_cross: '均线交叉', price_ma: '收盘价与均线', rsi: 'RSI', macd: 'MACD', boll: '布林带', roc: '涨跌幅', bias: '乖离率', kdj: 'KDJ',
-  drawdown: '回撤', breakout: '通道突破', vol_ratio: '量比', atr_pct: 'ATR 波动', thermo: '大盘温度', valuation: '估值分位', pe: 'PE', pb: 'PB',
+  breakout: '通道突破', vol_ratio: '量比', atr_pct: 'ATR 波动', thermo: '大盘温度', valuation: '估值分位', pe: 'PE', pb: 'PB',
   roe: 'ROE', div_yield: '股息率', profit_yoy: '净利润同比', debt_ratio: '资产负债率',
 }
 
 /** 一条规则的短写（改动说明用）。 */
 export function ruleShort(r: CustomRule): string {
+  if (r.type === 'drawdown') return describeDrawdown(r)
   const name = TYPE_TEXT[r.type] ?? r.type
   const op = OP_TEXT[r.op] ?? r.op
   if (r.type === 'ma_cross') return `${r.param1 ?? 20} 日线${op} ${r.param2 ?? 60} 日线`
