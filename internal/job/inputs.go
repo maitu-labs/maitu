@@ -82,25 +82,16 @@ func inputLag(role market.Role, p engine.Params) int {
 	return 0
 }
 
-// expectedTradingDate 返回截至 now 应该已有数据的最近交易日（15:30 前为上一交易日）。
-// 只用工作日与内置休市表判断，不写交易日历，可在只读请求里调用。
-func expectedTradingDate(now time.Time) string {
-	day, err := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
-	if err != nil {
-		return ""
-	}
-	for range 15 {
-		date := day.Format(time.DateOnly)
-		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !store.IsBuiltInClosure(date) {
-			return date
-		}
-		day = day.AddDate(0, 0, -1)
-	}
-	return day.Format(time.DateOnly)
+// HealthCalendar 在一次健康检查中复用同一份交易日历，零值使用内置规则。
+type HealthCalendar struct{ store.TradingCalendar }
+
+// Expected 返回截至 now 应有数据的最近交易日（15:30 前为上一交易日）。
+func (cal HealthCalendar) Expected(now time.Time) string {
+	day, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
+	return cal.Previous(day.AddDate(0, 0, 1).Format(time.DateOnly))
 }
 
-// tradingDaysAfter 返回 (from, to] 之间的交易日个数（工作日去掉内置休市）。
-func tradingDaysAfter(from, to string) int {
+func (cal HealthCalendar) daysAfter(from, to string) int {
 	a, err1 := time.Parse(time.DateOnly, from)
 	b, err2 := time.Parse(time.DateOnly, to)
 	if err1 != nil || err2 != nil || !b.After(a) {
@@ -108,7 +99,7 @@ func tradingDaysAfter(from, to string) int {
 	}
 	n := 0
 	for day := a.AddDate(0, 0, 1); !day.After(b); day = day.AddDate(0, 0, 1) {
-		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !store.IsBuiltInClosure(day.Format(time.DateOnly)) {
+		if cal.Open(day) {
 			n++
 		}
 	}
@@ -141,6 +132,14 @@ func metricHistory(cov []store.Coverage, metric ds.MetricID) (count int, first, 
 // CheckCoreInputs 逐项检查打分输入（收盘价、PE、国债、成交额、流通市值、两融、广度）：最新日期、应有日期、来源与状态。
 // hasStocks 表示是否配置了个股数据源（广度依赖全市场个股日线）。
 func CheckCoreInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, now time.Time, hasStocks bool) ([]CoreInput, error) {
+	cal, err := st.TradingCalendar(ctx, "", ds.LatestFinalDate(now))
+	if err != nil {
+		return nil, err
+	}
+	return HealthCalendar{cal}.CheckCoreInputs(ctx, st, hub, mkt, now, hasStocks)
+}
+
+func (cal HealthCalendar) CheckCoreInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, now time.Time, hasStocks bool) ([]CoreInput, error) {
 	cov, err := st.Coverage(ctx)
 	if err != nil {
 		return nil, err
@@ -149,11 +148,11 @@ func CheckCoreInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt mark
 	if err != nil {
 		return nil, err
 	}
-	return coreInputs(cov, hub, mkt, p, now, hasStocks), nil
+	return cal.coreInputs(cov, hub, mkt, p, now, hasStocks), nil
 }
 
-func coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.Params, now time.Time, hasStocks bool) []CoreInput {
-	expected := expectedTradingDate(now)
+func (cal HealthCalendar) coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.Params, now time.Time, hasStocks bool) []CoreInput {
+	expected := cal.Expected(now)
 	out := make([]CoreInput, 0, len(mkt.Roles))
 	for _, role := range coreInputOrder {
 		metric, ok := mkt.Roles[role]
@@ -166,7 +165,7 @@ func coreInputs(cov []store.Coverage, hub *ds.Hub, mkt market.Market, p engine.P
 		}
 		in.Count, in.First, in.Latest, in.Source = metricHistory(cov, metric)
 		if expected != "" && in.Latest != "" {
-			in.Lag = tradingDaysAfter(in.Latest, expected)
+			in.Lag = cal.daysAfter(in.Latest, expected)
 		}
 		configured := hub != nil && len(hub.Route(metric)) > 0
 		if role == market.RoleBreadth {

@@ -113,7 +113,7 @@ func TestStockDateAdvancesWhenDailySyncDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &Server{store: st}
-	if got := job.HealthStockDate(at(18, 10), srv.lastFullStocks(ctx)); got != "2026-12-21" {
+	if got := (job.HealthCalendar{}).HealthStockDate(at(18, 10), srv.lastFullStocks(ctx)); got != "2026-12-21" {
 		t.Fatalf("同步还在跑时按上一交易日，得到 %s", got)
 	}
 	if err := st.JobFinish(ctx, id, "done", "完成", at(18, 20)); err != nil {
@@ -143,7 +143,7 @@ func TestHealthStockDate(t *testing.T) {
 		{"过了宽限仍没同步", at(22, 18, 31), at(21, 18, 2), "2026-12-22"},
 		{"周六手动同步", at(26, 17, 0), at(26, 16, 0), "2026-12-25"},
 	} {
-		if got := job.HealthStockDate(c.now, c.synced); got != c.want {
+		if got := (job.HealthCalendar{}).HealthStockDate(c.now, c.synced); got != c.want {
 			t.Errorf("%s：%s，应为 %s", c.name, got, c.want)
 		}
 	}

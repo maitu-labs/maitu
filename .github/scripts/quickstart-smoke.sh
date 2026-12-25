@@ -56,6 +56,11 @@ done
 [[ $ok == 1 ]] || fail "$health 两分钟内没有通"
 echo "healthz 通了（从执行第一行算起 $((SECONDS - start)) 秒）：$(cat "$work/healthz.json")"
 
+if [[ -n "${EXPECTED_ENGINE:-}" ]]; then
+	docker logs "$name" >"$work/serve.log" 2>&1
+	grep -Fq "分析引擎: $EXPECTED_ENGINE" "$work/serve.log" || fail "分析引擎与 $EXPECTED_ENGINE 不符"
+fi
+
 docker exec "$name" /usr/local/bin/mt healthcheck || fail "mt healthcheck 失败"
 echo "mt healthcheck ✓"
 

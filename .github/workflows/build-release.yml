@@ -9,7 +9,8 @@ name: Build & Release
 #   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。不要手工建同名草稿，
 #     发版时会把它删掉重建。勾选 dry_run 只演练，不推送任何东西；
 #   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
-# 发到一半失败：到那次运行里点“重跑失败任务”；产物过期（1 天）后点“重跑所有任务”，用的还是当时那个提交。
+# 失败后在原运行里点“重跑失败任务”。Release 已发布、只剩 latest 失败时，隔日仍只重跑失败任务。
+# 只有 Release 尚未发布且所需中间产物已过期（1 天）才点“重跑所有任务”。
 on:
   push:
     branches: [master, main]
@@ -30,7 +31,7 @@ on:
           - minor
           - major
       prerelease:
-        description: '标记为 Pre-release（勾选时不会覆盖 Docker :latest 标签）'
+        description: '预发布请填带后缀的版本号（如 v1.2.3-rc.1），不会移动 latest'
         required: false
         type: boolean
         default: false
@@ -117,6 +118,11 @@ jobs:
               echo "::error::非法版本号 '${INPUT_VERSION}'，请使用 SemVer 格式（例如 v1.2.3 或 1.2.3-rc.1）"
               exit 1
             fi
+            # 正式版和候选版都要给 DuckDB 镜像保留同版本的 -duckdb 标签。
+            if [[ "$MANUAL" == *-duckdb ]]; then
+              echo "::error::-duckdb 是 DuckDB 镜像专用后缀，请填写不带该后缀的版本号，例如 v1.2.3 或 v1.2.3-rc.1。"
+              exit 1
+            fi
             NEXT_TAG="${MANUAL}"
           else
             LATEST_TAG="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
@@ -144,6 +150,10 @@ jobs:
 
           SHORT_VER="${NEXT_TAG#v}"
           IS_PRE="${INPUT_PRERELEASE}"
+          if [[ "$IS_PRE" == true && "$NEXT_TAG" != *-* ]]; then
+            echo "::error::预发布请填写带后缀的版本号，例如 ${NEXT_TAG}-rc.1。正式发布时再使用 ${NEXT_TAG}。"
+            exit 1
+          fi
           if [[ "${NEXT_TAG}" == *-* ]]; then
             IS_PRE="true"
           fi
@@ -210,7 +220,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11
+          version: 11.29.1
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -225,7 +235,7 @@ jobs:
       - name: Typecheck & build frontend
         run: |
           pnpm --dir web typecheck
-          pnpm --dir web build
+          pnpm --dir web bundle
 
       - name: Upload webui dist artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -238,8 +248,13 @@ jobs:
   # ─────────────────────────────────────────────────────────────────
   # 2. Stage 2：嵌入前端产物，测试并交叉编译多平台可运行二进制
   # ─────────────────────────────────────────────────────────────────
-  build-binaries:
-    name: Stage 2 · Test & Build Go Binaries
+  verify-ci:
+    needs: version
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/ci.yml
+
+  verify-go:
+    name: Stage 2 · Test Go with embedded frontend
     needs: [version, build-web]
     runs-on: ubuntu-latest
     steps:
@@ -263,7 +278,27 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
           # 发布产物是 CGO=0，CGO=0 的测试由 ci.yml 的 go-portable 负责；这里测 DuckDB 路径。
-          CGO_ENABLED=1 go test ./...
+          CGO_ENABLED=1 go test -count=1 ./...
+
+  build-binaries:
+    name: Stage 2 · Build Go Binaries
+    needs: [version, build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore frontend dist into internal/webui/dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Cross-compile multi-arch binaries
         shell: bash
@@ -328,7 +363,13 @@ jobs:
   # ─────────────────────────────────────────────────────────────────
   smoke:
     name: Quickstart Smoke (${{ matrix.arch }})
-    needs: [version, build-binaries]
+    needs: [version, build-binaries, verify-go, verify-ci]
+    if: >-
+      !cancelled() && needs.build-binaries.result == 'success' && needs.verify-go.result == 'success' &&
+      (github.event_name == 'push' || needs.verify-ci.result == 'success')
+    permissions:
+      contents: read
+      packages: write
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -350,8 +391,46 @@ jobs:
           name: docker-binaries
           path: dist/linux
 
-      - name: Package image locally
-        run: docker build -f Dockerfile.runtime -t mt-release-smoke .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login for staging
+        if: ${{ !inputs.dry_run }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Package once
+        id: stage
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.runtime
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+          sbom: false
+          outputs: ${{ inputs.dry_run && 'type=docker' || format('type=image,name=ghcr.io/{0},push-by-digest=true,name-canonical=true,push=true', github.repository) }}
+          tags: ${{ inputs.dry_run && 'mt-release-smoke' || '' }}
+          labels: |
+            org.opencontainers.image.title=maitu
+            org.opencontainers.image.description=脉图投研 Maitu：本地运行的 A 股投研工具
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.version.outputs.build_date }}
+
+      - name: Pull staged image by digest
+        if: ${{ !inputs.dry_run }}
+        env:
+          DIGEST: ${{ steps.stage.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
+          docker pull "$ref"
+          docker tag "$ref" mt-release-smoke
+          echo "$DIGEST" > "$RUNNER_TEMP/${{ matrix.arch }}"
 
       - name: License files in image
         run: |
@@ -363,8 +442,17 @@ jobs:
       # arm64 的 runner 没有 Chrome，浏览器检查只在 amd64 上做（两个架构嵌的是同一份网页）。
       - name: Run README quickstart
         env:
+          EXPECTED_ENGINE: sqlite-fallback
           SKIP_BROWSER: ${{ matrix.arch == 'arm64' && '1' || '' }}
         run: bash .github/scripts/quickstart-smoke.sh mt-release-smoke
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.dry_run }}
+        with:
+          name: portable-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
 
   # ─────────────────────────────────────────────────────────────────
   # 4. 正式版的 DuckDB 版镜像：与 image.yml 同一套构建和冒烟，只是版本号和标签不同
@@ -398,6 +486,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -406,14 +496,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download prebuilt Linux amd64/arm64 binaries
+      - name: Download verified child digests
+        if: ${{ !inputs.dry_run }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: docker-binaries
-          path: dist/linux
-
-      - name: Ensure binaries are executable
-        run: chmod +x dist/linux/amd64/mt dist/linux/arm64/mt
+          pattern: portable-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -462,36 +551,27 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: bash .github/scripts/release-state.sh check "$TAG" "$GITHUB_SHA" "ghcr.io/${GITHUB_REPOSITORY,,}"
 
-      - name: Build and push multi-arch image (linux/amd64, linux/arm64)
-        id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: Dockerfile.runtime
-          platforms: linux/amd64,linux/arm64
-          push: ${{ !inputs.dry_run }}
-          tags: ${{ steps.tags.outputs.list }}
-          labels: |
-            org.opencontainers.image.title=maitu
-            org.opencontainers.image.description=脉图投研 Maitu：本地运行的 A 股投研工具
-            org.opencontainers.image.licenses=AGPL-3.0-only
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ needs.version.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.created=${{ needs.version.outputs.build_date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      # 用户是不登录直接拉的。包如果是私有的，在建 Release 之前就停下。
-      - name: Verify anonymous pull
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         if: ${{ !inputs.dry_run && needs.version.outputs.is_nightly == 'false' }}
-        shell: bash
+        with:
+          subject-name: ${{ steps.tags.outputs.image }}
+          subject-digest: ${{ needs.duckdb.outputs.digest }}
+
+      - name: Publish verified multi-arch index
+        id: push
+        if: ${{ !inputs.dry_run }}
         env:
           TAGS: ${{ steps.tags.outputs.list }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE: ${{ steps.tags.outputs.image }}
         run: |
           mapfile -t tags <<<"$TAGS"
-          bash .github/scripts/verify-public.sh "$DIGEST" "${tags[@]}"
+          bash .github/scripts/publish-index.sh "$IMAGE" "${tags[@]}"
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: ${{ !inputs.dry_run }}
+        with:
+          subject-name: ${{ steps.tags.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
 
   # ─────────────────────────────────────────────────────────────────
   # 6. Stage 4：发布独立二进制 GitHub Release（含校验和与镜像拉取命令）
@@ -503,6 +583,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -514,6 +596,15 @@ jobs:
         with:
           name: release-assets
           path: dist/release
+
+      - name: Verify downloaded archives against exact file list and checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: python3 .github/scripts/verify-assets.py "$VERSION"
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/release/mt_*
 
       - name: Download release notes
         if: needs.version.outputs.is_nightly == 'false'
@@ -648,7 +739,7 @@ jobs:
   cleanup-artifacts:
     name: Clean up artifacts of this run
     # 列全所有任务：运行被取消时也要等它们都停了再删。
-    needs: [version, build-web, build-binaries, smoke, duckdb, build-docker, release, latest]
+    needs: [version, build-web, verify-go, verify-ci, build-binaries, smoke, duckdb, build-docker, release, latest]
     # nightly 用触发方式判断，version 失败时拿不到它的输出。latest 在候选版里会被跳过。
     # 现在没有 PR 触发；fork 的 PR 令牌只读，删不了，所以只列出 push 和手动两种。
     if: >-

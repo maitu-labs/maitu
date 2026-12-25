@@ -754,6 +754,7 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		return err
 	}
 	defer rows.Close()
+	counts := map[string]int{}
 	for rows.Next() {
 		var st StrategyStat
 		var bt, ck string
@@ -774,9 +775,39 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		}
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
+		// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让
+		// 之前的摘要（包括缺数失败）失效，不影响策略版本和模拟盘依赖的体检。
+		var summary struct {
+			Benchmark string
+			IndexRows map[string]int
+		}
+		if json.Unmarshal(st.Backtest, &summary) == nil {
+			if _, ok := ds.LookupStrategyIndex(summary.Benchmark); ok && len(summary.IndexRows) == 0 {
+				st.Backtest = json.RawMessage("null") // 旧版可能把缺失尾段算成零收益
+			}
+			for code, want := range summary.IndexRows {
+				if _, ok := counts[code]; !ok {
+					n, err := s.IndexRowCount(ctx, code)
+					if err != nil {
+						return err
+					}
+					counts[code] = n
+				}
+				if counts[code] != want {
+					st.Backtest = json.RawMessage("null")
+					break
+				}
+			}
+		}
 		visit(st)
 	}
 	return rows.Err()
+}
+
+func (s *Store) IndexRowCount(ctx context.Context, code string) (int, error) {
+	var n int
+	err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM index_bar WHERE code=?`, code).Scan(&n)
+	return n, err
 }
 
 // SaveStrategyBacktestStat 写入回测摘要缓存（保留已有的体检结果，除非数据日期变了）。

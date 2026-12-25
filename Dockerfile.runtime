@@ -1,16 +1,16 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # 专用于 GitHub Actions 分阶段流水线（彻底零 QEMU）：
 #   - prep 阶段仅在原生 $BUILDPLATFORM 上预备 /app/data（归属 nonroot 65532:65532）与目标架构二进制
 #   - 最终阶段基于 gcr.io/distroless/static-debian12:nonroot，零 RUN 指令、自带 CA 证书、
 #     二进制内嵌 time/tzdata 与 mt healthcheck，极速产出最小化 amd64 + arm64 镜像。
 
-FROM --platform=$BUILDPLATFORM alpine:3.21 AS prep
+FROM --platform=$BUILDPLATFORM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS prep
 ARG TARGETARCH
 RUN mkdir -p /rootfs/app/data /rootfs/usr/local/bin \
     && chown -R 65532:65532 /rootfs/app
 COPY --chmod=755 dist/linux/${TARGETARCH}/mt /rootfs/usr/local/bin/mt
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=prep /rootfs/ /
 # 随附许可证：AGPL-3.0 全文，以及内嵌第三方组件的许可证原文。
 COPY LICENSE THIRD_PARTY_NOTICES /usr/share/doc/maitu/
