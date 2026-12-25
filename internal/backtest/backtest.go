@@ -83,16 +83,17 @@ type Group struct {
 
 // Strategy 是按信号持仓（多 / 空仓，不计成本）的模拟结果。
 type Strategy struct {
-	Name     string    `json:"name"`
-	Label    string    `json:"label"`
-	TotalRet float64   `json:"totalRet"`
-	CAGR     float64   `json:"cagr"`
-	MaxDD    float64   `json:"maxDD"`
-	Exposure float64   `json:"exposure"` // 持仓天数占比
-	Switches int       `json:"switches"` // 开平仓次数
-	Equity   []float64 `json:"equity"`
-	Position []float64 `json:"position"` // 每日收盘后的目标仓位（0–1），与 Result.Dates 对齐
-	Sharpe   *float64  `json:"sharpe"`
+	Name          string    `json:"name"`
+	Label         string    `json:"label"`
+	TotalRet      float64   `json:"totalRet"`
+	CAGR          float64   `json:"cagr"`
+	MaxDD         float64   `json:"maxDD"`
+	Exposure      float64   `json:"exposure"` // 持仓天数占比
+	Switches      int       `json:"switches"` // 开平仓次数
+	Equity        []float64 `json:"equity"`
+	Position      []float64 `json:"position"` // 每日收盘后的实际市值占比
+	FilledTargets []float64 `json:"-"`        // 成交日生效的目标仓位，无成交沿用上次目标
+	Sharpe        *float64  `json:"sharpe"`
 	perf.Ratios
 }
 
@@ -347,7 +348,7 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 	}
 	costRate := max(0, cfg.CostBps) / 10000
 	mk := func(name, label string, p []float64, lag int) Strategy {
-		s := Strategy{Name: name, Label: label, Equity: make([]float64, n), Position: make([]float64, n)}
+		s := Strategy{Name: name, Label: label, Equity: make([]float64, n), Position: make([]float64, n), FilledTargets: make([]float64, n)}
 		ledger := positionLedger{cash: 1}
 		var held float64
 		turnover := make([]float64, n)
@@ -365,12 +366,16 @@ func strategies(days []engine.Day, events []engine.Event, ma []float64, lo, hi i
 				target = p[i-lag]
 			}
 			if k == 0 {
-				ledger.rebalance(price, target, 0)
+				if ledger.rebalance(price, target, 0) != 0 {
+					s.FilledTargets[k] = target
+				}
 			} else {
+				s.FilledTargets[k] = s.FilledTargets[k-1]
 				held += s.Position[k-1]
 				if math.Abs(target-previousTarget) > 1e-9 {
 					preTrade := ledger.equity(price)
 					if units := ledger.rebalance(price, target, costRate); units != 0 {
+						s.FilledTargets[k] = target
 						s.Switches++
 						turnover[k] = perf.TradeFraction(units*price, preTrade)
 					}

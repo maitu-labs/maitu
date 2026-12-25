@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -373,6 +374,23 @@ func TestMuxClose(t *testing.T) {
 
 // 插件不再读标准输入：写入失败时结束进程，正在进行的请求一起报错，下次调用重新启动。
 func TestMuxWriteFailureRestarts(t *testing.T) {
+	// 用无缓冲通道把完成流程停在交付结果处，检查此时下一个调用已能取得名额。
+	synctest.Test(t, func(t *testing.T) {
+		m := newProcessMux(nil, 1)
+		m.tryAcquire()
+		c := &muxCall{reply: make(chan muxReply), timer: time.NewTimer(time.Hour)}
+		go func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.finishLocked(c, muxReply{})
+		}()
+		synctest.Wait()
+		if !m.tryAcquire() {
+			t.Error("交付结果前应先归还名额")
+		}
+		<-c.reply
+	})
+
 	p := muxPlugin(t, `,"maxConcurrency":4`, 20*time.Second)
 	pid := callSleep(t, p, 0).PID
 	other := make(chan error, 1)

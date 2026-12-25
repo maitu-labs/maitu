@@ -336,6 +336,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/strategies", s.auth(s.listStrategies))
 	api.HandleFunc("POST /api/strategies", s.auth(s.createStrategy))
 	api.HandleFunc("POST /api/strategies/compare", s.auth(s.compareStrategies))
+	api.HandleFunc("GET /api/strategies/home", s.auth(s.homeStrategy))
 	api.HandleFunc("GET /api/strategies/{key}", s.auth(s.getStrategy))
 	api.HandleFunc("PUT /api/strategies/{key}", s.auth(s.updateStrategy))
 	api.HandleFunc("DELETE /api/strategies/{key}", s.auth(s.deleteStrategy))
