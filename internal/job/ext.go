@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // takeExt 取走个股数据源在拉取日线时顺带记下的扩展字段（OHLC、成交、估值，不额外请求），连同上次保存失败放回的。
@@ -50,9 +51,10 @@ func (r *Runner) keepExt(ext map[string][]ds.StockExt) {
 }
 
 // saveStockBatch 把一批日线与同批拉到的扩展字段在同一个事务里落盘，再保存顺带拿到的股本变迁。
-func (r *Runner) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar) error {
+// cover 是每只证券这次向数据源要的是哪一段（见 store.SaveStockBatchCovering）。
+func (r *Runner) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, cover map[string]store.BarCover) error {
 	ext := r.takeExt(ctx)
-	if err := r.store.SaveStockBatch(ctx, bySource, ext); err != nil {
+	if err := r.store.SaveStockBatchCovering(ctx, bySource, ext, cover); err != nil {
 		r.keepExt(ext)
 		return err
 	}
