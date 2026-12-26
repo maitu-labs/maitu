@@ -11,14 +11,16 @@ import (
 const CorporateEventSource = "eastmoney_events"
 
 type CorporateEvent struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Code      string `json:"code"`
-	Type      string `json:"type"`
-	Date      string `json:"date"`
-	Title     string `json:"title"`
-	Source    string `json:"source"`
-	UpdatedAt string `json:"updatedAt"`
+	ReminderName  string `json:"-"`
+	ReminderGroup string `json:"-"`
+	ID            int64  `json:"id"`
+	Kind          string `json:"kind"`
+	Code          string `json:"code"`
+	Type          string `json:"type"`
+	Date          string `json:"date"`
+	Title         string `json:"title"`
+	Source        string `json:"source"`
+	UpdatedAt     string `json:"updatedAt"`
 }
 
 func (s *Store) migrateCorporateEvents() error {
@@ -26,8 +28,13 @@ func (s *Store) migrateCorporateEvents() error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(appointmentSchema)
-	return err
+	if _, err = s.db.Exec(appointmentSchema); err != nil {
+		return err
+	}
+	if err = s.addColumnIfMissing("corporate_event", "reminder_name", "TEXT"); err != nil {
+		return err
+	}
+	return s.addColumnIfMissing("corporate_event", "reminder_group", "TEXT")
 }
 
 func (s *Store) ImportCorporateEvents(ctx context.Context, events []CorporateEvent, now time.Time) error {
@@ -185,7 +192,7 @@ func (s *Store) ReplaceSyncedEvents(ctx context.Context, typ string, codes map[s
 }
 
 func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent, now time.Time) (int, error) {
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO corporate_event(kind,code,event_type,event_date,title,source,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,code,event_type,event_date,title) DO NOTHING`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO corporate_event(kind,code,event_type,event_date,title,source,updated_at,reminder_name,reminder_group) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(kind,code,event_type,event_date,title) DO NOTHING`)
 	if err != nil {
 		return 0, err
 	}
@@ -195,7 +202,7 @@ func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent
 		if event.Kind != SecStock && event.Kind != SecFund || event.Code == "" || event.Date == "" || event.Type == "" || event.Title == "" || event.Source == "" {
 			continue
 		}
-		res, err := stmt.ExecContext(ctx, event.Kind, event.Code, event.Type, event.Date, event.Title, event.Source, ts(now))
+		res, err := stmt.ExecContext(ctx, event.Kind, event.Code, event.Type, event.Date, event.Title, event.Source, ts(now), event.ReminderName, event.ReminderGroup)
 		if err != nil {
 			return 0, err
 		}
@@ -217,4 +224,22 @@ func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return at.String, nil
+}
+
+// ReminderLockups 读已同步的解禁，排除 CSV，不额外查询各股分红。
+func (s *Store) ReminderLockups(ctx context.Context, from, to string) ([]CorporateEvent, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title,COALESCE(reminder_name,''),COALESCE(reminder_group,'') FROM corporate_event WHERE source=? AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ? AND ?`, CorporateEventSource, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CorporateEvent
+	for rows.Next() {
+		var ev CorporateEvent
+		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title, &ev.ReminderName, &ev.ReminderGroup); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
 }

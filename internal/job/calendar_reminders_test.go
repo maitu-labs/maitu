@@ -70,6 +70,8 @@ func TestCalendarReminderDigest(t *testing.T) {
 	}
 	run(0, false)
 	e := NewEventSyncer(st, fake)
+	e.now = func() time.Time { return now }
+	e.BindReminders(nil, func(d CalendarDigest) { logs = append(logs, d) })
 	if err = e.SetReminders(ctx, true); err != nil {
 		t.Fatal(err)
 	}

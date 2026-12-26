@@ -3,14 +3,12 @@ package job
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
-	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
 )
 
@@ -23,6 +21,7 @@ type CalendarDigest struct {
 }
 
 type reminderState struct {
+	Sequence uint64 `json:"sequence"`
 	// 每个代码和事件类型可有多个生效日。标题、名称和价格不参与去重。
 	Sent   map[string][]string `json:"sent"`
 	Recent []CalendarDigest    `json:"recent"`
@@ -41,7 +40,13 @@ func (e *EventSyncer) SetReminders(ctx context.Context, enabled bool) error {
 	if enabled {
 		value = "on"
 	}
-	return e.st.SetSetting(ctx, reminderSwitch, value)
+	if err := e.st.SetSetting(ctx, reminderSwitch, value); err != nil {
+		return err
+	}
+	if enabled {
+		return e.recheckLocked(ctx)
+	}
+	return nil
 }
 
 func (e *EventSyncer) reminderState(ctx context.Context) (reminderState, error) {
@@ -88,14 +93,61 @@ func reminderDue(cal store.TradingCalendar, now time.Time, date string) bool {
 	return !now.Before(d.Add(15 * time.Hour))
 }
 
-func (e *EventSyncer) remind(ctx context.Context, items []events.Event, now time.Time) error {
+// RecheckReminders 在启动、离线和当晚同步不完整时只补已知的临近事件。
+// 本地日程缺失不代表改期，只有来源重新确认时才作差集。
+func (e *EventSyncer) RecheckReminders(ctx context.Context) {
+	e.reminderMu.Lock()
+	defer e.reminderMu.Unlock()
+	if err := e.recheckLocked(ctx); err != nil {
+		e.logf("复查日历提醒失败：%v", err)
+	}
+}
+
+func (e *EventSyncer) recheckLocked(ctx context.Context) error {
+	on, err := e.st.Setting(ctx, reminderSwitch)
+	if err != nil || on != "on" {
+		return err
+	}
+	now := e.now().In(ds.Shanghai)
+	rows, err := e.st.ReminderLockups(ctx, now.Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
+	if err != nil {
+		return err
+	}
+	var items []events.Event
+	for _, r := range rows {
+		name, group := r.ReminderName, r.ReminderGroup
+		if name == "" {
+			// 升级前尚无结构化字段，只取旧联网标题中的名称与末尾解禁类型。
+			if prefix, _, ok := strings.Cut(r.Title, "限售解禁"); ok {
+				name = strings.TrimSpace(prefix)
+			}
+			if i := strings.LastIndex(r.Title, "（"); group == "" && i >= 0 && strings.HasSuffix(r.Title, "）") {
+				suffix := strings.TrimSuffix(r.Title[i+len("（"):], "）")
+				if !strings.HasPrefix(suffix, "占原流通") && !strings.HasPrefix(suffix, "约 ") {
+					group = suffix
+				}
+			}
+		}
+		items = append(items, events.Event{Code: r.Code, Date: r.Date, Kind: events.KindLockup, Group: group, Name: name})
+	}
+	return e.remindLocked(ctx, items, now, false)
+}
+
+func (e *EventSyncer) remind(ctx context.Context, items []events.Event, now time.Time, confirmed bool) error {
 	e.reminderMu.Lock()
 	defer e.reminderMu.Unlock()
 	on, err := e.st.Setting(ctx, reminderSwitch)
 	if err != nil || on != "on" {
 		return err
 	}
-	watched, err := WatchCodes(ctx, e.st)
+	return e.remindLocked(ctx, items, now.In(ds.Shanghai), confirmed)
+}
+
+func (e *EventSyncer) remindLocked(ctx context.Context, items []events.Event, now time.Time, confirmed bool) error {
+	if len(items) == 0 {
+		return nil
+	}
+	watched, _, err := eventScope(ctx, e.st, false)
 	if err != nil {
 		return err
 	}
@@ -103,21 +155,15 @@ func (e *EventSyncer) remind(ctx context.Context, items []events.Event, now time
 	if err != nil {
 		return err
 	}
-	now = now.In(ds.Shanghai)
 	today := now.Format(time.DateOnly)
+	cutoff := now.AddDate(0, 0, -7).Format(time.DateOnly)
 	cal, err := e.st.TradingCalendar(ctx, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
 	if err != nil {
 		return err
 	}
-	for k, dates := range state.Sent {
-		state.Sent[k] = slices.DeleteFunc(dates, func(d string) bool { return d <= today })
-		if len(state.Sent[k]) == 0 {
-			delete(state.Sent, k)
-		}
-	}
 	groups := map[string]map[string]events.Event{}
 	for _, ev := range items {
-		if watched[ev.Code] != store.SecStock || ev.Date <= today {
+		if watched[ev.Code] != store.SecStock {
 			continue
 		}
 		k := ev.Code + ":" + string(ev.Kind) + ":" + ev.Group
@@ -126,55 +172,52 @@ func (e *EventSyncer) remind(ctx context.Context, items []events.Event, now time
 		}
 		groups[k][ev.Date] = ev
 	}
-	var lines []string
+	var lines []calendarLine
 	for k, dates := range groups {
-		for date, ev := range dates {
-			sent := state.Sent[k]
-			if slices.Contains(sent, date) {
-				continue
+		sent := state.Sent[k]
+		var missing, added []string
+		for _, old := range sent {
+			if _, exists := dates[old]; !exists && old >= cutoff {
+				missing = append(missing, old)
 			}
+		}
+		for date := range dates {
+			if date > today && !slices.Contains(sent, date) {
+				added = append(added, date)
+			}
+		}
+		for _, date := range added {
+			ev := dates[date]
 			label := ev.Kind.Label()
 			if ev.Appointment != nil {
 				label = ev.Appointment.Label() + "预约披露"
+			} else if ev.Group != "" {
+				label += "（" + ev.Group + "）"
 			}
-			// 仅一对一改期才更正，不能把同类的另一批解禁认作改期。
-			if len(sent) == 1 && len(dates) == 1 {
-				label += "改至 " + date + "（原 " + sent[0] + "）"
-				state.Sent[k] = []string{date}
+			if confirmed && len(missing) == 1 && len(added) == 1 {
+				old := missing[0]
+				label += "改至 " + date + "（原 " + old + "）"
+				sent = slices.DeleteFunc(sent, func(d string) bool { return d == old })
 			} else if reminderDue(cal, now, date) {
 				label += " " + date
-				state.Sent[k] = append(sent, date)
 			} else {
 				continue
 			}
-			lines = append(lines, strings.TrimSpace(strings.Join(strings.Fields(ev.Name), " ")+" "+ev.Code+" · "+label))
+			sent = append(sent, date)
+			line := strings.TrimSpace(strings.Join(strings.Fields(ev.Name), " ") + " " + ev.Code + " · " + label)
+			lines = append(lines, calendarLine{Code: ev.Code, Date: date, Text: line})
+			state.Sent[k] = sent
 		}
 	}
 	if len(lines) == 0 {
 		return nil
 	}
-	slices.Sort(lines)
-	digest := CalendarDigest{At: now, Lines: lines}
-	state.Recent = append([]CalendarDigest{digest}, state.Recent...)
-	state.Recent = state.Recent[:min(10, len(state.Recent))]
-	raw, err := json.Marshal(state)
-	if err != nil {
-		return err
+	for k, sent := range state.Sent {
+		state.Sent[k] = slices.DeleteFunc(sent, func(d string) bool { return d < cutoff })
+		if len(state.Sent[k]) == 0 {
+			delete(state.Sent, k)
+		}
 	}
-	if err = e.st.SetSetting(ctx, reminderStateKey, string(raw)); err != nil {
-		return err
-	}
-	if e.publish != nil {
-		e.publish(digest)
-	}
-	if e.pusher == nil {
-		return nil
-	}
-	out := slices.Clone(lines)
-	for i := range out {
-		out[i] = SanitizeNewsMarkdown(out[i])
-	}
-	return e.pusher.Enqueue(ctx, Outgoing{Key: fmt.Sprintf("calendar:%d", now.UnixNano()), Category: NotifyAlert, At: now, Message: notify.Message{
-		Title: "自选与持仓 · 日历提醒", Lines: out, Link: e.pusher.siteLink("打开日历", "#/news?tab=calendar"),
-	}})
+	slices.SortFunc(lines, func(a, b calendarLine) int { return strings.Compare(a.Text, b.Text) })
+	return e.commitDigest(ctx, state, lines, now)
 }
