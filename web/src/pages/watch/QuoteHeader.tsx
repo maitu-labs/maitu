@@ -11,6 +11,7 @@ import { SetAlertButton } from '../../PriceAlerts'
 import { StockBoardTags } from './StockBoardTags'
 import { Term } from '../../ui/Term'
 import { StockDiagnosisButton } from './StockDiagnosis'
+import { FundGap } from './FundGap'
 import { StockToday } from './StockToday'
 import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
@@ -60,7 +61,7 @@ const QuoteStatus = memo(function QuoteStatus({ snap, realtime, closeDay }: { sn
 const NO_QUOTE_AFTER_MS = 8000
 
 /** 当日统计：格子数由品种固定，行情晚到只填值、不改高度，下面的图表不被推动。 */
-function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string; cells: StatCell[]; waiting: boolean; note: string; range52: string }) {
+function QuoteStats({ secKey, cells, waiting, note, range52, fundCode, lastDate }: { fundCode?: string; lastDate?: string; secKey: string; cells: StatCell[]; waiting: boolean; note: string; range52: string }) {
   const [gaveUp, setGaveUp] = useState('')
   useEffect(() => {
     if (!waiting) return
@@ -70,7 +71,9 @@ function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string;
   const showNote = waiting && gaveUp === secKey && note !== ''
   return (
     <div className="qstats" data-ux-block="quote-stats" aria-busy={(waiting && !showNote) || undefined}>
-      {cells.map((c) => (
+      {cells.map((c) => fundCode && c.label === '收盘差'
+        ? <FundGap key={secKey} code={fundCode} range52={range52} lastDate={lastDate} />
+        : (
         <div key={c.label} className={`${c.state === 'range' ? 'r52' : ''}${c.state === 'pad' || showNote ? ' is-pad' : ''}`.trim() || undefined} aria-hidden={c.state === 'pad' || showNote || undefined}
           title={c.metric?.hint ?? (c.state === 'range' ? range52 : undefined)}>
           <span className="k">{c.state === 'pad' ? '\u00a0' : c.metric?.term ? <Term k={c.metric.term}>{c.label}</Term> : c.label}</span>
@@ -159,7 +162,8 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
       </div></div>
       {realtime
         ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote || (extraPending ? '' : '暂时没有行情，本地也没有日线')}
-            range52={`52 周收盘区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`} />
+            fundCode={sec.kind === 'fund' ? sec.code : undefined} lastDate={extra.lastClose?.date}
+            range52={extra.lo52 != null && extra.hi52 != null ? `52 周收盘区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）` : ''} />
         // 日线还在取时先占一行；取完仍没有（本地一根日线都没有的场外基金）就收掉，不留空行
         : (dailyNote || extraPending) && <div className="qnote">{dailyNote || '\u00a0'}</div>}
       {sec.kind === 'stock' && <StockToday code={sec.code} situations={situations} />}

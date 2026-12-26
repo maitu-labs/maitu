@@ -1,4 +1,5 @@
 import { sellFraction } from '../../sellFraction.ts'
+import type { FundComparison } from '../../api/types'
 import type { GlossaryKey } from '../../glossary'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { blankBefore, changeValue, clockOf, noTrade } from '../../quoteChange.ts'
@@ -194,7 +195,20 @@ export function statLabels(kind: string): string[] {
   const base = ['今开', '最高', '最低', '昨收', '成交量', '成交额', '振幅']
   if (kind !== 'index') base.push('量比')
   if (kind === 'stock') base.push('换手', '市盈率 TTM', '总市值')
-  return [...base, '52 周']
+  return [...base, kind === 'fund' ? '收盘差' : '52 周']
+}
+
+export function fundGapText(code: string, data?: FundComparison) {
+  if (!data?.date || data.code !== code) return '基金净值'
+  const day = data.date.slice(5).replace('-', '/')
+  if (data.gap == null) return `净值截至 ${day}`
+  return `${day} 收盘差 ${fundGapPct(data.gap)}`
+}
+
+export function fundGapPct(gap: number) {
+  const pct = Math.abs(gap * 100)
+  const sign = gap > 0 ? '+' : gap < 0 ? '−' : ''
+  return `${sign}${pct.toFixed(pct > 0 && pct < 0.1 ? 3 : 2)}%`
 }
 
 /**
@@ -218,6 +232,8 @@ export function statCells(kind: string, q: MetricQuote | undefined, extra: Metri
     else if (lacks.has(label)) cells.push({ label, state: 'missing', reason: missingReason(label, q, extra) })
   }
   while (cells.length < labels.length) cells.push({ label: `pad-${cells.length}`, state: 'pad' })
+  // 即使停牌后前面的指标被收起，也让场内基金的入口留在原位。
+  if (kind === 'fund') cells[cells.length - 1] = { label: '收盘差', state: 'value' }
   return cells
 }
 

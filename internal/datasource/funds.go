@@ -20,6 +20,13 @@ type FundNAV struct {
 	AccNAV float64 `json:"accNav"` // 累计净值（含分红，适合算长期收益）
 }
 
+// ListedUnit 是核实场内份额后的单位净值，仅用于同日历史收盘比较。
+type ListedUnit struct {
+	Date string  `json:"date"`
+	NAV  float64 `json:"nav"`
+	Name string  `json:"name"`
+}
+
 // FundSource 是场外基金净值数据插件。
 type FundSource interface {
 	Name() string

@@ -22,6 +22,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/cninfo"
+	"market-thermometer/internal/datasource/eastmoney"
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/datasource/research"
 	"market-thermometer/internal/job"
@@ -216,6 +217,7 @@ func cmdServe(args []string) error {
 		Datasets:           a.datasets,
 		Names:              names,
 		Events:             eventSyncer,
+		ListedUnit:         eastmoney.NewFundSource(directHTTP(10 * time.Second)).ListedFundUnit,
 		Init:               initializer,
 		Modules:            gate,
 		OnModules:          a.wakeCollectors,
