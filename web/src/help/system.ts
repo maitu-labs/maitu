@@ -4,7 +4,7 @@ import type { HelpEntry, PageHelpEntry } from './registry'
 export const SYSTEM_HELP: Record<string, HelpEntry> = {
   'settings-group': {
     title: '设置分组',
-    what: '系统设置左侧的九个分组：通用、通知、数据与同步、网络、AI、功能模块、存储与备份、账户与安全、操作记录。',
+    what: '系统设置左侧的分组：通知、数据与同步、AI、功能模块，“更多”里是通用、网络、存储与备份、账户与安全、操作记录。',
     aim: 'time',
     helps: '按要改的事情找分组，或直接用顶部搜索。开关与选项改了就生效、5 秒内可撤销；网络、AI 密钥和登录口令要点“保存”。',
     source: '设置存在本地数据库（界面偏好只存在本浏览器），修改都会写进操作记录。',
@@ -124,7 +124,7 @@ export const SYSTEM_PAGES: Record<string, PageHelpEntry> = {
   },
   settings: {
     title: '系统设置',
-    summary: '左侧九个分组，顶部可以搜索；开关与选项改了就生效，提示里 5 秒内可以撤销。',
+    summary: '左侧是常用分组和“更多”，顶部可以搜索；开关与选项改了就生效，提示里 5 秒内可以撤销。',
     steps: [
       '在左侧选分组，或在顶部搜索框直接搜设置项（例如“免打扰”）。',
       '开关和选项改了立即生效，右下角提示里 5 秒内点“撤销”可以改回去。',

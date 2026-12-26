@@ -7,7 +7,7 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type LogicalRange, type MouseEventParams, type SeriesMarker, type Time,
 } from 'lightweight-charts'
-import { cssVar } from '../EChart'
+import { cssVar } from '../cssVar'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
 import { keepVisibleRange } from './dailyReload'

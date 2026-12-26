@@ -49,6 +49,7 @@ func cmdBreadth(args []string) error {
 	fs := flag.NewFlagSet("breadth", flag.ExitOnError)
 	full := fs.Bool("full", false, "清空后从头回填")
 	local := fs.Bool("local", false, "不同步个股日线，只从本地数据重算派生指标（市场广度）")
+	fixMultipliers := fs.Bool("fix-multipliers", false, "仅向通达信核对待处理的腾讯日线除权乘数，校正后重算广度和温度")
 	refetch := fs.String("refetch", "", "逗号分隔的证券代码：这次同步把它们的日线从头取一遍（补回早期缺失的历史）")
 	a, err := setup(fs, args)
 	if err != nil {
@@ -58,6 +59,9 @@ func cmdBreadth(args []string) error {
 	defer ext.CloseAll()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if *fixMultipliers && (*full || *local || *refetch != "") {
+		return errors.New("-fix-multipliers 应单独使用，不能和 -full、-local 或 -refetch 一起用")
+	}
 	if codes := splitCodes(*refetch); len(codes) > 0 {
 		if *local {
 			return errors.New("-refetch 要向数据源取数，不能和 -local 一起用")
@@ -89,6 +93,8 @@ func cmdBreadth(args []string) error {
 	run := func() (*job.Status, error) { return a.runner.RunBreadth(ctx, *full) }
 	if *local {
 		run = func() (*job.Status, error) { return a.runner.RunDerivedLocal(ctx) }
+	} else if *fixMultipliers {
+		run = func() (*job.Status, error) { return a.runner.RunMultiplierCheck(ctx) }
 	}
 	st, err := run()
 	close(done)

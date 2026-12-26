@@ -167,6 +167,11 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		return 0, err
 	}
 	n := len(inserted)
+	if n > 0 && source == "tencent" {
+		if err := queueTencent(ctx, tx, map[string]int{code: n}); err != nil {
+			return 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -184,13 +189,14 @@ func (s *Store) EnsureStocks(ctx context.Context, codes []string, now time.Time)
 		return err
 	}
 	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO stock_list(code,kind,delisted,updated_at) VALUES(?,?,0,?) ON CONFLICT(code) DO NOTHING`)
+	st, err := tx.PrepareContext(ctx, `INSERT INTO stock_list(code,kind,delisted,updated_at) VALUES(?,?,0,?)
+		ON CONFLICT(code) DO UPDATE SET kind=excluded.kind WHERE stock_list.kind=''`) // 旧版登记北交所股票时类别写成了空
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	for _, c := range codes {
-		if _, err := st.ExecContext(ctx, c, ds.KindOf(c), ts(now)); err != nil {
+		if _, err := st.ExecContext(ctx, c, ds.TradingKind(c), ts(now)); err != nil {
 			return err
 		}
 	}

@@ -14,6 +14,7 @@ test('选股：方案是一行标签，每个标签只挂一个紧凑战绩徽�
   assert.doesNotMatch(presetBlock, /<TrackRecordChip\b|api\.trackRecord\(/)
   assert.doesNotMatch(presetBlock, /历史战绩|\{p\.desc\}<\//, '方案说明进悬停（title），不再常驻')
   assert.match(s, /<PresetBar /)
+  assert.match(presetBlock, /<\/button>\s*<HoverTip[\s\S]*?<\/HoverTip>[\s\S]*?<details>\s*<summary/, '应用条件、查看口径和展开成绩是独立入口')
   assert.match(s, /data-ux-block="screener-result"/)
   assert.match(s, /data-ux-block="screener-results"/, '保留旧标记，v4 的场景仍按它找')
   assert.ok(s.indexOf('<PresetBar ') < s.indexOf('data-ux-block="screener-result"'))
@@ -44,7 +45,7 @@ test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，
     assert.match(s, /<BacktestWorkbench workbench="(thermo|custom|rotation|multifactor|lab|combo)"/, file)
     assert.doesNotMatch(s, /type="date"/, `${file} 还有浏览器原生日期框`)
   }
-  // v6-W7：参数网格和母组合只在策略库的“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
+  // v6-W7：参数网格和母组合只在“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
   const tools = src('./pages/strategy/edit/ToolsPage.tsx')
   assert.match(tools, /const TemperatureLab = lazy\(\(\) => import\('\.\.\/backtest\/TemperatureLab'\)\)/)
   assert.match(tools, /const ComboWorkbench = lazy\(\(\) => import\('\.\.\/backtest\/ComboWorkbench'\)\)/)

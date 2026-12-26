@@ -62,7 +62,7 @@ export type RadarRow = {
   code: string; name: string; style: string; isTR?: boolean; date: string; close: number
   pe: Num; peDate?: string; peDegraded?: boolean; erp: Num; pePct5Y: Num; pePct10Y: Num; ret20d: Num; ret60d: Num; ret250d: Num; ma200Dist: Num; tier: string; error?: string
 }
-export type RadarResp = Sufficiency & { asOf: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
+export type RadarResp = Sufficiency & { asOf: string; /** 点位应到的交易日（日历查不到时没有）。 */ expected?: string; stale: boolean; bondY10: Num; bondDate?: string; trSpread1y?: Num; trSpread5y?: Num; items: RadarRow[] }
 
 export type Overview = {
   market: string

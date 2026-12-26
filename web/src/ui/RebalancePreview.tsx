@@ -11,6 +11,7 @@ import { cleanSecName } from './secNameModel'
  * 数字全部取自接口（金额 = 数量 × 接口给的最新收盘价，标“约”），按钮文字带“模拟”。
  */
 export type RebalancePreviewProps = {
+  emptyReason?: string
   orders: SimOrderInput[]
   info: RebalanceScopeInfo
   names?: Record<string, string>
@@ -59,7 +60,7 @@ export function rebalanceConfirmText(sellOthers: boolean, outOfTarget: number): 
   return sellOthers && outOfTarget > 0 ? `确认模拟调仓（含卖出 ${outOfTarget} 只目标之外的持仓）` : '确认模拟调仓'
 }
 
-export function RebalancePreview({ orders, info, names, prices, checks, note, date, sellOthers = false, onSellOthersChange, busy, onConfirm, actions }: RebalancePreviewProps) {
+export function RebalancePreview({ orders, info, names, prices, checks, note, date, sellOthers = false, onSellOthersChange, busy, onConfirm, actions, emptyReason }: RebalancePreviewProps) {
   const untouched = (info.protected ?? []).filter((h) => !h.inScope)
   const unowned = (info.protected ?? []).filter((h) => h.inScope)
   const outside = info.outOfTarget ?? []
@@ -89,7 +90,7 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
             )
           })}
         </ul>
-      ) : <span>{info.buyOnly ? '范围内现有的持仓已不低于目标，不需要买入（未保存的策略不卖出）。' : '当前持仓已接近目标（差额不足一手），不用调仓。'}</span>}
+      ) : <span>{emptyReason ?? (info.buyOnly ? '范围内现有的持仓已不低于目标，不需要买入（未保存的策略不卖出）。' : '当前持仓已接近目标（差额不足一手），不用调仓。')}</span>}
       {untouched.length > 0 && (
         <details data-rebalance-protected>
           <summary className="cursor-pointer">不会动的持仓：{protectedSummary(untouched, names)}</summary>
@@ -100,7 +101,7 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
       )}
       {unowned.map((h) => (
         <div key={`unowned-${h.code}`} className="muted" data-rebalance-unowned>
-          账户里另有手工持有的 {holdingLabel(h, names)} {qtyText(h.qty)} 股，不计入本策略。
+          账户里另有手工或其他策略持有的 {holdingLabel(h, names)} {qtyText(h.qty)} 股，不计入本策略。
         </div>
       ))}
       {outside.length > 0 && (

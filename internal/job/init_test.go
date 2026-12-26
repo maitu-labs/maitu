@@ -93,11 +93,11 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}
 	stepUntilDone(t, in, 14)
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "prep", "stocks", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	jobs, err := st.RecentJobs(t.Context(), 10)
-	if err != nil || len(jobs) != 8 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[7].Job != "init-core" {
+	if err != nil || len(jobs) != 9 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[4].Job != "init-prep" || jobs[8].Job != "init-core" {
 		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
 	}
 	// 重启后读到“已完成”，不会再次自动开始。
@@ -115,7 +115,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	fake.results["names"] = []phaseResult{{state: "partial", detail: "名称源 502"}}
 	fake.results["stocks"] = []phaseResult{{state: "done", detail: "本片结束", more: true}}
 	in.Start(t.Context(), "测试")
-	for range 9 {
+	for range 10 {
 		in.step(t.Context())
 	}
 	st := in.Status(t.Context())
@@ -123,7 +123,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 		t.Fatalf("names: %+v", names)
 	}
 	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "prep", "stocks", "stocks", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	if st.State != InitRunning {
@@ -135,7 +135,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	restarted := NewInitializer(r)
 	restarted.logf, restarted.run, restarted.scheduleDue = t.Logf, fake.run, func(context.Context) bool { return false }
 	stepUntilDone(t, restarted, 5)
-	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 10 {
+	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 11 {
 		t.Fatalf("after restart: %v", got)
 	}
 	if names := phaseState(restarted.Status(t.Context()), "names"); names.State != PhaseDone {
@@ -166,7 +166,7 @@ func TestInitializerWaitsForBusyRunnerAndDailySync(t *testing.T) {
 		t.Fatalf("stocks must yield to the daily sync: %v", got)
 	}
 	due = false
-	stepUntilDone(t, in, 5)
+	stepUntilDone(t, in, 6)
 }
 
 // 暂停会取消正在执行的初始化任务，继续后从断点接着做。
@@ -374,8 +374,8 @@ func TestInitializerStockFailuresResetOnProgress(t *testing.T) {
 		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "partial", detail: "清单源超时", progress: true})
 	}
 	in.Start(t.Context(), "测试")
-	for range 4 {
-		in.step(t.Context()) // core、names、watchlist、indices
+	for range 5 {
+		in.step(t.Context()) // core、names、watchlist、indices、prep
 	}
 	for range initMaxAttempts + 2 {
 		in.step(t.Context())
@@ -744,6 +744,48 @@ func TestWatchlistSyncOnlyCatchesUpShallowCodes(t *testing.T) {
 	}
 }
 
+type builtinHistSource struct{ *histStockSource }
+
+func (builtinHistSource) Name() string { return "tdx" }
+
+// 内置源没有北交所日线：自选里有北交所股票时，极速同步不去问，也不因为它一直没有日线而每次都当成“要补历史”。
+func TestWatchlistSyncSkipsBeijingSharesOnBuiltinSources(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &histStockSource{froms: map[string][]string{}}
+	r.SetStocks([]ds.StockSource{builtinHistSource{src}}, 1)
+	bars := map[string][]ds.StockBar{}
+	var codes []string
+	for _, etf := range store.CoreThemeETFs() {
+		bars[etf.Code] = []ds.StockBar{{Date: "2026-12-10", Close: 1, Mult: 1}}
+		codes = append(codes, etf.Code)
+	}
+	if err := st.EnsureStocks(t.Context(), codes, clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(t.Context(), "test", bars); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(t.Context(), store.SecStock, "920121", clock); err != nil {
+		t.Fatal(err)
+	}
+	ctx := r.withRuntime(t.Context())
+	if r.watchlistNeedsHistory(ctx) {
+		t.Fatal("内置源给不出北交所日线，不该当成要补历史")
+	}
+	if err := r.syncWatchlist(ctx, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := src.froms["920121"]; len(got) != 0 {
+		t.Fatalf("不该问内置源：%v", got)
+	}
+	// 换成外部个股插件就照旧去取
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if ctx = r.withRuntime(t.Context()); !r.watchlistNeedsHistory(ctx) {
+		t.Fatal("外部插件可能有北交所日线")
+	}
+}
+
 // R2-07 复审：取到日线的证券要等这一批写成功才记“这一轮问过”。暂停（任务被取消）时这一批没落库，
 // 继续之后要重新取，不能跳过它们、缺着数报完成。
 func TestInitStocksRefetchesBarsLostToPause(t *testing.T) {
@@ -938,5 +980,31 @@ func TestInitializerSnapshotSkipsProgressChecks(t *testing.T) {
 	in.Snapshot(t.Context())
 	if core != 0 || board != 0 {
 		t.Fatalf("snapshot checks: core=%d board=%d", core, board)
+	}
+}
+
+// 选股预备的 60 分钟时限从它第一次开始算：分片返回后再进来、进程重启后，这个时间都不变。
+func TestInitPrepStartTimeSurvivesSlicesAndRestart(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	in, r, st, fake := newTestInitializer(t, &clock)
+	fake.results["prep"] = []phaseResult{{state: "done", more: true, progress: true}, {state: "done", more: true, progress: true}}
+	in.Start(t.Context(), "测试")
+	for range 5 {
+		in.step(t.Context()) // core、names、watchlist、indices、prep 的第一片
+	}
+	first := in.phaseStarted("prep")
+	if !first.Equal(clock) || phaseState(in.Status(t.Context()), "prep").State == PhaseDone {
+		t.Fatalf("预备第一片之后：开始时间 %v，状态 %+v", first, phaseState(in.Status(t.Context()), "prep"))
+	}
+	clock = clock.Add(10 * time.Minute)
+	in.step(t.Context()) // 第二片
+	if got := in.phaseStarted("prep"); !got.Equal(first) {
+		t.Fatalf("第二片不该刷新开始时间：%v → %v", first, got)
+	}
+	clock = clock.Add(10 * time.Minute)
+	restarted := NewInitializer(NewRunner(st, nil, r.mkt, clock))
+	restarted.Status(t.Context()) // 从库里读回状态（执行阶段之前总会先读）
+	if got := restarted.phaseStarted("prep"); !got.Equal(first) {
+		t.Fatalf("重启后开始时间应还是第一次开始的时间：%v → %v", first, got)
 	}
 }

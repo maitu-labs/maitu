@@ -520,6 +520,9 @@ const V4_SCENARIOS = [
         await h.goto('#/system/settings')
       }
       const entryClicks = h.clicks
+      // v11 P5：不常用的分组收在“更多”里，先展开才数得全。
+      const more = await h.find(['.settings-more[aria-expanded="false"]'], { timeout: 2000 })
+      if (more) await h.click(more, '展开“更多”设置分组')
       const tabs = h.page.locator('[data-ux-block="settings-group"]')
       const n = await tabs.count()
       const groups = []

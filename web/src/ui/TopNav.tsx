@@ -93,7 +93,7 @@ function MenuLinks({ item, path, onPick }: { item: TopNavItem; path: string; onP
   )
 }
 
-/** 顶栏下拉菜单（研究 ▾）：研究区各页，已按模块开关过滤。合并与降级（只剩 3 项）在 W11。 */
+/** 顶栏下拉菜单（研究 ▾）：研究区各页，已按模块开关过滤；只剩两页时顶栏直接点进去，不用这个菜单（navigationModel.topNavItems）。 */
 function NavMenu({ item, path, active }: { item: TopNavItem; path: string; active: boolean }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -241,7 +241,7 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
 }
 
 /**
- * 顶部横排一级导航（≥1024px，方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究▾。系统在右侧 ⚙ 菜单。
+ * 顶部横排一级导航（≥1024px，方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究（开着研究笔记时是下拉）。系统在右侧 ⚙ 菜单。
  * 市场组胶囊里美股在美股插件可用时出现、加密在加密或 Polymarket 模块打开时出现；只剩 A股 时胶囊照样保留。
  * v5 的文字项一共 20 个字，1280 宽度下不再把“研究”“加密”折进“更多 ▾”。<1024px 沿用菜单按钮（MobileNavList）。
  */

@@ -32,7 +32,7 @@ async function newPage(ctx) {
 }
 
 // 整段在浏览器的同一动画帧内取样。只带回 Performance 条目做过滤，输出里不写 URL。
-function visible({ selector, key, priceMin }) {
+export function visible({ selector, key, priceMin }) {
   const el = [...document.querySelectorAll(selector)].find(node => node.checkVisibility({ visibilityProperty: true }) &&
     node.getClientRects().length && (key !== 'watch' || Number(node.textContent) > 0))
   if (!el) return false

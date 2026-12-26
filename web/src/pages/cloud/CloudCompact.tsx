@@ -7,6 +7,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { LoadingState } from '../../ui/StateViews'
 import { CloudMap, compactHint } from './CloudMap'
 import { cloudCompactKey, cloudPollMs, cloudStatus, compactAsOf, COMPACT_TOP, decodeCloud, refreshText, type CloudHit } from './cloudModel'
+import { useCloudReady } from './useCloudReady'
 import './cloud.css'
 
 // v4 P6：云图小图（方案 7.1 末段、P8 首页“行业热力”的替代品）。同一引擎的 compact 模式：只画一级 + 二级、
@@ -24,6 +25,7 @@ export function CloudMapCompact({ height, className = '' }: { height?: number; c
   const data = q.data ?? null
   const failed = !data && q.error != null
   useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])
+  const waited = useCloudReady(data, q.refetch)
   const decoded = useMemo(() => (data?.available ? decodeCloud(data) : null), [data])
   const status = cloudStatus(data)
   const onPick = (h: CloudHit) => {
@@ -45,7 +47,7 @@ export function CloudMapCompact({ height, className = '' }: { height?: number; c
         ) : failed ? (
           <p className="cloud-state">云图暂时取不到，<a href={pageHref('cloud')}>打开全屏云图</a>重试</p>
         ) : data && status.kind !== 'ok' ? (
-          <p className="cloud-state px-3 text-center" role="status">{status.text}</p>
+          <p className="cloud-state px-3 text-center" role="status">{status.text}{waited && `，${waited}`}</p>
         ) : (
           <LoadingState rows={3} label="正在加载云图…" />
         )}

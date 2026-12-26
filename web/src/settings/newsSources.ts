@@ -14,7 +14,7 @@ export const NEWS_SOURCE_CHOICES: readonly NewsSourceChoice[] = [
   { key: 'cls_telegraph', label: '财联社电报', defaultOn: true, desc: '每 60 秒拉一次，不需要账号' },
   { key: 'cninfo_notice', label: '巨潮公告（沪深北）', defaultOn: false, desc: '东方财富公告的补充', more: '每 2 分钟拉取一次。' },
   { key: 'okx_announce', label: 'OKX 公告', defaultOn: true },
-  { key: 'coindesk_rss', label: 'CoinDesk', defaultOn: true },
+  { key: 'coindesk_rss', label: 'CoinDesk', defaultOn: false, desc: '部分网络需人机验证，无法自动采集' },
   { key: 'cointelegraph_rss', label: 'Cointelegraph', defaultOn: true },
   { key: 'jin10', label: '金十', defaultOn: false, desc: '对方接口可能随时失效', more: '会员专享的条目会被过滤。' },
   { key: 'tdx_unusual', label: '通达信盘中异动', defaultOn: false, desc: '只进资讯页，不弹出不推送', more: '交易时段每分钟采集一次。' },

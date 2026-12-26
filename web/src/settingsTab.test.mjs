@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AI_MODEL_SETTINGS_HREF, DEFAULT_SETTINGS_TAB, LEGACY_SETTINGS_TABS, MODULE_SETTINGS_HREF, SETTINGS_TABS, SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, isSettingsHash, parseSettingsItem, parseSettingsTab, settingsTabHash } from './settingsTab.ts'
+import { AI_MODEL_SETTINGS_HREF, DEFAULT_SETTINGS_TAB, LEGACY_SETTINGS_TABS, MODULE_SETTINGS_HREF, SETTINGS_COMMON_TABS, SETTINGS_MORE_TABS, SETTINGS_TABS, SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, isMoreSettingsTab, isSettingsHash, parseSettingsItem, parseSettingsTab, settingsTabHash } from './settingsTab.ts'
 import { PERP_SETTINGS_HREF } from './pages/crypto/cryptoPerp.ts'
 import { pageHref } from './navigationModel.ts'
+import { settingHref } from './settings/settingsIndex.ts'
 
 test('settings tab is parsed from the hash query and falls back to the notify group (the most used one)', () => {
   assert.equal(parseSettingsTab('#/settings?tab=ai'), 'ai')
@@ -18,12 +19,24 @@ test('settings tab is parsed from the hash query and falls back to the notify gr
 })
 
 test('v4 P7: nine groups (plan section 7.10), the default one first, each with a one-line hint', () => {
-  assert.deepEqual(SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABEL[tab]), ['通知', '通用', '数据与同步', '网络', 'AI', '功能模块', '存储与备份', '账户与安全', '操作记录'])
+  assert.deepEqual(SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABEL[tab]), ['通知', '数据与同步', 'AI', '功能模块', '通用', '网络', '存储与备份', '账户与安全', '操作记录'])
   for (const tab of SETTINGS_TABS) assert.ok(SETTINGS_TAB_HINT[tab].length > 8, `${tab} needs a hint`)
   assert.equal(SETTINGS_TABS[0], DEFAULT_SETTINGS_TAB, 'the group shown on entry is the first one in the nav')
   assert.equal(parseSettingsTab(MODULE_SETTINGS_HREF), 'modules')
   assert.equal(parseSettingsTab(PERP_SETTINGS_HREF), 'data', 'the crypto perp link still lands on the group that holds the perp settings')
   assert.ok(isSettingsHash(PERP_SETTINGS_HREF))
+})
+
+test('v11 P5：常用 4 组在前，其余 5 组收进“更多”；跳到“更多”里的设置时能认出要展开', () => {
+  assert.deepEqual([...SETTINGS_COMMON_TABS], ['notify', 'data', 'ai', 'modules'])
+  assert.deepEqual([...SETTINGS_COMMON_TABS, ...SETTINGS_MORE_TABS], [...SETTINGS_TABS])
+  const inMore = (hash) => isMoreSettingsTab(parseSettingsTab(hash))
+  assert.ok(inMore('#/system/settings?tab=general&item=riskMap.account'), '看盘页风险地图的“去设置”')
+  assert.ok(inMore(settingHref('httpProxy')), '预测市场的代理设置')
+  assert.ok(inMore('#/settings?tab=system'), '更早的旧地址')
+  assert.ok(inMore('#/settings?tab=password'))
+  assert.ok(!inMore('#/system/settings'))
+  assert.ok(!inMore(AI_MODEL_SETTINGS_HREF))
 })
 
 test('old tab names keep working as aliases (bookmarks and in-app links)', () => {

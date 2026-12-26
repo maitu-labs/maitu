@@ -421,7 +421,7 @@ func (s *Store) screenerExtsSQL(ctx context.Context, asOf int) (map[string]scree
 
 func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
 	var asOf sql.NullString
-	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
 		return nil, "", false, err
 	}
 	version, err := s.screenerDataVersion(ctx)
@@ -504,7 +504,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 	}
 	defer tx.Rollback()
 	// 只保留一份完整快照。同日重算也可能缩小或替换股票池。
-	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`); err != nil {
 		return err
 	}
 	if err := bulkUpsert(ctx, tx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES `,
@@ -517,7 +517,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot`)
+	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`)
 	return err
 }
 

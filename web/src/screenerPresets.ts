@@ -1,6 +1,6 @@
 // 内置选股方案（V13）：白话名字、一句说明与筛选条件。纯数据与纯函数，可在 Node 里直接测试。
 // id 与后端 internal/screen/presets.go 一致（信号战绩按 id 记账，卡片按 id 取战绩），由 presets_test.go 锁定。
-import type { ScreenerFilter } from './screenerFilters.ts'
+import { SCREENER_INIT, type ScreenerFilter } from './screenerFilters.ts'
 
 export type ScreenerPresetDef = {
   id: string
@@ -25,6 +25,16 @@ export const PRESETS: ScreenerPresetDef[] = [
 
 export function findPreset(id: string): ScreenerPresetDef | undefined {
   return PRESETS.find((p) => p.id === id)
+}
+
+// 旧会话可能保留了加行业条件之前的方案。切换历史截面不改变入选规则。
+export function restoredPreset(id: string, filter: ScreenerFilter): string {
+  if (id.startsWith('custom:')) return id
+  const preset = findPreset(id)
+  if (!preset || filter.factorWeights) return ''
+  const expected = { ...SCREENER_INIT, ...preset.patch }
+  return (Object.keys(expected) as (keyof ScreenerFilter)[]).every(k =>
+    k === 'asOf' || k === 'limit' || filter[k] === expected[k]) ? id : ''
 }
 
 /** 某类数据的覆盖情况（选股接口的 valuationCoverage / fundamentalCoverage / dividendCoverage）。 */

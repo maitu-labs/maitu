@@ -184,3 +184,14 @@ export function neededColumns(f: Partial<Record<string, unknown>> & { sort?: str
 export const NEEDED_PREFIX = 'need:'
 export const neededKey = (key: string) => `${NEEDED_PREFIX}${key}`
 export const plainKey = (key: string) => (key.startsWith(NEEDED_PREFIX) ? key.slice(NEEDED_PREFIX.length) : key)
+
+// 手机先看名称和排序值。列显示偏好仍留给宽表，临时带出的指标沿用其实际列键。
+export function narrowScreenerColumns<C extends { key: string }>(columns: C[], sort: string) {
+  const priority = ['code', sort, 'watch']
+  const rank = (key: string) => {
+    const i = priority.indexOf(plainKey(key))
+    return i < 0 ? priority.length : i
+  }
+  return columns.map((col) => rank(col.key) < 2 ? { ...col, alwaysVisible: true } : col)
+    .sort((a, b) => rank(a.key) - rank(b.key))
+}

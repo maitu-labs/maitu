@@ -125,10 +125,12 @@ export type SimBindingInfo = {
   live: SimStrategyLive
 }
 export type SimBindingsResp = { bindings: SimBindingInfo[]; max: number; allocUsed: number; nextEvalAt: string }
-export type SimBindingInput = { strategyKey: string; allocPct: number; mode: SimBindingMode }
+export type SimBindingInput = { strategyKey: string; allocPct: number; mode: SimBindingMode; specVersion?: string }
+export type SimBindingSnapshot = Pick<SimBindingInfo, 'id' | 'accountId' | 'strategyKey' | 'allocPct' | 'mode' | 'createdAt' | 'updatedAt' | 'migrated'>
+export type SimBindingBudget = { bindings: SimBindingSnapshot[]; max: number; equity: number }
 /** 立即试算：按最近一个收盘算一次调仓清单，只预览，不生成提案、不下单。 */
 export type SimBindingPreview = RebalanceScopeInfo & {
-  plan: SimPlan['plan'] & { prices?: Record<string, number> } & RebalanceScopeInfo
+  plan: SimPlan['plan'] & { prices?: Record<string, number>; reservedCash?: number; emptyReason?: string } & RebalanceScopeInfo
   date: string; nextEvalAt: string; checks: string[]; names: Record<string, string>
   checkStatus: SimCheckStatus; autoBlocked?: string; mode: SimBindingMode
   /** 非空时那天的数据不完整（写明缺什么）。 */
@@ -141,6 +143,7 @@ export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
 }
 /** 绑定对话框用的策略清单（GET /api/strategies 的子集字段）。 */
 export type SimBindableStrategy = {
+  specVersion: string
   key: string; kind: string; kindLabel: string; source: 'builtin' | 'user' | 'ai'; name: string; summary: string
   target: { kind: string; code?: string; name: string; codes?: string[] } | null
   copyable: boolean; hidden: boolean
