@@ -9,6 +9,8 @@ import { Info, Star } from 'lucide-react'
 import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
 import { publishAIContext, technicalIndicatorTags } from '../../aiChat'
 import { useLiveStream } from '../../hooks/useLiveStream'
+import { useQuery } from '../../hooks/useQuery'
+import { alertLevels, PRICE_ALERTS_KEY } from '../../kline/alertLevels'
 import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
 import { marketPalette, useUSStockPalette } from '../../marketPalette'
 import { normalizeUSCode } from '../../quoteTargets'
@@ -180,6 +182,9 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
   const statsRow = stats.length > 0 || (!quote && !initial.quoteError)
   const price = quote?.price
   const digits = usDigits(price ?? 0)
+  const alerts = useQuery(PRICE_ALERTS_KEY, () => api.priceAlerts(), { staleMs: 60_000, intervalMs: 120_000 })
+  const levels = useMemo(() => alertLevels(alerts.data, 'us', code, usDigits), [alerts.data, code])
+  const [showAlerts, setShowAlerts] = useState(true)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
   const srcLabel = usSourceLabel(quote?.source) || initial.source || ''
   const license = initial.badge?.kind === 'license' ? initial.badge : null
@@ -297,12 +302,15 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
           ))}
         </div>
         {/* relative（对比沪深300）是 A 股基准，美股不提供 */}
+        {levels.length > 0 && <button type="button" className="btn h-6 px-2 text-xs" aria-pressed={showAlerts} title={levels.map(l => l.title).join('\n')} onClick={() => setShowAlerts(!showAlerts)}>
+          {showAlerts ? '隐藏告警线' : '显示告警线'} {levels.length}
+        </button>}
         <TechnicalControls settings={technical} onChange={setTechnical} relative={false} />
         {period === '1d'
           ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
           : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
       </div>
-      {load && <USChart load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
+      {load && <USChart priceLevels={showAlerts ? levels : undefined} load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
     </div>
   )
 
@@ -328,7 +336,7 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
       {bottomTab === 'overview'
         ? <OverviewPanel data={overview} unit="日" market="us" palette={palette} />
         : bottomTab === 'readbar'
-        ? <USReadbar code={code} tone={tone} digits={digits} />
+        ? <USReadbar key={code} code={code} tone={tone} digits={digits} />
         : bottomTab === 'financials' && research.financials
         ? <USFinancialsPanel data={research.financials} />
         : bottomTab === 'news' && research.news
