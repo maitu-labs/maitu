@@ -6,10 +6,10 @@
 // v7-W2（方案 D8）键盘与 A 股看盘一致：F5 分钟图 / 日 K，↑↓ 与 PageUp / PageDown 在左栏当前分类里切换，[ ] 切周期。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, Star } from 'lucide-react'
-import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
+import { api, type PriceAlert, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
 import { publishAIContext, technicalIndicatorTags } from '../../aiChat'
 import { useLiveStream } from '../../hooks/useLiveStream'
-import { useQuery } from '../../hooks/useQuery'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { alertLevels, PRICE_ALERTS_KEY } from '../../kline/alertLevels'
 import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
 import { marketPalette, useUSStockPalette } from '../../marketPalette'
@@ -182,8 +182,13 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
   const statsRow = stats.length > 0 || (!quote && !initial.quoteError)
   const price = quote?.price
   const digits = usDigits(price ?? 0)
-  const alerts = useQuery(PRICE_ALERTS_KEY, () => api.priceAlerts(), { staleMs: 60_000, intervalMs: 120_000 })
-  const levels = useMemo(() => alertLevels(alerts.data, 'us', code, usDigits), [alerts.data, code])
+  // 先复用看盘页的告警。首图完成（含空态、错误）才订阅，避免冷启动抢占图表请求。
+  const [cachedAlerts] = useState(() => queryCache.get<PriceAlert[]>(PRICE_ALERTS_KEY).data)
+  const [chartReady, setChartReady] = useState(false)
+  const onChartReady = useCallback(() => setChartReady(true), [])
+  const alerts = useQuery(chartReady ? PRICE_ALERTS_KEY : null, () => api.priceAlerts(), { staleMs: 60_000, intervalMs: 120_000 })
+  const currentAlerts = chartReady ? alerts.data : cachedAlerts
+  const levels = useMemo(() => alertLevels(currentAlerts, 'us', code, usDigits), [currentAlerts, code])
   const [showAlerts, setShowAlerts] = useState(true)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
   const srcLabel = usSourceLabel(quote?.source) || initial.source || ''
@@ -310,7 +315,7 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
           ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
           : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
       </div>
-      {load && <USChart priceLevels={showAlerts ? levels : undefined} load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
+      {load && <USChart onReady={onChartReady} priceLevels={showAlerts ? levels : undefined} load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
     </div>
   )
 
