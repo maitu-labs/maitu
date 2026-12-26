@@ -1,13 +1,16 @@
 // v7-W3：盯盘告警的现价、百分比预设、距触发与跳转目标（纯函数，行为测试见 alertTargetModel.test.mjs）。
 // 这里只做两个接口数字之间的展示性换算（方案 9.1 第 5 条），不造数。
+import type { CryptoSymbolsResp } from './api/types'
 import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
 import { newsCodeKind } from './newsLogic.ts'
 
-/** 弹窗订阅告警引擎同一个默认现货主题。推流缺 24 小时涨跌时不从图上的永续或其他交易所补值。 */
-export function spotAlertQuote(symbol: string | null, tick: { symbol: string; price: number; market?: string; pct24h?: number } | null): AlertQuote | undefined {
-  if (!symbol || !tick || tick.symbol !== symbol || tick.market !== 'spot' || !(tick.price > 0)) return undefined
-  return { price: tick.price, changePct: tick.pct24h != null && Number.isFinite(tick.pct24h) ? tick.pct24h : null }
+/** 默认现货的滚动行情。刷新失败或交易所不一致时，不用另一市场的涨跌补值。 */
+export function spotAlertQuote(symbol: string, snapshot: CryptoSymbolsResp | null, quote?: AlertQuote): AlertQuote | undefined {
+  if (!snapshot || snapshot.stale || !snapshot.tickersAt || (quote?.source && snapshot.venue !== quote.source)) return quote
+  const item = snapshot.items.find(t => t.symbol === symbol)
+  if (!item?.last || item.last <= 0) return quote
+  return { price: quote?.price ?? item.last, changePct: item.pct24h != null && Number.isFinite(item.pct24h) ? item.pct24h : null }
 }
 
 export type AlertKind = 'stock' | 'fund' | 'crypto' | 'us'
@@ -16,7 +19,7 @@ export type AlertOp = 'gte' | 'lte'
  * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
  * trading 为 false 表示非交易时段，价格是收盘价，显示成“收盘”。
  */
-export type AlertQuote = { price: number; changePct: number | null; trading?: boolean; time?: string; halted?: boolean }
+export type AlertQuote = { price: number; source?: string; changePct: number | null; trading?: boolean; time?: string; halted?: boolean }
 
 /** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
 export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const

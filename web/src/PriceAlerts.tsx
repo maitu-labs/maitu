@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoTick, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoSymbolsResp, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -142,21 +142,17 @@ function useUSAlertWatch(active: boolean): Record<string, USAlertWatchItem> {
   return items
 }
 
-// 仅打开弹窗时订阅。旧价格接口没有 pct24h，仅供实时流未到时显示现价。
+// 基础价格接口没有 24 小时涨跌。弹窗单独查默认现货交易所的滚动行情，规则列表不增加请求。
 function useCryptoDialogQuote(target: QuoteTargetRef | null) {
   const code = target?.code ?? null
+  const [snapshot, setSnapshot] = useState<CryptoSymbolsResp | null>(null)
+  useVisibilityPoll(async ({ active }) => {
+    if (!code) return
+    const data = await api.cryptoSymbols({ venue: 'auto', symbols: [code] }).catch(() => null)
+    if (active()) setSnapshot(data)
+  }, code ? 60_000 : null, { immediate: true, key: code ?? '' })
   const prices = useCryptoQuotes(target ? [target] : [])
-  const [tick, setTick] = useState<CryptoTick | null>(null)
-  useLiveStream<{ crypto_tick: CryptoTick }>(code ? `crypto:${code}` : null, {
-    crypto_tick: (next) => { if (next.symbol === code && next.market === 'spot') setTick(next) },
-  }, async () => ({}))
-  useEffect(() => { setTick(null) }, [code])
-  useEffect(() => {
-    if (!tick) return
-    const timer = window.setTimeout(() => setTick(null), 30_000)
-    return () => window.clearTimeout(timer)
-  }, [tick])
-  return spotAlertQuote(code, tick) ?? (code ? prices[code] : undefined)
+  return code ? spotAlertQuote(code, snapshot, prices[code]) : undefined
 }
 
 /** 加密交易对的现价：用加密页已有的报价接口，30 秒刷新一次，后台标签页暂停。最多 10 只。 */
@@ -167,7 +163,7 @@ function useCryptoQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> 
   useVisibilityPoll(async () => {
     const next: Record<string, AlertQuote> = {}
     await Promise.all(symbols.map((symbol) => api.cryptoPrice(symbol).then((tick) => {
-      if (tick.price > 0) next[symbol] = { price: tick.price, changePct: tick.pct24h ?? null }
+      if (tick.price > 0) next[symbol] = { price: tick.price, changePct: tick.pct24h ?? null, source: tick.source }
     }, () => {})))
     setQuotes(next)
   }, symbols.length ? 30_000 : null, { immediate: true, key })
