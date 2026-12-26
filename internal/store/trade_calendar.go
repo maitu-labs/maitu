@@ -251,44 +251,60 @@ func (cal TradingCalendar) Previous(date string) string {
 }
 
 // TradingYearCalendar 供年度回测核对首末交易日。官方月历只覆盖近期，早年的元旦连休用
-// 上证、深成指日线补判。要求参考日线跨过年界，避免把刚开始采集的日期当作年初。
+// 上证、深成指日线补判。要求参考日线跨过年界，且当天全市场无成交日线。
 func (s *Store) TradingYearCalendar(ctx context.Context, from, to string) (TradingCalendar, error) {
 	first, err := time.Parse(time.DateOnly, from)
 	if err != nil {
 		return nil, err
 	}
+	last, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return nil, err
+	}
 	start := first.AddDate(-1, 0, 0).Format("2006") + "-12-01"
-	end := to[:4] + "-12-31"
+	end := last.AddDate(1, 0, 0).Format("2006") + "-01-31"
 	cal, err := s.TradingCalendar(ctx, start, end)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT MIN(date) FROM index_bar WHERE code IN (?,?)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT MIN(date),MAX(date) FROM index_bar WHERE code IN (?,?)
 		AND date BETWEEN ? AND ? AND substr(date,6,2) IN ('01','12') GROUP BY substr(date,1,7) ORDER BY MIN(date)`,
 		offDayReferenceCodes[0], offDayReferenceCodes[1], start, end)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var previous string
+	var previous time.Time
+	var gaps []string
 	for rows.Next() {
-		var d string
-		if err := rows.Scan(&d); err != nil {
+		var firstDay, lastDay string
+		if err := rows.Scan(&firstDay, &lastDay); err != nil {
 			return nil, err
 		}
-		day, err := time.Parse(time.DateOnly, d)
+		day, err := time.Parse(time.DateOnly, firstDay)
 		if err != nil {
 			return nil, err
 		}
-		if day.Month() == time.January && previous == day.AddDate(0, -1, 0).Format("2006-01") {
-			for i := 1; i < day.Day(); i++ {
-				key := day.AddDate(0, 0, i-day.Day()).Format(time.DateOnly)
-				if _, known := cal[key]; !known {
-					cal[key] = false
+		if day.Month() == time.December {
+			previous, err = time.Parse(time.DateOnly, lastDay)
+			if err != nil {
+				return nil, err
+			}
+		} else if previous.Year()+1 == day.Year() {
+			for d := previous.AddDate(0, 0, 1); d.Before(day); d = d.AddDate(0, 0, 1) {
+				key := d.Format(time.DateOnly)
+				if _, known := cal[key]; !known && cal.Open(d) {
+					gaps = append(gaps, key)
 				}
 			}
 		}
-		previous = d[:7]
 	}
-	return cal, rows.Err()
+	if err := rows.Err(); err != nil || len(gaps) == 0 {
+		return cal, err
+	}
+	traded, err := s.stockDaysWithBars(ctx, gaps)
+	for _, d := range gaps {
+		cal[d] = traded[d]
+	}
+	return cal, err
 }
