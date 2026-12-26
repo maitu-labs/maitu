@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -83,53 +84,81 @@ func ComputePerpMetrics(ctx context.Context, st *store.Store, venue, symbol, oiP
 	if err != nil {
 		return PerpMetrics{}, err
 	}
+	return d.metrics, nil
+}
+
+// evaluatePerp 同时生成告警值、面板依据和可展示的最新结算。曲线窗口不参与当前判断。
+// 输入均按时间升序，先截取统一的三天，再按该段内实测结算间隔重算年化。
+func evaluatePerp(rates []store.FundingRatePoint, oi []DerivativesOI, basis []DerivativesBasis, venue, oiPeriod string, now time.Time) (PerpMetrics, []DerivativesSignal, *DerivativesFunding) {
+	from := now.Add(-perpLookbackDays * 24 * time.Hour).UnixMilli()
+	funding := buildDerivativesFunding(perpSince(rates, from, func(p store.FundingRatePoint) int64 { return p.T }))
+	oi = perpSince(oi, from, func(p DerivativesOI) int64 { return p.T })
+	basis = perpSince(basis, from, func(p DerivativesBasis) int64 { return p.T })
 	var out PerpMetrics
-	nowMS := now.UnixMilli()
-	fresh := func(t int64, age time.Duration) bool { return t > 0 && nowMS-t <= age.Milliseconds() }
-	fundingFresh := false
-	if n := len(d.Funding); n > 0 && fresh(d.Funding[n-1].T, perpFundingMaxAge) {
-		fundingFresh = true
-		if a := d.Funding[n-1].Annualized; a != nil {
+	var settled *DerivativesFunding
+	const noFunding = "近 12 小时无资金费率结算"
+	var missing []string
+	fresh := func(t int64, age time.Duration) bool { return t > 0 && now.UnixMilli()-t <= age.Milliseconds() }
+	if n := len(funding); n > 0 && fresh(funding[n-1].T, perpFundingMaxAge) {
+		settled = &funding[n-1]
+		if a := settled.Annualized; a != nil {
 			out.FundingAnnual = new(*a * 100)
 		}
+	} else {
+		missing = append(missing, noFunding)
 	}
 	periodMS := perpOIPeriodMS[oiPeriod]
 	if periodMS <= 0 {
 		periodMS = time.Hour.Milliseconds()
 	}
-	if n := len(d.OI); n > 0 && fresh(d.OI[n-1].T, max(perpBarMaxAge, 3*time.Duration(periodMS)*time.Millisecond)) {
-		latest := d.OI[n-1]
+	oiAge := max(perpBarMaxAge, 3*time.Duration(periodMS)*time.Millisecond)
+	if n := len(oi); n > 0 && fresh(oi[n-1].T, oiAge) {
+		latest := oi[n-1]
 		ts := make([]int64, n)
-		for i := range d.OI {
-			ts[i] = d.OI[i].T
+		for i := range oi {
+			ts[i] = oi[i].T
 		}
-		if idx := nearestIndex(ts, latest.T-24*time.Hour.Milliseconds(), periodMS); idx >= 0 && d.OI[idx].OIUSD > 0 {
-			out.OIGrowth24h = new((latest.OIUSD/d.OI[idx].OIUSD - 1) * 100)
+		if idx := nearestIndex(ts, latest.T-24*time.Hour.Milliseconds(), periodMS); idx >= 0 && oi[idx].OIUSD > 0 {
+			out.OIGrowth24h = new((latest.OIUSD/oi[idx].OIUSD - 1) * 100)
+		}
+	} else {
+		missing = append(missing, fmt.Sprintf("近 %.0f 小时无持仓量", oiAge.Hours()))
+	}
+	if n := len(basis); n > 0 && fresh(basis[n-1].T, perpBarMaxAge) {
+		out.BasisPct = new(basis[n-1].BasisPct * 100)
+	} else {
+		missing = append(missing, "近 3 小时无同所基差")
+	}
+
+	signals := []DerivativesSignal{}
+	if settled != nil {
+		out.Signal = new(float64)
+	}
+	if len(missing) > 0 {
+		signals = append(signals, DerivativesSignal{Kind: "overheat", Venue: venue, Status: signalInsufficient, Reasons: missing})
+	} else if heat, ok := evalOverheat(funding, oi, basis, venue, periodMS); ok {
+		signals = append(signals, heat)
+		if heat.Status == signalTriggered {
+			*out.Signal = 1
 		}
 	}
-	if n := len(d.Basis); n > 0 && fresh(d.Basis[n-1].T, perpBarMaxAge) {
-		out.BasisPct = new(d.Basis[n-1].BasisPct * 100)
-	}
-	if fundingFresh {
-		signal := 0.0
-		for _, s := range d.Signals {
-			if s.Status != signalTriggered {
-				continue
-			}
-			switch s.Kind {
-			case "overheat":
-				// 共振信号内部取回看窗口内「最新」的持仓与基差，不检查是否过期；
-				// 过热要求这两项本身也新鲜（上面已按新鲜度计算），否则不认。冰点只依赖资金费率。
-				if out.OIGrowth24h != nil && out.BasisPct != nil {
-					signal = 1
-				}
-			case "freeze":
-				signal = -1
-			}
+	// 冰点只看费率，即使持仓或基差断档也要独立判断。
+	if settled == nil {
+		signals = append(signals, DerivativesSignal{Kind: "freeze", Venue: venue, Status: signalInsufficient, Reasons: []string{noFunding}})
+	} else if cold, ok := evalFreeze(funding, venue); ok {
+		signals = append(signals, cold)
+		if cold.Status == signalTriggered {
+			*out.Signal = -1
 		}
-		out.Signal = &signal
 	}
-	return out, nil
+	return out, signals, settled
+}
+
+func perpSince[T any](points []T, from int64, stamp func(T) int64) []T {
+	for len(points) > 0 && stamp(points[0]) < from {
+		points = points[1:]
+	}
+	return points
 }
 
 func (m PerpMetrics) value(metric string) *float64 {
