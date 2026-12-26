@@ -379,6 +379,7 @@ export const api = {
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
   researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
+  fundNotice: (code: string) => request<{ code: string; title: string; date: string; url: string } | null>('GET', `/api/funds/${encodeURIComponent(code)}/fund-notice`),
   fundCloseGap: (code: string) => request<FundComparison>('GET', `/api/funds/${encodeURIComponent(code)}/close-gap`),
   searchFunds: (q: string) => requestList<FundInfo>(`/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),

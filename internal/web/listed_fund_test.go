@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,4 +154,25 @@ func TestListedFundRefreshAfterClose(t *testing.T) {
 	check("2026-12-30 00:04", 6, "")
 	published = "2026-12-29"
 	check("2026-12-30 00:05", 7, "2026-12-29")
+}
+
+func TestFundNoticeEndpoint(t *testing.T) {
+	var calls int
+	s := &Server{now: time.Now}
+	s.opt.FundNotice = func(_ context.Context, code string, _ time.Time) ds.FundNotice {
+		calls++
+		return ds.FundNotice{Code: "159655", Title: "二级市场交易价格溢价风险提示及停复牌公告"}
+	}
+	for _, code := range []string{"513100", "161226", "159655"} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.SetPathValue("code", code)
+		w := httptest.NewRecorder()
+		s.fundNotice(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "停复牌") != (code == "159655") {
+			t.Errorf("%s %s", code, w.Body)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("沪市不应外查，实际请求 %d", calls)
+	}
 }

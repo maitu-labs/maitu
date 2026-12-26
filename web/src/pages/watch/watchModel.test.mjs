@@ -321,6 +321,18 @@ test('H4 P1-3: only list rows pause re-sorting; switching category or quotes arr
   assert.notEqual(nextSortFreeze(f, true, { ...key(), cat: 'watch' }, () => ['x']), f)
 })
 
+test('基金公告仅链接同码同日的巨潮原文', async () => {
+  const { fundNoticeURL } = await import('./watchModel.ts')
+  const item = { code: '159655', date: '2026-12-25', url: 'https://static.cninfo.com.cn/finalpage/2026-12-25/1225742881.PDF' }
+  assert.equal(fundNoticeURL('159655', item), item.url)
+  assert.equal(fundNoticeURL('161226', item), '')
+  assert.equal(fundNoticeURL('513100', { ...item, code: '513100' }), '')
+  assert.equal(fundNoticeURL('159655', { ...item, date: '2026-12-24' }), '')
+  for (const url of [item.url.replace('https:', 'http:'), item.url.replace('.cn/', '.cn.example.invalid/'), item.url + '?jump=1']) {
+    assert.equal(fundNoticeURL('159655', { ...item, url }), '')
+  }
+})
+
 test('基金收盘差固定在最后一格，缺报、停牌和切代码都不借用上一只的值', async () => {
   for (const quote of [undefined, q({ price: 1.994, time: '2026-12-25 15:00:00' }), q({ halted: true, volume: 0, amount: 0 })]) {
     assert.equal(statCells('fund', quote, {}, null, true).at(-1).label, '收盘差')

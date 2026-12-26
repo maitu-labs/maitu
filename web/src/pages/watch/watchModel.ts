@@ -1,3 +1,4 @@
+import { isExchangeFundCode, safeExternalURL } from '../../newsLogic.ts'
 import { sellFraction } from '../../sellFraction.ts'
 import type { FundComparison } from '../../api/types'
 import type { GlossaryKey } from '../../glossary'
@@ -201,6 +202,13 @@ export function statLabels(kind: string): string[] {
 // 等本地日线首次加载完成再查。空串表示本地确实无日线，仍可核对净值日期。
 export function fundGapKey(code: string, day: string, lastDate?: string) {
   return lastDate === undefined ? null : `fund-gap:${code}:${day}:${lastDate}`
+}
+
+export function fundNoticeURL(code: string, item?: { code: string; date: string; url: string } | null) {
+  if (!item || !code.startsWith('1') || !isExchangeFundCode(code) || item.code !== code) return ''
+  const url = safeExternalURL(item.url)
+  const match = /^https:\/\/static\.cninfo\.com\.cn\/finalpage\/(\d{4}-\d\d-\d\d)\/\d+\.[pP][dD][fF]$/.exec(url)
+  return match && match[1] === item.date ? url : ''
 }
 
 export function fundGapText(code: string, data?: FundComparison) {
