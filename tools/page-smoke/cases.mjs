@@ -54,6 +54,8 @@ for (const p of CENSUS_PAGES) {
   }
 }
 cases.push(
+  { key: 'watch-index', hash: '#/watch?kind=index&code=000001',
+    selector: '.legend-stable-live.wchart-legend:has-text("点位"):has-text("成交额"):not(:has(span:has-text("均价") > b))' },
   { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },

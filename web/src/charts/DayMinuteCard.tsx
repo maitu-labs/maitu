@@ -179,7 +179,7 @@ function DayChart({ data, digits, baseAsset, levels }: { data: MinuteDayResp; di
     : data.session === 'us' ? { slots: () => usSessionSlots(data), tz: data.tzOffset ?? 0 } : undefined), [data])
   return (
     <TimeShareChart days={days} basePreClose={data.preClose} digits={digits} levels={data.market === 'cn' ? levels : undefined}
-      session={session} volume={volume}
+      session={session} volume={volume} isIndex={data.kind === 'index' || (data.market === 'us' && !data.hasAvg)}
       avgNote={data.market === 'crypto' ? '均价为 VWAP' : undefined} />
   )
 }

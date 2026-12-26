@@ -134,7 +134,8 @@ test('timeShareRows: price, change against the base, average and volume in lots'
 
 // 历史分时卡片：指数的量柱是成交额（万元），加密是币数；不传 volume 时仍是 A 股的“手”。
 test('timeShareRows: optional volume scale for index amount and crypto coins', () => {
-  const idx = timeShareRows({ price: 3500, vol: 2.9e9, base: 3577.62 }, 2, { scale: 1e-4, unit: '万元', label: '成交额' })
+  const idx = timeShareRows({ price: 3500, vol: 2.9e9, base: 3577.62 }, 2, { scale: 1e-4, unit: '万元', label: '成交额' }, '点位')
+  assert.deepEqual(idx.map(row => row.label), ['点位', '涨跌', '涨跌幅', '成交额'])
   assert.deepEqual(idx.at(-1), { label: '成交额', value: '290,000 万元' })
   const btc = timeShareRows({ price: 90000, avg: 89900, vol: 12.3456, base: 89000 }, 2, { scale: 1, unit: 'BTC', label: '量' })
   assert.deepEqual(btc.at(-1), { label: '成交量', value: '12.3 BTC' })

@@ -38,6 +38,7 @@ func (f SignalFilter) sql() (string, []any) {
 // 旧口径与缺全收益的结果保留位置供回填，任何一项平均值都不能混入旧数。
 const outcomeStats = `COUNT(o.signal_id) FILTER (WHERE ` + currentOutcome + `),
  AVG(o.ret) FILTER (WHERE ` + currentOutcome + `), AVG(o.excess) FILTER (WHERE ` + currentOutcome + `),
+ COUNT(o.excess) FILTER (WHERE ` + currentOutcome + `),
  AVG(o.hit) FILTER (WHERE ` + currentOutcome + `), COUNT(o.hit) FILTER (WHERE ` + currentOutcome + `),
  COUNT(o.hit) FILTER (WHERE o.hit=1 AND ` + currentOutcome + `),
  AVG(o.max_dd) FILTER (WHERE ` + currentOutcome + `), COUNT(*) FILTER (WHERE o.equal_estimate=1 AND ` + currentOutcome + `),
@@ -61,7 +62,7 @@ func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version 
 	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
 	err := s.readDB.QueryRowContext(ctx, `SELECT `+outcomeStats+`
 		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+where,
-		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &st.Hits, &maxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn)
+		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &st.ExcessN, &hitRate, &st.HitN, &st.Hits, &maxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn)
 	if err != nil {
 		return st, err
 	}
@@ -112,7 +113,7 @@ func (s *Store) ScreenerSignalStats(ctx context.Context, horizon int) (map[strin
 	for rows.Next() {
 		var id string
 		var st SignalStats
-		if err := rows.Scan(&id, &st.Count, &st.Since, &st.N, &st.AvgRet, &st.AvgExcess, &st.HitRate, &st.HitN, &st.Hits, &st.MaxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn); err != nil {
+		if err := rows.Scan(&id, &st.Count, &st.Since, &st.N, &st.AvgRet, &st.AvgExcess, &st.ExcessN, &st.HitRate, &st.HitN, &st.Hits, &st.MaxDD, &st.Estimated, &st.Recomputing, &st.MissingTotalReturn); err != nil {
 			return nil, err
 		}
 		out[id] = st

@@ -81,7 +81,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 || st.Hits != 1 {
+	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 || st.Hits != 1 || st.ExcessN != 2 {
 		t.Fatalf("stats = %+v", st)
 	}
 	near := func(p *float64, want float64) bool { return p != nil && *p > want-1e-9 && *p < want+1e-9 }
@@ -206,7 +206,12 @@ func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 	}
 	for _, phase := range []string{"old", "missing", "new"} {
 		if phase != "old" {
-			if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{{SignalID: ids[0], Horizon: 20, Ret: .03, MissingTotalReturn: phase == "missing"}}, now); err != nil {
+			zero := 0.0
+			var results []SignalOutcome
+			for _, id := range ids[:2] {
+				results = append(results, SignalOutcome{SignalID: id, Horizon: 20, Ret: .03, Excess: &zero, MissingTotalReturn: phase == "missing"})
+			}
+			if err := s.SaveSignalOutcomes(ctx, results, now); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -214,6 +219,10 @@ func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 		st := stats["garp"]
 		if err != nil || st.Count != 1 || (st.N == 1) != (phase == "new") || (st.MissingTotalReturn == 1) != (phase == "missing") || (st.Recomputing == 1) != (phase == "old") {
 			t.Fatalf("%s %+v %v", phase, st, err)
+		}
+		mf, err := s.SignalStats(ctx, SignalStrategy, "mf:1", "", 20)
+		if err != nil || st.ExcessN != st.N || mf.ExcessN != st.N || (mf.AvgExcess != nil) != (phase == "new") {
+			t.Fatalf("%s: screener=%+v strategy=%+v err=%v", phase, st, mf, err)
 		}
 		if phase != "new" && st.AvgRet != nil {
 			t.Fatal("旧结果不能参与汇总")

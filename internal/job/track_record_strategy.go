@@ -129,9 +129,12 @@ type StrategyLive struct {
 	MinSamples int      `json:"minSamples"`
 	FirstDue   string   `json:"firstDue,omitempty"`
 	Horizon    int      `json:"horizon"`
+	HitN       int      `json:"hitN"`
+	Hits       int      `json:"hits"`
+	ExcessN    *int     `json:"excessN"`
 	HitRate    *float64 `json:"hitRate"`
 	AvgExcess  *float64 `json:"avgExcess"`
-	// Verdict：none 未跟踪 / collecting 积累中 / win 跑赢 / lose 跑输（相对满仓持有标的自身）。
+	// Verdict：none 未跟踪 / collecting 积累中 / win 跑赢 / lose 跑输 / tie 持平 / unknown 数据不全。
 	Verdict string `json:"verdict"`
 }
 
@@ -142,6 +145,7 @@ func LiveStrategyRecord(ctx context.Context, st *store.Store, cal *TrackCalendar
 		return StrategyLive{}, err
 	}
 	out := StrategyLive{Estimated: live.Estimated, Tracking: tracking, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: TrackMinSamples,
+		HitN: live.HitN, Hits: live.Hits, ExcessN: live.ExcessN,
 		Note: live.Note, Horizon: horizon, HitRate: live.HitRate, AvgExcess: live.AvgExcess, Verdict: TrackLiveVerdict(live)}
 	if !tracking && live.Count == 0 {
 		out.Verdict = TrackLiveNone

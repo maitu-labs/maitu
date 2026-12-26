@@ -1,5 +1,12 @@
 // 日 K 双击弹出的“当天分时”卡片的纯逻辑（不依赖 React / 图表库，便于单测）。
 import type { MinuteDayResp } from '../api/types'
+import type { FiveDay } from '../pages/watch/liveModel'
+
+// 指数的 avg 可能是通达信不加权线或合成快照的点位。入图前统一排除，
+// 避免影响坐标范围、十字线与图例；不改订阅缓存。0 是历史卡已有的无均价标记。
+export function minuteChartDays(days: FiveDay[], isIndex: boolean): FiveDay[] {
+  return isIndex ? days.map(day => ({ ...day, points: day.points.map(p => ({ ...p, avg: 0 })) })) : days
+}
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 

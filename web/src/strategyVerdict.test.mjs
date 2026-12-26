@@ -145,7 +145,8 @@ test('没算出来时写“暂无结论”和原因，不猜', () => {
 test('上线：不满次数不影响结论；AI 生成的上线跑赢后才可能“可以跟”', () => {
   assert.equal(level({ live: { tracking: true, matured: 29, minSamples: 30, verdict: 'lose' } }), 'follow')
   assert.equal(level({ source: 'ai', live: { tracking: true, matured: 29, minSamples: 30, verdict: 'win' } }), 'reference')
-  assert.equal(level({ source: 'ai', live: { tracking: true, matured: 30, minSamples: 30, verdict: 'win' } }), 'follow')
+  assert.equal(level({ source: 'ai', live: { tracking: true, matured: 30, minSamples: 30, verdict: 'win' } }), 'reference', '缺可比次数不推断达标')
+  assert.equal(level({ source: 'ai', live: { tracking: true, matured: 30, excessN: 30, minSamples: 30, verdict: 'win' } }), 'follow')
 })
 
 test('多因子摘要没有样本外时用体检那次回测的，起点也从那里取', () => {
@@ -197,4 +198,15 @@ test('历史更正后保留数字，暂不评胜负', () => {
   const v = strategyVerdict({ kind: 'multifactor', pending: true, pendingNote, backtest: bt({ cagr: -0.3 }) })
   assert.equal(v.level, 'none')
   assert.equal(v.text, pendingNote)
+})
+
+test('AI 策略需要可比次数满额并跑赢，不能用方向命中数或到期数代替', () => {
+  const strategy = (patch) => strategyVerdict(item({ source: 'ai', live: {
+    tracking: true, matured: 45, hitN: 45, minSamples: 30, verdict: 'win', excessN: 29, ...patch,
+  } }))
+  assert.equal(strategy({}).level, 'reference')
+  assert.match(strategy({}).checks.find(c => c.id === 'live').detail, /可比 29\/30/)
+  assert.equal(strategy({ excessN: 30 }).level, 'follow')
+  assert.equal(strategy({ excessN: 30, verdict: 'tie' }).level, 'reference')
+  assert.equal(state(strategy({ excessN: 30, verdict: 'lose' }), 'live'), 'no')
 })

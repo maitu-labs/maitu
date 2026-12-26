@@ -10,6 +10,7 @@ import { useTheme } from '../theme'
 import { Info } from 'lucide-react'
 import { HoverTip } from '../ui/Term'
 import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/liveModel'
+import { minuteChartDays } from './dayMinuteModel'
 import { axisLabels } from '../kline/hoverOverlay'
 import { infoBoxSide, timeShareRows, volText } from '../kline/hoverBar'
 import { HoverInfoBox } from '../kline/HoverInfoBox'
@@ -27,6 +28,7 @@ type Props = {
   allowRange?: { synthetic?: boolean }
   /** 一天（分时）或多天（五日）；按日期升序。 */
   days: TsDay[]
+  isIndex?: boolean
   /** 涨跌幅与昨收虚线的基准（分时为昨收；五日为第一天的昨收）。 */
   basePreClose: number
   digits: number
@@ -98,7 +100,9 @@ function buildSlots(days: TsDay[], session: TsSession): Slot[] {
 
 const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
 
-export default function TimeShareChart({ allowRange, days, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
+export default function TimeShareChart({ allowRange, days: rawDays, isIndex = false, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
+  const days = useMemo(() => minuteChartDays(rawDays, isIndex), [rawDays, isIndex])
+  const priceLabel = isIndex ? '点位' : '价格'
   const [measure, setMeasure] = useState<{ chart: IChartApi; host: HTMLElement } | null>(null)
   const tzRef = useRef(session.tz)
   tzRef.current = session.tz
@@ -338,7 +342,7 @@ export default function TimeShareChart({ allowRange, days, basePreClose, digits,
       {measure ? <MinuteRange {...measure} days={days} digits={digits} volume={volume} synthetic={allowRange?.synthetic} slotLabel={slotLabel} close={() => setMeasure(null)} />
         : <StableLegend rowClassName="wchart-legend" sizer={<>
         <b><Widest options={widest.labels} /></b>
-        <span><i />价格 <b>{widest.price ?? '等待成交'}</b></span>
+        <span><i />{priceLabel} <b>{widest.price ?? '等待成交'}</b></span>
         {widest.pct && <span><Widest options={widest.pct} /></span>}
         {widest.avg !== null && <span><i />均价 <b>{widest.avg}</b></span>}
         {base > 0 && <span><i />{baseName} <b>{base.toFixed(digits)}</b></span>}
@@ -347,14 +351,14 @@ export default function TimeShareChart({ allowRange, days, basePreClose, digits,
         <span><Info className="h-3 w-3" /></span>
       </>}>
         {legend?.label && <b data-legend-date="">{legend.label}</b>}
-        <span><i style={{ background: 'var(--accent)' }} />价格 <b className={legend?.price && base ? (legend.price > base ? 'up' : legend.price < base ? 'down' : '') : ''}>{legend?.price !== undefined ? legend.price.toFixed(digits) : '等待成交'}</b></span>
+        <span><i style={{ background: 'var(--accent)' }} />{priceLabel} <b className={legend?.price && base ? (legend.price > base ? 'up' : legend.price < base ? 'down' : '') : ''}>{legend?.price !== undefined ? legend.price.toFixed(digits) : '等待成交'}</b></span>
         {legend?.pct !== undefined && <span className={legend.pct > 0 ? 'up' : legend.pct < 0 ? 'down' : ''}>{pctText(legend.pct)}</span>}
         {legend?.avg !== undefined && <span><i style={{ background: 'var(--avg-line)' }} />均价 <b>{legend.avg.toFixed(digits)}</b></span>}
         {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{baseName} <b>{base.toFixed(digits)}</b></span>}
         {legend?.vol !== undefined && <span>{volume.label} <b>{volText(legend.vol * volume.scale)}</b> {volume.unit}</span>}
         {/* v5 W11（方案 4.5）：右轴口径收进 ⓘ（L1，悬停或键盘聚焦显示）；估算类提示（快照合成、均价估算）属于常驻白名单，仍写在图例里。 */}
         {avgNote && <span className="note">{avgNote}</span>}
-        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅；左轴是价格，虚线是${baseName}价。${allowRange ? ' 点此量区间，按 Esc 退出。' : ''}`} focusable={!allowRange} className="no-underline text-[var(--ink-3)]">
+        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅，左轴是${priceLabel}，虚线是${baseName}。${isIndex ? '指数不画均价线。' : ''}${allowRange ? ' 点此量区间，按 Esc 退出。' : ''}`} focusable={!allowRange} className="no-underline text-[var(--ink-3)]">
           {allowRange ? <button type="button" className="w-range-start" aria-label="量区间" onClick={() => {
             const chart = chartRef.current, host = box.current
             if (!chart || !host) return
@@ -367,10 +371,10 @@ export default function TimeShareChart({ allowRange, days, basePreClose, digits,
         </HoverTip>
       </StableLegend>}
       <div className="wchart-box">
-        <div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" />
+        <div ref={box} className="canvas" role="img" aria-label={isIndex ? `指数分时图，点位、昨收虚线${volume.label === '成交额' ? '与成交额' : ''}，悬停查看明细` : '分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细'} />
         {boxOn && hover && legend?.price !== undefined && (
           <HoverInfoBox side={hover.side} compact={hover.compact} leftInset={hover.leftW} rightInset={hover.rightW} title={legend.label} up={css('--cn-up')} down={css('--cn-down')}
-            rows={timeShareRows({ price: legend.price, avg: legend.avg, vol: legend.vol, base }, digits, volume === CN_VOLUME ? undefined : volume)}
+            rows={timeShareRows({ price: legend.price, avg: legend.avg, vol: legend.vol, base }, digits, volume === CN_VOLUME ? undefined : volume, priceLabel)}
             note={`涨跌相对${days.length > 1 ? '第一天昨收' : '昨收'}`} />
         )}
       </div>

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
 import { STRATEGY_UPDATING } from '../../strategyStatus'
-import { money, pct, signedPct } from '../../fmt'
+import { liveSamples, strategyComparison } from '../../strategyLive'
+import { money, pct } from '../../fmt'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import { AIScreenButton } from '../../ui/AIWorkflowButtons'
 import BindStrategyDialog, { BIND_MODES, nextEvalText } from '../../ui/BindStrategyDialog'
@@ -17,22 +18,19 @@ const MODE_TEXT: Record<string, string> = Object.fromEntries(BIND_MODES.map((m) 
 const STATUS_TEXT: Record<SimProposalV6['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
 const SOURCE_TEXT: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
 
-/** 上线超额的基线：轮动相对标的池等权，多因子相对沪深300 全收益，其余相对满仓持有标的。 */
-const LIVE_BASELINE: Record<string, string> = { rotation: '标的池等权', multifactor: '沪深300 全收益（含分红）' }
-
 /** 上线以来的一句话（不和回测数字同格）。 */
 export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: string }): string {
   const l = b.live
-  switch (l.verdict) {
-    case 'win':
-    case 'lose':
-      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次${l.estimated ? `，其中 ${l.estimated} 次按等权估算` : ''}）`
-    case 'unknown':
-      return `上线以来到期 ${l.matured} 次，算不出可比的超额`
-    case 'collecting':
-      return `上线：已记录 ${l.recorded} · 到期 ${l.matured}/${l.minSamples}${l.firstDue ? ` · 首批约 ${l.firstDue.slice(5)} 到期` : ''}`
+  if (l.note) return `上线：${l.note}`
+  if (l.verdict === 'none') return '上线：未跟踪'
+  const { progress, split } = liveSamples(l)
+  const result = strategyComparison(l, b.kind)
+  if (result) {
+    const count = split ? progress : `到期 ${l.matured} 次`
+    return `上线以来${result}（${l.horizon} 日口径，${count}${l.estimated ? `，其中 ${l.estimated} 次按等权估算` : ''}）`
   }
-  return '上线：未跟踪'
+  if (l.verdict === 'unknown') return `上线以来到期 ${l.matured} 次，算不出可比的超额`
+  return `上线：已记录 ${l.recorded} · ${progress}${!l.matured && l.firstDue ? ` · 首批约 ${l.firstDue.slice(5)} 到期` : ''}`
 }
 
 /** 体检标记：只对需要体检的策略（条件择时、轮动）显示。 */
