@@ -608,3 +608,41 @@ func TestBuiltinStatVersionUpgrade(t *testing.T) {
 		t.Fatalf("应优先使用当前口径下的新参数成绩：%+v %v", st, err)
 	}
 }
+
+func TestMultiFactorTotalReturnStatVersion(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	for _, key := range []string{"mf:1", "cs:1"} {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,'2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`, key, strategyStatPrefix+"same"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := s.CurrentStrategyStats(ctx, map[string]string{"mf:1": "same", "cs:1": "same"})
+	if err != nil || !stats["mf:1"].Outdated || len(stats["mf:1"].Check) > 0 || stats["cs:1"].Outdated || len(stats["cs:1"].Check) == 0 {
+		t.Fatal(stats, err)
+	}
+}
+
+func TestStrategyStatOldIndexBenchmark(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	check := json.RawMessage(`{"status":"pass"}`)
+	for _, tc := range []struct {
+		summary string
+		hidden  bool
+	}{
+		{`{"benchmark":"000300","benchCagr":0}`, true},
+		{`{"benchmark":"global:NDX","indexRows":{"global:NDX":0},"benchCagr":0}`, false},
+		{`{"benchmark":"标的买入持有","benchCagr":0}`, false},
+	} {
+		if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-25", json.RawMessage(tc.summary), check, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := s.StrategyStats(ctx, []string{"cs:1"})
+		if err != nil || len(stats["cs:1"]) != 1 {
+			t.Fatal(err)
+		}
+		got := stats["cs:1"][0]
+		if (string(got.Backtest) == "null") != tc.hidden || string(got.Check) != string(check) {
+			t.Errorf("backtest=%s check=%s", got.Backtest, got.Check)
+		}
+	}
+}

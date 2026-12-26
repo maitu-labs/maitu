@@ -67,8 +67,9 @@ export function backtestVerdictCell(row: SignalRow): SignalCell | null {
   if (!bt.available) return null
   const base = bt.baseline ?? '基准'
   if (bt.verdict === 'none') return { text: '算不出', tone: 'muted', tip: '回测：超额算不出，给不了结论' }
+  if (bt.verdict === 'tie') return { text: `与${base}持平`, tone: 'muted', tip: '年化差距在 ±0.1 个百分点以内，含边界' }
   const win = bt.verdict === 'win'
-  return { text: `${win ? '跑赢' : '跑输'}${base}`, tone: win ? undefined : 'warn', tip: `回测：平均超额${win ? '不低于' : '低于'} 0，对比「${base}」` }
+  return { text: `${win ? '跑赢' : '跑输'}${base}`, tone: win ? undefined : 'warn', tip: row.kind === 'screener' ? '年化差距超过 ±0.1 个百分点才算跑赢或跑输' : `回测：平均超额${win ? '不低于' : '低于'} 0，对比「${base}」` }
 }
 
 /** 没有回测时，回测段合成的一句（原因在悬停里）。 */
@@ -115,6 +116,7 @@ export function liveSettled(row: SignalRow): boolean {
 export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
+  if (lv.note) return { text: lv.note, tone: 'muted', tip: lv.note }
   if (lv.verdict === 'unknown') {
     const tip = [`上线：${lv.excessOf ?? '平均超额'}`, `已有 ${group(lv.matured)} 个到期样本，但和回测同一个基准暂时拿不到（回测还不可用），先不下结论。`, versionLine(row, now)]
     return { text: '算不出', tone: 'muted', sub: '基准暂不可用', tip: tip.filter(Boolean).join('\n') }
@@ -160,7 +162,7 @@ export type LiveAnswer = { text: string; sub: string; tip?: string; evidence?: '
 /**
  * v11-P1：第一屏只回答首页仓位建议的两件事：上线以来对了几次、错了几次；和一直拿着沪深300 比多赚还是少赚。
  * 到期不满 minSamples 次时不下结论，写“样本还少，先看回测”，第二问改写回测的差距并标明是回测。
- * 接口只给命中率，没给参与统计的次数（到期次数里有的不算方向），所以只写比例，不拿到期次数去乘。
+ * 中性仓位不参与方向判断。收益差看到期次数，对错只看有方向的次数。
  */
 export function liveAnswers(data: SignalOverview, now: Date = new Date()): { hit: LiveAnswer; money: LiveAnswer } | null {
   const row = data.rows.find((item) => item.kind === 'position')
@@ -172,8 +174,9 @@ export function liveAnswers(data: SignalOverview, now: Date = new Date()): { hit
   let hit: LiveAnswer
   if (lv.recorded === 0) hit = { text: '还没有上线记录', sub: '收盘后开始自动记录' }
   else if (!enough) hit = { text: '样本还少，先看回测', sub: `${progress}${due}`, tip: collectingTip(row, data.horizon, now), evidence: 'live' }
-  else if (lv.hitRate == null) hit = { text: '算不出', sub: `上线 ${group(lv.matured)} 次到期，缺命中率` }
-  else hit = { text: `对了 ${pct(lv.hitRate, 0, false)}，错了 ${pct(1 - lv.hitRate, 0, false)}`, sub: `上线 ${group(lv.matured)} 次到期；缺参与统计的次数，只写比例`, tip: `上线：${lv.hitOf ?? '方向对了的比例'}`, evidence: 'live' }
+  else if (lv.hitN == null || lv.hits == null) hit = { text: '正在重算', sub: '等待上线记录更新' }
+  else if (lv.hitN < lv.minSamples) hit = { text: '样本还少，先看回测', sub: `有方向的建议共 ${group(lv.hitN)} 次，满 ${lv.minSamples} 次才下结论`, tip: lv.hitOf, evidence: 'live' }
+  else hit = { text: `对 ${group(lv.hits)} 次、错 ${group(lv.hitN - lv.hits)} 次`, sub: `上线 ${group(lv.matured)} 次到期，其中 ${group(lv.hitN)} 次有方向`, tip: `上线：${lv.hitOf ?? '仓位等于 50% 时不计入对错'}`, evidence: 'live' }
 
   if (enough) {
     if (lv.avgExcess == null) return { hit, money: { text: '算不出', sub: '上线缺和沪深300 的收益差' } }

@@ -32,7 +32,7 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'riskMap.targets', group: 'general', title: '两个目标', desc: '目标价 = 入场价加几倍 R', more: '第一、第二目标，默认 1.5R 与 3R；R 是每股风险。', keywords: '风险地图 目标 止盈 盈亏比 R' },
 
   // ---- 通知 ----
-  { key: 'notify.signals', group: 'notify', title: '盘后择时信号提醒', desc: '出现择时信号时推送到机器人', more: '每个交易日收盘同步完成后，出现底部观察区、顶部警戒区、正式买卖信号或估值档切换时推送。', keywords: '信号 推送 提醒 买卖点' },
+  { key: 'notify.signals', group: 'notify', title: '盘后信号推送总开关', desc: '估值档切换提醒和择时信号推送', more: '每个交易日收盘同步完成后推送估值档切换。择时信号还需在“信号表现”单独开启，默认关闭。', keywords: '信号 推送 提醒 买卖点' },
   { key: 'notify.daily', group: 'notify', title: '每日收盘简报', desc: '盘后大盘、温度与自选汇总', more: '汇总大盘涨跌、市场温度、估值水位、参考仓位和自选表现，推送到机器人。', keywords: '日报 收盘 简报 推送' },
   { key: 'notify.dailyBrief', group: 'notify', title: '每日投研简报', desc: '保存并推送每日投研简报', more: '收盘巡检后保存大盘温度、估值、自选异动和策略信号，并推送到机器人。', keywords: '投研 简报 归档' },
   { key: 'notify.dailyBriefModel', group: 'notify', title: '用 AI 模型整理投研简报', desc: '配了模型时用 AI 整理文字', more: '没配置模型时发规则版。', keywords: 'ai 模型 简报 整理' },
@@ -68,7 +68,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'crypto.perp.symbols', group: 'data', title: '永续监控品种', desc: '逗号分隔，如 BTCUSDT', keywords: '永续 品种 btc eth sol' },
 
   // ---- 网络 ----
-  { key: 'httpProxy', group: 'network', title: '海外出站代理', desc: '用于海外服务和美股部分数据源', more: '用于 Telegram、插件下载及已开启代理的资讯、加密行情、预测市场和 AI。美股插件的 Yahoo 和 Nasdaq 请求走代理，同花顺、腾讯和东方财富直连。请更新官方插件后使用。', keywords: '代理 proxy 翻墙 测速 海外 http' },
+  { key: 'httpProxy', group: 'network', title: '海外出站代理', desc: '用于海外服务和美股部分数据源', more: '用于 Telegram、主程序版本查询、插件下载及已开启代理的资讯、加密行情、预测市场和 AI。美股插件的 Yahoo 和 Nasdaq 请求走代理，同花顺、腾讯和东方财富直连。请更新官方插件后使用。', keywords: '代理 proxy 翻墙 测速 海外 http' },
+  { key: 'disableUpdateCheck', group: 'network', title: '主程序新版本提示', desc: '向 GitHub 查询最新正式版', more: '仅在打开系统菜单时查询，24 小时内重启也不会重复查询。关闭后不再查询主程序版本，不影响插件更新。', keywords: '版本 检查更新 升级 GitHub' },
   { key: 'listen', group: 'network', title: '访问地址与端口', desc: '默认只有本机能打开', more: '默认 127.0.0.1:8080；改了要重启才生效。', keywords: '监听 端口 地址 listen ip' },
   { key: 'allowedHosts', group: 'network', title: '允许的主机名', desc: '经反向代理访问时填域名', more: '填域名或 IP，多个用逗号分隔；改了要重启才生效。', keywords: '域名 主机名 反向代理 host' },
 

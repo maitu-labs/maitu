@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -254,6 +255,8 @@ type slowStockSource struct {
 	mu       sync.Mutex
 	fast     map[string]bool
 	listDown bool
+	onBars   func(string, bool)
+	blockErr error
 }
 
 func (*slowStockSource) Name() string { return "test-slow-stock" }
@@ -272,39 +275,83 @@ func (s *slowStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.Sto
 	s.mu.Lock()
 	fast := s.fast[code]
 	s.mu.Unlock()
+	if s.onBars != nil {
+		s.onBars(code, fast)
+	}
 	if !fast {
 		<-ctx.Done()
+		s.mu.Lock()
+		s.blockErr = ctx.Err()
+		s.mu.Unlock()
 		return nil, ctx.Err()
 	}
 	return []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}, {Date: "2026-12-10", Close: 10.5, Mult: 1}}, nil
 }
 
+// 单个抓取 worker 到达第一只慢证券时，前面的结果都已交给消费端。
+// 由假源发出让路信号，独立的截止时间只负责发现测试本身卡住。
+func (s *slowStockSource) runSlice(t *testing.T, ctx context.Context, r *Runner, blocked string, observe func()) phaseResult {
+	t.Helper()
+	yield := make(chan struct{}, 1)
+	var got string
+	s.onBars = func(code string, fast bool) {
+		if observe != nil {
+			observe()
+		}
+		if !fast {
+			got = code
+			yield <- struct{}{}
+		}
+	}
+	defer func() { s.onBars = nil }()
+	run, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res := r.initStocks(run, time.Minute, yield)
+	if got != blocked || run.Err() != nil || !res.more || res.state != "done" {
+		t.Fatalf("yield at %q, want %q: %+v (%v)", got, blocked, res, run.Err())
+	}
+	return res
+}
+
+func TestInitStocksSliceDeadline(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, _, _ := newTestInitializer(t, &clock)
+	r.SetStocks([]ds.StockSource{&slowStockSource{}}, 1)
+	if res := r.initStocks(t.Context(), time.Nanosecond, nil); !res.more || res.state != "done" || res.progress {
+		t.Fatalf("expired slice should resume: %+v", res)
+	}
+}
+
 // V3：全市场分片到时只停止拉取，已拉到、还没凑满一批（100 只）的日线照样写入，下一片接着做。
 func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
-	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	_, r, st, _ := newTestInitializer(t, &clock)
-	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
-	r.SetStocks([]ds.StockSource{src}, 1)
-	res := r.initStocks(t.Context(), 300*time.Millisecond, nil)
-	if !res.more || res.state != "done" {
-		t.Fatalf("slice result: %+v", res)
-	}
-	stats, err := st.StockStats(t.Context())
-	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 || !res.progress {
-		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v %+v", stats, err, res)
-	}
-	// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
-	src.mu.Lock()
-	src.listDown = true
-	src.fast["600003"], src.fast["600004"] = true, true
-	src.mu.Unlock()
-	res = r.initStocks(t.Context(), time.Minute, nil)
-	if res.state != "done" || res.more {
-		t.Fatalf("second slice with the list source down: %+v", res)
-	}
-	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
-		t.Fatalf("after second slice: %+v", stats)
-	}
+	// 临时库的连接池也要在虚拟时钟内创建和关闭。
+	synctest.Test(t, func(t *testing.T) {
+		clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+		_, r, st, _ := newTestInitializer(t, &clock)
+		src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
+		r.SetStocks([]ds.StockSource{src}, 1)
+		// 假时钟只在抓取第三只证券阻塞后前进，覆盖真实的分片截止分支。
+		res := r.initStocks(t.Context(), time.Second, nil)
+		if !res.more || res.state != "done" || !res.progress || !errors.Is(src.blockErr, context.DeadlineExceeded) {
+			t.Fatalf("slice result: %+v, blocked fetch: %v", res, src.blockErr)
+		}
+		stats, err := st.StockStats(t.Context())
+		if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
+			t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
+		}
+		// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
+		src.mu.Lock()
+		src.listDown = true
+		src.fast["600003"], src.fast["600004"] = true, true
+		src.mu.Unlock()
+		res = r.initStocks(t.Context(), time.Minute, nil)
+		if res.state != "done" || res.more {
+			t.Fatalf("second slice with the list source down: %+v", res)
+		}
+		if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
+			t.Fatalf("after second slice: %+v", stats)
+		}
+	})
 }
 
 // 全市场日线覆盖不足时不计算广度（避免几十只股票算出的“全市场广度”写进温度）。
@@ -313,7 +360,7 @@ func TestInitDerivedNeedsMarketCoverage(t *testing.T) {
 	_, r, _, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	r.initStocks(t.Context(), 200*time.Millisecond, nil)
+	src.runSlice(t, t.Context(), r, "600002", nil)
 	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "1 / 4") {
 		t.Fatalf("derived with 25%% coverage: %+v", res)
 	}
@@ -391,16 +438,7 @@ func TestInitStocksYieldEndsSliceEarly(t *testing.T) {
 	}
 	src := &slowStockSource{fast: map[string]bool{"600001": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	yield := make(chan struct{}, 1)
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		yield <- struct{}{}
-	}()
-	started := time.Now()
-	res := r.initStocks(t.Context(), time.Minute, yield)
-	if !res.more || res.state != "done" || time.Since(started) > 20*time.Second {
-		t.Fatalf("yield should end the slice early and continue later: %+v after %v", res, time.Since(started))
-	}
+	src.runSlice(t, t.Context(), r, "600002", nil)
 	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 1 {
 		t.Fatalf("bars fetched before yielding must be saved: %+v", stats)
 	}
@@ -854,5 +892,51 @@ func TestInitializerCancelFromTasksStillPauses(t *testing.T) {
 	<-done2
 	if st := in2.Status(t.Context()); st.State != InitPaused {
 		t.Fatalf("在任务进度里取消后应暂停：%+v", st)
+	}
+}
+
+func TestInitializerSnapshotMatchesStatus(t *testing.T) {
+	now := time.Now()
+	in, _, _, _ := newTestInitializer(t, &now)
+	ctx := t.Context()
+	in.load(ctx)
+	for _, state := range []string{InitIdle, InitRunning, InitPaused, InitDone} {
+		in.status.State, in.current = state, "stocks"
+		full, got := in.Status(ctx), in.Snapshot(ctx)
+		if got.State != full.State || got.Current != full.Current || len(got.Phases) != len(full.Phases) {
+			t.Fatalf("snapshot = %+v, status = %+v", got, full)
+		}
+		for i, p := range full.Phases {
+			q := got.Phases[i]
+			if p.Key != q.Key || p.Label != q.Label || p.State != q.State {
+				t.Fatalf("phase = %+v, want %+v", q, p)
+			}
+		}
+		got.Phases[0].State = "changed"
+		if in.Snapshot(ctx).Phases[0].State == "changed" {
+			t.Fatal("snapshot shares mutable phases")
+		}
+	}
+}
+
+func TestInitializerSnapshotSkipsProgressChecks(t *testing.T) {
+	now := time.Now()
+	in, _, st, _ := newTestInitializer(t, &now)
+	boards := NewTDXBoardSyncer(st)
+	in.SetBoards(boards)
+	in.load(t.Context())
+	in.status.State = InitDone
+	// Needed 每次调用 CheckCoreInputs 时取一次当前时间，Progress 同理。
+	core, board := 0, 0
+	in.now = func() time.Time { core++; return now }
+	boards.now = func() time.Time { board++; return now }
+	in.Status(t.Context())
+	if core != 1 || board != 1 {
+		t.Fatalf("full checks: core=%d board=%d", core, board)
+	}
+	core, board = 0, 0
+	in.Snapshot(t.Context())
+	if core != 0 || board != 0 {
+		t.Fatalf("snapshot checks: core=%d board=%d", core, board)
 	}
 }

@@ -212,7 +212,7 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
+	history, _, err := job.Run(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
 		if strings.Contains(err.Error(), "尚未同步") {
 			empty := backtest.Run(nil, nil, cfg)
@@ -227,15 +227,14 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	_, events := engine.RunSignals(days, p.SignalRules())
-	res := backtest.Run(days, events, cfg)
+	res := backtest.Run(history.Days, history.Events, cfg)
 	if cfg.Benchmark == "total_return" {
 		coverage, coverageErr := s.store.Coverage(r.Context())
 		if points, _, err := job.LoadMetricRange(r.Context(), s.store, ds.CNHS300TRClose, s.hub.Route(ds.CNHS300TRClose), coverage, res.From, res.To); coverageErr == nil && err == nil {
 			res.Benchmark, res.BenchmarkName = alignBenchmark(res.Dates, points)
 		}
 	}
-	sufficiency := backtestSufficiency(res.Days, countTiered(days, res.From, res.To))
+	sufficiency := backtestSufficiency(res.Days, countTiered(history.Days, res.From, res.To))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"paramsVersion": p.Version(), "activeVersion": active.Version(), "params": p,
 		"elapsedMs": time.Since(start).Milliseconds(), "result": res,
@@ -381,11 +380,11 @@ func (s *Server) runAblation(w http.ResponseWriter, r *http.Request) {
 		if err := cs.Params.Validate(); err != nil {
 			continue
 		}
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, cs.Params)
+		history, _, err := job.Run(ctx, s.store, s.hub, market.CN, cs.Params)
 		if err != nil {
 			continue
 		}
-		_, events := engine.RunSignals(days, cs.Params.SignalRules())
+		days, events := history.Days, history.Events
 		cAll := cfg
 		cAll.Position = cs.Params.Position
 		cIn := cAll

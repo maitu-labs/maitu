@@ -182,3 +182,21 @@ func (s *Store) PluginConfig(ctx context.Context, id string) (PluginConfig, bool
 func (s *Store) SavePluginConfig(ctx context.Context, id string, pc PluginConfig) error {
 	return s.SaveJSON(ctx, "plugin:"+id, pc)
 }
+
+// SettingsByPrefix 批量读取同组配置。调用方使用固定的内部前缀。
+func (s *Store) SettingsByPrefix(ctx context.Context, prefix string) (map[string]string, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT key,value FROM meta WHERE key GLOB ?`, prefix+"*")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}

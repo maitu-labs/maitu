@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,50 +20,36 @@ func TestInitStocksProgressIsOverall(t *testing.T) {
 	r.SetStocks([]ds.StockSource{src}, 1)
 	in.Start(t.Context(), "测试")
 
-	slice := func(d time.Duration, wantStart, wantEnd int) {
+	slice := func(blocked string, wantStart, wantEnd int) {
 		t.Helper()
 		ctx, id, err := r.begin(t.Context(), "init-stocks")
 		if err != nil {
 			t.Fatal(err)
 		}
-		var mu sync.Mutex
-		lowest, highest, mismatched := 1<<30, -1, 0
-		stop, stopped := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(stopped)
-			for {
-				if cur := r.Current(); cur != nil && cur.planned > 0 {
-					mu.Lock()
-					lowest, highest = min(lowest, cur.Done), max(highest, cur.Done)
-					if cur.Total != 4 {
-						mismatched++
-					}
-					mu.Unlock()
-				}
-				select {
-				case <-stop:
-					return
-				case <-time.After(time.Millisecond):
-				}
+		var samples []*Status
+		src.runSlice(t, ctx, r, blocked, func() { samples = append(samples, r.Current()) })
+		final := r.finish(id, "done", "")
+		if len(samples) != wantEnd-wantStart+1 || final.Done != wantEnd || final.Total != 4 {
+			t.Fatalf("片内采样 %d 次，结束时 %d / %d", len(samples), final.Done, final.Total)
+		}
+		last := wantStart
+		for i, cur := range samples {
+			// 下一只开始时，消费端可能还没给上一只加一。
+			if cur == nil || cur.planned == 0 || cur.Total != 4 || cur.Done < last ||
+				cur.Done < wantStart+i-1 || cur.Done > wantStart+i {
+				t.Fatalf("第 %d 次采样进度异常，上次 %d：%+v", i+1, last, cur)
 			}
-		}()
-		r.initStocks(ctx, d, nil)
-		close(stop)
-		<-stopped
-		r.finish(id, "done", "")
-		if mismatched > 0 || highest > wantEnd || (lowest != 1<<30 && lowest < wantStart) {
-			t.Fatalf("进度 %d–%d（总数不对 %d 次），应在 %d–%d / 4 之间", lowest, highest, mismatched, wantStart, wantEnd)
+			last = cur.Done
 		}
 		if p := phaseState(in.Status(t.Context()), "stocks"); p.Done != wantEnd || p.Total != 4 {
 			t.Fatalf("片与片之间的清单进度：%d / %d，应为 %d / 4", p.Done, p.Total, wantEnd)
 		}
 	}
-	// 每片 1.5 秒：CI 机器忙时，300 毫秒里两只可能一只都没写完
-	slice(1500*time.Millisecond, 0, 2)
+	slice("600003", 0, 2)
 	src.mu.Lock()
 	src.fast["600003"] = true
 	src.mu.Unlock()
-	slice(1500*time.Millisecond, 2, 3) // 第二片从 2 开始，不是 0
+	slice("600004", 2, 3) // 第二片从 2 开始，不是 0
 }
 
 // 剩余时间按本片处理的速度估，不能被之前已有的数量带快；清单与任务是同一个数。

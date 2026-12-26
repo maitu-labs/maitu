@@ -3,9 +3,16 @@ import type { RiskFreeMode } from './backtest.ts'
 import type { Num } from './common.ts'
 
 export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
-export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
+export type TrackRecordVerdict = 'beats_baseline' | 'ties_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
+export type PresetTrack = TrackRecord & {
+  benchmark?: string
+  status: 'matched' | 'pending' | 'insufficient' | 'unsupported' | 'mismatch' | 'error'
+  from?: string
+  to?: string
+}
+
 export type TrackRecord = {
   kind: TrackRecordKind
   subject: string
@@ -24,12 +31,13 @@ export type TrackRecord = {
     baseRet?: number | null
     horizon?: number
     note?: string
+    warnings?: string[]
     /** screener：调仓次数、其中选出股票的次数、后台回测原样方案（用于复算） */
     periods?: number
     picked?: number
     spec?: Partial<MultiFactorSpec>
   } | null
-  live: { count: number; n: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
+  live: { note?: string; count: number; n: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
   sufficient: boolean
   verdict: TrackRecordVerdict
   minSamples: number
@@ -148,6 +156,7 @@ export type MultiFactorScreen = {
   industryPePctMax?: number; aboveMa200?: '1' | '0'; watched?: boolean
 }
 export type MultiFactorSpec = {
+  presetId?: string
   from: string; to: string; weights: Record<string, number>
   rebalance: 'monthly' | 'biweekly' | 'weekly'; topN: number; weighting: 'equal' | 'inv_vol'
   excludeST: boolean; minAvgAmount: number; maxPerIndustry: number; costBps: number; stampDutyBps: number
@@ -173,14 +182,16 @@ export type SignalGroup = 'market' | 'strategy' | 'screener' | 'event'
 export type SignalBacktest = {
   available: boolean; from?: string; to?: string; unit?: string; n: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
-  baseline?: string; annual: boolean; approx: boolean; verdict: 'win' | 'lose' | 'none'
+  baseline?: string; annual: boolean; approx: boolean; verdict: 'tie' | 'win' | 'lose' | 'none'
   sampleOf?: string; hitOf?: string; excessOf?: string; maxDDOf?: string; note?: string
 }
 /** 上线段：到期样本不足 minSamples 时比率为 null。firstDue 是最早一条记录的预计到期日（未来日历按工作日估算）。 */
 export type SignalLive = {
   since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
+  /** 有方向的到期次数与其中的命中次数。旧响应不含这两个字段。 */
+  hitN?: number; hits?: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
-  observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
+  note?: string; observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
   hitOf?: string; excessOf?: string; maxDDOf?: string
 }
 /** 推送开关：master 是信号推送总开关（关着时这一行开着也不推）。 */
@@ -210,6 +221,7 @@ export type StrategyBacktestSummary = {
   oosCagr: number | null
   oosBenchCagr: number | null
   maxDD: number | null
+  benchMaxDD?: number | null
   trades: number | null
   /** 年化单边换手（成交额 / 净值）。 */
   turnover: number | null
@@ -233,6 +245,7 @@ export type StrategyCheckSummary = {
 } | null
 /** 上线摘要（W1b / W3）：未接入前为 null。 */
 export type StrategyLiveSummary = {
+  note?: string
   tracking?: boolean
   since?: string
   recorded?: number

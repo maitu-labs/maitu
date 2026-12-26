@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -207,7 +208,7 @@ func TestScreenerForwardReturnsUseMarketCalendarAndKeepDelisted(t *testing.T) {
 	insertDatedBars(t, st, "600022", cd, cc, constSeries(len(cd), 1))
 
 	rows := []ScreenerRow{{Code: "600020"}, {Code: "600021"}, {Code: "600022"}}
-	summary, err := st.FillScreenerForwardReturns(ctx, asOf, rows, nil)
+	summary, err := st.FillScreenerForwardReturns(ctx, asOf, nil, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,9 +225,38 @@ func TestScreenerForwardReturnsUseMarketCalendarAndKeepDelisted(t *testing.T) {
 			t.Fatalf("%d 日后验样本 = %d，退市股应计入样本", h.Days, h.Sample)
 		}
 	}
+	// 截面给出的行带着最后一根日线的日期：只从那天读起，停牌股（最后一根在截面日之前）的结果也要一样。
+	for code := range want {
+		if err := st.UpsertStockList(ctx, []ds.Stock{{Code: code, Kind: ds.KindStock}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, _, err := st.BuildScreenerSnapshotAt(ctx, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days, err := st.ScreenerForwardDays(ctx, asOf)
+	if err != nil || len(days) != 120 {
+		t.Fatalf("截面之后应有 120 个交易日：%d %v", len(days), err)
+	}
+	dated, suspended := []ScreenerRow{}, false
+	for _, r := range snapshot {
+		if want[r.Code] != 0 {
+			dated, suspended = append(dated, r), suspended || r.Date < asOf
+		}
+	}
+	again, err := st.FillScreenerForwardReturns(ctx, asOf, days, dated)
+	if err != nil || len(dated) != 3 || !suspended || !reflect.DeepEqual(again, summary) {
+		t.Fatalf("按最后日期读与全读不一致：%d 行、含停牌 %v、%+v / %+v %v", len(dated), suspended, again, summary, err)
+	}
+	for _, r := range dated {
+		if r.Ret120Fwd == nil || math.Abs(*r.Ret120Fwd-want[r.Code]) > 1e-9 {
+			t.Fatalf("%s 后验 120 日收益 = %v, want %v", r.Code, r.Ret120Fwd, want[r.Code])
+		}
+	}
 	// 截面后交易日不足 120 天时，120 日后验应为空而非用个股自身稀疏日线拼凑。
 	late := []ScreenerRow{{Code: "600020"}}
-	if _, err := st.FillScreenerForwardReturns(ctx, intDate(all[200]), late, nil); err != nil {
+	if _, err := st.FillScreenerForwardReturns(ctx, intDate(all[200]), nil, late); err != nil {
 		t.Fatal(err)
 	}
 	if late[0].Ret120Fwd != nil || late[0].Ret20Fwd == nil {

@@ -71,6 +71,7 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/markets/history", s.auth(s.globalMarketHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/track-record", s.auth(s.trackRecord))
+	api.HandleFunc("GET /api/track-record/presets", s.auth(s.presetTracks))
 	api.HandleFunc("GET /api/track-record/overview", s.auth(s.trackOverview))
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))
@@ -211,6 +212,7 @@ func (s *Server) registerPortfolioRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-strategy", s.auth(s.simFromStrategy))
 	api.HandleFunc("POST /api/sim/accounts/{id}/from-multifactor", s.auth(s.simFromMultiFactor))
 	api.HandleFunc("POST /api/multifactor/backtest", s.auth(s.multiFactorBacktest))
+	api.HandleFunc("GET /api/multifactor/benchmark", s.auth(s.multiFactorBenchmark))
 	api.HandleFunc("GET /api/multifactor/backtest/wait", s.auth(s.multiFactorWait))
 	api.HandleFunc("GET /api/multifactor/strategies", s.auth(s.multiFactorStrategies))
 	api.HandleFunc("POST /api/multifactor/strategies", s.auth(s.saveMultiFactorStrategy))
@@ -293,6 +295,7 @@ func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/pm/sim/accounts", s.auth(s.createPMSimAccount))
 	api.HandleFunc("GET /api/pm/sim/accounts/{id}", s.auth(s.pmSimAccount))
 	api.HandleFunc("PUT /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
+	api.HandleFunc("PATCH /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
 	api.HandleFunc("DELETE /api/pm/sim/accounts/{id}", s.auth(s.deletePMSimAccount))
 	api.HandleFunc("POST /api/pm/sim/orders", s.auth(s.placePMSimOrder))
 	api.HandleFunc("POST /api/pm/halt", s.auth(s.setPMHalt))
@@ -352,6 +355,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/{key}/preview", s.auth(s.previewSimBinding))
 	// v6.1 P2-9：当前运行的版本号、提交号、构建时间与分析引擎（系统菜单底部显示；评审脚本用它确认部署到哪个提交，见 version.go）。
 	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))
+	api.HandleFunc("POST /api/version/check", s.auth(s.checkRelease))
 	// v7-W5：策略库卡片“立即计算”——不等后台队列和数据同步，当场算这一条的回测摘要和体检并落库（见 strategies.go）。
 	api.HandleFunc("POST /api/strategies/{key}/stat", s.auth(s.computeStrategyStatNow))
 

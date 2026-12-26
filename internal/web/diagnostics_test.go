@@ -68,7 +68,7 @@ func TestHealthInitAndHistoryAreNotAnomalies(t *testing.T) {
 			{Domain: job.HealthDomainNews, Status: job.HealthMissing},
 		}
 		var res dataHealthResponse
-		srv.markSyncing(ctx, &res, domains)
+		srv.markSyncing(srv.healthProgress(ctx), &res, domains)
 		_, n := job.HealthRollup(domains)
 		if res.InitPaused != paused || res.Initializing == paused || n != 1 || !domains[0].Syncing || domains[1].Syncing {
 			t.Fatalf("paused %v: %+v %+v", paused, res, domains)

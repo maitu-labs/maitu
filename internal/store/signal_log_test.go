@@ -81,7 +81,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 {
+	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 || st.Hits != 1 {
 		t.Fatalf("stats = %+v", st)
 	}
 	near := func(p *float64, want float64) bool { return p != nil && *p > want-1e-9 && *p < want+1e-9 }
@@ -181,5 +181,42 @@ func TestStrategyOutcomesRequeueOldMethod(t *testing.T) {
 	pending, err = s.PendingSignals(ctx, 1, now.AddDate(-1, 0, 0), 0, 20)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("pending after recompute=%v err=%v", pending, err)
+	}
+}
+
+func TestRecomputeTotalReturnOutcomes(t *testing.T) {
+	s, ctx := openTestStore(t), t.Context()
+	now := time.Now()
+	var ids []int64
+	for _, r := range []SignalRecord{{Kind: SignalScreener, Subject: "garp", DedupKey: "a"}, {Kind: SignalStrategy, Subject: "mf:1", DedupKey: "b", Payload: json.RawMessage(`{"kind":"multifactor"}`)}, {Kind: SignalStrategy, Subject: "cs:1", DedupKey: "c", Payload: json.RawMessage(`{"kind":"rotation"}`)}} {
+		r.EmittedAt = now.AddDate(-2, 0, 0)
+		r.TradeDate = "2024-01-01"
+		id, _, err := s.AppendSignal(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,max_dd,evaluated_at,equal_estimate) VALUES(?,20,'2024-01-02','2024-01-30',.7,0,'old',0)`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := s.PendingSignals(ctx, 1, now.AddDate(-1, 0, 0), 0, 20)
+	if err != nil || len(pending) != 2 || pending[0].ID != ids[0] || pending[1].ID != ids[1] {
+		t.Fatalf("pending=%+v %v", pending, err)
+	}
+	for _, phase := range []string{"old", "missing", "new"} {
+		if phase != "old" {
+			if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{{SignalID: ids[0], Horizon: 20, Ret: .03, MissingTotalReturn: phase == "missing"}}, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stats, err := s.ScreenerSignalStats(ctx, 20)
+		st := stats["garp"]
+		if err != nil || st.Count != 1 || (st.N == 1) != (phase == "new") || (st.MissingTotalReturn == 1) != (phase == "missing") || (st.Recomputing == 1) != (phase == "old") {
+			t.Fatalf("%s %+v %v", phase, st, err)
+		}
+		if phase != "new" && st.AvgRet != nil {
+			t.Fatal("旧结果不能参与汇总")
+		}
 	}
 }

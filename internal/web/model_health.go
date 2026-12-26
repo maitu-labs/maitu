@@ -9,7 +9,6 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
-	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 )
@@ -105,11 +104,12 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		s.modelHealthCache.computing = false
 		s.modelHealthCache.mu.Unlock()
 	}()
-	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
+	history, _, err := job.Run(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取模型回测数据失败")
 		return
 	}
+	days := history.Days
 	if len(days) < modelHealthMinDays {
 		writeJSON(w, http.StatusOK, insufficientModelHealth(now, fmt.Sprintf("本地只有 %d 个交易日的打分数据，模型体检至少需要 %d 个（约 1 年）", len(days), modelHealthMinDays)))
 		return
@@ -121,7 +121,6 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 	cfg.CostBps = 5
 	cfg.ExecLag = 1
 	cfg.Position = p.Position
-	events := func() []engine.Event { _, events := engine.RunSignals(days, p.SignalRules()); return events }()
 	periods := []struct{ key, label, from string }{
 		{"1y", "最近 1 年", cutoffDate(end, 1)}, {"3y", "最近 3 年", cutoffDate(end, 3)}, {"5y", "最近 5 年", cutoffDate(end, 5)}, {"all", "全样本", days[0].Date}, {"out", "样本外", cfg.Split},
 	}
@@ -132,7 +131,7 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		}
 		local := cfg
 		local.From = period.from
-		run := backtest.Run(days, events, local)
+		run := backtest.Run(days, history.Events, local)
 		row, ok := healthPeriod(period.key, period.label, run)
 		if ok {
 			result.Periods = append(result.Periods, row)

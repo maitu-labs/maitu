@@ -2,7 +2,10 @@ package web
 
 import (
 	"encoding/json"
+	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/store"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +164,58 @@ func TestStrategyStatStaleSummaryRequeueAndComputeNow(t *testing.T) {
 	}
 	if rec := do(h, http.MethodPost, "/api/strategies/cs:999999/stat", "", cookies, "http://mt.local"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown key = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBenchmarkCacheRechecksMissingTail(t *testing.T) {
+	_, _, st, s := newChatServer(t, "", nil)
+	ctx := t.Context()
+	bars := []ds.IndexDailyBar{{Date: "2024-12-23", Close: 100}, {Date: "2024-12-24", Close: 101}, {Date: "2024-12-26", Close: 102}}
+	put := func(code string, rows []ds.IndexDailyBar) {
+		if err := st.UpsertIndexBars(ctx, code, "fixture", rows, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("000300", bars)
+	put("global:NDX", bars[:2])
+	spec := backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "index", Code: "000300"}, Benchmark: "global:NDX", From: bars[0].Date, To: bars[2].Date, BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 8}
+	id, err := st.CreateCustomStrategy(ctx, store.CustomStrategyItem{Name: "基准待补", Spec: spec}, store.StrategySourceUser, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := registry.KeyPrefixCustom + strconv.FormatInt(id, 10)
+	lookup := func() *resolvedStrategy {
+		t.Helper()
+		it, _, _, err := s.findStrategy(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	it := lookup()
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind}
+	s.computeStrategyStat(ctx, j)
+	read := func() *registry.BacktestSummary {
+		t.Helper()
+		r := lookup()
+		if _, err := s.attachStrategyStats(ctx, []*resolvedStrategy{r}, false); err != nil {
+			t.Fatal(err)
+		}
+		return r.env.Backtest
+	}
+	if got := read(); got == nil || !strings.Contains(got.Reason, "global:NDX") {
+		t.Fatalf("未记录临时缺数 %+v", got)
+	}
+	put("global:NDX", bars[2:])
+	if got := read(); got != nil {
+		t.Fatalf("补齐后沿用旧摘要 %+v", got)
+	}
+	s.computeStrategyStat(ctx, j)
+	if got := read(); got == nil || got.To != bars[2].Date {
+		t.Errorf("补齐后截止日 %+v", got)
 	}
 }

@@ -29,7 +29,7 @@ var ipPortPattern = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
 func (s *Server) dailySyncHealth(ctx context.Context, now time.Time) job.HealthDomain {
 	local := now.In(ds.Shanghai)
 	trading := true
-	if open, err := s.store.IsTradingDay(ctx, local.Format(time.DateOnly)); err == nil {
+	if open, err := s.store.IsTradingDayReadOnly(ctx, local.Format(time.DateOnly)); err == nil {
 		trading = open
 	}
 	jobs, err := s.store.RecentJobs(ctx, 40)

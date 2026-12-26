@@ -74,8 +74,8 @@ type LiveQuoteHub struct {
 	stockBatch func(context.Context, []StockQuoteRequest) (map[string]any, error)
 	trading    func() bool
 	stockEvery time.Duration
-	// parseWatchdog：连接建立后超过该窗口仍无任何可解析行情（订阅回执不算）时
-	// 推送一次 crypto_unavailable（RO2）；零值按 30 秒。
+	// parseWatchdog：连续超过该窗口没有可解析行情（订阅回执不算）时
+	// 推送 crypto_unavailable 并重连；零值按 30 秒。
 	parseWatchdog time.Duration
 	quoteCancel   context.CancelFunc
 	// P9-B1：前端 StreamHub 切页时会关旧连接、开新连接，A 股行情主题可能短暂清零。

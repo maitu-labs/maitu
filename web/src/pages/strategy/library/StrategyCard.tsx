@@ -57,8 +57,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)
-  // 和结论用同一条规则取：体检和摘要不是同一天的数据就不写基准回撤。
-  const benchDD = item.check?.dataTo && bt?.dataTo && item.check.dataTo !== bt.dataTo ? null : item.check?.backtest?.benchMaxDD
+  const benchDD = bt?.benchMaxDD ?? (item.check?.dataTo && bt?.dataTo && item.check.dataTo !== bt.dataTo ? null : item.check?.backtest?.benchMaxDD)
   const usesThermo = item.kind !== 'thermo' && item.uses?.includes('thermo')
   const href = pageHref('strategy-edit', { key: item.key })
   return (
@@ -83,7 +82,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
       </p>
       {bt?.available && (
         <details className="strat-card-more">
-          <summary>看数字<span className="strat-card-sub"> · {backtestSpan(bt)}</span></summary>
+          <summary>看数字<span className="strat-card-sub"> · {backtestSpan(bt)}{item.kind === 'multifactor' && ' · 对照沪深300 全收益（含分红）'}</span></summary>
           <dl>
             <div><dt>年化</dt><dd><b className={`mono ${toneOf(bt.cagr)}`} data-evidence="backtest">{pctText(bt.cagr) || '算不出'}</b>
               {bt.benchCagr != null && <span className="strat-card-sub"> 基准 {pctText(bt.benchCagr)}</span>}</dd></div>

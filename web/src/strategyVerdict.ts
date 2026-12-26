@@ -45,6 +45,10 @@ function finite(x: number | null | undefined): x is number {
 function minus(a: number, b: number): number {
   return Math.round((a - b) * 1e9) / 1e9
 }
+/** 和结论共用同一舍入精度和跑赢门槛。 */
+export function annualExcess(cagr: number, benchCagr: number): number {
+  return minus(cagr, benchCagr)
+}
 function pct(x: number): string {
   const s = Math.abs(x * 100).toFixed(1)
   return Number(s) === 0 ? '0.0%' : `${x > 0 ? '+' : '−'}${s}%`
@@ -92,6 +96,8 @@ export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo &
   bench: string
   /** 哪一类策略，例如“大盘择时”；写“……还没接上”时用。 */
   kindLabel?: string
+  /** 选股方案将正负 0.1 个百分点两个端点也算作持平。 */
+  inclusiveTie?: boolean
   from?: string
   to?: string
   /** 样本外从哪天开始。 */
@@ -119,7 +125,8 @@ function make(level: VerdictLevel, text: string, gap: string, checks: VerdictChe
 
 /** 策略库里一条策略的结论。 */
 export function strategyVerdict(item: VerdictFacts): Verdict {
-  const bt = isStrategyUpdating(item) ? null : item.backtest
+  if (isStrategyUpdating(item)) return make('none', STRATEGY_UPDATING, '', [])
+  const bt = item.backtest
   if (!bt) return make('none', item.pending ? (item.pendingNote || '回测正在后台计算') : '还没有回测', '', [])
   if (!bt.available) return make('none', bt.reason || '历史数据补齐后可回测', '', [])
   if (!finite(bt.cagr) || !finite(bt.benchCagr)) return make('none', '回测的年化还没算出来', '', [])
@@ -130,7 +137,7 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
   return judgeBacktest({
     cagr: bt.cagr, benchCagr: bt.benchCagr, bench: benchText(item), kindLabel: item.kindLabel, from: bt.from, to: bt.to, split: bt.split || check?.backtest?.split,
     oosCagr: bt.oosCagr ?? check?.backtest?.oosCagr, oosBenchCagr: bt.oosBenchCagr ?? check?.backtest?.oosBenchCagr,
-    maxDD: bt.maxDD, benchMaxDD: check?.backtest?.benchMaxDD, trades: bt.trades, check,
+    maxDD: bt.maxDD, benchMaxDD: bt.benchMaxDD ?? check?.backtest?.benchMaxDD, trades: bt.trades, check,
     // 多因子的体检要在后台再跑两次回测：排队期间先不给结论，算完再说。
     checkPending: !check && item.kind === 'multifactor' && !!item.pending, live: item.live, ai: item.source === 'ai',
   })
@@ -142,7 +149,8 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   const { bench, split, live } = bt
   const check = bt.check ?? null
   const waiting = !check && !!bt.checkPending
-  const diff = minus(bt.cagr, bt.benchCagr)
+  const delta = annualExcess(bt.cagr, bt.benchCagr)
+  const diff = bt.inclusiveTie && Math.abs(delta) <= TIE ? 0 : delta
   const oos = bt.oosCagr
   const oosBench = bt.oosBenchCagr
   const since = sinceText(split)
@@ -170,8 +178,8 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   if (!finite(oos) || !finite(oosBench)) add('oos', `${since}不输基准`, 'missing', '这一段还没单独算', oosTodo)
   else add('oos', `${since}不输基准`, oos >= oosBench ? 'ok' : 'no', `策略 ${pct(oos)}，基准 ${pct(oosBench)}`, { rank: 2, text: `${since}跑输基准`, gap: `${since}跑输基准` })
 
-  // 基准回撤来自体检那次回测。没体检过的，要紧的是先体检；大盘择时不做体检，是我们还没接上。
-  const ddTodo = dd == null ? '最大回撤还没算出来' : check ? `${kind}的回撤对比还没接上` : '回撤对比要等体检做完'
+  // 大盘择时直接用同次回测的买入持有线，其他策略沿用同日体检。
+  const ddTodo = dd == null ? '最大回撤还没算出来' : check ? '基准回撤还没算出来' : '回撤对比要等体检做完'
   if (dd == null || benchDD == null) add('dd', '最大回撤不比基准大', 'missing', dd == null ? ddTodo : `策略 ${pct(-dd)}；${ddTodo}`, { rank: dd == null || check ? 9 : 10.5, text: ddTodo, gap: ddTodo })
   else add('dd', '最大回撤不比基准大', dd <= benchDD ? 'ok' : 'no', `策略 ${pct(-dd)}，基准 ${pct(-benchDD)}`, { rank: 3, text: `最大回撤大 ${points(dd - benchDD)}`, gap: '回撤比基准大' })
 
@@ -185,7 +193,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   else add('trades', `调仓满 ${MIN_TRADES} 次`, bt.trades >= MIN_TRADES ? 'ok' : 'no', `调仓 ${bt.trades} 次`, { rank: 3.5, text: `只调仓 ${bt.trades} 次，样本太少`, gap: '调仓次数太少' })
 
   if (!check) add('check', '体检全部通过', 'missing', waiting ? '体检正在计算' : '还没做体检', { rank: 10, text: '还没做体检', gap: '还没做体检' })
-  else if (check.status === 'unsupported') add('check', '体检全部通过', 'missing', check.reason || `${kind}的体检还没接上`, { rank: 10, text: `${kind}的体检还没接上`, gap: `${kind}的体检还没接上` })
+  else if (check.status === 'unsupported') add('check', '体检全部通过', 'missing', check.reason || `${kind}暂不支持体检`, { rank: 10, text: `${kind}暂不支持体检`, gap: `${kind}暂不支持体检` })
   else if (check.status === 'pass') add('check', '体检全部通过', 'ok', '通过')
   else {
     const failed = check.status === 'fail'
@@ -228,6 +236,9 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
     return make('reference', `少赚 ${points(diff)}，最大回撤小 ${points(ddCut)}${bad}`, '年化比基准低', checks)
   }
   const head = diff < TIE ? `年化${join(`和${bench}`, '差不多')}` : `年化${join(`比${bench}`, `高 ${points(diff)}`)}`
+  if (check?.status === 'unsupported' && gaps.length === 1 && ddCut != null && ddCut >= 0.01) {
+    return make('reference', `最大回撤${join(`比${bench}`, `小 ${points(ddCut)}`)}，${first.gap}`, first.gap, checks, true)
+  }
   if (checks.every((c) => c.state === 'ok')) return make('follow', `${head}，${ddCut != null && ddCut >= 0.01 ? `最大回撤小 ${points(ddCut)}` : '最大回撤差不多'}`, '', checks)
   return make('reference', first ? `${head}，${join(first.todo ? '不过' : '但', first.text)}` : head, first?.gap ?? '和基准差不多', checks, first?.todo)
 }

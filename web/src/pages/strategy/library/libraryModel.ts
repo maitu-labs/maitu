@@ -159,6 +159,7 @@ export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | '
 
 /** 上线一格（方案 2.2 第 11 条）：未跟踪 / 积累中 n/30 / 跑赢 / 跑输。 */
 export function liveText(live: StrategyLiveSummary): string {
+  if (live?.note) return live.note
   if (!live || !live.tracking) return '未跟踪'
   const need = live.minSamples || 30
   const matured = live.matured ?? 0

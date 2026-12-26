@@ -25,6 +25,10 @@ var (
 	multiFactorRunLimit   = 170 * time.Second
 )
 
+func (s *Server) multiFactorBenchmark(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.runner.TotalReturnProgress())
+}
+
 func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 	var spec backtest.MultiFactorSpec
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&spec); err != nil {

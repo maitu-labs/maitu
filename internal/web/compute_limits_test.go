@@ -84,7 +84,7 @@ func TestScreenerBacktestFailedJobRestarts(t *testing.T) {
 	now := time.Now()
 	submit := func() (screenerBacktestJob, bool) {
 		t.Helper()
-		j, start, err := q.submit("a", backtest.MultiFactorSpec{}, "", "", now)
+		j, start, err := q.submit("a", backtest.MultiFactorSpec{}, "", "", now, false)
 		if err != nil {
 			t.Fatal(err)
 		}

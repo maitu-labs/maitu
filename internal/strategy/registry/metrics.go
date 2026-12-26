@@ -86,7 +86,7 @@ func FromMultiFactorResult(res backtest.MultiFactorResult, split string) Backtes
 	out := BacktestSummary{
 		Available: true, From: from, To: to, Split: split,
 		CAGR: fptr(m.CAGR), BenchCAGR: fptr(m.BenchCAGR), MaxDD: fptr(m.MaxDD), Trades: iptr(len(res.Rebalances)),
-		Turnover: fptr(m.AnnualTurnover), Benchmark: "沪深300",
+		Turnover: fptr(m.AnnualTurnover), Benchmark: backtest.MultiFactorBenchmark,
 	}
 	out.OOSCAGR, out.OOSBenchCAGR = oos(res.Dates, res.Equity, res.Bench, split)
 	return out
@@ -111,7 +111,8 @@ func FromThermoResult(res backtest.Result, line string) BacktestSummary {
 	}
 	out := BacktestSummary{
 		Available: true, From: res.From, To: res.To, Split: res.Config.Split,
-		CAGR: fptr(strat.CAGR), BenchCAGR: fptr(hold.CAGR), MaxDD: fptr(strat.MaxDD), Trades: iptr(strat.Switches),
+		CAGR: fptr(strat.CAGR), BenchCAGR: fptr(hold.CAGR), MaxDD: fptr(strat.MaxDD), BenchMaxDD: fptr(hold.MaxDD),
+		Trades:   iptr(strat.Switches),
 		Turnover: annualTurnover(strat.Turnover, res.Days, perf.CNPeriods), Benchmark: "沪深300 买入持有",
 	}
 	out.OOSCAGR, out.OOSBenchCAGR = oos(res.Dates, strat.Equity, hold.Equity, res.Config.Split)

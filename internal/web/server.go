@@ -98,6 +98,7 @@ type Server struct {
 	reauthGate     *passwordGate                     // 已登录后二次确认的并发上限，与登录分开，登录被刷时不受影响
 	checkPassword  func(hash, password []byte) error // bcrypt 校验（测试可替换）
 	loginAudit     loginAudit
+	releaseMu      sync.Mutex
 	trustedProxies []netip.Prefix
 	ai             *ai.Runtime
 	aiTestGate     aiTestGate
@@ -118,6 +119,7 @@ type Server struct {
 	stockSource      string       // 个股数据源名称，仅用于展示
 	compact          compactJob   // 最近一次“整理空间”
 	screenerCache    screenerCache
+	screenerHistory  screenerHistory
 	warmupScan       atomic.Pointer[store.BackgroundScan] // 正在进行的后台预算（warmup.go）
 	boardIndex       boardIndex
 	marketBreadth    marketBreadthCache
@@ -260,6 +262,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
 		runner.OnDailySync(srv.home.myday.invalidateBase)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
+		runner.OnTotalReturnUpdated(srv.totalReturnUpdated)
 	}
 	srv.pmSim = opt.PMSim
 	srv.initHome()
