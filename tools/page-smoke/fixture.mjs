@@ -66,7 +66,10 @@ const responses = {
     { i: 0, t: +now / 1000 - 30540, label: '09:31', price: 4000, avg: 3500, vol: 1e8 },
   ] },
   '/api/securities/stock/600519/quote': quote,
-  '/api/securities/stock/600519/minute': { ...stock, synthetic: true, points: [{ i: 0, t: +now / 1000 - 30540, label: '09:31', price: 20, avg: 20, vol: 100 }] },
+  '/api/securities/stock/600519/minute': { ...stock, synthetic: true, points: [
+    { i: 0, t: +now / 1000 - 30540, label: '09:31', price: 20, avg: 20, vol: 100 },
+    { i: 1, t: +now / 1000 - 30480, label: '09:32', price: 20.2, avg: 20.13, vol: 200 },
+  ] },
   '/api/securities/stock/600519/ticks': { ...stock, available: true, ticks: [] },
   '/api/news/quotes': { '600519': quote },
   '/api/crypto/symbols': { venue: 'binance', total: 0, symbolsAt: +now, tickersAt: +now, stale: false, items: [] },

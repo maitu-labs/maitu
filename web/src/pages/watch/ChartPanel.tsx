@@ -63,7 +63,7 @@ function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
-  return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
+  return <TimeShareChart key={date} allowRange={{ synthetic: state?.synthetic }} days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
     isIndex={sec.kind === 'index'} volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
@@ -117,7 +117,7 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
   if (!bars) return <Message>正在取五日分时…</Message>
   if (missing.length) return <Message>五日分时第 {missing.join('、')} 页缺失 <button className="btn" onClick={() => setRetry(n => n + 1)}>重试缺失页</button></Message>
   if (!days.length) return <Message>没有最近 5 个交易日的分钟数据</Message>
-  return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
+  return <TimeShareChart key={days.at(-1)?.date} allowRange={{ synthetic: state?.synthetic }} days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
 }
 
 // ---------------- 分钟 K ----------------

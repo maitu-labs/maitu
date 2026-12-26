@@ -20,10 +20,12 @@ import { extent, priceAxisTexts, volumeAxisTexts, widestNumber, widestStepped } 
 import { reserveAxisWidth } from '../kline/axisWidth'
 import { StableLegend, Widest } from '../kline/StableLegend'
 import { frameCommitter } from '../kline/hoverCommit'
+import { MinuteRange } from './MinuteRange'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
 
 type Props = {
+  allowRange?: { synthetic?: boolean }
   /** 一天（分时）或多天（五日）；按日期升序。 */
   days: TsDay[]
   isIndex?: boolean
@@ -98,9 +100,10 @@ function buildSlots(days: TsDay[], session: TsSession): Slot[] {
 
 const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
 
-export default function TimeShareChart({ days: rawDays, isIndex = false, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
+export default function TimeShareChart({ allowRange, days: rawDays, isIndex = false, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
   const days = useMemo(() => minuteChartDays(rawDays, isIndex), [rawDays, isIndex])
   const priceLabel = isIndex ? '点位' : '价格'
+  const [measure, setMeasure] = useState<{ chart: IChartApi; host: HTMLElement } | null>(null)
   const tzRef = useRef(session.tz)
   tzRef.current = session.tz
   const box = useRef<HTMLDivElement>(null)
@@ -224,6 +227,7 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
       rightLabels.set(pt && base > 0 ? [{ price: (pt.price / base - 1) * 100, text: pctText((pt.price / base - 1) * 100), color: accent }] : null)
     }
     chart.subscribeCrosshairMove(onMove)
+    setMeasure(null)
     return () => {
       hoverCommit.cancel()
       chart.unsubscribeCrosshairMove(onMove)
@@ -331,10 +335,12 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
   const base = basePreClose
   const baseName = days.length > 1 ? '基准' : '昨收'
   const widest = useMemo(() => widestTexts(days, basePreClose, digits, volume.scale, session, slotLabel), [days, basePreClose, digits, volume.scale, session, slotLabel])
-  const boxOn = !!hover && legend?.price !== undefined
+  const boxOn = !measure && !!hover && legend?.price !== undefined
+  const icon = <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
   return (
     <div className={`wchart ${className}`.trim()}>
-      <StableLegend rowClassName="wchart-legend" sizer={<>
+      {measure ? <MinuteRange {...measure} days={days} digits={digits} volume={volume} synthetic={allowRange?.synthetic} slotLabel={slotLabel} close={() => setMeasure(null)} />
+        : <StableLegend rowClassName="wchart-legend" sizer={<>
         <b><Widest options={widest.labels} /></b>
         <span><i />{priceLabel} <b>{widest.price ?? '等待成交'}</b></span>
         {widest.pct && <span><Widest options={widest.pct} /></span>}
@@ -352,10 +358,18 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
         {legend?.vol !== undefined && <span>{volume.label} <b>{volText(legend.vol * volume.scale)}</b> {volume.unit}</span>}
         {/* v5 W11（方案 4.5）：右轴口径收进 ⓘ（L1，悬停或键盘聚焦显示）；估算类提示（快照合成、均价估算）属于常驻白名单，仍写在图例里。 */}
         {avgNote && <span className="note">{avgNote}</span>}
-        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅，左轴是${priceLabel}，虚线是${baseName}。${isIndex ? '指数不画均价线。' : ''}`} className="no-underline text-[var(--ink-3)]">
-          <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
+        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅，左轴是${priceLabel}，虚线是${baseName}。${isIndex ? '指数不画均价线。' : ''}${allowRange ? ' 点此量区间，按 Esc 退出。' : ''}`} focusable={!allowRange} className="no-underline text-[var(--ink-3)]">
+          {allowRange ? <button type="button" className="w-range-start" aria-label="量区间" onClick={() => {
+            const chart = chartRef.current, host = box.current
+            if (!chart || !host) return
+            chart.clearCrosshairPosition()
+            hoverRef.current = null
+            setHover(null)
+            setLegend(legendRef.current(null))
+            setMeasure({ chart, host })
+          }}>{icon}</button> : icon}
         </HoverTip>
-      </StableLegend>
+      </StableLegend>}
       <div className="wchart-box">
         <div ref={box} className="canvas" role="img" aria-label={isIndex ? `指数分时图，点位、昨收虚线${volume.label === '成交额' ? '与成交额' : ''}，悬停查看明细` : '分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细'} />
         {boxOn && hover && legend?.price !== undefined && (

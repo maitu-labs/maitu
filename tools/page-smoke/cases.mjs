@@ -59,6 +59,13 @@ cases.push(
   { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
+  { key: 'watch-minute-range', hash: '#/watch/stock/600519', selector: '.w-range-result:has-text("+1.00%"):has-text("2 手")',
+    async action(page) {
+      await page.getByRole('button', { name: '量区间', exact: true }).click()
+      const plot = page.locator('.w-range-plot')
+      await plot.press('Enter')
+      await plot.press('Enter')
+    } },
 )
 
 for (const { path, route } of PAGE_META) {
