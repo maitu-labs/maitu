@@ -23,14 +23,15 @@ import { useUIModules } from '../../hooks/useUIModules'
 import { useUSMarket } from '../../hooks/useUSMarket'
 import { resolveHash } from '../../navigationModel'
 import { rememberPaletteVisit } from '../../paletteRoutes'
-import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from '../../quoteTargets'
+import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, simAccountFromHash, simQuoteHash, type RecentSec } from '../../quoteTargets'
 import { useValuationLink } from './quoteValuationLink'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { cleanSecName, secLabel, splitSecPrefix } from '../../ui/secNameModel'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import { useBottomPanel } from './BottomTabs'
-import { ChartPanel, type AdjustMode, type Fill } from './ChartPanel'
+import { ChartPanel, type AdjustMode } from './ChartPanel'
+import { accountOrders } from './accountOrders'
 import { OrderBook, TickList } from './DepthPanels'
 import { useTickFeed } from './feeds'
 import { acceptsSearchKey, dailyBasis, dailySnapshot, engineCode, hasDepth, hasRealtime, prevCloseColumn } from './liveModel'
@@ -209,7 +210,8 @@ function CNWatchPage() {
   const [valWin, setValWin] = useState<ValWin>('5y')
   const [follow, setFollowState] = useState(() => readStorage('mt-val-follow') !== 'off')
   const { modules } = useUIModules()
-  const sim = useSimAccount(modules ? modules.sim !== false : null)
+  const [pinned, setPinned] = useState(() => simAccountFromHash(location.hash))
+  const sim = useSimAccount(modules ? modules.sim !== false : null, pinned)
   const funds = useOtcFunds()
   const quickRef = useRef<HTMLElement>(null)
   const [quickOpen, setQuickOpen] = useState(() => readStorage('mt-watch-quick-open') === '1')
@@ -219,6 +221,7 @@ function CNWatchPage() {
   useEffect(() => {
     const on = () => {
       setTarget(fromHash())
+      setPinned(simAccountFromHash(location.hash))
       const news = focusNewsId()
       setFocusNews(news)
       if (news) setBottomState('newsev')
@@ -321,7 +324,7 @@ function CNWatchPage() {
     writeStorage(TABS_KEY, JSON.stringify(r.tabs))
     if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) {
       if (sec && tabKey(sec) === key) closingKey.current = key
-      location.hash = quoteHash(r.next)
+      location.hash = simQuoteHash(r.next, pinned)
     }
   }
 
@@ -429,7 +432,7 @@ function CNWatchPage() {
     setQ('')
     setHits([])
     searchRef.current?.blur()
-    location.hash = quoteHash(h)
+    location.hash = simQuoteHash(h, pinned)
   }
 
   // 列表分组
@@ -458,7 +461,7 @@ function CNWatchPage() {
   // 分类的列表还在读：等读到再决定打开谁。
   const groupLoading = (cat === 'watch' && watched === null) || (cat === 'hold' && sim.status === 'loading') || (cat === 'fund' && funds.watched === null)
 
-  const openItem = useCallback((it: { kind: string; code: string }) => { location.hash = quoteHash(it) }, [])
+  const openItem = useCallback((it: { kind: string; code: string }) => { location.hash = simQuoteHash(it, pinned) }, [pinned])
   useEffect(() => {
     if (!pendingFirst || groupLoading) return
     const first = firstToOpen(group.items, sec)
@@ -510,14 +513,13 @@ function CNWatchPage() {
   const ticks = useTickFeed(sec?.kind ?? '', sec?.ecode ?? '', !!sec && hasDepth(sec.kind))
 
   // 模拟盘成交、关联资讯
-  const [fills, setFills] = useState<Fill[]>([])
+  const { fills, pending } = useMemo(() => accountOrders(sim.view, sec), [sim.view, sec])
   const [news, setNews] = useState<NewsItem[]>([])
   // T2：近 30 天的涨跌停与异动原因（专题数据插件；不可用时 available=false，什么都不显示）。
   const [situations, setSituations] = useState<StockSituations | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    setFills([])
     setNews([])
     setSituations(null)
     if (!sec || (sec.kind !== 'stock' && sec.kind !== 'fund')) return
@@ -532,7 +534,6 @@ function CNWatchPage() {
       }, () => {})
       void load(SITUATIONS_RETRY_MAX)
     }
-    api.securityFills(sec.kind, sec.code, signal).then((r) => { if (!signal.aborted) setFills(r) }, () => {})
     api.securityNews(sec.kind, sec.code, 100, signal).then((r) => { if (!signal.aborted) setNews(r) }, () => {})
     return () => { controller.abort(); if (retry) clearTimeout(retry) }
   }, [sec?.kind, sec?.code]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -543,7 +544,7 @@ function CNWatchPage() {
   const valLink = useValuationLink({ enabled: follow && (view === '1d') && !!valuation && activeBottom(sec?.kind ?? 'stock', bottom) === 'finval', dates: valuation?.dates ?? [], option: valuation?.option })
   // 下方面板（标签栏与正文分别放进 TerminalLayout 的 bottomBar 与 bottom）
   const panel = useBottomPanel({
-    sec: sec ? { kind: sec.kind, code: sec.code, name } : null, data, fills, news, focusNews,
+    sec: sec ? { kind: sec.kind, code: sec.code, name } : null, data, fills, news, focusNews, multiAccount: sim.accounts.length > 1 && sim.status === 'ready',
     valuation, valTab, setValTab, valWin, setValWin, follow, setFollow,
     onValuationChart: valLink.onChartReady,
     tab: bottom, setTab: setBottom,
@@ -600,7 +601,7 @@ function CNWatchPage() {
         {tabs.map((t) => {
           const on = !!sec && tabKey(t) === tabKey(sec)
           return (
-            <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+            <a key={tabKey(t)} className="wtab" href={simQuoteHash(t, pinned)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
               {...middleClickClose(() => close(tabKey(t)))}>
               <TabName tab={t} /><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
               <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
@@ -639,7 +640,7 @@ function CNWatchPage() {
         <ul id="watch-options" className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
           {hits.map((h, i) => (
             <li key={`${h.kind}:${h.code}`}>
-              <a id={`watch-hit-${i}`} role="option" href={quoteHash(h)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
+              <a id={`watch-hit-${i}`} role="option" href={simQuoteHash(h, pinned)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
                 <span className="min-w-0 truncate">{h.name || '名称同步中'} <span className="mono text-[var(--ink-3)]">{h.code}</span></span>
                 <span className={`tag ${h.kind === 'us' ? 'tag-us' : 'tag-muted'}`}>{h.kind === 'us' ? '美股' : h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
               </a>
@@ -651,7 +652,7 @@ function CNWatchPage() {
       {sec ? (
         <>
           <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} extraPending={!data && !dataError} watched={isWatched}
-            onToggleWatch={toggleWatch} fills={fills.length} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
+            onToggleWatch={toggleWatch} fills={fills.length} accountName={sim.accounts.length > 1 ? sim.view?.account.name : undefined} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
           <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
             fills={fills} news={news} situations={situations} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
@@ -672,7 +673,7 @@ function CNWatchPage() {
         <OrderBook kind={sec.kind} ecode={sec.ecode} ticks={ticks.ticks}
           onPickPrice={tradable ? (p) => setAlertAt({ price: p, op: p >= (snap?.price || price) ? 'gte' : 'lte' }) : undefined} />
         <TickList kind={sec.kind} feed={ticks} preClose={snap?.preClose ?? 0} halted={snap?.halted} />
-        {tradable && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} live={!!snap?.price} stalled={snap?.price ? stalledNote(stream, snap.time) : ''}
+        {tradable && <QuickOrder pending={pending} sec={{ kind: sec.kind, code: sec.code, name }} price={price} live={!!snap?.price} stalled={snap?.price ? stalledNote(stream, snap.time) : ''}
           sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
         {tradable && alertAt && (
           <PriceAlertDialog target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} threshold={alertAt.price} op={alertAt.op}
