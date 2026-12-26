@@ -1,4 +1,5 @@
 import type { PresetTrack, ScreenerResp } from '../../api/types'
+import { pct } from '../../fmt.ts'
 import { PRESETS, type ScreenerPresetDef } from '../../screenerPresets.ts'
 import { annualExcess, judgeBacktest, TIE, VERDICT_LABEL } from '../../strategyVerdict.ts'
 import { compactLiveView, trackRecordView } from '../../ui/trackRecordModel.ts'
@@ -27,7 +28,7 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
     const reason = !record ? '读取失败' : record.status === 'matched' ? '口径不同'
       : record.reason?.includes('缺少') && record.reason.includes('中证实值') ? '缺沪深300 全收益实值'
       : record.reason?.includes('规则更新') ? '规则更新，正在重算' : reasons[record.status]
-    return { ...base, excess: null, label: VERDICT_LABEL.none, result: reason + suffix,
+    return { ...base, excess: null, detail: undefined, label: VERDICT_LABEL.none, result: reason + suffix,
       tip: [p.desc, from && to && `${from} 至 ${to}，对照沪深300 全收益（含分红）`, record?.reason].filter(Boolean).join('\n') }
   }
   const excess = annualExcess(bt.strategy.cagr, bt.baseline.cagr)
@@ -40,7 +41,14 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   const comparison = Math.abs(excess) <= TIE ? '与沪深300 全收益持平'
     : `${excess > 0 ? '跑赢' : '跑输'} ${Math.abs(excess * 100).toFixed(1)} 个百分点`
   const view = trackRecordView(record, now)
-  return { ...base, replay: view.replay, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
+  const { topN, weighting, rebalance } = bt.spec
+  const rule = rebalance === 'monthly' && topN && weighting === 'equal' ? `每月选前 ${topN} 只等权，` : ''
+  const detail = [
+    `年化 ${pct(bt.strategy.cagr)} · 最大回撤 ${pct(Math.abs(bt.strategy.maxDD))}`,
+    `沪深300 年化 ${pct(bt.baseline.cagr)}（含分红）`,
+    `${rule}${bt.from.slice(0, 7)} 至 ${bt.to.slice(0, 7)}`,
+  ].join('\n')
+  return { ...base, replay: view.replay, excess, detail, label: verdict.label, result: `回测年化${comparison}${suffix}`,
     tip: [p.desc, verdict.text, view.title].join('\n') }
 }
 

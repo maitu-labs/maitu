@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -165,7 +166,6 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 	cal := job.HealthCalendar{TradingCalendar: days}
 	expected := cal.Expected(now)
 	prior := cal.Previous(expected)
-	global := job.GlobalIndexExpected(now)
 	coverage, err := s.store.Coverage(ctx)
 	if err != nil {
 		return nil, err
@@ -210,16 +210,8 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 		return nil, err
 	}
 	index["000300"] = max(index["000300"], last[ds.CNHS300Close])
-	cn := freshnessDomain{Key: "cn-indices", Name: "境内宽基指数", Expected: expected}
-	overseas := freshnessDomain{Key: "global-indices", Name: "海外与宏观指数", Expected: global}
-	for _, def := range ds.StrategyIndices() {
-		domain := &cn
-		if def.Global != nil {
-			domain = &overseas
-		}
-		domain.Latest = max(domain.Latest, index[def.Code])
-		domain.countDate(index[def.Code], domain.Expected)
-	}
+	cn := s.indexFreshness(ctx, now, index, false, expected)
+	overseas := s.indexFreshness(ctx, now, index, true, "")
 	s.appendBackfillFailure(ctx, &overseas, "global-indices")
 	crypto, err := s.cryptoFreshness(ctx, now)
 	if err != nil {
@@ -230,6 +222,44 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 		domains[i].classify()
 	}
 	return domains, nil
+}
+
+// 数据健康和新鲜度共用逐项判断。各市场收盘日不同就不显示一个全组通用的应有日期。
+func (s *Server) indexFreshness(ctx context.Context, now time.Time, dates map[string]string, global bool, cnDate string) freshnessDomain {
+	f := freshnessDomain{Key: "cn-indices", Name: "境内宽基指数"}
+	var due map[string]string
+	if global {
+		f.Key, f.Name = "global-indices", "海外与宏观指数"
+		due = job.GlobalIndexDue(ctx, s.store, now, dates)
+	}
+	for _, def := range ds.StrategyIndices() {
+		if (def.Global != nil) != global {
+			continue
+		}
+		last, expected := dates[def.Code], cnDate
+		if global {
+			expected = due[def.Code]
+		}
+		if f.Total == 0 {
+			f.Expected = expected
+		} else if expected != f.Expected {
+			f.Expected = ""
+		}
+		f.Latest = max(f.Latest, last)
+		f.countDate(last, expected)
+		switch {
+		case last == "":
+			f.Lagging = append(f.Lagging, def.Name+"（没有日线）")
+		case last < expected && !global:
+			f.Lagging = append(f.Lagging, def.Name+"（停在 "+last+"）")
+		case last < expected:
+			f.Lagging = append(f.Lagging, def.Name+"（停在 "+last+"，应有 "+expected+"）")
+		}
+	}
+	if global && len(f.Lagging) > 0 {
+		f.Detail = fmt.Sprintf("%d / %d 个指数已更新，待补 %s", f.Current, f.Total, strings.Join(f.Lagging, "、"))
+	}
+	return f
 }
 
 func (s *Server) appendBackfillFailure(ctx context.Context, domain *freshnessDomain, name string) {

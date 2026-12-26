@@ -31,7 +31,7 @@ export function strategyMenuItems(item: StrategyItem, actions: CardActions): Men
   // 已隐藏的卡片上直接有“取消隐藏”按钮（data-action=unhide），菜单里不再重复。
   if (!item.hidden) out.push({ key: 'hide', action: 'hide', label: '隐藏', title: '隐藏后不再出现在列表和对比候选里，可在“已隐藏”里恢复', onSelect: () => actions.onHide(item, true) })
   // v6-W7：打开 W1b 的绑定对话框（选账户、资金上限、方式）。
-  out.push({ key: 'bind', action: 'bind', label: '上模拟盘跟踪', onSelect: () => actions.onBind(item) })
+  out.push({ key: 'bind', action: 'bind', label: item.bindings?.length ? '修改跟踪' : '上模拟盘跟踪', onSelect: () => actions.onBind(item) })
   if (item.source !== 'builtin') out.push({ key: 'delete', action: 'delete', label: '删除', danger: true, onSelect: () => actions.onDelete(item) })
   return out
 }
@@ -52,7 +52,9 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   const bt = updating ? null : item.backtest
   const [showRule, setShowRule] = useState(false)
   const verdict = strategyVerdict(item)
-  const stale = updating ? '' : staleSummaryText(item)
+  const stale = updating ? '' : item.pendingNote === verdict.text && bt?.dataTo
+    ? `数据截至 ${bt.dataTo}`
+    : staleSummaryText(item)
   const check = checkText(updating ? null : item.check)
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
@@ -104,7 +106,8 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
       <div className="strat-card-actions">
         <div className="flex items-center gap-2">
           <a className="btn h-8 px-3 no-underline" href={href}>打开</a>
-          {canStartTracking(item) && <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="track" title="每个交易日收盘后记下它的信号，攒上线成绩；默认只记录，不下单" onClick={() => actions.onBind(item, true)}>开始跟踪</button>}
+          {item.bindings?.length ? <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="edit-binding" onClick={() => actions.onBind(item)}>修改跟踪</button>
+            : canStartTracking(item) && <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="track" title="每个交易日收盘后记下它的信号，攒上线成绩；默认只记录，不下单" onClick={() => actions.onBind(item, true)}>开始跟踪</button>}
         </div>
         {item.hidden && <button type="button" className="btn btn-ghost h-8 px-2.5" data-action="unhide" onClick={() => actions.onHide(item, false)}>取消隐藏</button>}
         <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={strategyMenuItems(item, actions)}

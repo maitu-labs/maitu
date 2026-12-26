@@ -68,6 +68,13 @@ export type Watchworthy = { sufficient: boolean; reason?: string; items: Watchwo
 export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 /** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
 export type MyDayRowV4 = MyDayRow & { summary?: string }
+type OvernightMove = { change: number; source: string; last: number }
+export type OvernightContext = {
+  from: string; cutoff: string; open: string; base?: string; sessions?: string[]
+  ndx?: OvernightMove; mismatch?: string; vix?: OvernightMove; us10y?: OvernightMove
+  news?: { id: string; ts: number; title: string }[]
+}
+
 /** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */
 export type HomeBundleItem<T> = { path?: string; data?: T; error?: string; status?: number }
 export type HomeBundle = {

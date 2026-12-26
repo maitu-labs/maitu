@@ -3,8 +3,8 @@ import { RefreshCw } from 'lucide-react'
 import { api, ApiError, type CalendarEvent, type NewsItem, type SimView } from '../../api'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
+import { hashHref } from '../../ui/stateViewsModel'
 import { pageHref } from '../../navigationModel'
-import { safeExternalURL } from '../../newsLogic'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from './simHoldings'
 import { NOTHING_TODO, holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
@@ -20,7 +20,7 @@ type Events = { items: CalendarEvent[]; syncedAt: string; syncAvailable: boolean
  * - 第一段是待办，只算待审批提案和待成交委托；两样都没有时第一行写“今天没有要处理的事”。
  * - 第二段“持仓动态”（原“持仓事件”和“持仓关键新闻 / 公告”两整块合成）：今天及以后的事件 + 最近 3 个交易日的公告新闻，最多 5 条；
  *   筛完为空时不渲染这一段，只留“全部 → 资讯页”。
- * 新闻是不可信文本：纯文本渲染，外链只放行 http/https。
+ * 标题按纯文本显示，点开站内详情后可查看原文。
  */
 export default function TodayTodo({ view, matchDate, onChanged, onError }: { view: SimView; matchDate?: string; onChanged: () => void; onError: (message: string) => void }) {
   const accountId = view.account.id
@@ -146,14 +146,13 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
           <div className="ph-todo-h ph-todo-feed flex items-baseline">持仓动态<a className="ml-auto font-normal" href={pageHref('news')}>全部 → 资讯页</a></div>
           <ul className="ph-todo-list" data-ux-block="holding-events">
             {feed.map((item) => {
-              const url = safeExternalURL(item.url ?? '')
               return (
                 <li key={item.id}>
                   <span className="mono shrink-0 whitespace-nowrap tabular-nums text-[var(--ink-3)]">{item.date}</span>
                   <span className={`tag tag-${item.tone} shrink-0`}>{item.tag}</span>
                   <span className="min-w-0 flex-1">
                     <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={`#/watch/${item.kind || 'stock'}/${item.code}`} />
-                    <span className="line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}</span>
+                    <span className="line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{item.newsHref ? <a href={hashHref(item.newsHref)} className="hover:underline">{item.title}</a> : item.title}</span>
                   </span>
                 </li>
               )

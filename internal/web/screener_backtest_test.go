@@ -156,6 +156,33 @@ func TestScreenerBacktestEndpointNeedsMarketData(t *testing.T) {
 	}
 }
 
+func TestScreenerBacktestRejectsPartialMarket(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	for i := range 5000 {
+		code := strconv.Itoa(600000 + i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		if i < 4000 {
+			bars[code] = []ds.StockBar{{Date: "2026-12-25", Close: 10, Mult: 1}}
+		}
+	}
+	if err := st.UpsertStockList(ctx, list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	s.screenerBTQueue().running = "busy"
+	defer screenerBTQueues.Delete(s)
+	w := httptest.NewRecorder()
+	s.screenerBacktestStart(w, httptest.NewRequest(http.MethodPost, "/api/screener/backtest", strings.NewReader("{}")))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "全市场日线") {
+		t.Fatalf("仅 4000/5000，三年回测不应排队：%d %s", w.Code, w.Body)
+	}
+}
+
 func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	s, _, st := newTestServerWithStore(t)
 	ctx := t.Context()
@@ -192,6 +219,13 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	if start() != old {
 		t.Fatal("同一修订号应复用任务")
 	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	if start() != old {
+		t.Fatal("原值重复写入应复用任务")
+	}
+	bars["600000"][0].Close++
 	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
 		t.Fatal(err)
 	}

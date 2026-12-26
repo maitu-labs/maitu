@@ -392,3 +392,19 @@ test('v11 P5：⌘K 按名称能搜到每个页面；没启用的页面也列出
 test('v11 P5：⌘K 按标题能搜到每个设置项', () => {
   for (const item of SETTING_ITEMS) assert.ok(settingEntries(item.title).some((entry) => entry.key === `setting:${item.key}`), `${item.title}（${item.key}）搜不到`)
 })
+
+test('同码按持仓、自选、当前品种排序，全部和 A 股都保留场外入口，其他代码顺序不变', async () => {
+  const { rankPaletteSecurities } = await import('./paletteActions.ts')
+  const stock = { kind: 'stock', code: '000333', name: '美的集团' }
+  const fund = { kind: 'ofund', code: '000333', name: '债券A' }
+  const index = { kind: 'index', code: '000333' }
+  const other = { kind: 'stock', code: '000001', held: true }
+  for (const market of ['all', 'cn']) {
+    const rank = (items, kind = 'stock') => rankPaletteSecurities(filterByMarket(items, market), '000333', kind).map(s => s.kind)
+    assert.deepEqual(rank([other, fund, stock]), ['stock', 'ofund', 'stock'])
+    assert.deepEqual(rank([fund, stock], 'ofund'), ['ofund', 'stock'])
+    assert.deepEqual(rank([{ ...fund, watched: true }, stock]), ['ofund', 'stock'])
+    assert.deepEqual(rank([index, { ...fund, watched: true }, { ...stock, held: true }]), ['stock', 'ofund', 'index'])
+    assert.deepEqual(rank([stock, { ...fund, watched: true }, { ...index, watched: true }], 'index'), ['index', 'ofund', 'stock'])
+  }
+})

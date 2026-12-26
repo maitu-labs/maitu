@@ -1,6 +1,7 @@
 // 风险地图卡（个股诊断弹窗与“K 线读盘”页签共用）：结论（可买 / 观望 / 放弃），价位与仓位表，涨跌停提示，
 // 再加缺的条件、理由、顾虑、失效条件、可能失败、下一步。价位与仓位由服务端规则计算；文字部分配了 AI 时由模型写，
 // 模型只能在规则结论基础上降级。评分没通过回测前不出“可买”，卡上写明“评分尚未经回测验证，仅作描述”。
+import { BellPlus } from 'lucide-react'
 import { useState } from 'react'
 import { api, type AIInsight, type SecurityReadbar } from '../../api'
 import { queryCache, useQuery } from '../../hooks/useQuery'
@@ -8,17 +9,18 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { CitedText } from '../../ui/AIInsight'
 import { HelpTip } from '../../ui/HelpTip'
 import { factMap, fallbackNote, shouldPoll } from '../../ui/aiInsightModel'
-import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskFootText, riskRows, riskUnit } from './planModel'
+import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskFootText, riskRows, riskUnit, type RiskAlert } from './planModel'
 import { usDigits } from './usWatchModel'
 import { priceDigits } from './watchModel'
 
 /** 纯展示（单测直接渲染）。 */
-export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
+export function RiskMapView({ data, plan, kind, busy = false, onRegenerate, onAlert }: {
   data: SecurityReadbar | null
   plan: AIInsight | null
   kind: string
   busy?: boolean
   onRegenerate?: () => void
+  onAlert?: (alert: RiskAlert) => void
 }) {
   if (!data) return null
   const isUS = data.currency === 'USD'
@@ -53,9 +55,17 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
       {ready && <p className="rmap-headline"><CitedText text={ready.headline} facts={facts} /></p>}
       {ready?.pending && <p className="muted" role="status">AI 版生成中，先显示规则版…</p>}
       <dl className="rmap-grid">
-        {rows.map((r) => (
-          <div key={r.label} title={r.hint}><dt>{r.label}</dt><dd className={r.tone ?? ''}>{r.value}</dd></div>
-        ))}
+        {rows.map((r) => {
+          const alert = isUS && data.tradable && !data.stale && onAlert && r.alert
+          const label = `按${r.label}设价格告警`
+          return <div key={r.label} title={r.hint}><dt>{r.label}</dt><dd className={r.tone ?? ''}>
+            {alert && onAlert
+              ? <button type="button" className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-inherit hover:underline" title={label} aria-label={`${label} ${r.value}`} onClick={() => onAlert(alert)}>
+                {r.value}<BellPlus size={14} aria-hidden />
+              </button>
+              : r.value}
+          </dd></div>
+        })}
       </dl>
       {warns.length > 0 && <ul className="rmap-warn">{warns.map((w) => <li key={w}>{w}</li>)}</ul>}
       {sections.filter((s) => s.title !== '价位' && s.title !== '涨跌停').map((s) => (

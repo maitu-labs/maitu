@@ -25,7 +25,7 @@ var errMultiFactorCheckSync = errors.New("多因子体检要跑两次全市场�
 
 // multiFactorStatAndCheck 跑原方案回测得到卡片摘要，再跑一次成本加倍，得到 3 项体检（落库用的 JSON）。
 // 原方案回测失败时返回错误（摘要写原因、体检留空）；成本加倍那次失败时只记日志，体检留空。原方案排队太久没轮到时返回 job.ErrComputeBusy。
-func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrategy, dataDate string) (registry.BacktestSummary, json.RawMessage, error) {
+func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrategy, version string) (registry.BacktestSummary, json.RawMessage, error) {
 	if it.mf == nil {
 		return registry.BacktestSummary{}, nil, errors.New("多因子方案不存在")
 	}
@@ -55,24 +55,24 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 		return summary, nil, nil
 	}
 	log.Printf("web: multifactor check %s: %s，原方案回测 %d ms，体检共 %d ms", it.env.Key, res.Status, baseMs, time.Since(start).Milliseconds())
-	return summary, s.checkStatJSON(res, dataDate), nil
+	return summary, s.checkStatJSON(res, summary.To, version), nil
 }
 
 // savedMultiFactorCheck 给同步体检接口用：返回库里这条多因子方案当前版本、当前数据日期的体检结果；
 // 没有（还没算或数据日期变了）时排进后台队列并返回 ok=false。
 func (s *Server) savedMultiFactorCheck(ctx context.Context, it *resolvedStrategy) (backtest.CheckResult, bool, error) {
-	dataDate, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, true)
+	_, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, true)
 	if err != nil {
 		return backtest.CheckResult{}, false, err
 	}
-	if len(it.env.Check) == 0 || string(it.env.Check) == "null" {
+	if it.env.Pending || len(it.env.Check) == 0 || string(it.env.Check) == "null" {
 		return backtest.CheckResult{}, false, nil
 	}
 	var stored struct {
 		backtest.CheckResult
 		DataTo string `json:"dataTo"`
 	}
-	if err := json.Unmarshal(it.env.Check, &stored); err != nil || stored.DataTo != dataDate || stored.Status == backtest.CheckStatusUnsupported {
+	if err := json.Unmarshal(it.env.Check, &stored); err != nil || it.env.Backtest == nil || stored.DataTo != it.env.Backtest.DataTo || stored.Status == backtest.CheckStatusUnsupported {
 		return backtest.CheckResult{}, false, nil
 	}
 	return stored.CheckResult, true, nil

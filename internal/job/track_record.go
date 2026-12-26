@@ -95,7 +95,7 @@ func latestFinalTradingDay(ctx context.Context, st *store.Store, now time.Time) 
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
 			continue
 		}
-		if open, err := st.IsTradingDay(ctx, d.Format(time.DateOnly)); err == nil && open {
+		if open, err := st.IsTradingDayReadOnly(ctx, d.Format(time.DateOnly)); err == nil && open {
 			return d.Format(time.DateOnly)
 		}
 	}
@@ -929,7 +929,7 @@ func (c *TrackCalendar) open(ctx context.Context, date string) (bool, error) {
 	if v, ok := c.memo[date]; ok {
 		return v, nil
 	}
-	v, err := c.st.IsTradingDay(ctx, date)
+	v, err := c.st.IsTradingDayReadOnly(ctx, date)
 	if err != nil {
 		return false, err
 	}

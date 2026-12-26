@@ -254,6 +254,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if runner != nil {
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
+		runner.OnStocksUpdated(func() { srv.goBackground(srv.refreshAutoStrategyStats) })
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
 		runner.OnStocksUpdated(srv.home.prevAmt.invalidate)
 		runner.OnValuationUpdated(srv.home.market.CapsUpdated)

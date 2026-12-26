@@ -1,4 +1,5 @@
 // V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
+import { bjClock, bjDateTime } from '../../fmt.ts'
 import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
 import { newsCodeKind, newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
 
@@ -7,7 +8,7 @@ export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
   { value: 0, label: '全部' }, { value: 1, label: '≥一般' }, { value: 2, label: '≥重要' }, { value: 3, label: '紧急' },
 ]
 
-export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string }
+export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string; fromCode?: string }
 
 /** v5 W7：资讯页的两个分段。日历标签的地址是 #/news?tab=calendar（原事件日历）。 */
 export type NewsTab = 'news' | 'calendar'
@@ -28,6 +29,7 @@ export function parseNewsRoute(rest: string[], query: string, hasMine: boolean):
   const rawCategory = params.get('category') ?? ''
   const category = (CATEGORY_FILTERS as readonly string[]).includes(rawCategory) ? (rawCategory as NewsCategoryFilter) : hasMine ? 'mine' : 'all'
   const level = Number(params.get('level'))
+  const fromCode = params.get('fromCode') ?? ''
   return {
     category,
     level: (level === 1 || level === 2 || level === 3 ? level : 0) as LevelFilter,
@@ -35,6 +37,7 @@ export function parseNewsRoute(rest: string[], query: string, hasMine: boolean):
     q: (params.get('q') ?? '').slice(0, 64),
     sources: (params.get('sources') ?? '').split(',').map(s => s.trim()).filter(Boolean),
     id: rest[0] ?? '',
+    ...(rest[0] && /^\d{6}$/.test(fromCode) ? { fromCode } : {}),
   }
 }
 
@@ -42,6 +45,7 @@ export function parseNewsRoute(rest: string[], query: string, hasMine: boolean):
 export function newsRouteHash(state: NewsPageState): string {
   const params = new URLSearchParams()
   params.set('category', state.category)
+  if (state.id && state.fromCode) params.set('fromCode', state.fromCode)
   if (state.level) params.set('level', String(state.level))
   if (state.unread) params.set('unread', '1')
   if (state.q.trim()) params.set('q', state.q.trim())
@@ -49,8 +53,23 @@ export function newsRouteHash(state: NewsPageState): string {
   return `#/news${state.id ? `/${encodeURIComponent(state.id)}` : ''}?${params.toString()}`
 }
 
+/** 只在原文的关联证券中提到前面，不能靠地址给新闻添加标的。 */
+export function detailCodes(codes: string[], fromCode?: string): string[] {
+  const unique = [...new Set(codes.map(code => code.replace(/^(sh|sz|bj)/i, '')).filter(code => /^\d{6}$/.test(code)))]
+  if (!fromCode || !unique.includes(fromCode)) return unique
+  return [fromCode, ...unique.filter(code => code !== fromCode)]
+}
+
 const DAY_MS = 86_400_000
 const BJ_OFFSET = 8 * 3600_000
+
+export function topWindow(since: number, received: number): string {
+  return bjDay(since) < bjDay(received) ? '近 24 小时' : '今天'
+}
+
+export function publishedAt(item: { ts: number }, withDate = false): string {
+  return withDate ? bjDateTime(item.ts, { year: false, seconds: false }) : bjClock(item.ts, false)
+}
 
 function bjDay(ts: number): number {
   return Math.floor((ts + BJ_OFFSET) / DAY_MS)
