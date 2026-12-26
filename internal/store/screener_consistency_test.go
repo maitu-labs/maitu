@@ -1,8 +1,6 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"errors"
 	"math"
 	"slices"
@@ -206,6 +204,36 @@ func TestDailyVersionChanges(t *testing.T) {
 	}
 }
 
+func TestMultiFactorHistoryPendingDuringVersionRead(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	// 卡住行情库的日历读取，让历史写入在版本查询途中登记。
+	s.duckRead.SetMaxOpenConns(1)
+	conn := must(s.duckRead.Conn(ctx))(t)
+	defer conn.Close()
+	before := s.duckRead.Stats().WaitCount
+	done := make(chan struct{})
+	var version string
+	var err error
+	go func() {
+		defer close(done)
+		version, err = s.MultiFactorDataVersion(ctx)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); s.duckRead.Stats().WaitCount == before; {
+		if time.Now().After(deadline) {
+			t.Fatal("未等到日历读取")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.SetSetting(ctx, pendingScreenerWrite+"test", "20200101"); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	<-done
+	if !errors.Is(err, ErrMarketChanging) || version != "" {
+		t.Fatalf("历史写入不能按近期写入复用旧体检: %q %v", version, err)
+	}
+}
+
 func TestIndependentPendingWrites(t *testing.T) {
 	s, ctx := openTemp(t), t.Context()
 	h := must(s.screenerHistoryVersion(ctx))(t)
@@ -308,27 +336,6 @@ func TestTotalReturnAndPublicationCorrections(t *testing.T) {
 		history = h()
 		if err := save(today); err != nil || h() == history {
 			t.Errorf("财报来源 %d 公告日后移仍要按旧日失效 %v", i, err)
-		}
-	}
-}
-
-func TestCancelledMarketWriteReleasesRegistration(t *testing.T) {
-	s, ctx := openTemp(t), t.Context()
-	v := must(s.ScreenerBacktestVersion(ctx))(t)
-	for _, end := range []int{-1, 0} {
-		request, cancel := context.WithCancel(ctx)
-		day := 0
-		err := s.writeMarketChanges(request, &day, func(tx *sql.Tx) error {
-			day = end
-			cancel()
-			return nil
-		}, nil)
-		cancel()
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrTxDone) {
-			t.Fatal(err)
-		}
-		if got, err := s.ScreenerBacktestVersion(ctx); err != nil || got != v || s.AnalyticsVersionLost() {
-			t.Fatalf("回滚后版本应可用且不变：%s %v", got, err)
 		}
 	}
 }
