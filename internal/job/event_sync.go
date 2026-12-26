@@ -62,10 +62,13 @@ type EventSyncer struct {
 	logf     func(string, ...any)
 	cooldown time.Duration
 
-	runMu   sync.Mutex
-	mu      sync.Mutex
-	lastRun time.Time
-	lastDay string
+	reminderMu sync.Mutex
+	pusher     *Pusher
+	publish    func(CalendarDigest)
+	runMu      sync.Mutex
+	mu         sync.Mutex
+	lastRun    time.Time
+	lastDay    string
 }
 
 func NewEventSyncer(st *store.Store, fetch EventFetcher) *EventSyncer {
@@ -169,6 +172,7 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 	e.mu.Unlock()
 	windows := eventWindows(e.now())
 	failed := 0
+	var reminders []events.Event
 	for _, kind := range kinds {
 		kr := EventKindReport{Kind: kind, Label: kind.Label()}
 		q, ok := windows[kind]
@@ -220,6 +224,8 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 		if err != nil {
 			kr.Error = err.Error()
 			failed++
+		} else if kind == events.KindLockup {
+			reminders = append(reminders, evs...)
 		}
 		kr.Inserted = n
 		rep.Inserted += n
@@ -227,6 +233,11 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 	}
 	rep.Finished = e.now()
 	e.recordCheck(ctx, rep, filter, windows)
+	if len(reminders) > 0 {
+		if err := e.remind(ctx, reminders, rep.Finished); err != nil {
+			e.logf("日历提醒失败：%v", err)
+		}
+	}
 	if failed == len(kinds) {
 		return rep, errors.New("全部事件子源同步失败")
 	}

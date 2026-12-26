@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
+import { eventDateText, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, sortEvents, syncSummary } from './eventCalendarView.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
 
 const items = [
@@ -63,4 +63,10 @@ test('v8-G3: US earnings rows show the US Eastern date, link to the US page and 
   assert.match(eventSecurityHref({ kind: 'stock', code: '600519' }), /600519/)
   assert.match(eventSecurityHref({ code: '600519' }), /600519/)
   assert.equal(eventSecurityHref({ kind: 'polymarket', code: 'x' }), '')
+})
+
+test('解禁有交易日历才显示倒计时', () => {
+  const dateLabel = '2026-12-28 · 1 个交易日后'
+  assert.equal(eventDateText({ type: 'lockup', dateLabel }, '2026-12-28'), dateLabel)
+  assert.equal(eventDateText({ type: 'lockup' }, '2026-12-28'), '2026-12-28')
 })

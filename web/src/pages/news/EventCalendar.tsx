@@ -27,6 +27,20 @@ export default function EventCalendar() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [reminders, setReminders] = useState<boolean>()
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!syncAvailable) return
+    let active = true
+    void api.calendarReminders().then(result => { if (active) setReminders(result.enabled) }, (e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [syncAvailable])
+  const toggleReminders = async () => {
+    setSaving(true); setError('')
+    try { setReminders((await api.setCalendarReminders(!reminders)).enabled) }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setSaving(false) }
+  }
   const [scope, setScope] = useState<'watchlist' | 'market'>('watchlist')
   const [filter, setFilter] = useState('all')
   const [includePast, setIncludePast] = useState(false)
@@ -90,6 +104,9 @@ export default function EventCalendar() {
           {SYNC_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
         <button type="button" className="btn btn-primary" disabled={syncing} onClick={() => void sync()}><RefreshCw size={14} className={syncing ? 'animate-spin' : undefined} />{syncing ? '同步中…' : '同步最新事件'}</button>
+        <label className="inline-flex items-center gap-1 text-xs" title="自选和持仓的解禁，在前第 3 个交易日收盘后同步时合并提醒，发至消息中心和已启用的推送渠道">
+          <input type="checkbox" role="switch" checked={reminders ?? false} disabled={saving || reminders === undefined} onChange={() => void toggleReminders()} />提前提醒
+        </label>
       </>}
       <span className="inline-flex items-center gap-1">
         <label className="btn"><input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy} onChange={(e) => void importCSV(e.target.files?.[0])} />导入事件 CSV</label>

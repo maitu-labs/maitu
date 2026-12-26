@@ -246,6 +246,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		accessURL := opt.Config.AccessURL()
 		pusher.SetAccessURL(func() string { return accessURL })
 	}
+	if opt.Events != nil {
+		opt.Events.BindReminders(pusher, func(d job.CalendarDigest) {
+			srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "calendar_reminder", Data: d})
+		})
+	}
 	pusher.SetOnFailure(func() { srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "notify_failed", Data: map[string]any{}}) })
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if opt.Crypto != nil {
