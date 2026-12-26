@@ -9,7 +9,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
 import { US_CHINA, US_INDICES, type USRef } from '../watch/usWatchModel'
-import { fmtSignedPct, overnightItems, toneOf, upDownCount, usBoardMeta, usNextSpecialLine, usRows, usRulesLine, usSessionLine, type USRow } from './usPageModel'
+import { fmtSignedPct, overnightItems, toneOf, upDownCount, usBoardMeta, usNextOpenLine, usNextSpecialLine, usRows, usRulesLine, usSessionLine, type USRow } from './usPageModel'
 
 type Tone = (v: number | null | undefined) => string
 
@@ -55,7 +55,9 @@ export function USRightRail({ status, quotes, overnight, active, tone, palette, 
   tone: Tone; palette: 'cn' | 'us'; onOpenRules: () => void
 }) {
   const session = usSessionLine(status.today)
-  const next = usNextSpecialLine(status.today, status.nextSpecialDay)
+  const reopen = usNextOpenLine(status.today, status.nextOpenDay)
+  // 下一个开市日自己就提前收盘时（感恩节次日），上一行已经写了，不再重复。
+  const next = reopen && status.nextOpenDay?.date === status.nextSpecialDay?.date ? '' : usNextSpecialLine(status.today, status.nextSpecialDay)
   const rules = usRulesLine(status.rules)
   return (
     <div className="us-rail">
@@ -66,6 +68,7 @@ export function USRightRail({ status, quotes, overnight, active, tone, palette, 
           <span className="inline-flex items-center gap-1"><strong>常规时段</strong><HelpTip helpKey="us-session" label="美股交易时段" /></span>
           {session && <span className="mono">{session}</span>}
         </div>
+        {reopen && <div className="us-session-line"><span>下次开市</span><span className="mono">{reopen}</span></div>}
         {next && <div className="us-session-line"><span>接下来</span><span className="mono">{next}</span></div>}
         <div className="us-session-line">
           <span>{rules}</span>

@@ -174,8 +174,8 @@ func checkFallbackFiles(files []analyticalFile) error {
 		case !f.exists && f.backup:
 			orphan = append(orphan, name)
 		case f.backup:
-			log.Printf("注意：数据目录里还有转换前的备份 %s。如果行情数据看起来是空的，多半是换过版本后新建了空库：可以先停掉程序，把 %s 移走，再把备份改回这个名字；数据正常就不用管它",
-				name+sqliteFallbackBackupSuffix, name)
+			log.Printf("注意：数据目录里还有转换前的文件 %s。数据正常就不用管它；如果行情数据看起来是空的，多半是换过版本后新建了空库，请用转换前的整目录备份恢复，不要只换回这一个文件，步骤见 docs/deploy.md 第 3 节",
+				name+sqliteFallbackBackupSuffix)
 		}
 		// 正在用的好文件不列进来：照着改名会把它覆盖掉。
 		if f.backup && (f.format == analyticalFileDuckDB || !f.exists) {
@@ -193,6 +193,13 @@ func checkFallbackFiles(files []analyticalFile) error {
 		fmt.Fprintf(&b, "行情库上次转换成 DuckDB 没有做完，普通版没有启动，免得新建空库、看起来像数据全丢了。\n  数据都在备份里（数据目录 %s）\n", dir)
 	}
 	b.WriteString("  办法一：换回 DuckDB 版启动（镜像标签带 -duckdb）")
+	if len(orphan) == 0 && len(restore) > 0 {
+		// 转换早就完成，DuckDB 版已经在用：三个库一起往前走过，只把 .bak 改回原名会和 mt.db 对不上。
+		b.WriteString("，现在的数据都在。\n" +
+			"  办法二：换回普通版。停掉程序，用转换成 DuckDB 之前的整目录备份恢复整个数据目录，并换回当时的普通版镜像，步骤见 docs/deploy.md 第 3 节。" +
+			"不要只把 .bak 文件改名：三个库要一起换。没有整目录备份时，请继续用 DuckDB 版。")
+		return errors.New(b.String())
+	}
 	if len(orphan) > 0 {
 		b.WriteString("，会从备份重新转换")
 	}
@@ -201,11 +208,12 @@ func checkFallbackFiles(files []analyticalFile) error {
 		fmt.Fprintf(&b, "，把 %s（连同同名的 .wal）一起移出数据目录", strings.Join(duck, "、"))
 	}
 	if len(restore) > 0 {
-		fmt.Fprintf(&b, "，再把转换前的备份改回原名，可以先试这个办法：%s。转换之后新取的行情不在备份里，启动后会自动补", strings.Join(restore, "，"))
+		// 转换没做完：DuckDB 版还没打开过 mt.db，备份和它仍是同一时刻的，可以改回原名。
+		fmt.Fprintf(&b, "，再把转换前的备份改回原名：%s。", strings.Join(restore, "，"))
 	} else {
-		b.WriteString("，再启动会新建空库，要重新同步行情")
+		// 一直用 DuckDB 版、没有转换过，也就没有转换前的备份。
+		b.WriteString("，再启动会新建空库，要重新同步行情。")
 	}
-	b.WriteString("。")
 	return errors.New(b.String())
 }
 

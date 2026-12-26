@@ -3,6 +3,7 @@ import { Pin, X } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudKline, MarketCloudSector } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { NO_BEIJING_DAILY, isBeijingShare } from '../../dailySource'
 import { JOB_FINISHED_EVENT, jobFinishShouldReload, type JobFinishedDetail } from '../../jobEvents'
 import { dailyJobs, dailyTTL, tooltipCache } from './tooltipCache'
 import { sma } from '../../kline/indicators'
@@ -184,7 +185,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
           </Suspense>
         ) : (
           <div className="cloud-tip-kph" role="status">
-            {!k ? '正在加载日 K…' : k.error ? '日 K 暂时取不到，稍后再悬停一次' : k.data?.needsRefresh ? '本地还没有这只股票的日线，进看盘页会自动补齐' : '本地日线太少，画不出日 K'}
+            {!k ? '正在加载日 K…' : k.error ? '日 K 暂时取不到，稍后再悬停一次' : isBeijingShare(code) && !k.data?.dates.length ? NO_BEIJING_DAILY : k.data?.needsRefresh ? '本地还没有这只股票的日线，进看盘页会自动补齐' : '本地日线太少，画不出日 K'}
           </div>
         )}
       </div>

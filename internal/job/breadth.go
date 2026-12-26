@@ -139,6 +139,11 @@ func (r *Runner) HasStockSource() bool {
 	return r != nil && r.runtimeCfg.Load().hasStocks()
 }
 
+// CanFetchBars 表示有没有数据源可能给出这只证券的日线（北交所见 runtimeCfg.canFetchBars）。
+func (r *Runner) CanFetchBars(code, kind string) bool {
+	return r != nil && r.runtimeCfg.Load().canFetchBars(code, kind)
+}
+
 // FetchStockRange 按需拉取单只证券在 [from, to] 的日线与扩展 OHLCV 字段并落盘 DuckDB（用于 K 线实时刷新与向左翻页）。
 func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to string) (int, error) {
 	ctx = r.withRuntime(ctx)
@@ -371,7 +376,7 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	var tasks []stockBarTask
 	skippedUpToDate, skippedAsked := 0, 0
 	for _, s := range local {
-		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) {
+		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) || (ds.IsBeijingShare(s.Code) && !cfg.canFetchBars(s.Code, s.Kind)) {
 			continue
 		}
 		// 只有近期一段的（例如先在个股页打开过，只取了最近几年）：即使已到最新，也要从头补一遍。

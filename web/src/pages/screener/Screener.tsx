@@ -14,7 +14,7 @@ import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProp
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
@@ -176,41 +176,13 @@ export default function Screener() {
     const { signal } = (inFlight.current = new AbortController())
     setBusy(true)
     setError('')
-    const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
-    if (st.factorWeights) {
-      if (!FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
-        setError('至少一个因子权重须大于 0。')
-        setData(null)
-        setBusy(false)
-        return
-      }
-      params.factorWeights = JSON.stringify(st.factorWeights)
+    if (st.factorWeights && !FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
+      setError('至少一个因子权重须大于 0。')
+      setData(null)
+      setBusy(false)
+      return
     }
-    if (st.q.trim()) params.q = st.q.trim()
-    if (st.asOf) params.asOf = st.asOf
-    for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
-      if (st[key]) params[key] = st[key]
-    }
-    if (st.peMin) params.peMin = st.peMin
-    if (st.peMax) params.peMax = st.peMax
-    if (st.pbMin) params.pbMin = st.pbMin
-    if (st.pbMax) params.pbMax = st.pbMax
-    if (st.pePctMax) params.pePctMax = st.pePctMax
-    if (st.pbPctMax) params.pbPctMax = st.pbPctMax
-    if (st.mvMin) params.mvMin = st.mvMin
-    if (st.mvMax) params.mvMax = st.mvMax
-    if (st.amtMin) params.amtMin = st.amtMin
-    for (const key of ['amtMax', 'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'prefix', 'market'] as const) {
-      if (st[key].trim()) params[key] = st[key].trim()
-    }
-    if (st.aboveMa200) params.aboveMa200 = st.aboveMa200
-    if (st.watched) params.watched = '1'
-    if (st.ret20Min) params.ret20Min = st.ret20Min
-    if (st.ret20Max) params.ret20Max = st.ret20Max
-    if (st.industry) params.industry = st.industry
-    if (st.board) params.board = st.board
-    if (st.exclude) params.exclude = st.exclude
-    if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
+    const params = screenerQuery(st)
     if (refresh) params.refresh = '1'
     api
       .screener(params, signal)
