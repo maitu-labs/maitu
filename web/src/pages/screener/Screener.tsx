@@ -14,8 +14,8 @@ import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProp
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
-import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, restoredPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { PresetBar } from './PresetBar'
@@ -103,7 +103,7 @@ export default function Screener() {
   const live = price.mode === 'live'
   const [f, setF] = useState<FilterState>(restored.filter)
   const [benchmark, setBenchmark] = useState('')
-  const [activePreset, setActivePreset] = useState<string>(restored.preset)
+  const [activePreset, setActivePreset] = useState(() => restoredPreset(restored.preset, restored.filter))
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -176,41 +176,13 @@ export default function Screener() {
     const { signal } = (inFlight.current = new AbortController())
     setBusy(true)
     setError('')
-    const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
-    if (st.factorWeights) {
-      if (!FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
-        setError('至少一个因子权重须大于 0。')
-        setData(null)
-        setBusy(false)
-        return
-      }
-      params.factorWeights = JSON.stringify(st.factorWeights)
+    if (st.factorWeights && !FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
+      setError('至少一个因子权重须大于 0。')
+      setData(null)
+      setBusy(false)
+      return
     }
-    if (st.q.trim()) params.q = st.q.trim()
-    if (st.asOf) params.asOf = st.asOf
-    for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
-      if (st[key]) params[key] = st[key]
-    }
-    if (st.peMin) params.peMin = st.peMin
-    if (st.peMax) params.peMax = st.peMax
-    if (st.pbMin) params.pbMin = st.pbMin
-    if (st.pbMax) params.pbMax = st.pbMax
-    if (st.pePctMax) params.pePctMax = st.pePctMax
-    if (st.pbPctMax) params.pbPctMax = st.pbPctMax
-    if (st.mvMin) params.mvMin = st.mvMin
-    if (st.mvMax) params.mvMax = st.mvMax
-    if (st.amtMin) params.amtMin = st.amtMin
-    for (const key of ['amtMax', 'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'prefix', 'market'] as const) {
-      if (st[key].trim()) params[key] = st[key].trim()
-    }
-    if (st.aboveMa200) params.aboveMa200 = st.aboveMa200
-    if (st.watched) params.watched = '1'
-    if (st.ret20Min) params.ret20Min = st.ret20Min
-    if (st.ret20Max) params.ret20Max = st.ret20Max
-    if (st.industry) params.industry = st.industry
-    if (st.board) params.board = st.board
-    if (st.exclude) params.exclude = st.exclude
-    if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
+    const params = screenerQuery(st)
     if (refresh) params.refresh = '1'
     api
       .screener(params, signal)
@@ -552,7 +524,7 @@ export default function Screener() {
       )}
 
       <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
-        <PresetBar active={activePreset} apply={applyPreset} onBenchmark={(message) => {
+        <PresetBar result={result} active={activePreset} apply={applyPreset} onBenchmark={(message) => {
           if (benchmark && !message) run(f)
           setBenchmark(message)
         }} />
@@ -655,7 +627,9 @@ export default function Screener() {
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })} title="按价值、质量、红利、成长、动量、低波六个因子加权打分排序">综合打分</button>
           {f.kind === 'fund'
             ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
-            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
+            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))}
+              title={activeDef ? '保留筛选条件，另用因子权重排序，和卡片上的回测口径不同' : '带入当前综合打分权重、成交额下限、TopN 与筛选条件，每个调仓日按当日截面重新筛选股票池'}>
+              {activeDef ? '另用因子打分' : '带入多因子回测'}</a>}
           <button type="button" className="btn btn-ghost ml-auto" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
             <RotateCcw className="h-3 w-3" />
             重置条件

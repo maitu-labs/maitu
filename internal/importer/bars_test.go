@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
@@ -33,10 +34,39 @@ func TestParseAndImport(t *testing.T) {
 	}
 }
 
+// 页面让用户自己导入北交所日线，导入就得收这些代码，并记成股票；以前登记时类别写空的也要改过来。
+func TestImportBeijingShares(t *testing.T) {
+	bars, err := ParseBars(strings.NewReader("code,date,close\n920121,2026-11-24,10\n920121,2026-11-25,10.5\n430047,2026-11-25,8\n"))
+	if err != nil || len(bars) != 2 {
+		t.Fatalf("parse: %v %v", bars, err)
+	}
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "920121"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := ImportBars(ctx, st, bars, "import", time.Now()); err != nil || res.Rows != 3 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	list, _ := st.StockList(ctx)
+	for _, s := range list {
+		if s.Kind != ds.KindStock || s.LastDate != "2026-11-25" {
+			t.Fatalf("%+v", s)
+		}
+	}
+	if got, err := st.StockBars(ctx, "920121", ""); err != nil || len(got) != 2 {
+		t.Fatalf("bars: %v %v", got, err)
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	for in, want := range map[string]string{
 		"code,close\n":                                                "date",
-		"code,date,close\n123,2026-01-01,1\n":                         "不是沪深",
+		"code,date,close\n123,2026-01-01,1\n":                         "不是沪深京",
 		"code,date,close\n600000,2026/1/1,1\n":                        "日期",
 		"code,date,close\n600000,2026-01-01,0\n":                      "收盘价",
 		"code,date,close\n600000,2026-01-01,1\n600000,2026-01-01,2\n": "重复",

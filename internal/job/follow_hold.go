@@ -175,7 +175,7 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 		}
 		return scoreGap(days, day, def.Params.Weights), nil
 	}
-	p, err := r.store.ActiveParams(ctx, r.now())
+	p, err := r.store.ActiveParamsReadOnly(ctx)
 	if err != nil {
 		return dataGap{}, err
 	}

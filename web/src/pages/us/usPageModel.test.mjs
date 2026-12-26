@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   fmtSignedChange, fmtVolume, overnightItems, parseUSGroup, pendingUSStatus, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
-  usNextSpecialLine, usNextSpecialText, usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
+  usNextOpenLine, usNextSpecialLine, usNextSpecialText, usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
 } from './usPageModel.ts'
 import { usResearchSkip } from './usResearchModel.ts'
 
@@ -144,4 +144,14 @@ test('switching codes shows the new security at once: nothing of the previous on
   assert.equal(pendingUSStatus(prev, 'SPX').security.type, 'index')
   assert.equal(pendingUSStatus(prev, 'MSFT').security, undefined, 'unknown type is not guessed from the previous security')
   assert.equal(pendingUSStatus(prev, 'MSFT', new Error('网络断了')).quoteError, '网络断了')
+})
+
+test('休市时写下一个开市日和北京时间的开盘时刻，开市的日子不写', () => {
+  const xmas = { date: '2026-12-25', open: false, reason: '圣诞节' }
+  const monday = { date: '2026-12-28', open: true, openAt: '2026-12-28 22:30', closeAt: '2026-12-29 05:00' }
+  assert.equal(usNextOpenLine(xmas, monday), '美东 12-28（周一）· 北京 22:30')
+  assert.equal(usNextOpenLine({ date: '2026-12-26', open: false }, monday), '美东 12-28（周一）· 北京 22:30', '普通周末也写')
+  assert.equal(usNextOpenLine({ date: '2026-11-26', open: false }, { date: '2026-11-27', open: true, earlyClose: '13:00', openAt: '2026-11-27 22:30' }), '美东 11-27（周五）· 北京 22:30 · 13:00 提前收盘')
+  assert.equal(usNextOpenLine({ date: '2026-12-24', open: true }, monday), '')
+  assert.equal(usNextOpenLine(xmas, undefined), '')
 })

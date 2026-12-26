@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { applyChartTheme } from './chartStyle'
-import { echarts, type EChartsOption } from './echarts'
+import { cssVar } from './cssVar'
+import type { echarts, EChartsOption } from './echarts'
 import { useTheme } from './theme'
 
 export type { EChartsOption } from './echarts'
-
-export function cssVar(name: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-}
 
 function withTheme(option: EChartsOption): EChartsOption {
   return applyChartTheme(option, cssVar)
@@ -24,6 +21,20 @@ const monoFontReady: Promise<unknown> | null = (() => {
     return null
   }
 })()
+
+type ECharts = typeof echarts
+// 图表库约 220 kB（压缩后），页面代码和文字数据不等它：组件挂载时才取，取到后留着，之后的图同步画出。
+let library: ECharts | null = null
+let loading: Promise<ECharts> | null = null
+
+/** 取图表库（只取一次），失败后下一次挂载会重取。 */
+function loadLibrary(): Promise<ECharts> {
+  loading ??= import('./echarts').then((m) => (library = m.echarts), (error: unknown) => {
+    loading = null
+    throw error
+  })
+  return loading
+}
 
 /** 通用 ECharts 容器，尺寸跟随容器宽度。 */
 export default function EChart({
@@ -43,6 +54,15 @@ export default function EChart({
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
   const [fontEpoch, setFontEpoch] = useState(0)
+  const [lib, setLib] = useState<ECharts | null>(() => library)
+  const [failed, setFailed] = useState<unknown>(null)
+
+  useEffect(() => {
+    if (lib) return
+    let alive = true
+    loadLibrary().then((loaded) => { if (alive) setLib(() => loaded) }, (error: unknown) => { if (alive) setFailed(error) })
+    return () => { alive = false }
+  }, [lib])
 
   useEffect(() => {
     if (!monoFontReady) return
@@ -53,8 +73,8 @@ export default function EChart({
 
   useEffect(() => {
     const node = el.current
-    if (!node) return
-    const c = echarts.init(node)
+    if (!node || !lib) return
+    const c = lib.init(node)
     chart.current = c
     const cleanup = onReadyRef.current?.(c)
     const doResize = () => {
@@ -74,7 +94,7 @@ export default function EChart({
       c.dispose()
       chart.current = null
     }
-  }, [height])
+  }, [height, lib])
 
   useEffect(() => {
     const c = chart.current
@@ -88,7 +108,8 @@ export default function EChart({
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [option, height, replaceMerge, theme, fontEpoch])
+  }, [option, height, replaceMerge, theme, fontEpoch, lib])
 
+  if (failed) throw failed // 交给错误边界提示并重试，和页面分块取不到时一样
   return <div ref={el} className="w-full min-w-0" style={{ height, width: '100%' }} />
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PRESETS, dataGaps, dataNeeds, findPreset } from './screenerPresets.ts'
+import { PRESETS, dataGaps, dataNeeds, findPreset, restoredPreset } from './screenerPresets.ts'
 import { SCREENER_INIT } from './screenerFilters.ts'
 
 test('every built-in preset has a plain name and a one-line description', () => {
@@ -15,6 +15,19 @@ test('every built-in preset has a plain name and a one-line description', () => 
 })
 
 const withPreset = (id) => ({ ...SCREENER_INIT, ...findPreset(id).patch })
+
+test('恢复会话只认条件与排序都相同的原方案，允许历史截面，保留自选方案', () => {
+  for (const { id } of PRESETS) {
+    const filter = withPreset(id)
+    assert.equal(restoredPreset(id, { ...filter, asOf: '2026-12-25' }), id)
+    for (const patch of [{ industry: '880301' }, { sort: 'price' }, { desc: filter.desc === '1' ? '0' : '1' },
+      { watched: true }, { mvMin: '12345' }, { factorWeights: { quality: 1 } }]) {
+      assert.equal(restoredPreset(id, { ...filter, ...patch }), '')
+    }
+  }
+  assert.equal(restoredPreset('custom:4', SCREENER_INIT), 'custom:4')
+  assert.equal(restoredPreset('obsolete', SCREENER_INIT), '')
+})
 
 test('data needs follow the filter fields: the default view already needs valuation, ETF needs nothing', () => {
   assert.deepEqual(dataNeeds(SCREENER_INIT), ['valuation'])

@@ -79,4 +79,7 @@ test('readbar view states: loading, error, no daily bars', () => {
   assert.match(r({ data: null }), /正在读最近一根已收盘的日 K/)
   assert.match(r({ data: null, error: new Error('x') }), /暂时读不到/)
   assert.match(r({ data: data({ reading: null, lines: [] }) }), /本地还没有这只证券的日线/)
+  const bse = r({ data: data({ kind: 'stock', code: '920121', reading: null, lines: [] }) })
+  assert.match(bse, /内置数据源没有北交所的历史日线，可以<a[^>]*>自己导入<\/a>/)
+  assert.doesNotMatch(bse, /自动向行情源补齐/)
 })

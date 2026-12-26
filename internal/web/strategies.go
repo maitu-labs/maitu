@@ -138,7 +138,7 @@ var thermoTarget = registry.Target{Kind: "index", Code: "000300", Name: "沪深3
 
 // loadStrategies 组装全部策略信封（内置在前、按固定顺序；用户策略按更新时间倒序）。
 func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *strategyEnv, error) {
-	home, err := s.store.ActiveParams(ctx, s.now())
+	home, err := s.store.ActiveParamsReadOnly(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -574,8 +574,11 @@ func (s *Server) strategyStatPendingNote() string {
 // GET /api/strategies?hidden=0|1：列表。默认不含已隐藏的；hidden=1 时一并返回（每项带 hidden 标记）。不同步跑回测。
 func (s *Server) listStrategies(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if err := s.store.SyncStrategyRegistryIfChanged(ctx); err != nil {
-		log.Printf("web: strategy registry sync: %v", err)
+	forBinding := r.URL.Query().Get("forBinding") == "1"
+	if !forBinding {
+		if err := s.store.SyncStrategyRegistryIfChanged(ctx); err != nil {
+			log.Printf("web: strategy registry sync: %v", err)
+		}
 	}
 	all, env, err := s.loadStrategies(ctx)
 	if err != nil {
@@ -594,7 +597,7 @@ func (s *Server) listStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, it)
 	}
-	dataDate, err := s.attachStrategyStats(ctx, items, true)
+	dataDate, err := s.attachStrategyStats(ctx, items, !forBinding)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

@@ -16,6 +16,7 @@ import { liveText } from '../library/libraryModel'
 import { ActivateDialog } from './ActivateDialog'
 import { ComparePanel } from './ComparePanel'
 import { NEW_NAME, SOURCE_TAG, shortVersion, specChanged, type WorkbenchEdit } from './editModel'
+import { findPreset } from '../../../screenerPresets'
 import '../library/library.css'
 
 // v6-W6（方案 6.2）：策略编辑页。四种 kind 共用一个页头（名称、类型、来源、版本、首页在用、复制并修改、保存、设为首页在用、
@@ -109,8 +110,8 @@ function LiveSection({ item, onBind }: { item: StrategyItem; onBind?: (mode: Sim
       <div className="flex flex-wrap items-center gap-2">
         <strong>上线记录</strong>
         <HelpTip helpKey="strategy-live" label="上线记录" />
-        {!live?.tracking
-          ? <span className="text-[var(--ink-2)]">还没有开始记录{onBind && <> · <button type="button" className="text-[var(--accent)] underline-offset-2 hover:underline" data-action="track-only" onClick={() => onBind('track')}>开始只记录</button></>}</span>
+        {item.bindings?.length && !live?.tracking ? <span>已在跟踪</span> : !live?.tracking
+          ? <span className="text-[var(--ink-2)]">还没有开始记录 · <button type="button" className="text-[var(--accent)] underline-offset-2 hover:underline" data-action="track-only" disabled={!onBind} onClick={() => onBind?.('track')}>{onBind ? '开始只记录' : '先保存再记录'}</button></span>
           : <span className="text-[var(--ink-2)]" data-evidence="live">
             {live.since ? `上线以来（${live.since} 起）` : '上线以来'} · 已记录 {live.recorded ?? 0} · 到期 {live.matured ?? 0}/{live.minSamples || 30}
             {live.firstDue && (live.matured ?? 0) < (live.minSamples || 30) ? ` · 首批约 ${live.firstDue.slice(5)} 到期` : ''}
@@ -130,7 +131,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
 }) {
   const [item, setItem] = useState<StrategyItem | null>(null)
   const [error, setError] = useState('')
-  const [name, setName] = useState(newKind ? NEW_NAME[newKind] : '')
+  const [name, setName] = useState(() => newKind ? findPreset(prefill?.mf?.presetId ?? '')?.name ?? NEW_NAME[newKind] : '')
   const [editingName, setEditingName] = useState(!strategyKey)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -323,7 +324,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
             {canRefine && (dirty
               ? <button type="button" className="btn h-8 px-3" data-action="refine" disabled title="先保存，再用一句话修改（带过去的是保存后的这一版）"><Wand2 className="h-4 w-4" />用一句话修改</button>
               : <a className="btn h-8 px-3 no-underline" data-action="refine" href={pageHref('strategy-new', { base: item!.key })} title="在这条策略上用一句话修改，生成新版本并和原来的比较"><Wand2 className="h-4 w-4" />用一句话修改</a>)}
-            {item && <button type="button" className="btn h-8 px-3" data-action="bind" onClick={() => setBinding('proposal')} title="选模拟账户、资金上限和方式（只记录 / 提案审批 / 自动模拟）">上模拟盘跟踪</button>}
+            {item && <button type="button" className="btn h-8 px-3" data-action="bind" disabled={dirty} onClick={() => setBinding('proposal')} title={dirty ? '先保存修改，再按这一版试算或跟踪' : '选模拟账户、资金上限和方式（只记录 / 提案审批 / 自动模拟）'}>{dirty ? '先保存再跟踪' : item.bindings?.length ? '修改跟踪' : '上模拟盘跟踪'}</button>}
             <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={menu} />
           </div>
         </div>
@@ -354,8 +355,9 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
               : <MultiFactorBacktest key={workbenchKey} edit={edit<MultiFactorSpec>()} prefill={isNew ? prefill?.mf : undefined} />}
       </Suspense>
       {item && <CheckSection key={item.key + item.specVersion} item={item} dirty={dirty || nameDirty} onChecked={() => void load(item.key)} />}
-      {item && <LiveSection item={item} onBind={setBinding} />}
-      {binding && item && <BindStrategyDialog strategyKey={item.key} initialMode={binding} onClose={() => setBinding(null)} onSaved={() => void load(item.key)} />}
+      {item && <LiveSection item={item} onBind={dirty ? undefined : setBinding} />}
+      {binding && item && !dirty && <BindStrategyDialog strategyKey={item.key} preferredAccountId={item.bindings?.[0]?.accountId}
+        specVersion={item.specVersion} initialMode={binding} onClose={() => setBinding(null)} onSaved={() => void load(item.key)} />}
       {activating && item && <ActivateDialog strategyKey={item.key} name={item.name} onClose={() => setActivating(false)}
         onDone={() => { setActivating(false); void load(item.key) }} />}
     </div>

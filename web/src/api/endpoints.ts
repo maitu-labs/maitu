@@ -695,14 +695,21 @@ export const api = {
   // ---- v6-W1b：多策略跟踪（绑定列表、整体替换、立即试算；提案带策略名称）----
   simBindings: (id: number, signal?: AbortSignal) =>
     request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
-  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
-    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  simBindingBudget: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimBindingBudget>('GET', `/api/sim/accounts/${id}/bindings?forBinding=1`, undefined, signal),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[], expected: import('./types').SimBindingSnapshot[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, {
+      bindings, expected: expected.map(({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated }) =>
+        ({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated })),
+    }),
   previewSimBinding: (id: number, key: string) =>
     request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
+  previewBindingDraft: (id: number, input: import('./types').SimBindingInput, signal: AbortSignal) =>
+    request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/preview`, input, signal),
   simProposalsV6: (id: number, signal?: AbortSignal) =>
     requestList<import('./types').SimProposalV6>(`/api/sim/accounts/${id}/proposals`, signal),
   bindableStrategies: (signal?: AbortSignal) =>
-    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies', undefined, signal),
+    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies?forBinding=1', undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。

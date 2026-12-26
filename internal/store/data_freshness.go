@@ -19,7 +19,7 @@ func (s *Store) FreshStockCoverage(ctx context.Context, expected string) (FreshS
 	var out FreshStockCoverage
 	var date sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT max(last_date), count(*),count(NULLIF(last_date,0)),
-		coalesce(sum(CASE WHEN last_date>=? THEN 1 ELSE 0 END),0) FROM stock_list WHERE kind='stock' AND delisted=0`, dateInt(expected)).
+		coalesce(sum(CASE WHEN last_date>=? THEN 1 ELSE 0 END),0) FROM stock_list WHERE kind='stock' AND delisted=0`+notBeijingSQL, dateInt(expected)).
 		Scan(&date, &out.Total, &out.Covered, &out.Current)
 	if err != nil || !date.Valid || date.Int64 <= 0 {
 		return out, err

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { cssVar } from '../EChart'
+import { cssVar } from '../cssVar'
 import { boll, compareCloses, kdj, macd, rsi, sma } from './indicators'
 import { type KlineData, type KlineLine } from './kline'
 import { marketPalette, type Market } from '../marketPalette'

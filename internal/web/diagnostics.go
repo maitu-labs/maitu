@@ -14,13 +14,44 @@ import (
 )
 
 // DiagnosticLog 旁听 serve 的标准日志。原文即使脱敏后仍可能有域名、证券或用户输入，
-// 因此只留本机生成的时间和 PlainError 的固定分类，不保存原文或任何捕获组。
+// 因此只留本机生成的时间、固定的来源类别（diagnosticSources）和 PlainError 的固定分类，不保存原文或任何捕获组。
 type DiagnosticLog struct {
 	mu    sync.Mutex
 	lines []string
 }
 
 var diagnosticError = regexp.MustCompile(`(?i)失败|错误|异常|超时|拒绝|不可用|✗|\b(error|failed|panic|timeout|fatal)\b|deadline exceeded`)
+
+// diagnosticSources 把一行日志归到来源类别，从上到下取第一个对上的。只输出这里写死的名字，对不上写“其他”。
+// 先认写明了用途的日志开头，再认数据源的名字和域名：同一个网站（如东财）既供资讯也供行情，开头更准。
+var diagnosticSources = []struct {
+	re   *regexp.Regexp
+	name string
+}{
+	{regexp.MustCompile(`web: request`), "页面请求"},
+	{regexp.MustCompile(`(?i)\bai (call|insight|tool)\b|模型调用|模型整理|AI 密钥`), "AI 模型"},
+	{regexp.MustCompile(`推送`), "消息推送"},
+	{regexp.MustCompile(`新闻源|资讯|(?i)news source`), "资讯源"},
+	{regexp.MustCompile(`(?i)polymarket|盘口采集|预测市场`), "预测市场源"},
+	{regexp.MustCompile(`美股|(?i)us-market`), "美股插件"},
+	{regexp.MustCompile(`永续|(?i)\b(okx|binance|bybit|gate|hyperliquid|coinbase|kraken)\b`), "加密行情源"},
+	{regexp.MustCompile(`交易日历|事件日历`), "日历源"},
+	{regexp.MustCompile(`中证官网|指数成分|(?i)csindex`), "指数官网"},
+	{regexp.MustCompile(`财报|个股估值|股本`), "财报源"},
+	{regexp.MustCompile(`数据库|写库|保存|写入|(?i)database is locked|sqlite|duckdb`), "本地数据"},
+	{regexp.MustCompile(`插件|专题数据|(?i)pmarket|plugin`), "插件"},
+	{regexp.MustCompile(`国债|中债|(?i)chinabond`), "国债收益率源"},
+	{regexp.MustCompile(`行情|板块|异动|日线|证券名称|证券清单|基金|通达信|腾讯|东财|新浪|(?i)\b(tdx|tencent|eastmoney|stockdb|sina)\b|gtimg`), "行情源"},
+}
+
+func diagnosticSource(line string) string {
+	for _, s := range diagnosticSources {
+		if s.re.MatchString(line) {
+			return s.name
+		}
+	}
+	return "其他"
+}
 
 func (l *DiagnosticLog) Write(p []byte) (int, error) {
 	for line := range strings.SplitSeq(string(p), "\n") {
@@ -31,7 +62,7 @@ func (l *DiagnosticLog) Write(p []byte) (int, error) {
 		if category == "同步失败" {
 			category = "其他错误"
 		}
-		entry := time.Now().In(ds.Shanghai).Format("01-02 15:04:05 ") + category
+		entry := time.Now().In(ds.Shanghai).Format("01-02 15:04:05 ") + diagnosticSource(line) + "：" + category
 		l.mu.Lock()
 		if len(l.lines) == 20 {
 			l.lines = l.lines[1:]

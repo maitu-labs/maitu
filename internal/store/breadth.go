@@ -196,7 +196,7 @@ func (s *Store) SaveStockPack(ctx context.Context, source string, bars map[strin
 }
 
 const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source
-	WHERE stock_bar.close IS DISTINCT FROM excluded.close OR stock_bar.mult IS DISTINCT FROM excluded.mult OR stock_bar.source IS DISTINCT FROM excluded.source`
+	WHERE (stock_bar.close IS DISTINCT FROM excluded.close OR stock_bar.mult IS DISTINCT FROM excluded.mult OR stock_bar.source IS DISTINCT FROM excluded.source)`
 
 // SaveStockBatch 在同一个 DuckDB 事务里写入日线（来源 → 代码 → 日线）与同一批拉取顺带记下的扩展字段
 // （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
@@ -296,7 +296,17 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 			for i, r := range b.flat {
 				rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
 			}
-			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
+			onConflict := conflict
+			if b.source == "tencent" {
+				if err := queueTencent(ctx, dtx, b.last); err != nil {
+					return err
+				}
+				// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
+				if conflict == stockBarUpsert {
+					onConflict += ` AND NOT (excluded.mult=1 AND stock_bar.mult<>1 AND stock_bar.close=excluded.close)`
+				}
+			}
+			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, onConflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
 				return err
 			}
 			first, last := b.flat[0].d, b.flat[0].d

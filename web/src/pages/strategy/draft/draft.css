@@ -5,6 +5,9 @@
 .draft-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
 @media (max-width: 1100px) { .draft-grid { grid-template-columns: minmax(0, 1fr); } }
 .draft-left, .draft-right { display: grid; gap: 10px; min-width: 0; }
+/* 切到窄屏时让净值图按可用宽度重排，只有版本表内部横向滚动。 */
+.draft-right { grid-template-columns: minmax(0, 1fr); }
+.draft-right > * { min-width: 0; }
 .draft-input { display: grid; gap: 8px; }
 .draft-input textarea { width: 100%; resize: vertical; min-height: 64px; }
 .draft-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -43,3 +46,12 @@
 .draft-chips-compact .mt-chip { flex: none; }
 .draft-chips-label { flex: none; font-size: 0.8125rem; color: var(--ink-2); }
 .draft-manual > summary { color: var(--ink-2); }
+.draft-delta { font-size: 0.875rem; line-height: 1.9; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.draft-delta summary { cursor: pointer; }
+.draft-delta details div { color: var(--ink-2); }
+@media (max-width: 639px) {
+  .draft-delta { font-size: 0.75rem; }
+  .draft-versions th, .draft-versions td { padding-inline: 6px; }
+  .draft-versions td.draft-change { min-width: 10em; }
+  .draft-delta details div span { display: block; }
+}
