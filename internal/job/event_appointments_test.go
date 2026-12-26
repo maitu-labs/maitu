@@ -101,6 +101,57 @@ func TestAppointmentOldCheck(t *testing.T) {
 	}
 }
 
+func TestAppointmentRewatchAfterOtherReminder(t *testing.T) {
+	for _, age := range []int{0, 200, 201} {
+		env, f, e := calendarFixture(t)
+		ctx := t.Context()
+		r := store.ReportAppointment{Code: "301295", Period: "2026-09-30", Type: "3", First: "2026-12-28", Current: "2026-12-28", Title: "美硕科技 财报：2026 三季报"}
+		save := func() {
+			t.Helper()
+			if _, _, err := env.st.SaveAppointments(ctx, []store.ReportAppointment{r}, env.now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save()
+		if err := e.SetReminders(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.UnwatchStock(ctx, store.SecStock, r.Code); err != nil {
+			t.Fatal(err)
+		}
+
+		// 原预约日或更晚，另一只股票的解禁提醒触发已发记录清理。
+		env.now = env.now.AddDate(0, 0, 4+age)
+		reminderMonth(t, env.st, env.now)
+		if err := env.st.WatchStock(ctx, store.SecStock, "603004", env.now); err != nil {
+			t.Fatal(err)
+		}
+		f.data[events.KindLockup] = []events.Event{{Kind: events.KindLockup, Code: "603004", Name: "鼎龙科技", Title: "限售解禁（首发）", Date: env.now.AddDate(0, 0, 1).Format(time.DateOnly)}}
+		if _, err := e.Sync(ctx, "", []events.Kind{events.KindLockup}); err != nil {
+			t.Fatal(err)
+		}
+		r.Current = env.now.AddDate(0, 0, 15).Format(time.DateOnly)
+		r.Changes = r.Current
+		save()
+		if err := env.st.WatchStock(ctx, store.SecStock, r.Code, env.now); err != nil {
+			t.Fatal(err)
+		}
+		e.RecheckReminders(ctx)
+		e.RecheckReminders(ctx)
+		_, recent, err := e.Reminders(ctx)
+		if err != nil || len(recent) < 2 || !strings.Contains(recent[len(recent)-2].Lines[0], "603004") {
+			t.Fatalf("第 %d 天缺少其他股票的提醒：%+v %v", age, recent, err)
+		}
+		if age > 200 {
+			if len(recent) != 2 {
+				t.Fatalf("超过 200 天仍沿用原日期：%+v", recent)
+			}
+		} else if len(recent) != 3 || !strings.Contains(recent[0].Lines[0], "改至 "+r.Current+"（原 "+r.First+"）") {
+			t.Fatalf("第 %d 天重新关注后的更正不符：%+v", age, recent)
+		}
+	}
+}
+
 func TestAppointmentReopenAndRetry(t *testing.T) {
 	env, f, e := calendarFixture(t)
 	ctx := t.Context()

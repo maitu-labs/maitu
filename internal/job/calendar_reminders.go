@@ -162,16 +162,21 @@ func (e *EventSyncer) recheckLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	today := now.Format(time.DateOnly)
-	until := now.AddDate(0, 0, 30).Format(time.DateOnly)
-	cal, err := e.st.TradingCalendar(ctx, now.AddDate(0, 0, -30).Format(time.DateOnly), until)
+	// 暂时移出自选或持仓不代表报告已披露。只按上次通知的日期清理。
+	cutoff := now.AddDate(0, 0, -200).Format(time.DateOnly)
+	for key, date := range state.Dates {
+		if date < cutoff {
+			delete(state.Dates, key)
+		}
+	}
+	cal, err := e.st.TradingCalendar(ctx, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
 	if err != nil {
 		return err
 	}
 	var lines []calendarLine
 	for key, line := range schedule {
 		old := state.Dates[key]
-		if line.Date <= today || line.Date > until || old == line.Date {
+		if old == line.Date {
 			continue
 		}
 		// 只有财报以报告期和类型为键，解禁换日后是新的普通提醒。
@@ -187,11 +192,6 @@ func (e *EventSyncer) recheckLocked(ctx context.Context) error {
 	}
 	if len(lines) == 0 {
 		return nil
-	}
-	for key, date := range state.Dates {
-		if date <= today && schedule[key].Date == "" {
-			delete(state.Dates, key)
-		}
 	}
 	slices.SortFunc(lines, func(a, b calendarLine) int { return strings.Compare(a.Text, b.Text) })
 	return e.commitDigest(ctx, state, lines, now)

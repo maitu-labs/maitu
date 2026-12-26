@@ -221,12 +221,12 @@ func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 	return at.String, nil
 }
 
-// ReminderEvents 只取联网日程。移出窗口的待披露报告也保留身份，回到窗口时再比较上次通知日期。
+// ReminderEvents 只取提醒窗口内的联网解禁和未披露的财报预约。
 func (s *Store) ReminderEvents(ctx context.Context, from, to string) ([]CorporateEvent, error) {
 	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title,'','' FROM corporate_event
  WHERE source=?1 AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ?2 AND ?3
  UNION ALL SELECT code,appointment_date,title,period,report_type FROM report_appointment
- WHERE published=0`, CorporateEventSource, from, to)
+ WHERE published=0 AND appointment_date BETWEEN ?2 AND ?3`, CorporateEventSource, from, to)
 	if err != nil {
 		return nil, err
 	}
