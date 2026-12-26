@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"market-thermometer/internal/ai/facts"
+	"market-thermometer/internal/job"
 )
 
 // 时段切换：交易日 9:25 前盘前（竞价撮合后按盘中写）、15:00 前盘中（午休也算）、之后盘后；非交易日一律盘后。
@@ -204,6 +205,7 @@ func TestTodayBriefSameTimeAndEdges(t *testing.T) {
 	// 全市场还没扫完，只有我的股票。
 	in = briefInput(briefPhaseLive)
 	in.HasMarket = false
+	in.Scan.Scanning = true
 	p = todayBriefFacts(in)
 	text = todayBriefRule(p)
 	mustCite(t, "没扫完", p, text)
@@ -215,6 +217,35 @@ func TestTodayBriefSameTimeAndEdges(t *testing.T) {
 	empty := todayBriefFacts(todayBriefInput{Phase: briefPhaseLive})
 	if !empty.Empty || empty.Reason == "" {
 		t.Fatalf("什么都没有时为空包：%+v", empty)
+	}
+}
+
+func TestTodayBriefScanState(t *testing.T) {
+	for _, tc := range []struct {
+		st   job.HomeMarketStatus
+		want string
+	}{
+		{job.HomeMarketStatus{}, "等待下一轮扫描"},
+		{job.HomeMarketStatus{Scanning: true}, "还在扫描"},
+		{job.HomeMarketStatus{LastError: "private"}, "行情读取失败"},
+		{job.HomeMarketStatus{LastError: "private", Scanning: true}, "还在扫描"},
+	} {
+		for phase := range briefPhaseLabel {
+			in := briefInput(phase)
+			in.HasMarket, in.Scan = false, tc.st
+			p := todayBriefFacts(in)
+			text := todayBriefRule(p)
+			mustCite(t, phase, p, text)
+			full := todayBriefFacts(briefInput(phase))
+			if !todayBriefOutdated(full.Facts, p) || !todayBriefOutdated(p.Facts, full) {
+				t.Fatal("行情可用性变化后不能沿用旧摘要")
+			}
+			empty := todayBriefFacts(todayBriefInput{Phase: phase, Scan: tc.st})
+			if !empty.Empty || !strings.Contains(empty.Reason, tc.want) || !strings.Contains(text, tc.want) ||
+				strings.Contains(text+empty.Reason+strings.Join(p.Notes, ""), "private") {
+				t.Fatalf("want %s, got %q and %q", tc.want, empty.Reason, text)
+			}
+		}
 	}
 }
 

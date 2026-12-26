@@ -181,6 +181,7 @@ type todayBriefInput struct {
 	Phase     string
 	AsOf      string // 市场数据时间（2006-01-02 15:04）
 	HasMarket bool
+	Scan      job.HomeMarketStatus // 缺快照时说明原因
 	NoTrades  bool
 	Up, Down  int
 	LimitUp   int
@@ -203,6 +204,9 @@ type todayBriefInput struct {
 }
 
 const (
+	briefScanning = "全市场行情还在扫描"
+	briefFailed   = "全市场行情读取失败，稍后自动重试"
+	briefWaiting  = "全市场行情等待下一轮扫描"
 	briefScanSrc  = "通达信全市场扫描"
 	briefMineSrc  = "自选、组合与模拟盘（首页“我的”同源）"
 	briefPosSrc   = "温度计规则（首页“仓位建议”同源）"
@@ -327,8 +331,18 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 	if len(in.Health) > 0 {
 		p.Note("数据健康提示：" + strings.Join(in.Health, "、") + "不完整，相关结论仅供参考")
 	}
-	if !in.HasMarket && m.Total == 0 && in.Position == nil {
-		p.Empty, p.Reason = true, "正在扫描全市场行情（约 1 分钟），扫完就能写出今日一句话"
+	if !in.HasMarket {
+		note := briefWaiting
+		switch {
+		case in.Scan.Scanning: // 重试期间仍留着上一轮的错误。
+			note = briefScanning
+		case in.Scan.LastError != "":
+			note = briefFailed
+		}
+		p.Note(note)
+		if m.Total == 0 && in.Position == nil {
+			p.Empty, p.Reason = true, note
+		}
 	}
 	return p
 }
@@ -572,6 +586,16 @@ func (b briefFacts) healthNote() bool {
 	return false
 }
 
+func (b briefFacts) scanNote() string {
+	for _, n := range b.p.Notes {
+		switch n {
+		case briefScanning, briefFailed:
+			return n
+		}
+	}
+	return briefWaiting
+}
+
 // todayBriefRule：一句结论 + 最多 3 条要点（数据不全时再加一条提示）。
 func todayBriefRule(p *facts.Pack) string {
 	b := briefFacts{p}
@@ -585,7 +609,7 @@ func todayBriefRule(p *facts.Pack) string {
 		if market != "" {
 			head = "盘前回顾：上一交易日" + market
 		} else {
-			head = "盘前：全市场行情还在扫描"
+			head = "盘前：" + b.scanNote()
 		}
 		if flagged, _ := b.flagged(); flagged.Value > 0 {
 			head += "；你的自选和持仓里有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged) + "，先看它们"
@@ -595,7 +619,7 @@ func todayBriefRule(p *facts.Pack) string {
 		if market != "" {
 			head = "现在" + market
 		} else {
-			head = "盘中：全市场行情还在扫描"
+			head = "盘中：" + b.scanNote()
 		}
 		points = nonEmpty(b.industryPoint(), b.minePoint(phase, true), b.indexPoint(), b.positionPoint())
 	default:
@@ -608,7 +632,7 @@ func todayBriefRule(p *facts.Pack) string {
 		if market != "" {
 			head = day + market
 		} else {
-			head = "收盘后：全市场行情还在扫描"
+			head = "收盘后：" + b.scanNote()
 		}
 		if pnl, ok := b.pnl(); ok {
 			sign := ""
@@ -661,7 +685,8 @@ func todayBriefOutdated(used []facts.Fact, current *facts.Pack) bool {
 	downWas, ok2 := value(used, tbDown)
 	upNow, ok3 := value(current.Facts, tbUp)
 	downNow, ok4 := value(current.Facts, tbDown)
-	return ok1 && ok2 && ok3 && ok4 && (upWas-downWas)*(upNow-downNow) < 0
+	// 缺行情时用当前扫描状态，恢复后也不再沿用缺行情时写的摘要。
+	return !ok1 || !ok2 || !ok3 || !ok4 || (upWas-downWas)*(upNow-downNow) < 0
 }
 
 func nonEmpty(xs ...string) []string {
@@ -717,6 +742,12 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 	in := todayBriefInput{Phase: phase}
 	now := s.now()
 	local := now.In(ds.Shanghai)
+	maxAge := time.Minute
+	if isCNTradingSession(now) {
+		maxAge = 10 * time.Second
+	}
+	// 与市场带一样，等指数请求结束再读扫描状态，避免断网时一直显示请求前的状态。
+	indices, idxAt, _ := s.indexQuotes(ctx, maxAge)
 	st := s.home.market.Status()
 	if snap := st.Snapshot; snap != nil {
 		in.HasMarket, in.NoTrades = true, st.NoTrades
@@ -725,14 +756,11 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 		in.Up, in.Down, in.LimitUp, in.LimitDown = b.Up, b.Down, b.LimitUp, b.LimitDown
 		s.briefAmountInput(&in, snap, st.NoTrades)
 	} else {
+		in.Scan = st
 		in.Holiday = !s.isTradingToday()
 		s.home.market.Kick()
 	}
-	maxAge := time.Minute
-	if isCNTradingSession(now) {
-		maxAge = 10 * time.Second
-	}
-	if indices, idxAt, _ := s.indexQuotes(ctx, maxAge); len(indices) > 0 {
+	if len(indices) > 0 {
 		in.IdxAsOf = in.AsOf
 		if !idxAt.IsZero() {
 			in.IdxAsOf = idxAt.In(ds.Shanghai).Format("2006-01-02 15:04")

@@ -7,7 +7,7 @@ import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
 import { HelpDrawer } from '../../ui/HelpDrawer'
 import { HelpTip } from '../../ui/HelpTip'
-import { TODAY_BRIEF_KIND, briefClock, briefConflicts } from './todayModel'
+import { TODAY_BRIEF_KIND, briefClock, briefConflicts, briefScanKey } from './todayModel'
 
 /**
  * v5 W6（方案 6.1）：“今日速览”一行（和隔夜美股并排）：时段标签 + 一句结论（数字淡虚线、悬停看出处，正文没有 F 角标）+ “规则摘要 / AI 解读”；
@@ -62,15 +62,16 @@ export function TodayBrief({ initial, phaseTitle, fallback, note, market, holdin
     return load()
   }, shouldPoll(insight, polls) ? 4000 : null)
   // 新一轮扫描到了：重取（只读缓存与规则摘要，不会因此多调模型）。标签页在后台时不取，回来后由下一轮补上。
-  const scanAt = market?.asOf ?? ''
+  const scanKey = briefScanKey(market)
   const seenScan = useRef('')
   useEffect(() => {
-    if (!scanAt || !insight || seenScan.current === scanAt) return
+    if (!scanKey || !insight || seenScan.current === scanKey) return
     const first = seenScan.current === ''
     if (!first && document.visibilityState === 'hidden') return
-    seenScan.current = scanAt
-    if (!first) void load()
-  }, [scanAt, insight, load])
+    seenScan.current = scanKey
+    // 首屏并行取数，摘要可能在扫描开始前就读了状态，市场带回来时却已失败。
+    if (!first || scanKey === 'failed') void load()
+  }, [scanKey, insight, load])
   // 跨时段（盘前 → 盘中 → 盘后）时重新取：每 10 分钟看一次（命中服务端缓存，不调模型）。
   useVisibilityPoll(() => load(), insight ? 600_000 : null)
 
