@@ -150,6 +150,7 @@ func TestMultiFactorBacktestAndSimProposalGoThroughRisk(t *testing.T) {
 		t.Fatalf("liquidation %+v", res.Liquidations)
 	}
 
+	completeMFDay(t, r, days[len(days)-1])
 	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "mf", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +216,7 @@ func TestMultiFactorScreenAppliesToBacktestAndSimProposal(t *testing.T) {
 	if len(last.Picks) != 3 || last.Picks[0].Code != "600002" {
 		t.Fatalf("last picks %+v", last.Picks)
 	}
+	completeMFDay(t, r, days[len(days)-1])
 	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "mf-screen", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
 	if err != nil {
 		t.Fatal(err)

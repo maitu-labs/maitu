@@ -84,7 +84,6 @@ const (
 	settingTrackScreenerDone = "track.screener_done" // 最近一次记录选股预设的交易日
 	settingTrackBacktestPre  = "track.backtest."     // + kind + "." + subject：缓存的回测摘要（JSON）
 	trackScreenerTopN        = 10                    // 每个预设每天留档的前 N 只
-	trackScreenerMinUniverse = 1000                  // 当日有行情的股票少于这么多时不记（全市场日线还没同步完）
 	trackBacktestYears       = 3                     // 预设回测区间（年）
 	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
 	trackTickEvery           = 15 * time.Minute
@@ -155,28 +154,38 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
 		return 0, err
 	}
-	stats, err := st.StockStats(ctx)
-	if err != nil || stats.Last < date {
-		return 0, err // 全市场日线还没到当天
-	}
-	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
-	if err != nil {
+	version, err := st.AnalyticsVersion(ctx)
+	if err != nil || version == "" {
 		return 0, err
 	}
-	if asOf != date {
-		return 0, nil
-	}
-	fresh := 0
-	for _, r := range rows {
-		if r.Kind == "stock" && r.Date == date {
-			fresh++
+	// 先核对各方案的字段，再共用一次快照。取数期间行情变化时，下一轮从头核对。
+	ready := make(map[store.MarketNeeds]bool)
+	var presets []screen.Preset
+	for _, p := range screen.Presets {
+		needs := MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID})
+		if _, checked := ready[needs]; !checked {
+			_, err := st.FormalMarketDay(ctx, needs, date)
+			if err != nil && !errors.Is(err, store.ErrMarketFilling) {
+				return 0, err
+			}
+			ready[needs] = err == nil
+		}
+		if ready[needs] {
+			presets = append(presets, p)
 		}
 	}
-	if fresh < trackScreenerMinUniverse {
+	if len(presets) == 0 {
 		return 0, nil
 	}
+	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
+	if err != nil || asOf != date {
+		return 0, err
+	}
+	if after, err := st.AnalyticsVersion(ctx); err != nil || after != version {
+		return 0, err
+	}
 	n := 0
-	for _, p := range screen.Presets {
+	for _, p := range presets {
 		top, err := PresetTop(ctx, st, p, rows, trackScreenerTopN)
 		if err != nil {
 			return n, err
@@ -195,12 +204,24 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 				values = append(values, nil)
 			}
 		}
-		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
-			DedupKey: "screener:" + p.ID + ":" + date}, map[string]any{
+		payload, err := json.Marshal(map[string]any{
 			"preset": p.ID, "label": p.Label, "codes": codes, "sort": key, "values": values, "asOf": asOf,
-		}) {
+		})
+		if err != nil {
+			return n, err
+		}
+		_, inserted, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
+			DedupKey: "screener:" + p.ID + ":" + date, Payload: payload})
+		if err != nil {
+			return n, err // 不能标完成；已成功的预设下次按去重键跳过
+		}
+		if inserted {
 			n++
 		}
+	}
+	// 其他方案照常留档，缺数据的当日再试，跨日不补。
+	if len(presets) != len(screen.Presets) {
+		return n, nil
 	}
 	return n, st.SetSetting(ctx, settingTrackScreenerDone, date)
 }
@@ -243,6 +264,7 @@ type PresetBacktest struct {
 	Picked int `json:"picked"`
 	// Eligible 是候选股达到持股数 2 倍的调仓期数（与多因子回测页的样本判定同一规则，见 backtest.EligiblePeriods）。
 	Eligible int `json:"eligible"`
+	Days     int `json:"days,omitempty"`
 	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
 	Universe         int    `json:"universe"`
 	DataVersion      string `json:"dataVersion"`
@@ -294,14 +316,33 @@ func (b *PresetBacktest) Usable() (bool, string) {
 		return false, reason
 	case b.Picked == 0:
 		return false, "回测期内一只股票也没选出（全市场日线、估值或财报还不全），数据补齐后自动重算"
-	case b.Eligible < backtest.MFMinPeriods:
-		return false, "回测期 " + strconv.Itoa(b.Rebalances) + " 次调仓里只有 " + strconv.Itoa(b.Eligible) + " 次符合条件的股票够 " +
-			strconv.Itoa(trackScreenerTopN*backtest.MFUniverseMultiple) + " 只（持股数的 2 倍），不到 " + strconv.Itoa(backtest.MFMinPeriods) +
-			" 次，样本不够给出年化（数据补齐后每天自动重算）"
-	case !b.MatchesPreset():
+	}
+	if reason := backtest.MultiFactorSampleReason(trackScreenerTopN, b.Eligible, -1, b.Days); reason != "" {
+		return false, reason
+	}
+	if !b.MatchesPreset() {
 		return false, "回测与当前方案的选股口径不同，等待重算"
 	}
 	return true, ""
+}
+
+// 逐期名单和已存的预设摘要不用重新回测，按实际起止日从本地交易日历补天数。
+// 一次读多个预设时，相同区间只查一次。
+func (b *PresetBacktest) fillDays(ctx context.Context, st *store.Store, counts map[[2]string]int) error {
+	if b.Days != 0 || b.From == "" || b.To == "" || b.Eligible < backtest.MFMinPeriods {
+		return nil
+	}
+	key := [2]string{b.From, b.To}
+	if n, ok := counts[key]; ok {
+		b.Days = n
+		return nil
+	}
+	c, err := st.HS300TotalReturnRange(ctx, b.From, b.To)
+	if err == nil {
+		b.Days = c.Required
+		counts[key] = b.Days
+	}
+	return err
 }
 
 // PresetBacktestSpec 返回预设对应的多因子截面回测方案；不支持的预设（ETF）返回 false。
@@ -344,7 +385,7 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	if !out.matchesDataVersion(v) {
 		return &PresetBacktest{}, nil
 	}
-	return &out, nil
+	return &out, out.fillDays(ctx, st, map[[2]string]int{})
 }
 
 // presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
@@ -390,18 +431,25 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	bctx, cancel := context.WithTimeout(ctx, trackBacktestBudget)
 	defer cancel()
 	stats, err := st.StockStats(ctx)
-	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
+	if err != nil || stats.Last == "" {
 		return err
 	}
 	for _, p := range screen.Presets {
 		if p.Factor == "" {
 			continue
 		}
+		to, err := st.FormalMarketDay(bctx, MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID}), "")
+		if errors.Is(err, store.ErrMarketFilling) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		cached, err := CachedPresetBacktest(ctx, st, p.ID)
 		if err != nil {
 			return err
 		}
-		if presetBacktestFresh(cached, stats.Last, stats.WithBars, now) {
+		if presetBacktestFresh(cached, to, stats.WithBars, now) {
 			continue
 		}
 		// 在读取交易日历之前取版本，避免清理时正在计算的旧结果覆盖新版。
@@ -416,7 +464,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		to := stats.Last
+
 		day, _ := time.Parse(time.DateOnly, to)
 		from := day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly)
 		spec, _ := PresetBacktestSpec(p, from, to)
@@ -425,7 +473,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err == nil {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
 		}
-		if errors.Is(err, store.ErrMarketChanging) {
+		if errors.Is(err, store.ErrMarketChanging) || errors.Is(err, store.ErrMarketFilling) {
 			return nil
 		}
 		if err != nil {
@@ -444,7 +492,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		eligible, _ := backtest.EligiblePeriods(res)
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
-			Eligible: eligible,
+			Eligible: eligible, Days: len(res.Dates),
 			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, DataVersion: v, CalendarRevision: rev, Warnings: res.Warnings,
 			Note:       "按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。单边成本 10bp，卖出另收印花税 5bp，对照" + backtest.MultiFactorBenchmark,
 			ComputedAt: now.UTC().Format(time.RFC3339)}
@@ -511,6 +559,7 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 	if err != nil {
 		return nil, err
 	}
+	counts := map[[2]string]int{}
 	for _, p := range screen.Presets {
 		value := raw[prefix+p.ID]
 		if value == "" {
@@ -522,6 +571,9 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		} else if b.CalendarRevision == rev && !b.matchesDataVersion(v) {
 			out[p.ID] = &PresetBacktest{}
 		} else if b.CalendarRevision == rev {
+			if err := b.fillDays(ctx, st, counts); err != nil {
+				return nil, err
+			}
 			out[p.ID] = &b
 		}
 	}

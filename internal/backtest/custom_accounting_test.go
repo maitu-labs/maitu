@@ -218,7 +218,11 @@ func TestCustomExecutionAndMetrics(t *testing.T) {
 				}
 			}
 			check(CheckCustom(t.Context(), pts, s, CheckOptions{}))
-			mf := MultiFactorResult{Dates: r.Dates, Equity: r.Equity, Bench: r.BenchEquity}
+			mf := MultiFactorResult{Dates: r.Dates, Equity: r.Equity, Bench: r.BenchEquity, Spec: MultiFactorSpec{TopN: 10}}
+			// 全段达到样本门槛，单独检验样本外分段的年化边界。
+			for i := range MFMinPeriods {
+				mf.Rebalances = append(mf.Rebalances, MFRebalance{Exec: r.Dates[i*20], Universe: 20})
+			}
 			check(CheckMultiFactor(mf, mf, false, s.Split, CheckOptions{}))
 			rs := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 20, Factor: "roc", Frequency: "monthly", Top: 1, Weighting: "equal", Filter: "none", Split: s.Split}
 			check(CheckRotation(t.Context(), map[string][]CustomSeriesPoint{"510300": pts, "159915": pts}, rs, CheckOptions{}))

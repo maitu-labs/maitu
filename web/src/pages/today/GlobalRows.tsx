@@ -85,7 +85,8 @@ function GlobalList({ rows, palette }: { rows: HomeGlobalRow[]; palette: Market 
 
 function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
   const tipId = useId()
-  const reasons = row.reasons.slice(0, 2)
+  // 加密最多一条普通告警、两种合约信号和一条异动。每种信号都要能进自己的市场。
+  const reasons = row.kind === 'crypto' ? row.reasons : row.reasons.slice(0, 2)
   const more = row.reasons.length - reasons.length
   const tips = globalRowTips(row)
   const tone = globalToneClass(row.pct, palette)
@@ -105,8 +106,14 @@ function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
       </div>
       {price && <span className={`num mono ${tone}`} data-live-price={row.kind === 'us' ? row.price : undefined} data-live-sec={row.kind === 'us' ? `us:${row.code}` : undefined}>{price}</span>}
       {pct && <span className={`num mono ${tone}`}>{pct}</span>}
-      <div className="reasons">
-        {reasons.map((r) => <span key={r.kind + r.text} className={`tag ${globalReasonClass(r.tone, palette)}`}>{r.text}</span>)}
+      <div className="reasons" data-crypto-reasons={row.kind === 'crypto' || undefined}>
+        {reasons.map((r) => {
+          const target = row.kind === 'crypto' && globalRowHref(row, r)
+          const cls = `tag ${globalReasonClass(r.tone, palette)}`
+          return target
+            ? <a key={r.kind + r.text} className={`${cls} no-underline hover:underline`} data-market={r.venue || r.market || 'spot'} href={hashHref(target)} title={r.detail}>{r.text}</a>
+            : <span key={r.kind + r.text} className={cls}>{r.text}</span>
+        })}
         {/* “详情”悬停或聚焦看依据，点它和点这一行一样进对应页面。 */}
         <HoverTip tip={tips.map((line) => <span key={line} className="mt-tip-row">{line}</span>)} className="myday-more" focusable={false} tipId={tipId}>
           <a className="tag tag-muted no-underline" href={hashHref(href)} aria-describedby={tipId} aria-label={`${label} 详情`}>{more > 0 ? `+${more}` : '详情'}</a>

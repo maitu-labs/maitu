@@ -51,6 +51,8 @@ type homeGlobalReason struct {
 	Text   string `json:"text"`
 	Detail string `json:"detail,omitempty"` // 悬停里的依据：北京时间、来源、取数时间
 	Sev    int    `json:"sev"`              // 与 A 股同一档：2 需要看、3 马上看
+	Market string `json:"market,omitempty"` // 普通加密告警监控现货；复合规则可能跨市场
+	Venue  string `json:"venue,omitempty"`  // 该信号的首个触发交易所，可能和另一信号不同
 
 	days int // 财报：还有几天，排序用
 }
@@ -155,6 +157,9 @@ func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time, zoned bool) hom
 	body = strings.TrimPrefix(body, "复合告警：")
 	body, _, _ = strings.Cut(body, " · ")
 	text := "告警 "
+	if l.Kind == "crypto" {
+		text += "现货 "
+	}
 	if zoned {
 		text += "北京 "
 	}
@@ -162,7 +167,11 @@ func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time, zoned bool) hom
 	if body = strings.TrimSpace(body); body != "" {
 		text += " · " + clipRunes(body, 30)
 	}
-	return homeGlobalReason{Kind: "alert", Tone: "bad", Text: text, Detail: msg, Sev: 3}
+	reason := homeGlobalReason{Kind: "alert", Tone: "bad", Text: text, Detail: msg, Sev: 3}
+	if l.Kind == "crypto" {
+		reason.Market = "spot"
+	}
+	return reason
 }
 
 // ---- 美股 ----
@@ -400,7 +409,7 @@ func (s *Server) homeGlobalSignals(ctx context.Context, now time.Time, sym strin
 				continue
 			}
 			at[kind] = len(out)
-			out = append(out, homeGlobalReason{Kind: "signal", Tone: tone, Text: label + " · " + sig.Reasons[0], Detail: detail, Sev: 2})
+			out = append(out, homeGlobalReason{Kind: "signal", Tone: tone, Text: label + " · " + sig.Reasons[0], Detail: detail, Sev: 2, Venue: v})
 		}
 	}
 	return out, venue

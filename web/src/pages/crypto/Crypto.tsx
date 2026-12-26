@@ -748,7 +748,7 @@ export default function Crypto() {
         {liveOn && head.stale && !unavailable && <span className="tag tag-warn">报价已过期</span>}
         {unavailable && matchesChartSource(unavailable, meta, market, symbol) && <span className="tag tag-bad" title={unavailable.reason}>实时不可用</span>}
         {/* v7-W2：设告警从“…”里提到报价头，和 A 股看盘一样一步打开 */}
-        {symbol && <span className="crypto-qhead-act" title="设价格告警"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs max-[1366px]:gap-0 max-[1366px]:px-1.5 max-[1366px]:text-[0px]" /></span>}
+        {symbol && <span className="crypto-qhead-act" title="监控默认交易所的现货价格"><SetAlertButton label="设现货告警" target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs max-[1366px]:gap-0 max-[1366px]:px-1.5 max-[1366px]:text-[0px]" /></span>}
       </div>
 
       {/* 配置还没取到时先占好工具条的高度，取到后图表不往下跳 */}

@@ -115,28 +115,34 @@ func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time
 		return err
 	}
 	defer st.Close()
-	old, err := tx.PrepareContext(ctx, `SELECT kind FROM stock_list WHERE code=? AND COALESCE(last_date,0)>0`)
+	old, err := tx.PrepareContext(ctx, `SELECT kind,delisted FROM stock_list WHERE code=? AND COALESCE(last_date,0)>0`)
 	if err != nil {
 		return err
 	}
 	defer old.Close()
-	retyped := false
+	retyped, listingChanged := false, false
 	for _, x := range stocks {
 		kind := x.Kind
 		if kind == "" {
 			kind = ds.KindOf(x.Code)
 		}
 		var was string
-		if err := old.QueryRowContext(ctx, x.Code).Scan(&was); err != nil && err != sql.ErrNoRows {
+		var delisted bool
+		if err := old.QueryRowContext(ctx, x.Code).Scan(&was, &delisted); err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		retyped = retyped || (was != "" && was != kind)
+		listingChanged = listingChanged || (was != "" && delisted != x.Delisted)
 		if _, err := st.ExecContext(ctx, x.Code, kind, x.Delisted, ts(now)); err != nil {
 			return err
 		}
 	}
-	if retyped {
-		if err := advanceScreenerVersions(ctx, tx, 0); err != nil {
+	if retyped || listingChanged {
+		minDay := 0 // 证券类别变更影响全部历史截面，退市状态只影响近期。
+		if !retyped {
+			minDay = dateInt(time.Now().Format(time.DateOnly))
+		}
+		if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
 			return err
 		}
 	}

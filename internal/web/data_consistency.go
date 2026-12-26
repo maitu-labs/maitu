@@ -359,6 +359,7 @@ func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.Hea
 	from := now.In(ds.Shanghai).AddDate(0, 0, -40).Format(time.DateOnly)
 	var issues, oks []string
 	indexLags := false
+	expected := job.GlobalUSIndexExpected(ctx, s.store, now)
 	for _, pair := range []struct{ code, name string }{{"SPX", "标普500"}, {"NDX", "纳斯达克100"}} {
 		idx, _, err := s.store.IndexBars(ctx, "global:"+pair.code, from, "9999-12-31")
 		if err != nil {
@@ -368,7 +369,7 @@ func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.Hea
 		if err != nil {
 			return readFailure(d.Domain, d.Label, d.Group, err)
 		}
-		latest, issue, lags, ok := compareOverseas(pair.name, idx, us, job.GlobalIndexExpected(now))
+		latest, issue, lags, ok := compareOverseas(pair.name, idx, us, expected)
 		d.Latest = max(d.Latest, latest)
 		indexLags = indexLags || lags
 		switch {
@@ -393,7 +394,7 @@ func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.Hea
 }
 
 // compareOverseas 比较同一指数两个来源的最后一根日线：日期不同时说清谁落后，同一天收盘价差超过 0.3% 算不一致。
-// expected 是海外指数应有日期（job.GlobalIndexExpected）：美股收盘后（北京时间 05:00 前后）插件马上有新的一根，
+// expected 是海外指数应有日期（job.GlobalUSIndexExpected）：美股收盘后（北京时间 05:00 前后）插件马上有新的一根，
 // 海外指数要到 UTC 零点（北京时间 08:00）以后才该更新，这段时间海外指数已到应有日期就不算落后。
 // 两边最后一天不同时，再比较共同的最后一天收盘价。ok=false 且 issue 为空表示有一边没有数据、没法比。
 func compareOverseas(name string, idx []ds.IndexDailyBar, us []store.IntlBar, expected string) (latest, issue string, indexLags, ok bool) {

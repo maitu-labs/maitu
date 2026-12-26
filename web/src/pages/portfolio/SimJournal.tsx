@@ -4,32 +4,42 @@ import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from '
 import EChart from '../../EChart'
 import { cssVar } from '../../cssVar'
 import { useTheme } from '../../theme'
+import { useLatest } from '../../hooks/useLatest'
 import { ErrorState } from '../../ui/StateViews'
+import { SaleSummary } from './SaleSummary'
 
 const quickTags = ['按计划执行', '信号触发', '追高', '恐慌止损', '过早止盈']
 const splitTags = (value: string) => [...new Set(value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
 const amount = (value: number) => value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-export function SimReview({ accountId, order, onClose, onSaved }: { accountId: number; order: SimOrder; onClose: () => void; onSaved: () => void }) {
+export function SimReview({ accountId, order, name, journal, onClose, onSaved }: {
+  accountId: number; order: SimOrder; name: string; journal: JournalState; onClose: () => void; onSaved: () => void
+}) {
   const [tags, setTags] = useState(order.reviewTags?.replaceAll(',', '，') ?? '')
   const [note, setNote] = useState(order.reviewNote ?? '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const saveRequest = useLatest()
   const selected = splitTags(tags)
   const save = async () => {
+    const task = saveRequest.start()
     setSaving(true)
     setError('')
     try {
       await api.updateSimReview(accountId, order.id, { tags: selected, note })
+      // 切户后仍允许原委托保存完成，但不能再用旧账户的回调刷新新账户。
+      if (!task.current()) return
       onSaved()
       onClose()
     } catch (err) {
+      if (!task.current()) return
       setError((err as Error).message)
       setSaving(false)
     }
   }
 
-  return <div className="grid gap-2 min-w-56 max-w-80">
+  return <div className="grid gap-2 w-80 max-w-[calc(100vw-5rem)]">
+    <SaleSummary order={order} name={name} sale={journal.data?.sales?.[order.id]} loading={!journal.data && !journal.error} />
     <div className="flex flex-wrap gap-1">
       {quickTags.map(tag => <button key={tag} type="button" className={`btn ${selected.includes(tag) ? 'btn-primary' : 'btn-ghost'}`}
         disabled={saving} aria-pressed={selected.includes(tag)} onClick={() => setTags((selected.includes(tag) ? selected.filter(item => item !== tag) : [...selected, tag]).join('，'))}>{tag}</button>)}
@@ -41,29 +51,30 @@ export function SimReview({ accountId, order, onClose, onSaved }: { accountId: n
   </div>
 }
 
-export function SimJournalPanel({ accountId, orders }: { accountId: number; orders: SimOrder[] }) {
-  const [data, setData] = useState<SimJournalStats>()
-  const [error, setError] = useState('')
-  useTheme()
+export type JournalState = { data?: SimJournalStats; error?: string }
+
+/** 分组统计和逐笔卖出共用一次请求。换账户或重放时不沿用上一份统计。 */
+export function useSimJournal(accountId: number, orders: SimOrder[]): JournalState {
+  const [result, setResult] = useState<JournalState & { orders: SimOrder[]; accountId: number }>()
   useEffect(() => {
-    if (!orders.some(o => o.status === 'filled')) {
-      setData(undefined)
-      setError('')
-      return
-    }
+    if (!orders?.some(o => o.status === 'filled')) return
     let active = true
-    api.simJournal(accountId).then(result => {
-      if (active) { setData(result); setError('') }
-    }, (err: Error) => { if (active) setError(err.message) })
+    api.simJournal(accountId).then(data => {
+      if (active) setResult({ accountId, orders, data })
+    }, (err: Error) => { if (active) setResult({ accountId, orders, error: err.message }) })
     return () => { active = false }
   }, [accountId, orders])
+  return result?.accountId === accountId && result.orders === orders ? result : {}
+}
 
+export function SimJournalPanel({ data, error }: JournalState) {
+  useTheme()
   // v6 W5（方案 6.5）：“复盘”分段里行为统计只在有卖出成交后出现；没有卖出时整块不画（不留空卡片）。
   if (error) return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal"><div className="panel-head"><strong>行为复盘统计</strong></div><ErrorState error={error} /></section>
   if (!data || !hasSales(data)) return null
   return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
-    <div className="grid gap-4 px-4 pb-4">
+    <div className="grid grid-cols-1 gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
       <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>
       {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{

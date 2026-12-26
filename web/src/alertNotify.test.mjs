@@ -13,7 +13,7 @@ test('alert jumps: A shares and ETFs open the watch page, crypto opens its marke
   assert.equal(alertTargetHref('stock', '6005'), '')
   assert.equal(alertTargetHref('crypto', 'btc usdt'), '')
   assert.equal(alertJumpLabel('stock'), '去看盘')
-  assert.equal(alertJumpLabel('crypto'), '去行情')
+  assert.equal(alertJumpLabel('crypto'), '去现货')
 })
 
 test('alert trigger toast carries a jump button; live triggers also go to system notifications, refilled ones do not', () => {

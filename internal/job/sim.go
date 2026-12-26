@@ -125,11 +125,27 @@ func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	if len(orders) == 0 {
 		return sim.TradeJournal(sim.Input{}), nil
 	}
-	in, _, _, _, err := simInputs(ctx, st, hub, mkt, acc, orders, nil, now)
+	in, _, bench, cutoff, err := simInputs(ctx, st, hub, mkt, acc, orders, nil, now)
 	if err != nil {
 		return sim.JournalStats{}, err
 	}
-	return sim.TradeJournal(in), nil
+	stats := sim.TradeJournal(in)
+	if len(stats.Sales) == 0 {
+		return stats, nil
+	}
+	// 回放日历来自沪深300序列。不能把缺一条指数记录当作休市，另用本地市场日历核对。
+	cal, err := st.TradingCalendar(ctx, acc.Start, cutoff)
+	if err != nil {
+		return stats, nil // 日历不可用也保留已实现净额，前端单独提示缺少走势。
+	}
+	for _, order := range orders {
+		if sale, ok := stats.Sales[order.ID]; ok {
+			move := saleWindow(order.FillDate, in.Bars[order.Code], bench, cal, cutoff)
+			sale.Move = &move
+			stats.Sales[order.ID] = sale
+		}
+	}
+	return stats, nil
 }
 
 // LoadSim 回放账户，保存新产生的撮合结果，返回视图。extra 为额外需要最新价的证券（下单、调仓时用）。
