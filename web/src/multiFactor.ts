@@ -1,7 +1,8 @@
 // 多因子截面回测前端纯函数（node --test 见 c4Batch.test.mjs）。
 import { beijingDate } from './tdxView.ts'
 import type { MultiFactorSpec, MultiFactorSummary } from './api'
-import type { ScreenerFilter } from './screenerFilters'
+import { SCREENER_INIT, type ScreenerFilter } from './screenerFilters.ts'
+import { findPreset } from './screenerPresets.ts'
 import { cleanScreen, screenConditionCount, screenFromScreenerFilter } from './multiFactorScreen.ts'
 import { pageHref } from './navigationModel.ts'
 
@@ -86,12 +87,35 @@ export function replayPrefill(spec: Partial<MultiFactorSpec> | undefined): Parti
   return prefill?.weights ? prefill : undefined
 }
 
+// 内置卡片来自 PresetBacktestSpec。原始 weights 序列化为 null，校验后是 {}。
+// 只有显式 presetId 才走这条路，旧方案即使条件相同也继续按自己的权重打分。
+function originalPreset(obj: Record<string, unknown>): MultiFactorSpec | undefined {
+  const preset = typeof obj.presetId === 'string' && findPreset(obj.presetId)
+  if (!preset || preset.noBacktest) return
+  const { from, to, weights, screen } = obj
+  const date = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+    Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
+  if (!date(from) || !date(to) || from > to || obj.rebalance !== 'monthly' || obj.topN !== 10 ||
+      obj.weighting !== 'equal' || obj.excludeST !== false || obj.minAvgAmount !== 0 || obj.maxPerIndustry !== 0 ||
+      obj.costBps !== 10 || obj.stampDutyBps !== 5) return
+  if (weights !== null && (typeof weights !== 'object' || Array.isArray(weights) || Object.keys(weights).length)) return
+  const expected = { kind: 'stock' as const, ...screenFromScreenerFilter({ ...SCREENER_INIT, ...preset.patch }) }
+  if (!screen || typeof screen !== 'object' || Object.keys(screen).length !== Object.keys(expected).length ||
+      Object.entries(expected).some(([k, v]) => (screen as Record<string, unknown>)[k] !== v)) return
+  return {
+    presetId: preset.id, screen: expected, weights: {}, from, to, rebalance: obj.rebalance, topN: obj.topN,
+    weighting: obj.weighting, excludeST: obj.excludeST, minAvgAmount: obj.minAvgAmount,
+    maxPerIndustry: obj.maxPerIndustry, costBps: obj.costBps, stampDutyBps: obj.stampDutyBps,
+  }
+}
+
 // 解析 URL 中的预填参数：只接受已知字段与合法取值，其余丢弃。
 export function parsePrefill(raw: string | null | undefined): Partial<MultiFactorSpec> | undefined {
   if (!raw) return undefined
   let obj: Record<string, unknown> | null
   try { obj = JSON.parse(raw) } catch { return undefined }
   if (!obj || typeof obj !== 'object') return undefined
+  if ('presetId' in obj) return originalPreset(obj)
   const out: Record<string, unknown> = {}
   if (obj.weights) {
     const w = cleanWeights(obj.weights as Record<string, number>)
