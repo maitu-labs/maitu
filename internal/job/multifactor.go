@@ -166,7 +166,7 @@ func (r *Runner) multiFactorBacktestCalendar(ctx context.Context, spec backtest.
 	if err != nil {
 		return nil, nil, err
 	}
-	full, err := r.store.FullMarketDay(ctx)
+	full, err := FormalMarketDay(ctx, r.store)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -281,7 +281,7 @@ func (r *Runner) mfTarget(ctx context.Context, spec backtest.MultiFactorSpec, no
 		return strategyTarget{}, nil, 0, errors.New("本地还没有已收盘的交易日")
 	}
 	// 要下单的不退回上一天：当天日线不够数时直接说明，免得按只到了几只的截面换仓。
-	if full, err := r.store.FullMarketDay(ctx); err != nil {
+	if full, err := FormalMarketDay(ctx, r.store); err != nil {
 		return strategyTarget{}, nil, 0, err
 	} else if full != "" && full < date {
 		return strategyTarget{}, nil, 0, fmt.Errorf("%s 的全市场日线还没同步完（完整的到 %s），同步做完后再试", date, full)

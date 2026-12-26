@@ -414,6 +414,14 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "全市场日线还没同步完（有日线的股票 "+strconv.Itoa(stats.WithBars)+" 只），暂时不能回测")
 		return
 	}
+	if _, err := job.FormalMarketDay(r.Context(), s.store); err != nil {
+		if errors.Is(err, job.ErrMarketFilling) {
+			writeErr(w, http.StatusConflict, err.Error())
+		} else {
+			writeInternal(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
 	spec, ranking, code, msg := sbtSpec(req, stats.Last)
 	if code != 0 {
 		writeErr(w, code, msg)

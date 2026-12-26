@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"reflect"
 	"strconv"
@@ -82,7 +83,7 @@ const (
 	settingTrackScreenerDone = "track.screener_done" // 最近一次记录选股预设的交易日
 	settingTrackBacktestPre  = "track.backtest."     // + kind + "." + subject：缓存的回测摘要（JSON）
 	trackScreenerTopN        = 10                    // 每个预设每天留档的前 N 只
-	trackScreenerMinUniverse = 1000                  // 当日有行情的股票少于这么多时不记（全市场日线还没同步完）
+	trackScreenerMinUniverse = 1000                  // 快照中当天的股票行数下限
 	trackBacktestYears       = 3                     // 预设回测区间（年）
 	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
 	trackTickEvery           = 15 * time.Minute
@@ -153,8 +154,11 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
 		return 0, err
 	}
-	stats, err := st.StockStats(ctx)
-	if err != nil || stats.Last < date {
+	full, err := FormalMarketDay(ctx, st)
+	if errors.Is(err, ErrMarketFilling) {
+		return 0, nil
+	}
+	if err != nil || full < date {
 		return 0, err // 全市场日线还没到当天
 	}
 	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
@@ -164,13 +168,17 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if asOf != date {
 		return 0, nil
 	}
-	fresh := 0
+	// 所有股票预设都筛市值。日线先到、估值还在写的时候不能把空名单当作当天最终结果。
+	fresh, valued := 0, 0
 	for _, r := range rows {
-		if r.Kind == "stock" && r.Date == date {
+		if r.Kind == ds.KindStock && r.Date == date && !ds.IsBeijingShare(r.Code) {
 			fresh++
+			if r.TotalMV != nil {
+				valued++
+			}
 		}
 	}
-	if fresh < trackScreenerMinUniverse {
+	if fresh < trackScreenerMinUniverse || float64(valued) < store.StockCoverageOK*float64(fresh) {
 		return 0, nil
 	}
 	n := 0
@@ -193,10 +201,18 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 				values = append(values, nil)
 			}
 		}
-		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
-			DedupKey: "screener:" + p.ID + ":" + date}, map[string]any{
+		payload, err := json.Marshal(map[string]any{
 			"preset": p.ID, "label": p.Label, "codes": codes, "sort": key, "values": values, "asOf": asOf,
-		}) {
+		})
+		if err != nil {
+			return n, err
+		}
+		_, inserted, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
+			DedupKey: "screener:" + p.ID + ":" + date, Payload: payload})
+		if err != nil {
+			return n, err // 不能标完成；已成功的预设下次按去重键跳过
+		}
+		if inserted {
 			n++
 		}
 	}
@@ -375,8 +391,15 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	ctx, _ = store.WithBackgroundScan(ctx)
 	bctx, cancel := context.WithTimeout(ctx, trackBacktestBudget)
 	defer cancel()
+	full, err := FormalMarketDay(ctx, st)
+	if errors.Is(err, ErrMarketFilling) {
+		return nil
+	}
+	if err != nil || full == "" {
+		return err
+	}
 	stats, err := st.StockStats(ctx)
-	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
+	if err != nil || stats.Last == "" {
 		return err
 	}
 	for _, p := range screen.Presets {
@@ -409,6 +432,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
 		}
 		if err != nil {
+			if errors.Is(err, ErrMarketFilling) {
+				return nil
+			}
 			if ctx.Err() != nil {
 				return err // 服务关停：下次启动接着算
 			}

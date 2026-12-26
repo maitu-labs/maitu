@@ -20,6 +20,7 @@ import (
 // screenerCache 的互斥锁只保护缓存字段读写；构建经 singleflight 合并，不再持锁扫库。
 type screenerCache struct {
 	mu      sync.Mutex
+	version string
 	asOf    string
 	builtAt time.Time
 	rows    []store.ScreenerRow
@@ -329,15 +330,21 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 	began := time.Now()
 	c := &s.screenerCache
 	c.mu.Lock()
-	if !refresh && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
+	gen := c.gen
+	c.mu.Unlock()
+	version, err := s.store.AnalyticsVersion(ctx)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	c.mu.Lock()
+	if !refresh && c.gen == gen && c.version == version && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
 		rows, asOf := c.rows, c.asOf
 		c.mu.Unlock()
 		return rows, asOf, time.Since(began).Milliseconds(), nil
 	}
-	gen := c.gen
 	c.mu.Unlock()
 	// refresh 请求不搭非 refresh 的在途构建；代际拼进 key，失效后的新请求不会复用旧构建。
-	key := strconv.FormatUint(gen, 10)
+	key := strconv.FormatUint(gen, 10) + "|" + version
 	if refresh {
 		key += "|refresh"
 	}
@@ -348,6 +355,7 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 		}
 		c.mu.Lock()
 		if c.gen == gen {
+			c.version = version
 			c.rows, c.asOf, c.builtAt = rows, asOf, time.Now()
 		}
 		c.mu.Unlock()

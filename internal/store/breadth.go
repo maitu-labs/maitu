@@ -115,32 +115,38 @@ func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time
 		return err
 	}
 	defer st.Close()
-	old, err := tx.PrepareContext(ctx, `SELECT kind FROM stock_list WHERE code=? AND COALESCE(last_date,0)>0`)
+	old, err := tx.PrepareContext(ctx, `SELECT kind,delisted FROM stock_list WHERE code=? AND COALESCE(last_date,0)>0`)
 	if err != nil {
 		return err
 	}
 	defer old.Close()
-	retyped := false
+	retyped, listingChanged := false, false
 	for _, x := range stocks {
 		kind := x.Kind
 		if kind == "" {
 			kind = ds.KindOf(x.Code)
 		}
 		var was string
-		if err := old.QueryRowContext(ctx, x.Code).Scan(&was); err != nil && err != sql.ErrNoRows {
+		var delisted bool
+		if err := old.QueryRowContext(ctx, x.Code).Scan(&was, &delisted); err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		retyped = retyped || (was != "" && was != kind)
+		listingChanged = listingChanged || (was != "" && delisted != x.Delisted)
 		if _, err := st.ExecContext(ctx, x.Code, kind, x.Delisted, ts(now)); err != nil {
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil || !retyped {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
-	// 有日线的证券改了股票 / 基金类别：历史上每一天的股票池都跟着变，按历史行情版本存着的逐期筛选结果
-	// （preset_screen.go）和算好的回测要作废，当作改了一次历史行情
-	return s.bumpScreenerDataVersion(ctx, 0)
+	if retyped { // 股票 / 基金类别变了，历史上每一天的股票池都跟着变。
+		return s.bumpScreenerDataVersion(ctx, 0)
+	}
+	if listingChanged { // 仅退市状态变了：最新截面要重建，历史截面仍包含后来退市的证券。
+		return s.bumpScreenerDataVersion(ctx, dateInt(time.Now().Format(time.DateOnly)))
+	}
+	return nil
 }
 
 // StocksListedSince 返回 since 起写入过的在市证券：since 取最近一次成功取清单的时间时，就是那份清单
