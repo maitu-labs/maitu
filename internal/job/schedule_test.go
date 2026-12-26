@@ -1058,3 +1058,42 @@ func TestSchedulerPartialAndPushShareRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestGlobalIndexDueOnUSShortSession(t *testing.T) {
+	clock := at("2026-11-28", "01:59")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	st := s.runner.store
+	m := &USMarket{st: st}
+	// 美东 11 月 27 日 13:00（北京次日 02:00）提前收盘。感恩节当天不开市。
+	for _, tc := range []struct{ hm, closed, due string }{
+		{"01:59", "2026-11-25", "2026-11-25"},
+		{"02:00", "2026-11-27", "2026-11-25"},
+		{"08:00", "2026-11-27", "2026-11-27"},
+	} {
+		now := at("2026-11-28", tc.hm)
+		closed, _, ok := m.LastSession(ctx, now)
+		if got := GlobalUSIndexExpected(ctx, st, now); !ok || closed != tc.closed || got != tc.due {
+			t.Fatalf("%s 最近收盘 %s，应有 %s", tc.hm, closed, got)
+		}
+	}
+}
+
+func TestGlobalIndicesSkipChristmas(t *testing.T) {
+	clock := at("2026-12-26", "10:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	if err := s.runner.store.UpsertIndexBars(ctx, "global:SPX", "fixture", []ds.IndexDailyBar{{Date: "2026-12-24", Close: 7000}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.firstGlobals = func(context.Context) error { calls++; return nil }
+	s.tickGlobalIndices(ctx, clock)
+	if calls != 0 {
+		t.Fatal("圣诞节不应要求标普 500 补日线")
+	}
+	s.tickGlobalIndices(ctx, at("2026-12-29", "10:00"))
+	if calls != 1 {
+		t.Fatal("下个交易日缺日线仍应补")
+	}
+}

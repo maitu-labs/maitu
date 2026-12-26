@@ -124,17 +124,20 @@ func (r *Runner) computeMultiFactor(ctx context.Context, spec backtest.MultiFact
 				r.mfResults.computed()
 			}
 			// 回测是逐期读库的：算的过程中行情、财报或清单变了，前几期和后几期用的就不是同一份数据。
-			// 算完再核对一次版本，变了重算一遍；又变了就把这份结果交出去，但不存
+			// 算完再核对一次版本，变了重算一遍；再次变化时拒绝发布混用两个版本的结果
 			after, still := r.multiFactorResultKey(ctx, spec)
-			if after == key {
+			if after != "" && after == key {
 				// 名额还没放手就存好：排在后面的同参请求轮到时一定看得到
 				if cacheable && still {
 					r.mfResults.put(key, out)
 				}
 				return nil
 			}
-			if attempt > 0 {
-				return nil
+			if attempt > 0 || after == "" {
+				if ctx.Err() != nil {
+					return context.Cause(ctx)
+				}
+				return store.ErrMarketChanging
 			}
 			key, cacheable = after, still
 		}
@@ -166,7 +169,7 @@ func (r *Runner) multiFactorBacktestCalendar(ctx context.Context, spec backtest.
 	if err != nil {
 		return nil, nil, err
 	}
-	full, err := r.store.FullMarketDay(ctx)
+	full, err := BacktestMarketDay(ctx, r.store, spec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -281,10 +284,8 @@ func (r *Runner) mfTarget(ctx context.Context, spec backtest.MultiFactorSpec, no
 		return strategyTarget{}, nil, 0, errors.New("本地还没有已收盘的交易日")
 	}
 	// 要下单的不退回上一天：当天日线不够数时直接说明，免得按只到了几只的截面换仓。
-	if full, err := r.store.FullMarketDay(ctx); err != nil {
+	if _, err := r.store.FormalMarketDay(ctx, MarketNeeds(spec), date); err != nil {
 		return strategyTarget{}, nil, 0, err
-	} else if full != "" && full < date {
-		return strategyTarget{}, nil, 0, fmt.Errorf("%s 的全市场日线还没同步完（完整的到 %s），同步做完后再试", date, full)
 	}
 	// 与回测同一入口：方案带选股筛选条件时，按最新截面同口径过滤股票池
 	cross, err := backtest.MultiFactorCross(ctx, r.store.MultiFactorSource(date, date), spec, date)

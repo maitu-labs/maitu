@@ -10,6 +10,7 @@ import (
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
 )
 
 func mfCacheSpec(days []string) backtest.MultiFactorSpec {
@@ -253,7 +254,7 @@ func TestMultiFactorSkipsCacheWhileJobWrites(t *testing.T) {
 	}
 }
 
-// 算的过程中数据变了：重算一遍再存；又变了就只返回、不存。依赖当前名单的方案不存结果，但同样要核对、重算。
+// 算的过程中数据变了：重算一遍再存；又变了就拒绝发布。依赖当前名单的方案不存结果，但同样要核对、重算。
 func TestMultiFactorRecomputesWhenDataChanges(t *testing.T) {
 	r, days, _ := multiFactorFixture(t)
 	ctx := t.Context()
@@ -278,7 +279,9 @@ func TestMultiFactorRecomputesWhenDataChanges(t *testing.T) {
 	runs, changes = 0, 99
 	other := spec
 	other.TopN = 4
-	mfCacheRun(t, r, ctx, other)
+	if _, err := r.RunMultiFactorBacktest(ctx, other); !errors.Is(err, store.ErrMarketChanging) {
+		t.Fatalf("连续变化仍返回成功：%v", err)
+	}
 	if runs != 2 {
 		t.Fatalf("一直在变时最多算两遍：算了 %d 遍", runs)
 	}

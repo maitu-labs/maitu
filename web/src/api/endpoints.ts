@@ -159,7 +159,7 @@ import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudS
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
 import type { RiskSettings, SecurityReadbar } from './types' // K 线读盘与风险地图
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
-import type { HomeBundle } from './types' // v4 P8
+import type { HomeBundle, OvernightContext } from './types'
 import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
 
 export class ApiError extends Error {
@@ -387,7 +387,7 @@ export const api = {
   startCrossCheck: (codes: string[]) => request<JobStatus>('POST', '/api/jobs/crosscheck', { codes }),
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
-  searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
+  searchSecurities: (q: string, signal?: AbortSignal, palette = false) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}${palette ? '&palette=1' : ''}`, undefined, signal),
   /** 方案 M1：美股类别（us）的状态；插件未接入时返回“还没有安装美股插件”。 */
   securityUS: (code: string, signal?: AbortSignal) => request<USSecurityStatus>('GET', `/api/securities/us/${encodeURIComponent(code)}`, undefined, signal),
   // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
@@ -409,7 +409,7 @@ export const api = {
   compositeAlerts: () => requestList<CompositeAlert>('/api/alerts/composite'),
   saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
   deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),
-  eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; syncAvailable?: boolean; items: CalendarEvent[] }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
+  eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; syncAvailable?: boolean; items: CalendarEvent[]; checks: import('./types').EventChecks }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
   /** V15：只看指定持仓的公司事件（不含预测市场），codes 为空时返回空列表。 */
   holdingEvents: (codes: string[], signal?: AbortSignal) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`, undefined, signal),
   syncCorporateEvents: (scope: 'watchlist' | 'market', kinds?: string[]) => request<EventSyncReport>('POST', '/api/events/sync', { scope, ...(kinds?.length ? { kinds } : {}) }),
@@ -520,7 +520,7 @@ export const api = {
   simProposals: (id: number) => requestList<SimProposal>(`/api/sim/accounts/${id}/proposals`),
   approveSimProposal: (id: number, proposal: number) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/approve`, {}),
   dismissSimProposal: (id: number, proposal: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/dismiss`, {}),
-  simAttribution: (id: number) => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution`),
+  simAttribution: (id: number, from = '') => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution${from ? `?from=${encodeURIComponent(from)}` : ''}`),
   simJournal: (id: number) => request<SimJournalStats>('GET', `/api/sim/accounts/${id}/journal-stats`),
   updateSimReview: (id: number, orderId: number, review: { tags: string[]; note: string }) => request<void>('PATCH', `/api/sim/accounts/${id}/orders/${orderId}/review`, review),
   placeSimOrders: (id: number, source: string, orders: SimOrderInput[]) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/orders`, { source, orders }),
@@ -664,6 +664,7 @@ export const api = {
   screenerBacktest: (id: string, signal?: AbortSignal) => request<ScreenerBacktestJob>('GET', `/api/screener/backtest/${encodeURIComponent(id)}`, undefined, signal),
   // ---- v4 P8：首页首屏一次取齐；仓位卡只要近 60 个交易日 ----
   homeBundle: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle', undefined, signal),
+  overnightContext: (recent: boolean, signal?: AbortSignal) => request<OvernightContext>('GET', recent ? '/api/home/overnight-context?recent=1' : '/api/home/overnight-context', undefined, signal),
   homeBundleLower: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle?part=lower', undefined, signal),
   overviewRecent: (days = 60) => request<Overview>('GET', `/api/overview?recent=${days}`),
   // ---- v4 P14：上手清单（服务端进度、自动打勾）、“新功能”已读版本、粘贴代码加自选的预览 ----

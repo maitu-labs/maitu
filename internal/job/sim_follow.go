@@ -206,7 +206,7 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 		rule = def.Custom
 	}
 	def.SpecVersion = registry.SpecVersion(def.Kind, hash, registry.Uses(def.Kind, rule), home.Version())
-	if def.Check, err = strategyCheckStatus(ctx, st, def); err != nil {
+	if def.Check, err = strategyCheckStatus(ctx, st, def, now); err != nil {
 		return StrategyDef{}, err
 	}
 	return def, nil
@@ -214,7 +214,7 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 
 // strategyCheckStatus 读当前版本的体检结论（strategy_stat.check_json，W4a 写入）。温度计不做体检（附录 C：unsupported 不拦自动模拟）；
 // 用了外部插件的条件择时也不能体检，按“未体检”处理。v7-W5b：多因子有了 3 项体检（随策略库卡片摘要在后台算），和规则策略一样读结论。
-func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) (string, error) {
+func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef, now time.Time) (string, error) {
 	if def.Kind == registry.KindThermo {
 		return CheckUnsupported, nil
 	}
@@ -223,14 +223,36 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) 
 		return "", err
 	}
 	s := stats[def.Key]
-	if s.Outdated {
+	if s.Outdated || s.CheckStale {
 		return CheckUpdating, nil
 	}
 	if len(s.Check) > 0 && string(s.Check) != "null" {
 		var c struct {
-			Status string `json:"status"`
+			Status     string `json:"status"`
+			ComputedAt string `json:"computedAt"`
 		}
 		if json.Unmarshal(s.Check, &c) == nil {
+			if def.Kind == registry.KindMultiFactor {
+				at, err := time.Parse(time.RFC3339, c.ComputedAt)
+				if err != nil {
+					return CheckUpdating, nil
+				}
+				today := now.In(ds.Shanghai)
+				checked := at.In(ds.Shanghai).Format(time.DateOnly)
+				cal, err := st.TradingCalendar(ctx, checked, today.Format(time.DateOnly))
+				if err != nil {
+					return "", err
+				}
+				open := 0
+				for d := today; d.Format(time.DateOnly) > checked; d = d.AddDate(0, 0, -1) {
+					if cal.Open(d) {
+						open++
+						if open > 10 {
+							return CheckUpdating, nil
+						}
+					}
+				}
+			}
 			switch c.Status {
 			case CheckPass, CheckCaution, CheckFail:
 				return c.Status, nil
@@ -248,6 +270,9 @@ func AutoSimBlock(def StrategyDef) string {
 	case def.Kind == registry.KindThermo:
 		return ""
 	case def.Check == CheckUpdating:
+		if def.Kind == registry.KindMultiFactor {
+			return "数据有更正或体检已过期，正在重算"
+		}
 		return StrategyUpdatingText
 	case def.Check == CheckFail:
 		return "这条策略体检未通过，不能无人值守地自动下单"
@@ -559,6 +584,11 @@ func (p *RebalancePlan) missingQuotes(latest string) string {
 // ---------- 收盘跟随 ----------
 
 func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
+	r.evaluateSimAccounts(ctx, now, false)
+}
+
+// 例行收盘评估全部绑定。补齐数据和启动补评只处理当天被拦下的同一版本策略。
+func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnly bool) {
 	local := now.In(ds.Shanghai)
 	day := local.Format(time.DateOnly)
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday || day != ds.LatestFinalDate(now) {
@@ -613,6 +643,10 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			var held, waiting bool // held：有还没补评估的拦截记录；waiting：这次仍不评估
 			if err == nil {
 				hold, held, err = loadFollowHold(ctx, r.store, def.Key, def.SpecVersion)
+			}
+			if heldOnly && err == nil && (!held || hold.Date != day) {
+				done[b.StrategyKey] = ev
+				continue
 			}
 			if err == nil {
 				ev.def, ev.decision = def, true
@@ -730,6 +764,16 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 	plan, err := r.planTarget(ctx, b.AccountID, t, StrategyRef{Key: b.StrategyKey, Name: def.Name, AllocPct: b.AllocPct}, now)
 	if err != nil {
 		return err
+	}
+	if b.Mode == store.SimFollowAuto && def.Kind == registry.KindMultiFactor {
+		current, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+		if err != nil {
+			return err
+		}
+		def.Check = current.Check
+		if current.SpecVersion != def.SpecVersion {
+			def.Check = CheckUpdating
+		}
 	}
 	if proposal.ID == 0 || (refresh && !sameSimProposal(plan, proposal)) {
 		encoded, err := json.Marshal(plan)

@@ -211,6 +211,7 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 		rep.Kinds = append(rep.Kinds, kr)
 	}
 	rep.Finished = e.now()
+	e.recordCheck(ctx, rep, filter, windows)
 	if failed == len(kinds) {
 		return rep, errors.New("全部事件子源同步失败")
 	}

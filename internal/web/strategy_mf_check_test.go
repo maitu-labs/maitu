@@ -236,3 +236,38 @@ func TestAutoStrategyRequeuesAfterBusy(t *testing.T) {
 	}
 	t.Fatal("首次排队超时后没有自动补齐体检")
 }
+
+func TestMultiFactorSameDayCorrection(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	spec := backtest.MultiFactorSpec{From: seedStatCheckMarket(t, st), Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "同日补数", Spec: spec}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := job.MultiFactorKey(saved.ID)
+	it, _, _, err := srv.findStrategy(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.computeStrategyStat(ctx, strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: date, kind: "multifactor"})
+	if !srv.strategyStatFresh(ctx, key, date) {
+		t.Fatal("数据未变时应复用")
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600100": {{Date: date, Close: 999, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if srv.strategyStatFresh(ctx, key, date) {
+		t.Error("同日更正后仍复用摘要")
+	}
+	if def, err := srv.runner.ResolveStrategy(ctx, key, time.Now()); err != nil || def.Check != job.CheckUpdating {
+		t.Errorf("自动模拟仍信任旧体检 %q %v", def.Check, err)
+	}
+	if rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local"); rec.Code != http.StatusAccepted {
+		t.Errorf("同日更正后应排队，得到 %d", rec.Code)
+	}
+}

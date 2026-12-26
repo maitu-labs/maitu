@@ -551,6 +551,10 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			if st.SpecVersion != def.SpecVersion || string(st.Backtest) == "null" || json.Unmarshal(st.Backtest, &bt) != nil {
 				continue
 			}
+			if st.Stale {
+				row.Backtest.Note = "行情已更新，打开策略库后会重新计算"
+				break
+			}
 			if !bt.Available || bt.CAGR == nil || bt.BenchCAGR == nil {
 				row.Backtest.Note = "历史数据不够，算不出回测"
 				if bt.Reason != "" {

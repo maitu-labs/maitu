@@ -173,6 +173,7 @@ func TestS3aFollowProposalKeepsUnrelatedHoldings(t *testing.T) {
 func TestS3aMultiFactorOnlyTradesOwnedAndPicks(t *testing.T) {
 	r, days, now := multiFactorFixture(t)
 	ctx := t.Context()
+	completeMFDay(t, r, days[len(days)-1])
 	key := MultiFactorKey(1)
 	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "mf", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
 	if err != nil {

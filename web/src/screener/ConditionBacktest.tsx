@@ -143,7 +143,10 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
   const retry = <button type="button" className="btn btn-ghost h-6 px-1.5 text-xs" disabled={!ready} onClick={start}><RotateCw className="h-3 w-3" />重试</button>
   let body: ReactNode
   if (disabledReason) {
-    body = <span className="text-[var(--ink-3)]">{disabledReason}</span>
+    body = <>
+      <button type="button" className="btn h-6 px-2 text-xs" disabled>回测这组条件</button>
+      <span className="text-[var(--ink-3)]">{disabledReason}</span>
+    </>
   } else if (benchmark && deferred) {
     body = <span role="status">{benchmark}，补齐后自动回测</span>
   } else if (view.k === 'error') {

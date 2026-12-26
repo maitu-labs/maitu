@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowRight, Bot, Clock, Search, X } from 'lucide-react'
 import { api, type AlertTarget, type CryptoSymbolItem, type SecurityHit, type StrategyIndex } from './api'
 import { paletteStrategyCache } from './paletteStrategyCache'
@@ -7,7 +7,7 @@ import { cryptoHash, readPaletteVisits, rememberPaletteVisit, type PaletteVisit 
 import { resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, palettePageEntries,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, rankPaletteSecurities, matchScore, nextPaletteMarket, normalizeQuery, palettePageEntries,
   pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, securityTag, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
   type PalettePage, type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
@@ -97,11 +97,11 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (!targetCode) return
     const request = new AbortController()
     api.searchSecurities(targetCode, request.signal).then(({ items }) => {
-      const hit = (items ?? []).find((item) => item.code === targetCode)
+      const hit = (items ?? []).find((item) => item.code === targetCode && item.kind === target?.kind)
       if (hit?.name && !request.signal.aborted) setTarget((t) => (t && t.code === targetCode ? { ...t, name: hit.name } : t))
     }, () => {})
     return () => request.abort()
-  }, [targetCode])
+  }, [targetCode, target?.kind])
   const [activeKey, setActiveKey] = useState('')
   const config = useAIConfigState()
   const confirm = useConfirm()
@@ -153,7 +153,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (!securityQuery) return
     const request = new AbortController()
     const timer = window.setTimeout(() => {
-      api.searchSecurities(securityQuery, request.signal).then(({ items }) => {
+      api.searchSecurities(securityQuery, request.signal, /^\d{1,6}$/.test(securityQuery)).then(({ items }) => {
         if (!request.signal.aborted) setMatches({ term: securityQuery, hits: items ?? [] })
       }, () => { if (!request.signal.aborted) setMatches({ term: securityQuery, hits: [] }) })
     }, 150)
@@ -221,7 +221,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (securityQuery) {
       const local = matches.term === securityQuery ? matches.hits : []
       const has = (...values: (string | undefined)[]) => values.some(value => value && normalizeQuery(value).includes(securityQuery))
-      const securitiesByKind = filterByMarket([
+      const filtered = filterByMarket([
         ...indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
         ...symbols.flatMap(code => {
           const name = coinName(code)
@@ -230,7 +230,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         ...local,
         ...(usInstalled && usMatches.term === securityQuery ? usMatches.hits.slice(0, 6) : []),
       ], activeMarket)
-      securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
+      const securitiesByKind = rankPaletteSecurities(filtered, securityQuery, activeMarket === 'cn' ? 'stock' : target?.kind ?? 'stock')
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
         key: `security:${sec.kind}:${sec.code}`, section: '证券', title: targetLabel(sec), tag: securityTag(sec), detail: kinds[sec.kind] ?? sec.kind, sec: { kind: sec.kind, code: sec.code },
         effect: { type: 'href', href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec) },
@@ -341,8 +341,21 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         break
     }
   }
+  // 输入六位代码后立即回车时，本地搜索可能还在防抖。只等本次代码的结果，不执行临时占首位的其他动作。
+  const waiting = useRef('')
+  const openExact = useEffectEvent(() => {
+    const hit = commands.find(item => item.sec?.code === securityQuery)
+    if (hit) select(hit)
+  })
+  useEffect(() => {
+    if (waiting.current && waiting.current === matches.term && matches.term === securityQuery) {
+      waiting.current = ''
+      openExact()
+    }
+  }, [matches, securityQuery])
   const keyboard = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.nativeEvent.isComposing) return
+    waiting.current = ''
     if (event.key === 'Tab') {
       event.preventDefault()
       // v5 W2：搜索框里按 Tab 切换证券的市场过滤（Shift+Tab 反向）；只有 A 股时 Tab 在搜索框与关闭按钮之间切换。
@@ -361,6 +374,11 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       const next = (active + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length
       setActiveKey(commands[next].key)
     }
+    if (event.key === 'Enter' && !activeKey && /^\d{6}$/.test(securityQuery) && matches.term !== securityQuery && (activeMarket === 'all' || activeMarket === 'cn')) {
+      event.preventDefault()
+      waiting.current = securityQuery
+      return
+    }
     if (event.key === 'Enter' && commands[active]) {
       event.preventDefault()
       select(commands[active])
@@ -374,7 +392,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     <div className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3">
       <Search aria-hidden className="h-4 w-4 shrink-0 text-[var(--ink-2)]" />
       <input ref={input} value={query} role="combobox" aria-label="搜索证券、动作、页面、设置项，或问 AI" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeID}
-        onChange={event => { setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、名称、拼音、动作、页面、设置项，或输入“问 AI …”"
+        onChange={event => { waiting.current = ''; setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、名称、拼音、动作、页面、设置项，或输入“问 AI …”"
         className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
       <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>
@@ -382,7 +400,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       <div className="palette-markets" role="group" aria-label="证券市场过滤（Tab 切换）">
         {markets.map((key) => (
           <button key={key} type="button" className="palette-chip" aria-pressed={activeMarket === key} tabIndex={-1}
-            onMouseDown={event => event.preventDefault()} onClick={() => { setMarket(key); setActiveKey(''); input.current?.focus() }}>
+            onMouseDown={event => event.preventDefault()} onClick={() => { waiting.current = ''; setMarket(key); setActiveKey(''); input.current?.focus() }}>
             {PALETTE_MARKET_LABEL[key]}
           </button>
         ))}
