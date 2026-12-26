@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleHelp, RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../../api'
-import type { AIInsight, HomeMarket } from '../../api/types'
+import type { AIInsight, HomeMarket, MyDayHoldings } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
@@ -19,7 +19,7 @@ import { TODAY_BRIEF_KIND, briefClock, briefConflicts } from './todayModel'
  * v9 L13-A（v7 终审 P2-3）：市场带每来一轮新扫描（market.asOf 变）就重取一次，规则摘要因此和旁边的格子是同一份数据；
  * 写明数据时刻；方向和格子相反时（重取还没回来的那一下）先写市场带的一句话，同一屏不出现两个说法。
  */
-export function TodayBrief({ initial, phaseTitle, fallback, note, market, today = '' }: {
+export function TodayBrief({ initial, phaseTitle, fallback, note, market, holdings, today = '' }: {
   /** bundle 里的解读；undefined 表示 bundle 还没回来，null 表示 bundle 里这一项失败（自己再取一次）。 */
   initial: AIInsight | null | undefined
   phaseTitle: string
@@ -29,6 +29,7 @@ export function TodayBrief({ initial, phaseTitle, fallback, note, market, today 
   note?: string
   /** 市场带当前的数据：用来重取和核对方向。 */
   market?: HomeMarket | null
+  holdings?: MyDayHoldings
   today?: string
 }) {
   const [insight, setInsight] = useState<AIInsight | null>(initial ?? null)
@@ -88,7 +89,11 @@ export function TodayBrief({ initial, phaseTitle, fallback, note, market, today 
 
   const facts = factMap(insight?.facts ?? [])
   const ready = !!insight && !insight.empty && !!insight.headline
-  const conflict = ready && fallback !== '' && briefConflicts(insight!.facts, market)
+  // 推送先于下一轮摘要到达时，也不能让旧的持仓金额留在标题或展开内容中。
+  const pnl = insight?.facts?.find(f => f.label === '模拟盘持仓今日盈亏' || f.label === '模拟盘持仓上一交易日盈亏')
+  const stalePnL = pnl && (!holdings || !!holdings.waiting || holdings.dayPnL == null ||
+    (insight?.subject === 'post' && Math.round(Math.abs(holdings.dayPnL)) * Math.sign(holdings.dayPnL) !== pnl.value))
+  const conflict = ready && (stalePnL || (fallback !== '' && briefConflicts(insight!.facts, market)))
   const usable = ready && !conflict
   const clock = usable ? briefClock(insight!.asOf, today) : ''
   const why = insight ? fallbackNote(insight) : ''
@@ -101,6 +106,7 @@ export function TodayBrief({ initial, phaseTitle, fallback, note, market, today 
           {usable ? <CitedText text={insight!.headline} facts={facts} />
             : insight?.empty ? <>{fallback ? <b>{fallback}。</b> : null}<span className="text-[var(--ink-3)]"> {insight.reason}</span></>
               : fallback ? <b>{fallback}。</b>
+                : stalePnL && holdings?.waiting ? <span>{holdings.waiting} 只持仓待报价</span>
                 : initial === undefined ? <span className="text-[var(--ink-3)]">正在汇总今天的市场与你的股票…</span>
                   : <span className="text-[var(--ink-3)]">{error ? '今日一句话暂时取不到，稍后自动重试' : '正在扫描全市场行情…'}</span>}
         </p>

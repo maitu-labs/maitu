@@ -2,14 +2,18 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
+	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
 )
 
 // v7 W1（X7）：盘前速览按交易日历判断今天是不是交易日。12-21（周一）08:28 的盘前速览写成“今日休市”：
@@ -238,3 +242,70 @@ func TestTodayBriefStockMoveDay(t *testing.T) {
 }
 
 var citeRe = regexp.MustCompile(`\[F\d+\]`)
+
+func TestTodayBriefRejectsCachedPnL(t *testing.T) {
+	pack := func(pnl *float64, prev bool) *facts.Pack {
+		in := briefInput(briefPhasePost)
+		in.Mine = briefMine{Total: 2, PnL: pnl, PnLPrev: prev}
+		return todayBriefFacts(in)
+	}
+	for _, prev := range []bool{true, false} {
+		full, waiting := pack(fp(800), prev), pack(nil, prev)
+		if !todayBriefOutdated(full.Facts, waiting) || !todayBriefOutdated(waiting.Facts, full) {
+			t.Error("待报价状态变化后不能沿用旧的持仓盈亏事实")
+		}
+		if !todayBriefOutdated(full.Facts, pack(fp(700), prev)) {
+			t.Error("盘后日线订正了金额，不能再引用旧盈利")
+		}
+		if !todayBriefOutdated(full.Facts, pack(fp(800), !prev)) || todayBriefOutdated(full.Facts, full) {
+			t.Error("持仓盈亏还要区分今日和上一交易日")
+		}
+	}
+}
+
+// Peek 只读缓存。只提供配置状态，任何模型调用都会使测试失败。
+type briefCacheModel struct{ insight.Model }
+
+func (briefCacheModel) Status() ai.Status { return ai.Status{EffectiveConfigured: true} }
+
+func TestTodayBriefCacheLosesQuote(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	now := time.Now()
+	svc := insight.New(st, briefCacheModel{})
+	svc.Now = func() time.Time { return now }
+	in := briefInput(briefPhasePost)
+	in.Mine = briefMine{Total: 2, PnL: fp(800)}
+	for _, k := range srv.insights().Kinds() {
+		if k.Name == todayBriefKind {
+			k.Build = func(context.Context, string) (*facts.Pack, error) { return todayBriefFacts(in), nil }
+			if err := svc.Register(k); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	full := todayBriefFacts(in)
+	snapshot, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.SaveAIInsight(t.Context(), store.AIInsightRecord{Kind: todayBriefKind, Subject: briefPhasePost,
+		FactsHash: full.Hash(), Mode: insight.ModeAI, Facts: string(snapshot), Text: todayBriefRule(full), CreatedAt: now.UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peek := func() insight.Insight {
+		t.Helper()
+		got, err := svc.Peek(t.Context(), todayBriefKind, briefPhasePost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := peek(); got.Mode != insight.ModeAI || !strings.Contains(got.Text, tbPnL) {
+		t.Fatalf("未命中完整报价的解读：%s", got.Text)
+	}
+	in.Mine.PnL = nil
+	if got := peek(); got.Mode != insight.ModeRule || got.Fallback != insight.FallbackOutdated || strings.Contains(got.Text, tbPnL) {
+		t.Fatalf("缺报不能复用旧金额：%s %s", got.Mode, got.Text)
+	}
+}

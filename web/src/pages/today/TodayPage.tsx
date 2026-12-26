@@ -284,7 +284,7 @@ export default function TodayPage() {
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
       <div className={`today-lines ${overnight ? 'has-us' : ''}`}>
-        <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} market={market} today={today} />
+        <TodayBrief holdings={myday?.holdings} initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} market={market} today={today} />
         {overnight && <OvernightUSLine data={overnight} />}
       </div>
       <div className="today-cols">
