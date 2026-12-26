@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +268,17 @@ func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
 		if ok, why := cur.Usable(); ok || why != job.StrategyUpdatingText {
 			t.Fatal(ok, why)
 		}
+	}
+}
+
+func TestPresetTracksWhileWriting(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	if err := st.SetSetting(t.Context(), "screener.pending.other", "20200101"); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/presets", "", ck, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "正在更新") {
+		t.Fatalf("%d %.200s", w.Code, w.Body)
 	}
 }

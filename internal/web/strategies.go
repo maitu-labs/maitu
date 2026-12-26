@@ -462,7 +462,7 @@ func (s *Server) refreshAutoStrategyStats(ctx context.Context) {
 			log.Printf("自动跟踪策略 %s 重算排队失败：%v", b.StrategyKey, err)
 			continue
 		}
-		if def.Check == job.CheckUpdating || def.Check == job.CheckNone {
+		if def.Check == job.CheckUpdating || def.Check == job.CheckNone || def.Kind == registry.KindMultiFactor && !s.strategyStatFresh(ctx, def.Key, date) {
 			jobs = append(jobs, strategyStatJob{key: def.Key, specVersion: def.SpecVersion, dataDate: date, kind: def.Kind, auto: true})
 		}
 	}
@@ -487,8 +487,11 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 	for _, r := range rs {
 		st, ok := stats[r.env.Key]
 		if ok && !st.Outdated {
-			if r.mf != nil && (st.Stale || st.DataTo != dataDate) {
+			if r.mf != nil && (st.Refresh || st.Stale || st.DataTo != dataDate) {
 				r.env.Pending = true
+				if st.Stale {
+					r.env.PendingNote = "数据有更正，正在重算"
+				}
 			}
 			// v7-W5：同一版本、旧数据日期的摘要也先挂上（卡片写“数据截至 mm-dd · 正在更新”），不让卡片在重算期间空着；
 			// 回测摘要里的 dataTo 就是它的数据日期，页面据此区分。

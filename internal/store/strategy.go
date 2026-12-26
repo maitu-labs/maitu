@@ -694,6 +694,7 @@ func (s *Store) StrategyVersions(ctx context.Context, key, since string) ([]Stra
 // StrategyStat 是一条策略某个版本的回测摘要与体检结果缓存。
 type StrategyStat struct {
 	Stale       bool            `json:"-"` // 多因子同一方案的上次摘要，只供标日期展示
+	Refresh     bool            `json:"-"` // 日常补数先保留旧结论，后台更新
 	CheckStale  bool            `json:"-"` // 上次体检可能比摘要更早
 	Outdated    bool            `json:"-"`
 	Key         string          `json:"key"`
@@ -794,19 +795,21 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		if strings.HasPrefix(st.Key, StrategyKeyMF) {
-			stale := func(raw json.RawMessage) bool {
-				var stamp struct{ DataVersion string }
-				return dataVersion == "" || json.Unmarshal(raw, &stamp) != nil || stamp.DataVersion != dataVersion
-			}
-			var sample struct {
+			history, _, _ := strings.Cut(dataVersion, "/")
+			var bt, check struct {
+				DataVersion     string
 				Available       bool
 				EligiblePeriods *int
 			}
-			if json.Unmarshal(st.Backtest, &sample) == nil && sample.Available && sample.EligiblePeriods == nil {
+			_ = json.Unmarshal(st.Backtest, &bt)
+			_ = json.Unmarshal(st.Check, &check)
+			if bt.Available && bt.EligiblePeriods == nil {
 				st.Backtest = json.RawMessage("null") // 旧摘要只检查了天数，不能判断胜负。
+				bt.DataVersion = ""
 			}
-			st.Stale = stale(st.Backtest)
-			st.CheckStale = ck != "null" && stale(st.Check)
+			st.Stale = history == "" || !strings.HasPrefix(bt.DataVersion, history+"/")
+			st.CheckStale = ck != "null" && (history == "" || !strings.HasPrefix(check.DataVersion, history+"/"))
+			st.Refresh = bt.DataVersion != dataVersion
 		}
 		// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让
 		// 之前的摘要（包括缺数失败）失效，不影响策略版本和模拟盘依赖的体检。

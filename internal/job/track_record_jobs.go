@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"reflect"
 	"strconv"
@@ -280,6 +281,8 @@ func (b *PresetBacktest) Usable() (bool, string) {
 	switch {
 	case b == nil:
 		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
+	case b.Note == store.ErrMarketChanging.Error():
+		return false, b.Note
 	case b.Version < PresetBacktestVersion:
 		return false, "规则更新，正在重算"
 	case b.From == "":
@@ -344,6 +347,9 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 		return nil, err
 	}
 	v, err := st.ScreenerBacktestVersion(ctx)
+	if errors.Is(err, store.ErrMarketChanging) {
+		return &PresetBacktest{Note: err.Error()}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -416,6 +422,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			return err
 		}
 		v, err := st.ScreenerBacktestVersion(bctx)
+		if errors.Is(err, store.ErrMarketChanging) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -427,6 +436,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		var res backtest.MultiFactorResult
 		if err == nil {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
+		}
+		if errors.Is(err, store.ErrMarketChanging) {
+			return nil
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -500,11 +512,17 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 	if err != nil {
 		return nil, err
 	}
+	out := map[string]*PresetBacktest{}
 	v, err := st.ScreenerBacktestVersion(ctx)
+	if errors.Is(err, store.ErrMarketChanging) {
+		for _, p := range screen.Presets {
+			out[p.ID] = &PresetBacktest{Note: err.Error()}
+		}
+		return out, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]*PresetBacktest{}
 	counts := map[[2]string]int{}
 	for _, p := range screen.Presets {
 		value := raw[prefix+p.ID]

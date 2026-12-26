@@ -84,7 +84,7 @@ func (s *Server) savedMultiFactorCheck(ctx context.Context, it *resolvedStrategy
 			return stored.CheckResult, true, nil
 		}
 	}
-	if it.env.PendingNote != "" {
+	if it.env.PendingNote != "" && it.env.Backtest == nil {
 		return backtest.CheckResult{}, false, checkUnavailable(it.env.PendingNote)
 	}
 	j := strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound()}

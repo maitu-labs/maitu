@@ -369,13 +369,21 @@ func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) 
 	if err != nil || json.Unmarshal(raw, &info) != nil || info.Name != name || info.Tables == nil {
 		return report, errors.New("快照包不存在或清单已损坏")
 	}
-	err = s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+	day := 0
+	err = s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
 		report, err = s.importSnapshotTables(ctx, tx, dir, info.Tables)
+		day = -1
+		for _, n := range report.Imported {
+			if n > 0 {
+				day = 0
+			}
+		}
 		return err
 	}, func() error {
 		s.bumpData()
 		if info.Tables["stock_bar"] > 0 {
 			if err := s.syncSnapshotStocks(ctx, now); err != nil {
+				day = 0 // 清单不完整，旧快照无法继续使用。
 				return fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", err)
 			}
 		}

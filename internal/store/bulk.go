@@ -19,7 +19,7 @@ const sqliteBulkChunk = 500
 // bulkUpsert writes rows in bounded multi-value INSERT statements. Callers
 // provide the INSERT prefix and conflict clause so the helper works for both
 // SQLite and DuckDB schemas without hiding table-specific rules.
-func bulkUpsert(ctx context.Context, tx *sql.Tx, prefix, conflict string, columns int, rows [][]any, chunk int) error {
+func bulkUpsert(ctx context.Context, tx *sql.Tx, prefix, conflict string, columns int, rows [][]any, chunk int, day ...*int) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -37,11 +37,37 @@ func bulkUpsert(ctx context.Context, tx *sql.Tx, prefix, conflict string, column
 			values[i] = "(" + strings.TrimSuffix(strings.Repeat("?,", columns), ",") + ")"
 			args = append(args, row...)
 		}
-		if _, err := tx.ExecContext(ctx, prefix+strings.Join(values, ",")+conflict, args...); err != nil {
+		query := prefix + strings.Join(values, ",") + conflict
+		if len(day) != 0 {
+			if _, err := changedDays(ctx, tx, day[0], query, args...); err != nil {
+				return err
+			}
+		} else if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// changedDays 只统计 RETURNING 返回的实际变更，保留各批最早的影响日。
+func changedDays(ctx context.Context, tx *sql.Tx, day *int, query string, args ...any) (int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var n int64
+	for rows.Next() {
+		var d int
+		if err := rows.Scan(&d); err != nil {
+			return 0, err
+		}
+		if d >= 0 && (*day < 0 || d < *day) {
+			*day = d
+		}
+		n++
+	}
+	return n, rows.Err()
 }
 
 // literalBulkChunk 是字面量多行 VALUES 每批行数。

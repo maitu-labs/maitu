@@ -27,65 +27,87 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 	if len(items) == 0 {
 		return nil
 	}
-	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+	day := 0
+	return s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
+		day = -1
 		return bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
 			roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
-			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at, source=''`, 9, values, duckBulkChunk)
+			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at, source='' WHERE `+fundamentalChange, 9, values, duckBulkChunk, &day)
 	}, nil)
 }
 
+// 财报以公布日为准，刷新抓取时间不影响历史。
+const fundamentalChange = `(
+	stock_fundamental.published_at IS DISTINCT FROM excluded.published_at
+	OR stock_fundamental.roe IS DISTINCT FROM excluded.roe OR stock_fundamental.net_profit_yoy IS DISTINCT FROM excluded.net_profit_yoy
+	OR stock_fundamental.rev_yoy IS DISTINCT FROM excluded.rev_yoy OR stock_fundamental.debt_ratio IS DISTINCT FROM excluded.debt_ratio
+	OR stock_fundamental.div_yield_ttm IS DISTINCT FROM excluded.div_yield_ttm OR stock_fundamental.source IS DISTINCT FROM excluded.source)
+	RETURNING CAST(REPLACE(COALESCE(NULLIF(published_at,''),report_date),'-','') AS INTEGER)`
+
 // writeDuckBatch 在投研主库写锁与单事务内执行一批写入。
 func (s *Store) writeDuckBatch(ctx context.Context, fn func(*sql.Tx) error) error {
-	return s.writeMarketBatch(ctx, -1, fn, nil)
+	day := -1
+	return s.writeMarketChanges(ctx, &day, fn, nil)
 }
 
-// SaveCashDividends 写入现金分红。同一 (code, ex_date) 的「已确认」（带 report_date）记录取代未确认（report_date 为空）
-// 记录：批内先归并，再批量删除库中被确认取代的未确认行、批量 upsert 确认行，
-// 未确认行仅在库中不存在对应确认行时写入（与逐行写入的最终结果一致）。
+// SaveCashDividends 按除息日去重。已有正式报告的分红不再写入未确认值。
+// 日线源会重复附带历年分红，只把实际变化的除息日计入历史版本。
 func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) error {
-	type exKey struct{ code, ex string }
-	confirmed := map[exKey]bool{}
-	for _, item := range items {
-		if item.ReportDate != "" {
-			confirmed[exKey{item.Code, item.ExDate}] = true
-		}
-	}
-	confirmedPos := map[[3]string]int{}
-	pendingPos := map[exKey]int{}
-	var confirmedRows, pendingRows [][]any
-	for _, item := range items {
-		key := exKey{item.Code, item.ExDate}
-		if item.ReportDate != "" {
-			row := []any{item.Code, item.ExDate, item.ReportDate, item.CashPerShare}
-			pk := [3]string{item.Code, item.ExDate, item.ReportDate}
-			if i, ok := confirmedPos[pk]; ok {
-				confirmedRows[i] = row
-			} else {
-				confirmedPos[pk] = len(confirmedRows)
-				confirmedRows = append(confirmedRows, row)
-			}
-			continue
-		}
-		if confirmed[key] {
-			continue // 同批已有确认记录
-		}
-		row := []any{item.Code, item.ExDate, item.CashPerShare}
-		if i, ok := pendingPos[key]; ok {
-			pendingRows[i] = row
-		} else {
-			pendingPos[key] = len(pendingRows)
-			pendingRows = append(pendingRows, row)
-		}
-	}
-	replaced := make([]any, 0, len(confirmed))
-	for key := range confirmed {
-		replaced = append(replaced, key.code+"|"+key.ex)
-	}
 	if len(items) == 0 {
 		return nil
 	}
-	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+	type key struct{ code, ex, report string }
+	values := map[key]float64{}
+	codes := map[string]bool{}
+	confirmed := map[key]bool{}
+	for _, d := range items {
+		codes[d.Code] = true
+		values[key{d.Code, d.ExDate, d.ReportDate}] = d.CashPerShare
+		if d.ReportDate != "" {
+			confirmed[key{d.Code, d.ExDate, ""}] = true
+		}
+	}
+	for k := range confirmed {
+		delete(values, k)
+	}
+	day := 0
+	return s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
+		args := make([]any, 0, len(codes))
+		for code := range codes {
+			args = append(args, code)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT code,ex_date,report_date,cash_per_share FROM stock_cash_dividend WHERE code IN (?`+strings.Repeat(",?", len(args)-1)+")", args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var replaced []any
+		day = -1
+		note := func(ex string) {
+			if d := dateInt(ex); day < 0 || d < day {
+				day = d
+			}
+		}
+		for rows.Next() {
+			var k key
+			var cash float64
+			if err := rows.Scan(&k.code, &k.ex, &k.report, &cash); err != nil {
+				return err
+			}
+			if k.report != "" {
+				delete(values, key{k.code, k.ex, ""})
+			} else if confirmed[k] {
+				replaced = append(replaced, k.code+"|"+k.ex)
+				note(k.ex)
+			}
+			if v, ok := values[k]; ok && cash == v {
+				delete(values, k)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		for start := 0; start < len(replaced); start += duckBulkChunk {
 			part := replaced[start:min(start+duckBulkChunk, len(replaced))]
 			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_cash_dividend WHERE report_date='' AND code||'|'||ex_date IN (`+
@@ -93,28 +115,14 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 				return err
 			}
 		}
-		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES `,
-			` ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 4, confirmedRows, duckBulkChunk); err != nil {
-			return err
+		changed := make([][]any, 0, len(values))
+		for k, cash := range values {
+			note(k.ex)
+			changed = append(changed, []any{k.code, k.ex, k.report, cash})
 		}
-		prefix, suffix := pendingDividendUpsertSQL()
-		return bulkUpsert(ctx, tx, prefix, suffix, 3, pendingRows, duckBulkChunk)
+		return bulkUpsert(ctx, tx, `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES `,
+			` ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`, 4, changed, duckBulkChunk)
 	}, nil)
-}
-
-// pendingDividendUpsertSQL 返回「未确认分红」批量写入语句的前后缀（中间由 bulkUpsert 填入 VALUES 元组）。
-// DuckDB 保持原有的派生表列别名写法 (VALUES …) v(…)；SQLite 不支持该写法，改用等价的 CTE 列别名。
-func pendingDividendUpsertSQL() (prefix, suffix string) {
-	const body = ` WHERE NOT EXISTS (SELECT 1 FROM stock_cash_dividend d WHERE d.code=v.code AND d.ex_date=v.ex_date AND d.report_date <> '')
-			ON CONFLICT(code,ex_date,report_date) DO UPDATE SET cash_per_share=excluded.cash_per_share`
-	if duckDialect() {
-		return `INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
-			SELECT v.code, v.ex_date, '', v.cash FROM (VALUES `,
-			`) v(code, ex_date, cash)` + body
-	}
-	return `WITH v(code, ex_date, cash) AS (VALUES `,
-		`) INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share)
-			SELECT v.code, v.ex_date, '', v.cash FROM v` + body
 }
 
 func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[string]bool, error) {

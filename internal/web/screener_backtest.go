@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
 )
 
 // v4 P11：选股结果表上方的“这组条件过去 3 年回测”（方案 7.5）。
@@ -414,6 +415,10 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := s.store.ScreenerBacktestVersion(r.Context())
+	if errors.Is(err, store.ErrMarketChanging) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

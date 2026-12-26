@@ -174,7 +174,7 @@ func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`","dataVersion":"`+version+`"}`), now); err != nil {
+	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`","dataVersion":"`+version+`","computedAt":"`+now.Format(time.RFC3339)+`"}`), now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,5 +234,44 @@ func TestBeijingStrategyBindingAndRestoredFollow(t *testing.T) {
 	ps, err := dest.store.SimProposals(ctx, target)
 	if err != nil || len(ps) != 1 || ps[0].StrategyKey != bs[0].StrategyKey || ps[0].Status != "pending" || !strings.Contains(string(ps[0].Plan), "920001") {
 		t.Fatalf("恢复后北交所策略未生成提案: %+v err=%v", ps, err)
+	}
+}
+
+func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
+	r, now, _ := simFollowFixture(t)
+	ctx := t.Context()
+	mf, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "动量", Spec: backtest.MultiFactorSpec{
+		From: "2026-01-01", Weights: map[string]float64{"momentum": 100}, TopN: 5}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := MultiFactorKey(mf.ID)
+	seedCheck(t, r, key, now, CheckPass)
+	update := func(day string) {
+		if err := r.store.SaveStockExt(ctx, map[string][]ds.StockExt{"600000": {{Date: day, Amount: 77}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(time.Now().Format(time.DateOnly))
+	def, err := r.ResolveStrategy(ctx, key, now.AddDate(0, 0, 14))
+	if err != nil || AutoSimBlock(def) != "" {
+		t.Errorf("日常补数后第十个交易日仍可用 %v %s", err, def.Check)
+	}
+	if later, err := r.ResolveStrategy(ctx, key, now.AddDate(0, 0, 15)); err != nil || AutoSimBlock(later) == "" {
+		t.Errorf("第十一个交易日不能继续放行 %v %s", err, later.Check)
+	}
+	account := newAccount(t, r, now, "复核", 100000)
+	b := store.SimBinding{AccountID: account, StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}
+	if _, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now); err != nil {
+		t.Fatal(err)
+	}
+	update("2020-01-03") // 读取策略后、提交前更正历史。
+	target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
+	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.store.DailySimProposal(ctx, account, key, target.Date)
+	if err != nil || p.Mode != store.SimFollowProposal || p.Status != "pending" || !strings.Contains(p.Reason, "更正") {
+		t.Fatalf("历史更正必须保留待审批提案 %+v %v", p, err)
 	}
 }

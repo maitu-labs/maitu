@@ -129,8 +129,8 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 	if len(bars) == 0 {
 		return 0, nil
 	}
-	var n int
-	err := s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+	var n, day int
+	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES(?,?,?,?,?) ON CONFLICT(code,d) DO NOTHING RETURNING d`)
 		if err != nil {
 			return err
@@ -146,6 +146,9 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 			if err != nil {
 				return err
 			}
+			if day == 0 || d < day {
+				day = d
+			}
 			inserted[d] = true
 			if err := noteBarDaysTx(ctx, tx, d, d); err != nil {
 				return err
@@ -157,7 +160,7 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 				matched = append(matched, e)
 			}
 		}
-		if err := upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: matched}), true); err != nil {
+		if err := upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: matched}), true, &day); err != nil {
 			return err
 		}
 		n = len(inserted)
@@ -217,12 +220,14 @@ func (s *Store) RepairBars(ctx context.Context, code string, mult map[string]flo
 	if len(mult)+len(ext) == 0 {
 		return nil
 	}
-	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+	minDay := 0
+	return s.writeMarketChanges(ctx, &minDay, func(tx *sql.Tx) error {
+		minDay = -1
 		for day, m := range mult {
-			if _, err := tx.ExecContext(ctx, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1`, m, code, dateInt(day)); err != nil {
+			if _, err := changedDays(ctx, tx, &minDay, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1 AND ?<>1 RETURNING d`, m, code, dateInt(day), m); err != nil {
 				return err
 			}
 		}
-		return upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: ext}), false)
+		return upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: ext}), false, &minDay)
 	}, nil)
 }

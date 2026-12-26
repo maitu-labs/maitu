@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/valuation"
 )
 
 func TestScreenerForwardRequiresFullMarketDay(t *testing.T) {
@@ -139,7 +140,7 @@ func TestPendingWriteBlocksAllSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.saveFactorResearch(ctx, q, `{"samples":7}`)
-	if _, err := st.db.Exec(`CREATE TRIGGER fail_reg BEFORE INSERT ON meta WHEN NEW.key='screener.pending'
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_reg BEFORE INSERT ON meta WHEN NEW.key GLOB 'screener.pending.*'
 		BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -165,5 +166,93 @@ func TestPendingWriteBlocksAllSnapshots(t *testing.T) {
 	}
 	if _, hit, err := st.FactorResearchCached(ctx, "", ""); hit || err != nil {
 		t.Fatal("因子研究命中旧版本", err)
+	}
+}
+
+func TestDailyVersionChanges(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	now := time.Now()
+	old := ds.CashDividend{Code: "600519", ExDate: "2020-01-02", ReportDate: "2019-12-31", CashPerShare: 4}
+	save := func(rows ...ds.CashDividend) {
+		if err := s.SaveCashDividends(ctx, rows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(old)
+	h := must(s.screenerHistoryVersion(ctx))(t)
+	v := must(s.AnalyticsVersion(ctx))(t)
+	save(old)
+	old.ReportDate = ""
+	save(old)
+	if must(s.AnalyticsVersion(ctx))(t) != v {
+		t.Error("重复分红或已确认的分红不应推进版本")
+	}
+	old.ExDate = now.Format(time.DateOnly)
+	save(old)
+	for i, name := range []string{"白酒", "白酒", "贵州茅台"} {
+		before := must(s.AnalyticsVersion(ctx))(t)
+		if err := s.SaveNames(ctx, map[string]string{"600519": name}, now); err != nil {
+			t.Fatal(err)
+		}
+		if (i == 1) != (before == must(s.AnalyticsVersion(ctx))(t)) {
+			t.Error("只有实际改名才推进最新版本")
+		}
+	}
+	if h != must(s.screenerHistoryVersion(ctx))(t) {
+		t.Error("日常同步不应使历史名单过期")
+	}
+}
+
+func TestIndependentPendingWrites(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	h := must(s.screenerHistoryVersion(ctx))(t)
+	if err := s.SetSetting(ctx, "screener.pending.other", "20200101"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveStockBars(ctx, "test", map[string][]ds.StockBar{"600001": {{Date: time.Now().Format(time.DateOnly), Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if v := must(s.AnalyticsVersion(ctx))(t); v != "" {
+		t.Error("其他写入还没发布")
+	}
+	if err := s.recoverScreenerWrite(ctx); err != nil || h == must(s.screenerHistoryVersion(ctx))(t) {
+		t.Fatal("未恢复遗留登记", err)
+	}
+}
+
+func TestRepeatedMarketBatches(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	today := now.Format(time.DateOnly)
+	for name, save := range map[string]func(float64) error{
+		"bars": func(x float64) error {
+			return s.SaveStockBars(ctx, "t", map[string][]ds.StockBar{"600001": {{Date: "2020-01-02", Close: 10, Mult: 1}, {Date: today, Close: x, Mult: 1}}})
+		},
+		"ext": func(x float64) error {
+			return s.SaveStockExt(ctx, map[string][]ds.StockExt{"600002": {{Date: "2020-01-02", Amount: 10}, {Date: today, Amount: x}}})
+		},
+		"valuation": func(x float64) error {
+			_, err := s.SaveValuation(ctx, map[string][]valuation.Row{"600003": {{D: 20200102, TotalMV: new(1e8)}, {D: dateInt(today), TotalMV: &x}}})
+			return err
+		},
+		"fundamental": func(x float64) error {
+			return s.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600004", ReportDate: "2019-09-30", Published: "2020-01-02", ROE: new(7.0)},
+				{Code: "600004", ReportDate: "2026-09-30", Published: today, ROE: &x}}, time.Now())
+		},
+		"dividend": func(x float64) error {
+			return s.SaveCashDividends(ctx, []ds.CashDividend{{Code: "600005", ExDate: "2020-01-02", CashPerShare: 1}, {Code: "600005", ExDate: today, CashPerShare: x}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := save(11); err != nil {
+				t.Fatal(err)
+			}
+			h, v := must(s.screenerHistoryVersion(ctx))(t), must(s.AnalyticsVersion(ctx))(t)
+			if err := save(11); err != nil || v != must(s.AnalyticsVersion(ctx))(t) {
+				t.Fatalf("重复写入不应推进版本 %v", err)
+			}
+			if err := save(12); err != nil || v == must(s.AnalyticsVersion(ctx))(t) || h != must(s.screenerHistoryVersion(ctx))(t) {
+				t.Fatalf("只有近期变化时只推进最新版本 %v", err)
+			}
+		})
 	}
 }
