@@ -19,7 +19,11 @@ export type SimOrder = {
   reviewTags?: string; reviewNote?: string
 }
 export type SimJournalGroup = { label: string; fills: number; sales: number; pnl: number; avgPnl: Num; winRate: Num }
-export type SimJournalStats = { tags: SimJournalGroup[]; holds: SimJournalGroup[]; months: SimJournalGroup[] }
+export type SimJournalSale = {
+  pnl: number; holdDays: number
+  move?: { days: number; to?: string; stock?: number; bench?: number; note?: string }
+}
+export type SimJournalStats = { tags: SimJournalGroup[]; holds: SimJournalGroup[]; months: SimJournalGroup[]; sales?: Record<number, SimJournalSale> }
 export type SimPosition = { code: string; kind: string; qty: number; cost: number; price: number; priceDate: string; value: number; pnl: number }
 export type SimPositionUsage = { code: string; kind: string; value: number; pct: number }
 export type SimRiskUsage = {

@@ -3,7 +3,7 @@ import type { PriceAlertLog } from '../../api'
 export type WatchAlerts = { logs: PriceAlertLog[] | null; status: 'loading' | 'ready' | 'failed' }
 export const initialAlerts: WatchAlerts = { logs: null, status: 'loading' }
 
-// 仅在资讯事件打开期间保留最近一次成功的全局日志，切股只重新过滤。
+// 每只证券独立取数，日志多取一条判断是否截断。关闭或切股时取消旧请求。
 // 新告警使旧请求失效；取数失败时保留旧值，允许切股、手动或断线轮询重取。
 export function createWatchAlerts(load: (limit: number, signal: AbortSignal) => Promise<PriceAlertLog[]>, publish: (state: WatchAlerts) => void) {
   let state = initialAlerts
@@ -16,7 +16,7 @@ export function createWatchAlerts(load: (limit: number, signal: AbortSignal) => 
     const { signal } = controller
     update({ ...state, status: 'loading' })
     try {
-      const logs = await load(50, signal)
+      const logs = await load(11, signal)
       if (!signal.aborted) update({ logs, status: 'ready' })
     } catch {
       if (!signal.aborted) update({ ...state, status: 'failed' })
@@ -38,5 +38,5 @@ export function alertPollMs(enabled: boolean, status: WatchAlerts['status'], con
 }
 
 export function alertsForSecurity(logs: PriceAlertLog[], kind: string, code: string) {
-  return logs.filter((it) => it.kind === kind && it.code === code).slice(0, 10)
+  return logs.filter((it) => it.kind === kind && it.code === code).slice(0, 11)
 }

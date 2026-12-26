@@ -2,9 +2,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
+import { dropPerpSignals, foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
 
 const row = (over = {}) => ({ kind: 'us', code: 'AAPL', name: '苹果', price: 202, pct: 1, reasons: [{ kind: 'earnings', tone: 'warn', text: '美东 12-24 盘后财报', detail: '2 天后', sev: 2 }], ...over })
+
+test('刷新失败清除永续信号和入口，现货告警与美股仍在', () => {
+  const alert = { kind: 'alert' }, signal = { kind: 'signal' }
+  const coin = row({ kind: 'crypto', code: 'BTCUSDT', venue: 'okx', reasons: [alert, signal] })
+  const data = dropPerpSignals({ us: [row()], crypto: [coin, { ...coin, code: 'ETHUSDT', reasons: [signal] }] })
+  assert.equal(data.us.length, 1)
+  assert.deepEqual(data.crypto, [{ ...coin, venue: undefined, reasons: [alert] }])
+  assert.equal(dropPerpSignals(null), null)
+})
 
 test('v8-G6：两组都空、还没取到时整块不渲染', () => {
   assert.equal(globalGroups(null, true), null)

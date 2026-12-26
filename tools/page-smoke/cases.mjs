@@ -1,0 +1,64 @@
+import { pages } from '../perf/report.mjs'
+import { CENSUS_PAGES } from '../ux-review/scenarios.mjs'
+import { PAGE_META, resolveHash } from '../../web/src/navigationModel.ts'
+import { SETTINGS_TABS, SETTINGS_TAB_LABEL } from '../../web/src/settingsTab.ts'
+import { bottomTabsFor } from '../../web/src/pages/watch/watchTerminalModel.ts'
+
+const targets = {
+  ...Object.fromEntries(pages.map(p => [p.key, p.selector])),
+  today: '[data-ux-block="my-day"] .myday-kpis',
+  us: '[data-ux-block="us-watch"] .us-chart canvas',
+  crypto: '.crypto-chart canvas',
+  predict: '[data-ux-block="predict-events"] tbody tr',
+  calendar: '[data-ux-block="calendar-events"] [data-empty]',
+  portfolio: '[data-ux-block="holdings"]',
+  follow: '[data-ux-block="strategy-bindings"] p:has-text("还没有跟踪")',
+  plans: 'main [data-empty]:has-text("还没有组合")',
+  valuation: '[data-ux-block="valuation-summary"]',
+  history: '[data-ux-block="history-chart"]',
+  factors: 'section[aria-label="因子研究"]',
+  notes: 'main [data-empty]:has-text("还没有研究笔记")',
+  plugins: '[data-ux-block="plugin-market"] :is([data-empty],[data-ux-block="plugin-card"])',
+}
+
+// 页面标题和标签栏会先到。等选中的标签真正画出对应内容才算打开。
+const watchContent = {
+  overview: '.wkv',
+  readbar: '[data-ux-block="readbar"]',
+  finval: '.wtools',
+  flowchips: '[aria-label="筹码分布"]',
+  newsev: 'text=示例月报',
+  research: 'text=示例月报',
+  notes: '[data-empty]',
+  track: '[data-ux-block="track-record"]',
+}
+
+export const cases = []
+for (const p of CENSUS_PAGES) {
+  if (p.legacy) continue
+  if (p.key === 'watch') {
+    for (const { key, label } of bottomTabsFor('stock')) {
+      cases.push({ key: 'watch-' + key, hash: p.hash, tab: label,
+        selector: `.wbottom-body[aria-label="${label}"] >> ${watchContent[key]}` })
+    }
+  } else if (p.key === 'settings') {
+    for (const key of SETTINGS_TABS) {
+      cases.push({ key: 'settings-' + key, hash: p.hash + '?tab=' + key,
+        selector: `#settings-panel[aria-label="${SETTINGS_TAB_LABEL[key]}"] [data-setting-key]` })
+    }
+  } else if (p.key === 'us') {
+    cases.push({ ...p, key: 'us-missing', hash: '#/us?code=SPY', selector: '[data-ux-block="us-unavailable"] [data-empty]' })
+    cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us })
+  } else {
+    cases.push({ ...p, selector: targets[p.key] ?? p.root })
+  }
+}
+cases.push(
+  { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
+  { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
+  { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
+)
+
+for (const { path, route } of PAGE_META) {
+  if (!cases.some(p => resolveHash(p.hash).page === path)) throw new Error('缺少浏览器用例 ' + route)
+}
