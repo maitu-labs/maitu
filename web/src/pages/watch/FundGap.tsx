@@ -1,0 +1,45 @@
+import { useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { api } from '../../api'
+import { useQuery } from '../../hooks/useQuery'
+import { useNow } from '../../hooks/quoteStore'
+import { safeExternalURL } from '../../newsLogic'
+import { Modal } from '../../ui/Modal'
+import { fundGapKey, fundGapPct, fundGapText } from './watchModel'
+
+// 随代码重新挂载。连续翻自选时只取停下来的那一只，展开和快捷下单共用报价头。
+export function FundGap({ code, range52, lastDate }: { code: string; range52: string; lastDate?: string }) {
+  const [open, setOpen] = useState(false)
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setReady(true), 600)
+    return () => window.clearTimeout(timer)
+  }, [])
+  const now = useNow(60_000)
+  const local = new Date(now + 8 * 3600_000).toISOString()
+  const day = local.slice(0, 10) + (local.slice(11, 16) >= '15:30' ? ':close' : '')
+  const { data, loading } = useQuery(ready || open ? fundGapKey(code, day, lastDate) : null,
+    () => api.fundCloseGap(code), { staleMs: 600_000 })
+  const item = data?.code === code ? data : undefined
+  const text = fundGapText(code, item)
+  return <>
+    <button type="button" className="fund-gap" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}>
+      <span>{text}</span><ChevronDown size={12} aria-hidden />
+    </button>
+    {open && <Modal title="历史收盘差" description={`${item?.name ?? '场内基金'} · ${code}`} onClose={() => setOpen(false)}>
+      <div className="grid gap-3 text-sm">
+        {item?.gap != null && item.close != null && item.nav != null ? <>
+          <div className="flex justify-between"><span>{item.date} 收盘差</span><strong className="mono">{fundGapPct(item.gap)}</strong></div>
+          <div className="flex justify-between"><span>不复权收盘价</span><span className="mono">{item.close.toFixed(3)} 元</span></div>
+          <div className="flex justify-between"><span>同日单位净值</span><span className="mono">{item.nav.toFixed(4)} 元</span></div>
+          <p className="muted text-xs">收盘价 ÷ 单位净值 − 1。净值可能在收盘后才公布，跨境市场收盘时间也不同，不能当作实时溢价。</p>
+        </> : <p>{item?.date ? `净值截至 ${item.date}，暂无可核对的近期同日收盘差。` : loading || lastDate === undefined ? '正在核对净值…' : '暂无可核对的场内份额净值。'}</p>}
+        <div className="text-xs muted">
+          <a href={safeExternalURL(`https://fund.eastmoney.com/${encodeURIComponent(code)}.html`)} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]">天天基金 · 查看净值 ↗</a>
+          {item?.firstSeen && <div className="mt-1">本机首次取得于 {item.firstSeen.slice(0, 16).replace('T', ' ')}（北京时间）</div>}
+        </div>
+        {range52 && <div className="border-t border-[var(--line)] pt-3 text-xs muted">{range52}</div>}
+      </div>
+    </Modal>}
+  </>
+}

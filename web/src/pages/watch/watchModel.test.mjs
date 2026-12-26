@@ -321,6 +321,24 @@ test('H4 P1-3: only list rows pause re-sorting; switching category or quotes arr
   assert.notEqual(nextSortFreeze(f, true, { ...key(), cat: 'watch' }, () => ['x']), f)
 })
 
+test('基金收盘差固定在最后一格，缺报、停牌和切代码都不借用上一只的值', async () => {
+  for (const quote of [undefined, q({ price: 1.994, time: '2026-12-25 15:00:00' }), q({ halted: true, volume: 0, amount: 0 })]) {
+    assert.equal(statCells('fund', quote, {}, null, true).at(-1).label, '收盘差')
+  }
+  assert.equal(statLabels('stock').at(-1), '52 周')
+  const { fundGapText, fundGapKey } = await import('./watchModel.ts')
+  const loads = [undefined, '2026-12-25', '2026-12-25'].map(last => fundGapKey('159655', '2026-12-26', last))
+  assert.equal(loads[0], null, '日线还未到时不抢先查询')
+  assert.equal(new Set(loads.filter(Boolean)).size, 1)
+  assert.ok(fundGapKey('159655', '2026-12-26', ''), '没有日线仍可看净值日期')
+  const gap = { code: '159655', date: '2026-12-24', gap: 1.987 / 1.8087 - 1 }
+  assert.equal(fundGapText('159655', gap), '12/24 收盘差 +9.86%')
+  assert.equal(fundGapText('161226', gap), '基金净值')
+  assert.equal(fundGapText('159655', { ...gap, gap: undefined }), '净值截至 12/24')
+  assert.equal(fundGapText('511010', { ...gap, code: '511010', gap: 140.7 / 140.675 - 1 }), '12/24 收盘差 +0.018%')
+  assert.equal(fundGapText('518880', { ...gap, code: '518880', gap: 7.407 / 7.427 - 1 }), '12/24 收盘差 −0.27%')
+})
+
 test('stat row keeps one cell count per kind, so a late quote never changes its height', () => {
   const quote = { price: 1566.14, preClose: 1525.4, open: 1530, high: 1571.88, low: 1526.1, volume: 2_840_000, amount: 4.41e9, time: '2026-12-10 10:00:00', date: '2026-12-10' }
   const extra = { pastVols: [2.4e6, 2.4e6, 2.4e6, 2.4e6, 2.4e6], peTtm: 22.6, totalMv: 19700, floatMv: 19700 }

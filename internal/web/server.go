@@ -61,6 +61,8 @@ type Options struct {
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
+	// ListedUnit 按场内代码核验单位净值。
+	ListedUnit func(context.Context, string) (ds.ListedUnit, error)
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
 	Quote    *quote.Engine
 	Events   *job.EventSyncer  // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
@@ -131,6 +133,7 @@ type Server struct {
 	usSearchCache    map[string]usSearchEntry
 	usSplitChecked   map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
 	funding          fundingMonitor
+	listedGroup      singleflight.Group
 	cryptoFetchGroup singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts      *job.AlertEngine
 	indexWarmup      *job.IndexWarmup
