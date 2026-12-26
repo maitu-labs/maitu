@@ -1,7 +1,13 @@
 import type { KlineTradeFocus } from '../../kline/kline'
 import { resolveHash } from '../../navigationModel.ts'
 import { isExchangeFundCode } from '../../newsLogic.ts'
-import { isQuoteTarget } from '../../quoteTargets.ts'
+import { isQuoteTarget, simAccountFromHash, simQuoteHash } from '../../quoteTargets.ts'
+
+export function watchTabHref(tab: WatchTarget, hash: string) {
+  const current = watchTarget(hash)
+  if (current?.kind === tab.kind && current.code === tab.code) return hash
+  return simQuoteHash(tab, simAccountFromHash(hash))
+}
 
 export type WatchTarget = { kind: string; code: string; tradeFocus?: KlineTradeFocus; alertLog?: number }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/

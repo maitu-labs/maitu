@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { alertFocus } from './alertFocusModel.ts'
-import { watchTarget } from './watchTarget.ts'
+import { watchTabHref, watchTarget } from './watchTarget.ts'
+
+test('重选当前证券原样保留账户、提醒、资讯和交易区间，换股只带账户', () => {
+  const href = '#/watch?kind=stock&code=600000&simAccount=2&alertLog=77&date=2026-12-01&end=2026-12-25&open=1&news=456'
+  const target = watchTarget(href)
+  assert.equal(watchTabHref(target, href), href)
+  assert.equal(watchTabHref({ kind: 'stock', code: '600519' }, href), '#/watch?kind=stock&code=600519&simAccount=2')
+  assert.equal(watchTabHref({ kind: 'index', code: '600000' }, href), '#/watch?kind=index&code=600000&simAccount=2')
+  const plain = '#/watch/stock/510300'
+  assert.equal(watchTabHref({ kind: 'fund', code: '510300' }, plain), plain)
+})
 import { alertTargetHref } from '../../alertTargetModel.ts'
 
 test('只有 A 股和场内基金的合法日志带记录号，普通书签和其他市场不变', () => {

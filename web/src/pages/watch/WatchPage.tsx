@@ -43,7 +43,7 @@ import { IndexMembersCard, OtcFundCard, useIndexMembers } from './RightCards'
 import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { usCodeFromHash } from './usTarget'
-import { watchTarget, type WatchTarget as Target } from './watchTarget'
+import { watchTabHref, watchTarget, type WatchTarget as Target } from './watchTarget'
 import { AlertFocus } from './AlertFocus'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
@@ -609,7 +609,7 @@ function CNWatchPage() {
         {tabs.map((t) => {
           const on = !!sec && tabKey(t) === tabKey(sec)
           return (
-            <a key={tabKey(t)} className="wtab" href={hashHref(simQuoteHash(t, pinned))} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+            <a key={tabKey(t)} className="wtab" href={hashHref(watchTabHref(t, location.hash))} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
               {...middleClickClose(() => close(tabKey(t)))}>
               <TabName tab={t} /><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
               <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
