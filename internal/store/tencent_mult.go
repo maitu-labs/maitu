@@ -107,10 +107,10 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 	if err := ValidateStockBars(item.Code, bars); err != nil {
 		return 0, 0, err
 	}
-	fixed, skipped, day := 0, 0, 0
+	// 大多数核对只消掉待办，仍可使用已提交行情的选股截面。确有更正时在提交前登记。
+	fixed, skipped, day := 0, 0, -1
 	changes := outcomeChanges{}
 	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
-		day = -1
 		res, err := tx.ExecContext(ctx, `DELETE FROM market_meta WHERE key=? AND value=?`, multPending+item.Code, item.stamp)
 		if err != nil {
 			return err

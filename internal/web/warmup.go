@@ -8,9 +8,8 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// 普通版（SQLite）第一次算选股快照与市场广度要几秒到几十秒（看磁盘）。启动后、以及数据同步写完后由后台先算好，用户打开页面时直接用。
+// 第一次算选股快照与市场广度要几秒到几十秒（看磁盘）。启动后、以及数据同步写完后由后台先算好，用户打开页面时直接用。
 // 给每日同步和用户让路：有同步任务在跑就等它结束；扫描按后台任务取数，用户点进来等的正好是这一份时改按前台的速度算完。
-// DuckDB 版一两秒就能算完，不需要。
 
 const (
 	warmupDelay = 5 * time.Second
@@ -19,11 +18,12 @@ const (
 
 // RunAnalyticsWarmup 定期看选股快照与市场广度要不要重算，直到 ctx 结束。
 func (s *Server) RunAnalyticsWarmup(ctx context.Context) {
-	if store.AnalyticalEngine == "duckdb" {
-		return
-	}
 	var w analyticsWarmup
-	timer := time.NewTimer(warmupDelay)
+	delay := warmupDelay
+	if store.AnalyticalEngine == "duckdb" {
+		delay = 0 // 保留启动时立即预热
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
 		select {
@@ -49,7 +49,7 @@ func (w *analyticsWarmup) tick(ctx context.Context, s *Server) {
 		}
 	}
 	version, err := s.store.AnalyticsVersion(ctx)
-	if err != nil {
+	if err != nil || version == "" {
 		return
 	}
 	settled := !w.started || version == w.seen
@@ -61,8 +61,8 @@ func (w *analyticsWarmup) tick(ctx context.Context, s *Server) {
 	ctx, scan := store.WithBackgroundScan(ctx)
 	s.warmupScan.Store(scan)
 	defer s.warmupScan.Store(nil)
-	if w.done != "" { // 数据变了：内存里还没过期的旧结果先作废。页面这时进来，等的也是同一份新的
-		s.invalidateScreenerCache()
+	// 选股会核对版本，前台已算好或正在算的同版截面可直接复用。广度缓存只看日期。
+	if w.done != "" {
 		s.invalidateMarketBreadth()
 	}
 	if _, _, _, err := s.loadScreener(ctx, false); err != nil {
