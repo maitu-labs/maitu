@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudFixOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
+  cloudReturnTarget, readCloudReturn, rememberCloud,
   indexPctOf, layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
   sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
@@ -470,6 +471,39 @@ test('compact cloud has its own cache key and the page uses it only as a placeho
   assert.match(page, /queryCache\.get<MarketCloud>\(cloudCompactKey\(\)\)/)
 })
 
+const saved = { scope: 'all', size: 'amount', zoom: '881318', band: 0, sort: 'amount', pin: '688981', opened: '300661' }
+
+test('离开云图只改当前历史项，保留原字段，不保存报价；新入口与显式深链照旧', () => {
+  const h = { state: { previous: 1 }, replaceState(next) { this.state = next } }
+  rememberCloud(h, { ...saved, price: 123, x: 450 })
+  assert.deepEqual(h.state, { previous: 1, cloudReturn: saved })
+  assert.deepEqual(readCloudReturn(h.state, ''), saved)
+  assert.equal(readCloudReturn(null, ''), null)
+  assert.equal(readCloudReturn(h.state, 'code=601939'), null)
+  assert.equal(readCloudReturn({ cloudReturn: { ...saved, sort: 'wrong' } }, ''), null)
+  for (const invalid of [{ band: -1 }, { band: 7 }, { pin: '123' }, { opened: '' }, { scope: 'invalid' }, { size: 'volume' }]) {
+    assert.equal(readCloudReturn({ cloudReturn: { ...saved, ...invalid } }, ''), null)
+  }
+  rememberCloud(h, null)
+  assert.deepEqual(h.state, { previous: 1 })
+  assert.doesNotThrow(() => rememberCloud({ replaceState() { throw new Error() } }, saved))
+})
+
+test('等待完整且匹配的快照，跨日按新数据找固定股和刚点的同行，普通图块只闪烁', () => {
+  const full = { ...sample('amount'), available: true, scope: 'all', quoteDay: '2026-12-28' }
+  const map = decodeCloud(full)
+  assert.equal(cloudReturnTarget(saved, undefined, map), null, '只有首页前十二只占位')
+  assert.equal(cloudReturnTarget(saved, { ...full, available: false, scanning: true }, null), null)
+  assert.equal(cloudReturnTarget(saved, { ...full, scope: 'mine' }, map), null)
+  assert.equal(cloudReturnTarget(saved, { ...full, size: 'mv' }, map), null)
+  assert.deepEqual(cloudReturnTarget(saved, full, map), { zoom: '881318', pin: '688981', row: '300661', flash: null })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: null }, full, map), { zoom: '881318', pin: null, row: null, flash: '300661' })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: '600000' }, full, map), { zoom: '881318', pin: null, row: null, flash: null })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: null, opened: '600000' }, full, map), { zoom: '881318', pin: null, row: null, flash: null })
+  const changed = decodeCloud({ ...full, groups: full.groups.slice(1) })
+  assert.deepEqual(cloudReturnTarget(saved, full, changed), { zoom: null, pin: null, row: null, flash: null })
+})
+
 test('cloud deep links wait for the full map instead of the top-12 placeholder', async () => {
   const { readFileSync } = await import('node:fs')
   const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
@@ -567,6 +601,25 @@ test('待核股本与缺估值分别计数，旧数据仍可用', () => {
   assert.equal(d.stocks.get('920001').sharesPending, true)
   assert.match(sizeNote(d), /1 只股本待核/)
   assert.match(sizeNote(d), /1 只缺总市值/)
+})
+
+test('重启时有快照先画，标明时间并等推送；没快照且失败不转圈', async () => {
+  const { cloudWaitsForScan, cloudPollMs } = await import('./cloudModel.ts')
+  const snapshot = { available: true, fix: '', asOf: '2026-12-25T10:02:00+08:00', quoteDay: '2026-12-25', phase: 'trading',
+    restored: true, stale: true, snapshotLabel: '快照 12-25 10:02', staleReason: '历史快照 · 12-25 10:02，非实时行情', groups: [{}] }
+  assert.equal(cloudStatus(snapshot).kind, 'ok')
+  assert.equal(cloudWaitsForScan(snapshot), true)
+  assert.equal(cloudPollMs(snapshot), 10_000)
+  assert.equal(compactAsOf(snapshot), snapshot.snapshotLabel)
+  assert.deepEqual(sideStatus(snapshot), { text: snapshot.snapshotLabel, warn: true })
+  assert.equal(refreshText(snapshot), snapshot.staleReason)
+  const close = { ...snapshot, phase: 'offhours', stale: false, asOf: '2026-12-25T15:06:00+08:00' }
+  assert.deepEqual(sideStatus(close), { text: '12-25 收盘', warn: false })
+  assert.equal(cloudWaitsForScan(close), true)
+  assert.equal(cloudWaitsForScan({ ...close, restored: false }), false)
+  const failed = { available: false, fix: '', scanFailed: true, reason: '行情读取失败，上次尝试 12-25 10:08:15' }
+  assert.deepEqual(cloudStatus(failed), { kind: 'failed', text: failed.reason })
+  assert.equal(cloudWaitsForScan(failed), true)
 })
 
 test('重启后第一轮扫描没完：扫完的推送一到就重取，不等 10 秒轮询', async () => {

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pin, X } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudKline, MarketCloudSector } from '../../api/types'
@@ -92,11 +92,13 @@ export type CloudTooltipProps = {
   /** 交易时段：迷你分时还在长。 */
   live: boolean
   onOpen: (code: string) => void
+  focusRow: string | null
+  onFocused: () => void
   onPin: () => void
   onClose: () => void
 }
 
-export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onOpen, onPin, onClose }: CloudTooltipProps) {
+export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onOpen, focusRow, onFocused, onPin, onClose }: CloudTooltipProps) {
   const stock = data.stocks.get(code)
   const sector = stock ? data.sectors.get(stock.l2) : undefined
   const group = stock ? data.groups.find((g) => g.code === stock.l1) : undefined
@@ -139,6 +141,15 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
     const fallback = (sector?.stocks ?? []).map((s) => ({ ...s, spark: [] as (number | null)[] }))
     return sortMembers(fallback, sort, code)
   }, [sec, sector, sort, code])
+  // 先画出的本地成分和完整同行榜次序可能不同。等请求结束，再找当前前 40 里的原股。
+  const returnButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!focusRow || !pinned || members?.key !== sectorKey) return
+    const button = returnButton.current
+    button?.focus({ preventScroll: true })
+    button?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    onFocused()
+  }, [focusRow, pinned, members, sectorKey, onFocused])
   if (!stock) return null
   const slots = sec?.minutes?.slots ?? 240
   const hasSpark = rows.some((r) => r.spark.some((v) => v != null))
@@ -208,7 +219,8 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
           <ol className="cloud-tip-list" aria-label={`${sector.name}成分，按${SORT_LABEL[sort]}排序`}>
             {rows.slice(0, 40).map((r) => (
               <li key={r.code} className={r.code === code ? 'is-current' : ''}>
-                <button type="button" onClick={() => onOpen(r.code)} title={`${r.name} ${r.code}：进看盘`} tabIndex={pinned ? 0 : -1}>
+                <button type="button" ref={r.code === focusRow ? returnButton : null}
+                  onClick={() => onOpen(r.code)} title={`${r.name} ${r.code}：进看盘`} tabIndex={pinned ? 0 : -1}>
                   <span className="min-w-0 truncate">{r.name} <span className="mono text-[10px] text-[var(--ink-3)]">{r.code}</span></span>
                   <Spark series={r.spark} slots={slots} tone={toneOf(r.pct)} />
                   <span className="mono text-right">{priceText(r.price)}</span>

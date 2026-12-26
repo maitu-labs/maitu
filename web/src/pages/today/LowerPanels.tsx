@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { api } from '../../api'
-import type { HomeBreadth, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
+import type { HomeMarket, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { useLatest } from '../../hooks/useLatest'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { pageHref } from '../../navigationModel'
@@ -25,13 +25,15 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
  * 中栏云图下面的“涨跌榜”（方案 6.1：默认折叠）：标题行写涨停、跌停、炸板率（来自市场带同一份家数）；
- * 点开后是前 8 名（名称 + 代码），可切换涨幅 / 跌幅 / 量比 / 换手。展开时才取榜单，折叠时不轮询。
+ * 涨跌幅前 8 名随市场带更新；只有量比、换手在展开时单独取。
  */
-export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined; live: boolean }) {
+export function RankPanel({ market, live }: { market: HomeMarket | null; live: boolean }) {
+  const breadth = market?.sufficient ? market.breadth : undefined
   const [open, setOpen] = useState(false)
   const [type, setType] = useState<(typeof RANKS)[number]['type']>('rise')
   const [board, setBoard] = useState<TdxTopBoardResp | null>(null)
   const data = board?.type === type ? board : null
+  const byScan = type === 'rise' || type === 'fall'
   const [error, setError] = useState('')
   const latest = useLatest()
   const load = useCallback(async () => {
@@ -47,13 +49,13 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
     }
   }, [latest, type])
   useEffect(() => {
-    if (!open) return
+    if (!open || byScan) return
     void load()
     return latest.cancel
-  }, [latest, load, open])
-  useVisibilityPoll(() => load(), open && live ? 30_000 : null, { key: type })
+  }, [latest, load, open, byScan])
+  useVisibilityPoll(() => load(), open && live && !byScan ? 30_000 : null, { key: type })
   const unit = RANKS.find((r) => r.type === type)?.unit
-  const items = data?.available ? data.items : []
+  const items = byScan ? market?.ranks?.[type] ?? [] : data?.available ? data.items : []
   return (
     <section className="panel today-rank" aria-label="涨跌榜" data-ux-block="rank">
       <div className="panel-head border-b border-[var(--line)]">
@@ -69,11 +71,13 @@ export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined;
           </div>
         )}
       </div>
-      {open && (data && !data.available ? <MissingBlock className="m-3" reason={<span title={data.reason}>排行暂时取不到，稍后自动重试</span>} action={{ label: '重试', onClick: () => void load() }} />
-        : error && !data ? <MissingBlock className="m-3" reason={`排行加载失败：${error}`} action={{ label: '重试', onClick: () => void load() }} />
-          : !data ? <LoadingState inline label="正在读取排行…" className="px-4 py-4" />
+      {market?.stale && <p className="today-warn" role="status">{byScan ? market.staleReason : `涨跌停统计 · ${market.snapshotLabel}`}</p>}
+      {open && (byScan && !items.length ? <p className="note px-4 py-3">{market?.reason || (market?.sufficient ? '暂无符合条件的股票' : '正在扫描全市场行情…')}</p>
+        : data && !data.available ? <MissingBlock className="m-3" reason={<span title={data.reason}>排行暂时取不到，稍后自动重试</span>} action={{ label: '重试', onClick: () => void load() }} />
+        : !byScan && error && !data ? <MissingBlock className="m-3" reason={`排行加载失败：${error}`} action={{ label: '重试', onClick: () => void load() }} />
+          : !byScan && !data ? <LoadingState inline label="正在读取排行…" className="px-4 py-4" />
             : <table className="table static today-tbl">
-              <thead><tr><th>名称 / 代码</th><th className="num">现价</th><th className="num">{RANKS.find((r) => r.type === type)?.label}</th></tr></thead>
+              <thead><tr><th>名称 / 代码</th><th className="num">{byScan && market?.stale ? '快照价' : '现价'}</th><th className="num">{RANKS.find((r) => r.type === type)?.label}</th></tr></thead>
               <tbody>{items.map((it) => {
                 const v = unit === 'pct' ? it.value / 100 : it.value
                 const tone = type === 'rise' || type === 'fall' ? toneOf(v) : 'flat'

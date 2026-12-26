@@ -1,7 +1,8 @@
-import { pct, signedPct } from '../../../fmt'
+import { signedPct } from '../../../fmt'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, X } from 'lucide-react'
-import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type Sufficiency } from '../../../api'
+import { api, ApiError, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type Sufficiency } from '../../../api'
+import { RebalanceTable } from './RebalanceTable'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from '../../../backtestConclusion'
 import { queueWaitText } from '../../../computeWait'
@@ -29,16 +30,6 @@ import type { WorkbenchEdit } from '../edit/editModel'
 // 回测进行中隔这么久问一次是不是还在排队。
 const WAIT_POLL_MS = 3000
 
-// blockedText 汇总一次调仓中停牌与涨跌停导致的未成交标的。
-function blockedText(r: MultiFactorRebalance) {
-  const parts = [
-    r.blockedBuys.length ? `停牌买不进 ${r.blockedBuys.join('、')}` : '',
-    r.blockedSells.length ? `停牌卖不出 ${r.blockedSells.join('、')}` : '',
-    r.limitBuys?.length ? `涨停买不进 ${r.limitBuys.join('、')}` : '',
-    r.limitSells?.length ? `跌停卖不出 ${r.limitSells.join('、')}` : '',
-  ].filter(Boolean)
-  return parts.length ? parts.join('；') : '—'
-}
 /** 接口里存的权重是归一化后的小数，界面上按百分数编辑（与原来“已保存”方案载入时同一换算）。 */
 function fromSaved(spec: MultiFactorSpec): MultiFactorSpec {
   return { ...defaultMultiFactorSpec(), ...spec, weights: Object.fromEntries(Object.entries(spec.weights ?? {}).map(([k, v]) => [k, Math.round(v * 100)])) }
@@ -104,6 +95,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     try {
       const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal, id)
       setResult(r.result)
+      setOpenRebalance('')
       setSufficiency(r)
       setElapsed(r.elapsedMs)
     } catch (e) {
@@ -139,7 +131,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       ],
       yAxis: [
         { type: 'value', scale: true, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3 } },
-        { type: 'value', gridIndex: 1, max: 0, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3, formatter: (v: number) => `${Math.round(v * 100)}%` } },
+        { type: 'value', gridIndex: 1, max: 0, splitNumber: 2, splitLine: { lineStyle: { color: chart.grid } },
+          axisLabel: { color: chart.ink3, hideOverlap: true, showMaxLabel: true, formatter: (v: number) => `${Number((v * 100).toFixed(2))}%` } },
       ],
       series: [
         { type: 'line', name: '多因子组合', data: result.equity, showSymbol: false, lineStyle: { width: 2, color: chart.accent }, itemStyle: { color: chart.accent } },
@@ -274,29 +267,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'rebalances' && <>
           <section className="panel space-y-2 p-3">
             <strong>逐期调仓明细</strong>
-            {/* v6.1 P2-3：月频 6 年就有 72 行，表在框里滚动（新的在上），整页不再被这张表撑到三屏。 */}
-            <div className="table-scroll max-h-[480px] overflow-y-auto"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（{preset ? '名次' : '得分'} · 行业 · 权重）</th></tr></thead><tbody>
-              {[...result.rebalances].reverse().map((r) => (
-                <tr key={r.decision}>
-                  <td className="mono nowrap">{r.decision}</td>
-                  <td className="mono nowrap">{r.exec}</td>
-                  <td className="num mono">{r.universe}</td>
-                  <td className="num mono">{pct(r.turnover)}</td>
-                  <td className="num mono">{pct(r.cost, 2)}</td>
-                  <td className="text-xs">{blockedText(r)}</td>
-                  <td className="text-xs">
-                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-left text-[var(--accent)]" onClick={() => setOpenRebalance((k) => k === r.decision ? '' : r.decision)}>
-                      {r.picks.length} 只{r.neutral?.length ? `（无数据因子：${r.neutral.join('、')}）` : ''}
-                    </button>
-                    {openRebalance === r.decision && (
-                      <ul className="m-0 mt-1 list-none p-0">
-                    {r.picks.map((p, i) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {preset ? `第 ${i + 1} 名` : p.score.toFixed(1)} · {p.industry || '未分类'} · {pct(p.weight)}</li>)}
-                      </ul>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody></table></div>
+            <RebalanceTable rows={result.rebalances} preset={!!preset} open={openRebalance} onOpen={setOpenRebalance} />
           </section>
           </>}
         </>

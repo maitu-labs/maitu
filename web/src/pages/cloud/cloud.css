@@ -163,6 +163,7 @@
   cursor: pointer;
 }
 .cloud-tip-list button:hover { background: var(--panel-2); }
+.cloud-tip-list button:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cloud-tip-list li.is-current button { background: var(--accent-soft); font-weight: 600; }
 .cloud-spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.2; }
 .cloud-spark.up polyline { stroke: var(--cn-up); }
@@ -210,7 +211,7 @@
   .cloud-side { display: contents; }
   .cloud-scopes { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .cloud-side-block { padding-top: 0; border-top: 0; }
-  .cloud-main { order: 5; height: 70dvh; min-height: 420px; }
+  .cloud-main { order: 5; height: 70dvh; min-height: 420px; scroll-margin-top: 56px; }
   .cloud-breadth, .cloud-leaders, .cloud-side-ai { order: 6; }
   .cloud-side-ai { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 }

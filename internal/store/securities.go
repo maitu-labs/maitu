@@ -124,6 +124,8 @@ func LooksTruncated(name string) bool {
 // SaveNames 写入证券名称。可能被截断的名称（LooksTruncated）不会覆盖库里以它开头的更长全称：
 // 通达信清单与日线顺带的名称都会截断，全称来自腾讯报价补名。
 func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
