@@ -18,7 +18,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
   const indices = data?.indices ?? []
   const b = data?.sufficient ? data.breadth : undefined
   const cmp = amountCompareShort(data?.amount, data?.asOf)
-  const scanAt = amountWhen(data?.sufficient ? data.amount : null, data?.asOf, today)
+  const scanAt = data?.stale ? '快照' : amountWhen(data?.sufficient ? data.amount : null, data?.asOf, today)
   const pastDay = !!data?.amount?.dataDay && !!today && data.amount.dataDay !== today
   const rate = b ? brokenRate(b) : null
   const traded = b ? b.up + b.flat + b.down : 0
@@ -26,6 +26,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
     <section className="today-strip" aria-label="市场概况" data-ux-block="market-strip" data-snapshot={snapshot ? '' : undefined}>
       {/* v4 P16：先显示上一次的市场带并标清多旧，新数据到达后替换（DOM 在前、order 排到最后一行，不打乱各列的边框规则）。 */}
       {snapshot && <p className="today-strip-snap" role="status">{snapshot}</p>}
+      {data?.stale && <p className="today-warn col-span-full order-last" role="status">成交额和涨跌家数 · {data.staleReason}</p>}
       <HelpTip helpKey="market-strip" label="市场概况" className="today-strip-help" />
       {indices.map((q) => {
         const has = q.price > 0

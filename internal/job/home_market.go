@@ -88,6 +88,7 @@ type HomeMarketSnapshot struct {
 	// QuoteDay 是这些行情所属的交易日：休市日、开盘前扫到的是上一交易日的收盘。涨跌停按这一天的规则判断。
 	QuoteDay string
 	Breadth  HomeBreadth
+	Ranks    HomeRanks
 	Stocks   map[string]HomeStock // 六位代码 → 行情（A 股代码三市场不重叠）
 	Boards   []tdx.BoardQuote     // MAC 行业板块行情；取失败时为空
 	Pages    int
@@ -120,6 +121,7 @@ type HomeMarketStatus struct {
 	Snapshot  *HomeMarketSnapshot
 	LastError string
 	LastTry   time.Time
+	NextRetry time.Time // 没有可展示的快照且上次扫描失败时，下一轮的重试时间
 	Scanning  bool
 	// NoTrades：最近一轮扫描时全市场都还没有成交（开盘前），Snapshot 仍是上一轮（上一交易日收盘）的数据。
 	NoTrades bool
@@ -159,8 +161,11 @@ type HomeMarket struct {
 	mu       sync.RWMutex
 	client   tdx.MarketScanClient
 	snap     *HomeMarketSnapshot
+	restored *HomeMarketSnapshot // 仅供展示兜底，不代替本进程的首轮扫描，也不作业务判断
 	lastErr  string
 	lastTry  time.Time
+	retryAt  time.Time
+	backoff  time.Duration
 	scanning bool
 	noTrades bool // 最近一轮扫到的全市场都还没有成交（开盘前）
 	curves   amountCurves
@@ -180,11 +185,15 @@ type HomeMarket struct {
 }
 
 func NewHomeMarket(st *store.Store) *HomeMarket {
-	return &HomeMarket{
+	h := &HomeMarket{
 		st: st, newClient: tdx.NewMarketScanClient, now: time.Now,
 		gap: homeScanGap, every: homeScanEvery, maxPages: homeScanMaxPages, logf: log.Printf,
 		kick: make(chan struct{}, 1), minutes: NewMinuteBook(),
 	}
+	if st != nil {
+		h.restored = readHomeSnapshot(st)
+	}
+	return h
 }
 
 // OnSnapshot 注册每轮扫描成功后的回调（推送 SSE home 主题）。
@@ -198,7 +207,11 @@ func (h *HomeMarket) OnSnapshot(fn func(*HomeMarketSnapshot)) {
 func (h *HomeMarket) Status() HomeMarketStatus {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning, NoTrades: h.noTrades,
+	return h.statusLocked()
+}
+
+func (h *HomeMarket) statusLocked() HomeMarketStatus {
+	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, NextRetry: h.retryAt, Scanning: h.scanning, NoTrades: h.noTrades,
 		CapsPending: !h.capsSettled.Load()}
 }
 
@@ -262,18 +275,32 @@ func (h *HomeMarket) Run(ctx context.Context) {
 			default:
 			}
 		}
-		timer.Reset(h.every)
+		timer.Reset(h.nextWake())
 	}
+}
+
+// 页面反复请求会 Kick，不能每次都把定时器重新推迟一分钟。
+func (h *HomeMarket) nextWake() time.Duration {
+	h.mu.RLock()
+	at := h.retryAt
+	h.mu.RUnlock()
+	if at.IsZero() {
+		return h.every
+	}
+	return min(h.every, max(0, at.Sub(h.now())))
 }
 
 // due 判断这一刻要不要扫：交易日 09:15–15:05 每轮都扫；其余时间只在“还没有快照”或“收盘后还没定格”时扫一次。
 func (h *HomeMarket) due(ctx context.Context) bool {
 	now := h.now().In(ds.Shanghai)
 	h.mu.RLock()
-	snap, lastTry, lastErr := h.snap, h.lastTry, h.lastErr
+	snap, lastTry, lastErr, retryAt := h.snap, h.lastTry, h.lastErr, h.retryAt
 	h.mu.RUnlock()
+	if !retryAt.IsZero() {
+		return !now.Before(retryAt)
+	}
 	if snap == nil {
-		// 失败后非交易时段每 5 分钟重试一次，避免在上游不可用时每分钟打一遍。
+		// 有磁盘快照兜底时沿用原来的扫描节奏。
 		return lastErr == "" || now.Sub(lastTry) >= 5*time.Minute || h.inSession(ctx, now)
 	}
 	if h.inSession(ctx, now) {
@@ -345,14 +372,25 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 	c := h.client
 	h.scanning = true
 	h.lastTry = h.now()
+	h.retryAt = time.Time{}
 	h.mu.Unlock()
 
 	snap, err := h.scan(ctx, c)
 
+	finished := h.now()
+	limit := 5 * time.Minute
+	if err != nil && h.inSession(ctx, finished.In(ds.Shanghai)) {
+		limit = h.every // 盘中不慢于正常刷新频率。
+	}
 	h.mu.Lock()
 	h.scanning = false
 	if err != nil {
 		h.lastErr = err.Error()
+		if h.snap == nil && h.restored == nil {
+			// 从失败完成时起算，避免上游超时已花掉整个等待期。
+			h.backoff = min(limit, max(30*time.Second, 2*h.backoff))
+			h.retryAt = finished.Add(h.backoff)
+		}
 		h.client = nil
 		h.mu.Unlock()
 		_ = c.Close()
@@ -362,6 +400,7 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 		return
 	}
 	h.lastErr = ""
+	h.backoff = 0
 	// 开盘前（集合竞价没撮合之前）列表里每只股票都还没有成交：这一轮不算数，保留上一轮（上一交易日收盘）的快照，
 	// 不用一屏 0 冒充今天的数据。
 	if b := snap.Breadth; b.Total > 0 && b.Up+b.Down+b.Flat == 0 {
@@ -371,6 +410,7 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 	}
 	h.noTrades = false
 	h.snap = snap
+	h.restored = nil
 	persist := false
 	if h.tradingDay(ctx, snap.AsOf.In(ds.Shanghai)) {
 		h.minutes.Record(snap.Day, snap.AsOf, snap.Stocks)
@@ -387,6 +427,12 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 	}
 	for _, fn := range hooks {
 		fn(snap)
+	}
+	// 先发布，再在扫描协程内覆盖一份缓存。不持锁，不给每轮再起写盘协程。
+	if h.st != nil {
+		if err := saveHomeSnapshot(ctx, h.st, snap); err != nil && ctx.Err() == nil {
+			h.logf("保存首页行情快照失败：%v", err)
+		}
 	}
 }
 
@@ -430,6 +476,9 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 	now := h.now()
 	snap := &HomeMarketSnapshot{AsOf: now, Day: now.In(ds.Shanghai).Format(time.DateOnly), Boards: boards, Pages: pages, BoardsL1: boardsL1}
 	h.summarize(ctx, snap, all)
+	if len(snap.Stocks) == 0 {
+		return nil, fmt.Errorf("全市场扫描没有有效行情")
+	}
 	return snap, nil
 }
 
@@ -449,6 +498,7 @@ func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, al
 	}
 	snap.QuoteDay = h.quoteDay(ctx, snap.AsOf)
 	snap.Stocks, snap.Breadth = SummarizeMarket(all, names, snap.QuoteDay)
+	snap.Ranks = homeRanks(snap.Stocks, names)
 	snap.named = len(names)
 	caps, capsDay := h.capBases(ctx, snap.QuoteDay)
 	ApplyIntradayCaps(snap.Stocks, caps)
