@@ -159,7 +159,7 @@ import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudS
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
 import type { RiskSettings, SecurityReadbar } from './types' // K 线读盘与风险地图
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
-import type { HomeBundle } from './types' // v4 P8
+import type { HomeBundle, OvernightContext } from './types'
 import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
 
 export class ApiError extends Error {
@@ -387,7 +387,7 @@ export const api = {
   startCrossCheck: (codes: string[]) => request<JobStatus>('POST', '/api/jobs/crosscheck', { codes }),
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
-  searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
+  searchSecurities: (q: string, signal?: AbortSignal, palette = false) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}${palette ? '&palette=1' : ''}`, undefined, signal),
   /** 方案 M1：美股类别（us）的状态；插件未接入时返回“还没有安装美股插件”。 */
   securityUS: (code: string, signal?: AbortSignal) => request<USSecurityStatus>('GET', `/api/securities/us/${encodeURIComponent(code)}`, undefined, signal),
   // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
@@ -520,7 +520,7 @@ export const api = {
   simProposals: (id: number) => requestList<SimProposal>(`/api/sim/accounts/${id}/proposals`),
   approveSimProposal: (id: number, proposal: number) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/approve`, {}),
   dismissSimProposal: (id: number, proposal: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/dismiss`, {}),
-  simAttribution: (id: number) => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution`),
+  simAttribution: (id: number, from = '') => request<SimAttribution>('GET', `/api/sim/accounts/${id}/attribution${from ? `?from=${encodeURIComponent(from)}` : ''}`),
   simJournal: (id: number) => request<SimJournalStats>('GET', `/api/sim/accounts/${id}/journal-stats`),
   updateSimReview: (id: number, orderId: number, review: { tags: string[]; note: string }) => request<void>('PATCH', `/api/sim/accounts/${id}/orders/${orderId}/review`, review),
   placeSimOrders: (id: number, source: string, orders: SimOrderInput[]) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/orders`, { source, orders }),
@@ -664,6 +664,7 @@ export const api = {
   screenerBacktest: (id: string, signal?: AbortSignal) => request<ScreenerBacktestJob>('GET', `/api/screener/backtest/${encodeURIComponent(id)}`, undefined, signal),
   // ---- v4 P8：首页首屏一次取齐；仓位卡只要近 60 个交易日 ----
   homeBundle: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle', undefined, signal),
+  overnightContext: (recent: boolean, signal?: AbortSignal) => request<OvernightContext>('GET', recent ? '/api/home/overnight-context?recent=1' : '/api/home/overnight-context', undefined, signal),
   homeBundleLower: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle?part=lower', undefined, signal),
   overviewRecent: (days = 60) => request<Overview>('GET', `/api/overview?recent=${days}`),
   // ---- v4 P14：上手清单（服务端进度、自动打勾）、“新功能”已读版本、粘贴代码加自选的预览 ----
@@ -695,14 +696,21 @@ export const api = {
   // ---- v6-W1b：多策略跟踪（绑定列表、整体替换、立即试算；提案带策略名称）----
   simBindings: (id: number, signal?: AbortSignal) =>
     request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
-  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
-    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  simBindingBudget: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimBindingBudget>('GET', `/api/sim/accounts/${id}/bindings?forBinding=1`, undefined, signal),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[], expected: import('./types').SimBindingSnapshot[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, {
+      bindings, expected: expected.map(({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated }) =>
+        ({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated })),
+    }),
   previewSimBinding: (id: number, key: string) =>
     request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
+  previewBindingDraft: (id: number, input: import('./types').SimBindingInput, signal: AbortSignal) =>
+    request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/preview`, input, signal),
   simProposalsV6: (id: number, signal?: AbortSignal) =>
     requestList<import('./types').SimProposalV6>(`/api/sim/accounts/${id}/proposals`, signal),
   bindableStrategies: (signal?: AbortSignal) =>
-    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies', undefined, signal),
+    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies?forBinding=1', undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。

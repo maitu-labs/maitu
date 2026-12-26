@@ -325,6 +325,7 @@ func TestFollowSkipsTheDayWhenStillIncompleteAtDeadline(t *testing.T) {
 func TestMultiFactorWaitsForFullMarketBars(t *testing.T) {
 	r, days, now := multiFactorFixture(t)
 	ctx := t.Context()
+	completeMFDay(t, r, days[len(days)-1])
 	last := days[len(days)-1]
 	item, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "动量", Spec: backtest.MultiFactorSpec{
 		From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3}}, now)

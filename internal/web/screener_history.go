@@ -101,7 +101,7 @@ func (s *Server) loadScreenerHistory(ctx context.Context, asOf string, refresh b
 	if err != nil {
 		return historySection{}, err
 	}
-	return s.screenerHistory.load(ctx, s, asOf+"|"+version, refresh || s.store.AnalyticsVersionLost(), func(ctx context.Context) (out historySection, err error) {
+	return s.screenerHistory.load(ctx, s, asOf+"|"+version, refresh || version == "", func(ctx context.Context) (out historySection, err error) {
 		if out.rows, out.asOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf); err == nil {
 			out.days, _ = s.store.ScreenerForwardDays(ctx, out.asOf)
 		}

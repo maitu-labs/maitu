@@ -135,3 +135,30 @@ func TestSecuritySeriesCarriesFloatMarketValue(t *testing.T) {
 		t.Fatalf("amount must align with dates in 元, null where ext is missing: %s", w.Body)
 	}
 }
+
+func TestSecuritySeriesValuationBeforeBarAlignment(t *testing.T) {
+	st, h, cookies := watchTestServer(t)
+	ctx := t.Context()
+	// 估值扩展行比 K 线多，按 K 线对齐以后将凑不齐 60 个样本。
+	var ext []ds.StockExt
+	for i := range 60 {
+		d := time.Date(2025, 1, i+1, 0, 0, 0, 0, time.UTC)
+		ext = append(ext, ds.StockExt{Date: d.Format(time.DateOnly), PETTM: new(10.0)})
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": {{Date: ext[59].Date, Close: 100, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": ext}); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/securities/stock/600519/series?local=1", "", cookies, "")
+	var out struct {
+		Valuation map[string]store.ValuationWindow `json:"valuation"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if pe := out.Valuation["5y"].PE; pe == nil || pe.Pct != 100 || pe.From != ext[0].Date {
+		t.Fatalf("missing five-year valuation: %+v", pe)
+	}
+}

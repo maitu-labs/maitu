@@ -13,40 +13,28 @@ import { hashHref } from '../../../ui/stateViewsModel'
 export type ValTab = 'pe' | 'pb' | 'both'
 export type ValWin = '3y' | '5y' | 'all'
 
-/** 最新值分位以及 20% / 50% / 80% 历史分位带阈值（样本少于 20 个返回 null）。 */
-function percentileBands(xs: (number | null)[]) {
-  const idx = xs.map((x, i) => (x !== null && x > 0 ? i : -1)).filter((i) => i >= 0)
-  if (idx.length < 20) return null
-  const vals = idx.map((i) => xs[i] as number)
-  const last = vals[vals.length - 1]
-  const below = vals.filter((v) => v < last).length
-  const equal = vals.filter((v) => v === last).length
-  const sorted = [...vals].sort((a, b) => a - b)
-  const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)))]
-  return { last, pct: ((below + 0.5 * equal) / vals.length) * 100, n: vals.length, from: idx[0], p20: q(0.2), p50: q(0.5), p80: q(0.8) }
-}
-
 export type ValuationModel = NonNullable<ReturnType<typeof useValuationModel>>
 
 /** 估值通道模型（在页面层计算，便于把可见区间联动交给日 K）。没有估值数据返回 null。 */
 export function useValuationModel(data: SecuritySeries | null, valTab: ValTab, valWin: ValWin) {
   const chartTheme = useChartTheme()
   return useMemo(() => {
-    if (!data?.peTtm && !data?.pb) return null
-    const winBars = valWin === '3y' ? 756 : valWin === '5y' ? 1260 : data.dates.length
-    const startCut = Math.max(0, data.dates.length - winBars)
-    const pe = percentileBands((data.peTtm ?? []).slice(startCut))
-    const pb = percentileBands((data.pb ?? []).slice(startCut))
+    const window = data?.valuation?.[valWin]
+    if (!data || !window) return null
+    const { pe, pb, to } = window
     if (!pe && !pb) return null
     const ink = chartTheme.css('--ink-2')
     const inkMain = chartTheme.css('--ink')
     const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
     const cold = chartTheme.css('--t-cold-2'), hot = chartTheme.css('--t-hot-2')
     const coldBg = chartTheme.css('--t-cold-bg'), hotBg = chartTheme.css('--t-hot-bg')
-    const absFrom = startCut + Math.min(pe?.from ?? Infinity, pb?.from ?? Infinity)
+    const from = [pe?.from, pb?.from].filter((d): d is string => !!d).sort()[0]
+    const absFrom = data.dates.findIndex(d => d >= from)
+    if (absFrom < 0) return null
     const dates = data.dates.slice(absFrom)
-    const peSeries = (data.peTtm ?? []).slice(absFrom).map((x) => (x !== null && x > 0 ? x : null))
-    const pbSeries = (data.pb ?? []).slice(absFrom)
+    const positive = (x: number | null) => x != null && x > 0 ? x : null
+    const peSeries = (data.peTtm ?? []).slice(absFrom).map(positive)
+    const pbSeries = (data.pb ?? []).slice(absFrom).map(positive)
     let lastMv: number | null = null
     const mv = data.totalMv ?? []
     for (let i = mv.length - 1; i >= 0; i--) if (mv[i] != null && (mv[i] as number) > 0) { lastMv = mv[i] as number; break }
@@ -98,7 +86,7 @@ export function useValuationModel(data: SecuritySeries | null, valTab: ValTab, v
         }],
       }
     }
-    return { pe, pb, lastMv, option, effectiveTab, from: data.dates[absFrom], dates }
+    return { pe, pb, lastMv, option, effectiveTab, from, to, dates }
   }, [data, valTab, valWin, chartTheme])
 }
 
@@ -115,20 +103,22 @@ export function ValuationTab({ model, setValTab, valWin, setValWin, follow, setF
   /** 证券类别：指数的估值在估值页，缺数据时给那里的入口。 */
   kind?: string
 }) {
+  const windows = <div className="seg">{(['3y', '5y', 'all'] as ValWin[]).map((w) => <button key={w} type="button" className={valWin === w ? 'on' : ''} onClick={() => setValWin(w)}>{w === '3y' ? '近 3 年' : w === '5y' ? '近 5 年' : '全历史'}</button>)}</div>
   if (!model) {
     return kind !== 'stock'
       ? <MissingBlock className="m-3" reason={kind === 'index' ? '指数的估值分位在估值页' : '基金没有 PE / PB 估值分位'} action={kind === 'index' ? { label: '去估值页', href: hashHref(pageHref('valuation')) } : null} />
-      : <MissingBlock className="m-3" reason="没有历史估值：回填日线扩展数据后才有 PE / PB 分位" action={{ label: '去数据健康补齐', href: hashHref(pageHref('data')) }} />
+      : <div className="wpad">{windows}<p className="muted mt-2">当前没有有效估值，或所选区间的正值样本不足 60 个交易日。</p></div>
   }
   const { pe, pb } = model
+  const period = valWin === '3y' ? '近 3 年' : valWin === '5y' ? '近 5 年' : '全历史'
   const concl = pe
-    ? `市盈率 ${fmtNumber(pe.last, 1)}，处于${valWin === '3y' ? '近 3 年' : valWin === '5y' ? '近 5 年' : '全历史'} ${fmtNumber(pe.pct, 0)}% 分位（${zone(pe.pct)[1]}）`
-    : pb ? `市净率 ${fmtNumber(pb.last, 2)}，处于 ${fmtNumber(pb.pct, 0)}% 分位（${zone(pb.pct)[1]}）；亏损或没有市盈率` : ''
+    ? `市盈率 ${fmtNumber(pe.last, 1)}，处于${period} ${fmtNumber(pe.pct, 0)}% 分位（${zone(pe.pct)[1]}）`
+    : pb ? `市净率 ${fmtNumber(pb.last, 2)}，处于${period} ${fmtNumber(pb.pct, 0)}% 分位（${zone(pb.pct)[1]}）；亏损或没有市盈率` : ''
   return (
     <div>
-      <p className="wconcl"><b>{concl}</b>{model.lastMv != null ? ` · 总市值 ${fmtNumber(model.lastMv, 1)} 亿` : ''} · 样本自 {model.from}</p>
+      <p className="wconcl"><b>{concl}</b>{model.lastMv != null ? ` · 总市值 ${fmtNumber(model.lastMv, 1)} 亿` : ''} · <span title="截至估值日，正值样本中小于或等于当前值的比例，至少 60 个交易日">样本 {pe?.from ?? pb?.from} 至 {model.to}</span></p>
       <div className="wtools">
-        <div className="seg">{(['3y', '5y', 'all'] as ValWin[]).map((w) => <button key={w} type="button" className={valWin === w ? 'on' : ''} onClick={() => setValWin(w)}>{w === '3y' ? '近 3 年' : w === '5y' ? '近 5 年' : '全历史'}</button>)}</div>
+        {windows}
         <div className="seg">
           {pe && <button type="button" className={model.effectiveTab === 'pe' ? 'on' : ''} onClick={() => setValTab('pe')}>PE 分位通道</button>}
           {pb && <button type="button" className={model.effectiveTab === 'pb' ? 'on' : ''} onClick={() => setValTab('pb')}>PB 分位通道</button>}

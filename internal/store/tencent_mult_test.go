@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -116,7 +117,7 @@ func TestTencentMultiplierStaleCheck(t *testing.T) {
 	ctx := t.Context()
 	st := openTemp(t)
 	const code = "600000"
-	bars := []ds.StockBar{{Date: "2024-01-02", Close: 10, Mult: 1}, {Date: "2024-01-03", Close: 5, Mult: 1}}
+	bars := []ds.StockBar{{Date: "2024-01-02", Close: 10, Mult: 1}, {Date: time.Now().AddDate(0, 0, -1).Format(time.DateOnly), Close: 5, Mult: 1}}
 	write := func() MultiplierCheck {
 		t.Helper()
 		if err := st.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{code: bars}); err != nil {
@@ -129,14 +130,22 @@ func TestTencentMultiplierStaleCheck(t *testing.T) {
 		return todo[0]
 	}
 	old := write()
-	bars = append(bars, ds.StockBar{Date: "2024-01-04", Close: 6, Mult: 1})
+	bars = append(bars, ds.StockBar{Date: time.Now().Format(time.DateOnly), Close: 6, Mult: 1})
 	next := write()
+	history := must(st.screenerHistoryVersion(ctx))(t)
+	version := must(st.screenerDataVersion(ctx))(t)
 	bars[1].Mult = 2
 	if n, _, err := st.ApplyMultipliers(ctx, old, bars[:2]); err != nil || n != 0 {
 		t.Fatalf("不能按过期核对结果写入: %d %v", n, err)
 	}
+	if must(st.screenerDataVersion(ctx))(t) != version {
+		t.Error("过期任务不应改变版本")
+	}
 	if n, _, err := st.ApplyMultipliers(ctx, next, bars); err != nil || n != 1 {
 		t.Fatalf("漏了新任务: %d %v", n, err)
+	}
+	if must(st.screenerDataVersion(ctx))(t) == version || must(st.screenerHistoryVersion(ctx))(t) != history {
+		t.Error("只有近期乘数改变，应只推进最新版本")
 	}
 }
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, 
 import { BellPlus, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
+import { queryCache } from './hooks/useQuery'
+import { PRICE_ALERTS_KEY } from './kline/alertLevels'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
@@ -323,6 +325,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
     }
     void update(async () => {
       const result = await api.savePriceAlert(rule, editing?.id)
+      if (result.kind === 'us' || editing?.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
       if (target) { toast.success('已设盯盘告警'); onSaved?.(result); onClose(); return }
       setItems((all) => editing ? all.map((item) => item.id === result.id ? result : item) : [result, ...all])
       // 从某条规则直接进入编辑（消息中心里点“编辑”）：保存后关窗口，回到消息中心的列表。
@@ -389,6 +392,9 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
         </div>
         <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? (metric === 'change_pct' ? '涨跌幅相对上一个常规时段收盘。' : '') : '在 A 股交易时段检查。'}</p>
         {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
+        {kind === 'us' && metric === 'price' && prefillThreshold != null && <p className="m-0 text-xs" data-alert-part="us-risk">
+          按保存时的价格固定监控，不随风险地图调整。若已越过阈值，需重新穿越才提醒。
+        </p>}
         <ChannelHint feature="alert" />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
@@ -415,6 +421,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={() => void update(async () => {
                   const result = await api.savePriceAlert({ ...item, enabled: !item.enabled }, item.id)
+                  if (item.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
                   setItems((all) => all.map((a) => a.id === result.id ? result : a))
                 })} />启用</label>
                 <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => startEdit(item)}>编辑</button>
@@ -422,6 +429,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
                   <button type="button" className="btn btn-ghost" onClick={() => setDeleting(undefined)}>取消</button>
                   <button type="button" className="btn" disabled={busy} onClick={() => void update(async () => {
                     await api.deletePriceAlert(item.id)
+                    if (item.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
                     setItems((all) => all.filter((a) => a.id !== item.id)); setDeleting(undefined)
                   })}>确认删除</button>
                 </> : <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDeleting(item.id)}>删除</button>}
@@ -453,7 +461,9 @@ function AlertDialog(props: AlertManagerProps) {
     className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
     <div className="grid gap-4 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}</h2>
+        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}
+          {target?.kind === 'us' && target.name && target.name !== target.code && <span className="mono muted ml-1.5">{target.code}</span>}
+        </h2>
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
       <AlertManager {...props} compact={false} onOpenEditor={undefined} />

@@ -36,6 +36,7 @@ export type SectorETFRow = {
 export type ScreenerResp = {
   calendarRevision: number
   backtestVersion: string
+  backtestWait?: string
   asOf: string; universe: number; total: number; watched?: number; elapsedMs: number; items: ScreenerRow[]
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
