@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { api, type USOvernight } from '../../api'
+import { OvernightDetails } from '../../OvernightDetails'
 import { useUSMarket } from '../../hooks/useUSMarket'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { pageHref } from '../../navigationModel'
@@ -35,11 +36,12 @@ export function OvernightUSLine({ data }: { data: USOvernight }) {
     <div className="today-line today-us" data-ux-block="overnight-us" aria-label="隔夜美股">
       <a className="today-us-link" href={pageHref('us')} title={`${detail}\n点击打开美股看盘`} aria-describedby={`today-us-detail`}>
         <span className="today-line-tag">隔夜美股</span>
-        <span className="today-us-date mono">{data.date ? `美东 ${data.date.slice(5)}` : '美东收盘'}</span>
+        <span className="today-us-date mono max-sm:hidden">{data.date ? `美东 ${data.date.slice(5)}` : '美东收盘'}</span>
         <span className="today-us-sum">{summary || '点开看美股收盘'}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
       </a>
       <span id="today-us-detail" className="sr-only">{detail}</span>
+      <OvernightDetails />
       <HelpTip helpKey="overnight-us" label="隔夜美股" />
     </div>
   )

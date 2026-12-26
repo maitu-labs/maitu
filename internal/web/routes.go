@@ -379,4 +379,5 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v8-G6：首页“我的”里有情况的美股自选和加密关注（财报临近、大涨跌、告警触发、过热或冰点；都没有时两个数组为空，见 home_global.go）。
 	api.HandleFunc("GET /api/home/global", s.auth(s.homeGlobal))
+	api.HandleFunc("GET /api/home/overnight-context", s.auth(s.homeOvernightContext))
 }
