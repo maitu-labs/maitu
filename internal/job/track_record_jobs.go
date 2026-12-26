@@ -55,6 +55,9 @@ func (r *UnusualSignalRecorder) Record(ctx context.Context, day string, items []
 		return
 	}
 	for _, it := range items {
+		if ctx.Err() != nil {
+			return
+		}
 		if !r.mineSet[it.Code] || !isAShareCode(it.Code) {
 			continue
 		}
@@ -66,15 +69,17 @@ func (r *UnusualSignalRecorder) Record(ctx context.Context, day string, items []
 		if r.seen[key] {
 			continue
 		}
-		r.seen[key] = true
 		emitted, err := time.ParseInLocation("2006-01-02 15:04:05", day+" "+it.Time, ds.Shanghai)
 		if err != nil {
 			emitted = now
 		}
-		appendSignal(ctx, r.st, store.SignalRecord{Kind: store.SignalUnusual, Subject: it.Code, EmittedAt: emitted, TradeDate: day,
+		_, err = appendSignalResult(ctx, r.st, store.SignalRecord{Kind: store.SignalUnusual, Subject: it.Code, EmittedAt: emitted, TradeDate: day,
 			DedupKey: "unusual:" + day + ":" + key}, map[string]any{
 			"type": it.Type, "dir": it.Dir, "text": it.Text, "desc": it.Desc, "value": it.Value, "time": it.Time,
 		})
+		if err == nil {
+			r.seen[key] = true
+		}
 	}
 }
 

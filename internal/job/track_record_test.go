@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"math"
 	"path/filepath"
@@ -635,5 +636,49 @@ func TestStrategyOutcomeUsesWeightsAndFullBenchmark(t *testing.T) {
 		if !ok || o.EqualEstimate != tt.estimated || !near(o.Ret, tt.ret) || o.Excess == nil || !near(*o.Excess, tt.excess) || o.Hit == nil || !*o.Hit || !near(o.MaxDD, tt.dd) {
 			t.Errorf("%s => %+v", tt.payload, o)
 		}
+	}
+}
+
+func TestUnusualSignalSeenOnlyAfterWrite(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := t.Context()
+	const day = "2026-11-12"
+	newRecorder := func() *UnusualSignalRecorder {
+		return NewUnusualSignalRecorder(st, func(context.Context) map[string]bool { return map[string]bool{"600519": true} })
+	}
+	items := []UnusualItem{{Unusual: tdxUnusual("600519", "10:01:05", 0x10), Text: "大买单", Dir: 1}}
+	rec := newRecorder()
+	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	rec.Record(expired, day, items)
+	if len(rec.seen) != 0 {
+		t.Error("超时没有写入，不应记为已处理")
+	}
+
+	path, _ := st.Paths()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("CREATE TRIGGER fail_unusual BEFORE INSERT ON signal_log BEGIN SELECT RAISE(ABORT, 'write failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	rec = newRecorder()
+	rec.Record(ctx, day, items)
+	if len(rec.seen) != 0 {
+		t.Error("写入失败，不应记为已处理")
+	}
+	if _, err = db.Exec("DROP TRIGGER fail_unusual"); err != nil {
+		t.Fatal(err)
+	}
+	rec.Record(ctx, day, items)
+	if rows, err := st.RecentSignals(ctx, store.SignalUnusual, "", 10); err != nil || len(rows) != 1 {
+		t.Fatalf("下一轮再次收到同一批异动应正常写入，得到 %d 条 %v", len(rows), err)
+	}
+	restarted := newRecorder()
+	restarted.Record(ctx, day, items)
+	if len(restarted.seen) != 1 {
+		t.Fatal("重启后数据库已有的记录也应在内存去重")
 	}
 }
