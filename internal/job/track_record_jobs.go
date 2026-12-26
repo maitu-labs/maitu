@@ -280,6 +280,7 @@ type PresetBacktest struct {
 	Warnings   []string                  `json:"warnings,omitempty"`
 	Note       string                    `json:"note"`
 	ComputedAt string                    `json:"computedAt"`
+	History    *backtest.RelativeHistory `json:"history,omitempty"`
 }
 
 // PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存视为没算过。
@@ -512,7 +513,8 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		delete(t.reached, p.ID)
 		t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
 	}
-	return nil
+	// 先让所有近三年卡片可用，余下的时间才准备长历史。沿用同一个预算与断点。
+	return t.refreshPresetHistory(bctx, now)
 }
 
 // backoff 在一轮没算完时决定下次什么时候再试：比上次多算出几期就照常下一轮接着算；没有往前走（单期太慢，或历史数据一直在变、

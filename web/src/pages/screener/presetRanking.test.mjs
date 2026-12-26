@@ -4,6 +4,26 @@ import { presetVersion, rankPresets } from './presetRanking.ts'
 import { PRESETS } from '../../screenerPresets.ts'
 import { backtestConclusion } from '../../backtestConclusion.ts'
 
+test('长历史独立于三年排名，缺因子和不足整年的结果不计胜负或最差年', () => {
+  const history = { from: '2015-01-05', to: '2026-12-25', longest: 1234, current: 1234,
+    peak: '2021-10-28', last: '2026-12-25', years: [
+      { year: '2015', excess: 0.05 }, { year: '2016', excess: -0.4, missing: true },
+      { year: '2019', excess: -0.12 }, { year: '2020', excess: -0.2161 },
+      { year: '2025', excess: 0 }, { year: '2026', excess: -0.5, partial: true },
+    ] }
+  const r = { ...record('garp', 0.01), history }
+  const view = rankPresets({ garp: r }).winners[0]
+  assert.equal(view.period, '2023–2026')
+  assert.match(view.history.line, /2020.*落后 21.61.*5\.1 年/)
+  assert.match(view.history.tip, /1234 个交易日/)
+  assert.match(view.history.tip, /退市股/)
+  assert.match(view.history.tip, /2015-01-05.*2026-12-25/)
+  assert.match(view.history.duration, /仍未收复/)
+  assert.equal(view.history.counts, '1 胜 2 负 1 平')
+  r.status = 'mismatch'
+  assert.equal(rankPresets({ garp: r }).more.find(v => v.p.id === 'garp').history, undefined)
+})
+
 const record = (id, excess, n = 0) => ({
   status: 'matched', subject: id, live: { count: 24, n }, minSamples: 30,
   backtest: { kind: 'screener', from: '2023-12-25', to: '2026-12-25', excess, periods: 37, spec: { presetId: id },
@@ -81,6 +101,24 @@ test('对照补齐和回测重算期间只刷新批量结果，完成后停止',
   assert.equal(active.refresh, true)
   assert.equal(rankPresets({ garp: { status: 'pending' } }).refresh, true)
   assert.equal(rankPresets({ garp: record('garp', 0.08) }).refresh, false)
+})
+
+test('三年已匹配时低频等长历史，写回后同版本自动更新，短库、失败、ETF 及超过上限时停止', () => {
+  const rows = Object.fromEntries(PRESETS.map(p => [p.id, p.noBacktest ? { status: 'unsupported' }
+    : { ...record(p.id, 0.08), historyStatus: 'pending' }]))
+  assert.equal(rankPresets(rows).refresh, true)
+  assert.equal(rankPresets(rows).interval, 30_000)
+  assert.equal(rankPresets(rows, new Date(), 120).refresh, false)
+  for (const p of PRESETS) if (!p.noBacktest) rows[p.id].historyStatus = 'unavailable'
+  rows.garp.historyStatus = 'error'
+  assert.equal(rankPresets(rows).refresh, false)
+  rows.garp.historyStatus = 'pending'
+  assert.equal(rankPresets(rows).refresh, true)
+  rows.garp.historyStatus = 'ready'
+  rows.garp.history = { from: '2015-01-05', to: '2026-12-25', years: [{ year: '2020', excess: -0.12 }] }
+  const done = rankPresets(rows)
+  assert.equal(done.refresh, false)
+  assert.match(done.winners.find(v => v.p.id === 'garp').history.line, /2020 年落后 12.00/)
 })
 
 test('触屏展开回测摘要可核对持股范围、调仓时间、年化、回撤和基准，口径不符不带旧成绩', () => {
