@@ -2,22 +2,29 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sync"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/csindex"
+	"market-thermometer/internal/store"
 )
 
 // TotalReturnProgress 只报告真正缺点位的区间，不阻塞已能比较的较短回测。
 type TotalReturnProgress struct {
-	From    string    `json:"from,omitempty"`
-	To      string    `json:"to,omitempty"`
-	Message string    `json:"message,omitempty"`
-	RetryAt time.Time `json:"-"`
+	days     map[store.MarketNeeds]string
+	Screener string      `json:"screener,omitempty"`
+	FullDay  string      `json:"fullDay,omitempty"`
+	Gaps     [][2]string `json:"gaps,omitempty"`
+	From     string      `json:"from,omitempty"`
+	To       string      `json:"to,omitempty"`
+	Message  string      `json:"message,omitempty"`
+	RetryAt  time.Time   `json:"-"`
 }
 
 type totalReturnSync struct {
@@ -59,7 +66,73 @@ func (r *Runner) TotalReturnAuto() bool {
 	return r.tr.scheduled
 }
 
+// BacktestBenchmark 按本地实值核对，补数任务只提供进度提示。每个列表请求只查一次。
+func (r *Runner) BacktestBenchmark(ctx context.Context) (TotalReturnProgress, error) {
+	p := r.TotalReturnProgress()
+	gaps, err := r.store.HS300TotalReturnGaps(ctx)
+	if err != nil || len(gaps) == 0 {
+		return TotalReturnProgress{}, err
+	}
+	p.Gaps, p.From, p.To = gaps, gaps[0][0], gaps[len(gaps)-1][1]
+	if p.Message == "" {
+		p.Message = "缺沪深300 全收益实值"
+	}
+	stats, err := r.store.StockStats(ctx)
+	p.FullDay = stats.Last
+	p.days = make(map[store.MarketNeeds]string)
+	return p, err
+}
+
+// ForMarket 同一请求中，相同估值要求只查一次正式截止日。自导小样本的选股仍用日线末日。
+func (p TotalReturnProgress) ForMarket(ctx context.Context, st *store.Store, spec backtest.MultiFactorSpec) (TotalReturnProgress, error) {
+	if p.days == nil {
+		return p, nil
+	}
+	key := MarketNeeds(spec)
+	day, ok := p.days[key]
+	if !ok {
+		var err error
+		day, err = BacktestMarketDay(ctx, st, spec)
+		if err != nil && !errors.Is(err, store.ErrMarketFilling) {
+			return TotalReturnProgress{}, err
+		}
+		if err == nil && day == "" {
+			day = p.FullDay
+		}
+		p.days[key] = day
+	}
+	if day == "" {
+		return TotalReturnProgress{}, nil
+	}
+	p.FullDay = day
+	p.Screener = p.ForScreener()
+	return p, nil
+}
+
+// ForScreener 与选股任务共用截止日，不能从今天或最新指数日期倒推。
+func (p TotalReturnProgress) ForScreener() string {
+	day, err := time.Parse(time.DateOnly, p.FullDay)
+	if err != nil {
+		return ""
+	}
+	return p.For(day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly), p.FullDay)
+}
+
 func (p TotalReturnProgress) For(from, to string) string {
+	if p.FullDay != "" && (to == "" || p.FullDay < to) {
+		to = p.FullDay
+	}
+	if to != "" && to < from {
+		return ""
+	}
+	if len(p.Gaps) > 0 {
+		for _, gap := range p.Gaps {
+			if gap[1] >= from && (to == "" || gap[0] <= to) {
+				return max(from, gap[0]) + " 起" + p.Message
+			}
+		}
+		return ""
+	}
 	if p.To < from || (to != "" && p.From > to) {
 		return ""
 	}

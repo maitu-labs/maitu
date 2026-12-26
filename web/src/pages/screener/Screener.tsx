@@ -103,7 +103,6 @@ export default function Screener() {
   const onPriceMode = useCallback((mode: PriceMode, today: string) => setPrice({ mode, today }), [])
   const live = price.mode === 'live'
   const [f, setF] = useState<FilterState>(restored.filter)
-  const [benchmark, setBenchmark] = useState('')
   const [activePreset, setActivePreset] = useState(() => restoredPreset(restored.preset, restored.filter))
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
@@ -527,10 +526,7 @@ export default function Screener() {
       )}
 
       <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
-        <PresetBar result={result} active={activePreset} apply={applyPreset} onBenchmark={(message) => {
-          if (benchmark && !message) run(f)
-          setBenchmark(message)
-        }} />
+        <PresetBar result={result} active={activePreset} apply={applyPreset} />
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2">
           <span className="text-xs text-[var(--ink-2)]" title={customPresets.length ? '自己收藏的条件没有战绩' : undefined}>我收藏的</span>
           {customPresets.map((cp) => {
@@ -915,7 +911,7 @@ export default function Screener() {
           </div>
         </div>
         {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复）；v7 W4 起点按钮才跑 */}
-        {!activeDef && <ConditionBacktest benchmark={benchmark} filter={f} calendarRevision={data?.calendarRevision} dataVersion={data?.backtestVersion} total={data?.total} ready={!!data && !busy}
+        {!activeDef && <ConditionBacktest onFilled={() => run(f)} filter={f} calendarRevision={data?.calendarRevision} dataVersion={data?.backtestVersion} total={data?.total} ready={!!data && !busy}
           disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : data?.backtestWait ?? (noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined)} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">

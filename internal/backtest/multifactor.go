@@ -919,6 +919,7 @@ func summarizeMultiFactor(res *MultiFactorResult, turnover []float64) {
 const (
 	MFUniverseMultiple = 2
 	MFMinPeriods       = 12
+	MFMinDays          = 250
 )
 
 // EligiblePeriods 返回候选股达到持股数 MFUniverseMultiple 倍的调仓期数，以及单期最多的候选数。
@@ -931,4 +932,24 @@ func EligiblePeriods(res MultiFactorResult) (eligible, largest int) {
 		}
 	}
 	return eligible, largest
+}
+
+// MultiFactorSampleReason 是选股、策略摘要和信号表现共用的有效样本门槛。
+// 已存的预设摘要没有单期最大候选数，largest 传 -1。
+func MultiFactorSampleReason(topN, eligible, largest, days int) string {
+	need := max(1, topN) * MFUniverseMultiple
+	if eligible < MFMinPeriods {
+		if largest == 0 {
+			return fmt.Sprintf("每期都没有通过过滤的候选股，需要至少 %d 期、每期不少于 %d 只候选", MFMinPeriods, need)
+		}
+		reason := fmt.Sprintf("样本不够，只有 %d 期调仓的候选股达到 %d 只（持股数的 %d 倍），至少需要 %d 期", eligible, need, MFUniverseMultiple, MFMinPeriods)
+		if largest > 0 && largest < need {
+			reason += fmt.Sprintf("。单期最多 %d 只，可以放宽条件或调小持股数", largest)
+		}
+		return reason
+	}
+	if days < MFMinDays {
+		return fmt.Sprintf("回测区间只有 %d 个交易日，至少需要 %d 个（约 1 年）才给出年化与回撤", days, MFMinDays)
+	}
+	return ""
 }

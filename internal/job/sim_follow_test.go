@@ -174,7 +174,7 @@ func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`","dataVersion":"`+version+`","computedAt":"`+now.Format(time.RFC3339)+`"}`), now); err != nil {
+	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`","dataVersion":"`+version+`","sampleDays":250,"eligiblePeriods":12,"computedAt":"`+now.Format(time.RFC3339)+`"}`), now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -246,6 +246,19 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := MultiFactorKey(mf.ID)
+	version, err := r.store.MultiFactorDataVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []string{"", `"sampleDays":249,"eligiblePeriods":12,`, `"sampleDays":250,"eligiblePeriods":11,`} {
+		raw := json.RawMessage(`{"status":"pass",` + sample + `"dataVersion":"` + version + `","computedAt":"` + now.Format(time.RFC3339) + `"}`)
+		if err := r.store.SaveStrategyCheckStat(ctx, key, store.MultiFactorSpecVersion(mf.Spec), "", raw, now); err != nil {
+			t.Fatal(err)
+		}
+		if def, err := r.ResolveStrategy(ctx, key, now); err != nil || AutoSimBlock(def) == "" {
+			t.Fatalf("旧体检缺少足够样本不能放行 %s: %v", sample, err)
+		}
+	}
 	seedCheck(t, r, key, now, CheckPass)
 	update := func(day string) {
 		if err := r.store.SaveStockExt(ctx, map[string][]ds.StockExt{"600000": {{Date: day, Amount: 77}}}); err != nil {

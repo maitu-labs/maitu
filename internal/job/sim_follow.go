@@ -233,6 +233,9 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef, 
 		}
 		if json.Unmarshal(s.Check, &c) == nil {
 			if def.Kind == registry.KindMultiFactor {
+				if c.Status == CheckUnsupported {
+					return CheckUnsupported, nil
+				}
 				at, err := time.Parse(time.RFC3339, c.ComputedAt)
 				if err != nil {
 					return CheckUpdating, nil
@@ -274,6 +277,8 @@ func AutoSimBlock(def StrategyDef) string {
 			return "数据有更正或体检已过期，正在重算"
 		}
 		return StrategyUpdatingText
+	case def.Kind == registry.KindMultiFactor && def.Check == CheckUnsupported:
+		return "样本不足，不评，不能自动模拟"
 	case def.Check == CheckFail:
 		return "这条策略体检未通过，不能无人值守地自动下单"
 	case def.Check == CheckPass || def.Check == CheckCaution:

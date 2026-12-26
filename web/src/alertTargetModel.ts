@@ -1,8 +1,17 @@
 // v7-W3：盯盘告警的现价、百分比预设、距触发与跳转目标（纯函数，行为测试见 alertTargetModel.test.mjs）。
 // 这里只做两个接口数字之间的展示性换算（方案 9.1 第 5 条），不造数。
+import type { CryptoSymbolsResp } from './api/types'
 import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
 import { newsCodeKind } from './newsLogic.ts'
+
+/** 默认现货的滚动行情。刷新失败或交易所不一致时，不用另一市场的涨跌补值。 */
+export function spotAlertQuote(symbol: string, snapshot: CryptoSymbolsResp | null, quote?: AlertQuote): AlertQuote | undefined {
+  if (!snapshot || snapshot.stale || !snapshot.tickersAt || (quote?.source && snapshot.venue !== quote.source)) return quote
+  const item = snapshot.items.find(t => t.symbol === symbol)
+  if (!item?.last || item.last <= 0) return quote
+  return { price: quote?.price ?? item.last, changePct: item.pct24h != null && Number.isFinite(item.pct24h) ? item.pct24h : null }
+}
 
 export type AlertKind = 'stock' | 'fund' | 'crypto' | 'us'
 export type AlertOp = 'gte' | 'lte'
@@ -10,7 +19,7 @@ export type AlertOp = 'gte' | 'lte'
  * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
  * trading 为 false 表示非交易时段，价格是收盘价，显示成“收盘”。
  */
-export type AlertQuote = { price: number; changePct: number | null; trading?: boolean; time?: string; halted?: boolean }
+export type AlertQuote = { price: number; source?: string; changePct: number | null; trading?: boolean; time?: string; halted?: boolean }
 
 /** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
 export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const
@@ -115,7 +124,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
 /** 告警标的的站内地址：A 股、场内 ETF 去看盘页，加密去加密行情页，美股去美股页（v8-G4）。代码不合法时返回空串（不渲染成链接）。 */
 export function alertTargetHref(kind: string, code: string): string {
   if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
-  if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
+  if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code, venue: 'auto', market: 'spot' })
   if (kind === 'us' && US_CODE.test(code)) return pageHref('us', { code }) // 与 pages/us/usPageRoute.usPageHref 同一写法
   return ''
 }

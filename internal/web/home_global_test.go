@@ -366,7 +366,13 @@ func TestHomeGlobalCrypto(t *testing.T) {
 	_, err = f.st.RecordCompositeAlert(ctx, rule, now.Add(-2*time.Hour))
 	check(err)
 	rows = listAt("crypto")(f.get())
-	if globalCodes(rows) != "DOGEUSDT SOLUSDT ETHUSDT BTCUSDT" || globalTexts(rows[0]) != "告警 15:00 · 价格 131（阈值 130） | 24 小时 +9.0%" || globalTexts(rows[1]) != "告警 14:00 · SOL 过热" {
+	if listAt("reasons")(rows[0])[0]["market"] != "spot" || listAt("reasons")(rows[1])[0]["market"] != nil {
+		t.Fatalf("仅普通加密告警标注现货：%v", rows)
+	}
+	if listAt("reasons")(rows[2])[0]["venue"] != "binance" || listAt("reasons")(rows[3])[0]["venue"] != "okx" {
+		t.Fatalf("合约信号应有各自的交易所：%v", rows)
+	}
+	if globalCodes(rows) != "DOGEUSDT SOLUSDT ETHUSDT BTCUSDT" || globalTexts(rows[0]) != "告警 现货 15:00 · 价格 131（阈值 130） | 24 小时 +9.0%" || globalTexts(rows[1]) != "告警 14:00 · SOL 过热" {
 		t.Fatalf("告警：%v", rows)
 	}
 

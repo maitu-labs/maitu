@@ -34,15 +34,16 @@ export function normalizeCheck(raw: StrategyCheckSummary | StrategyCheckResult |
     unit: String(it.unit ?? ''), threshold: String(it.threshold ?? ''), detail: String(it.detail ?? it.reason ?? ''), reason: it.reason,
   })) as StrategyCheckItem[]
   return {
-    status: r.status as StrategyCheckResult['status'], reason: r.reason, headline: r.headline, items,
+    status: r.status as StrategyCheckResult['status'], reason: r.reason, headline: r.headline, dataTo: r.dataTo, items,
     hints: Array.isArray(r.hints) ? r.hints : [], backtest: r.backtest ?? null,
   }
 }
 
 /** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。action 放在标题行右侧（编辑页的“重新体检”）。 */
-export default function StrategyCheckCard({ check, loading = false, error = '', onRetry, action, note, help = false }: {
+export default function StrategyCheckCard({ check, loading = false, progress, error = '', onRetry, action, note, help = false }: {
   check: StrategyCheckResult | null | undefined
   loading?: boolean
+  progress?: string
   error?: string
   onRetry?: () => void
   action?: ReactNode
@@ -62,7 +63,7 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
         {help && <HelpTip helpKey="strategy-check" label="体检" />}
         {check && <span className={`check-chip check-${status}`}>{CHECK_STATUS_LABEL[status] ?? status}</span>}
         {check?.headline && <span className="strategy-check-headline">{check.headline}</span>}
-        {loading && <span className="text-sm text-[var(--ink-2)]" role="status">体检中…</span>}
+        {loading && <span className="text-sm text-[var(--ink-2)]" role="status">{progress || '体检中…'}</span>}
         {action && <span className="ml-auto">{action}</span>}
       </header>
       {note && <p className="m-0 text-xs text-[var(--ink-3)]">{note}</p>}

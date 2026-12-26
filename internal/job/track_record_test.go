@@ -390,10 +390,11 @@ func TestPresetBacktestUsable(t *testing.T) {
 		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
 		// 每期都选出了股票，但候选不够持股数的 2 倍：排序没有意义，与多因子回测页同一规则判为样本不足
-		{"too few eligible periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: 5, Version: PresetBacktestVersion}, false, "37 次调仓里只有 5 次符合条件的股票够 20 只"},
-		{"extra ST filter", &PresetBacktest{Preset: p.ID, Spec: &old, From: "2023-12-01", To: "2026-12-09", Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, false, "口径不同"},
-		{"just enough", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
-		{"ok", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
+		{"too few eligible periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: 5, Version: PresetBacktestVersion}, false, "只有 5 期调仓的候选股达到 20 只"},
+		{"too few days", &PresetBacktest{Days: 249, Preset: p.ID, Spec: &spec, From: spec.From, To: spec.To, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, false, "只有 249 个交易日"},
+		{"extra ST filter", &PresetBacktest{Days: 250, Preset: p.ID, Spec: &old, From: "2023-12-01", To: "2026-12-09", Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, false, "口径不同"},
+		{"just enough", &PresetBacktest{Days: 250, Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
+		{"ok", &PresetBacktest{Days: 260, Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
 	}
 	for _, c := range cases {
 		ok, reason := c.b.Usable()
