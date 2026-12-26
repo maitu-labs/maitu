@@ -145,3 +145,23 @@ func (s *Server) fundCloseGap(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+func (s *Server) fundNotice(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	if !ds.IsExchangeFund(code) {
+		writeErr(w, http.StatusBadRequest, "需要场内基金代码")
+		return
+	}
+	if s.opt.FundNotice == nil || code[0] != '1' {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 14*time.Second)
+	defer cancel()
+	item := s.opt.FundNotice(ctx, code, s.now())
+	if item.Code != code {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
