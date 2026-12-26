@@ -37,7 +37,7 @@ export function CloudMapCompact({ height, className = '' }: { height?: number; c
       <div className="panel-head border-b border-[var(--line)]">
         <strong>行业云图</strong>
         <HelpTip helpKey="cloud-compact" label="行业云图" />
-        {data?.asOf && <span className="muted text-xs mono" title={`面积 = 总市值 · 颜色 = 涨跌 · ${refreshText(data)}`}>{compactAsOf(data)}</span>}
+        {data?.asOf && <span className={data.stale ? 'tag tag-warn mono' : 'muted text-xs mono'} title={`面积 = 总市值 · 颜色 = 涨跌 · ${refreshText(data)}`}>{compactAsOf(data)}</span>}
         <a className="ml-auto text-xs text-[var(--accent)]" href={pageHref('cloud')}>全屏云图 →</a>
       </div>
       <div className="cloud-compact-stage" style={height ? { height } : undefined}>

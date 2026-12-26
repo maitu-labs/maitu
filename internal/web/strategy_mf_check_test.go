@@ -264,6 +264,7 @@ func TestMultiFactorSameDayCorrection(t *testing.T) {
 	h, cookies, st, srv := newChatServer(t, "", nil)
 	ctx := t.Context()
 	spec := backtest.MultiFactorSpec{From: seedStatCheckMarket(t, st), Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	spec.ExcludeST, spec.MaxPerIndustry = true, 1 // 摘要、体检和自动跟踪须共用名单版本。
 	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "同日补数", Spec: spec}, time.Now())
 	if err != nil {
 		t.Fatal(err)

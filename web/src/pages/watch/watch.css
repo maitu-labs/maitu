@@ -123,6 +123,45 @@
   .wchart-legend b { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }
   .wchart-legend .note { color: var(--ink-3); font-size: 11px; }
   .wchart-box { position: relative; flex: 1; min-height: 0; }
+  .w-range { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; padding: 1px 8px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .w-range-tools, .w-range-result { display: flex; align-items: center; white-space: nowrap; min-height: 24px; gap: 6px; }
+  .w-range-tools button { min-width: 26px; height: 26px; display: grid; place-items: center; border-radius: 5px; padding: 0 4px; cursor: pointer; }
+  .w-range-tools button:hover, .w-range-tools button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent); }
+  .w-range-plot { position: absolute; top: 0; cursor: crosshair; z-index: 2; touch-action: pan-y; overflow: hidden; outline: none; }
+  .w-range-plot i, .w-range-plot b { position: absolute; top: 0; bottom: 0; background: var(--accent); pointer-events: none; }
+  .w-range-plot i { opacity: .1; }
+  .w-range-plot b { width: 1px; }
+  .w-range-plot b[data-active="true"]::after { content: ""; position: absolute; left: -4px; border: 5px solid transparent; border-top: 7px solid var(--accent); }
+  .w-compare-toggle, .w-compare button, .w-compare-picker button { cursor: pointer; min-height: 26px; color: var(--accent); white-space: nowrap; }
+  .w-compare-toggle:hover, .w-compare button:hover, .w-compare-picker button:hover { text-decoration: underline; }
+  .w-compare, .w-compare-picker { flex: 0 0 100%; order: 2; min-width: 0; border-top: 1px solid var(--line); padding-block: 4px; }
+  .w-compare-picker input { display: block; width: 100%; background: transparent; padding: 5px; }
+  .w-compare-picker > div { display: flex; gap: 2px 14px; flex-wrap: wrap; max-height: 84px; overflow-y: auto; }
+  .w-compare { display: flex; gap: 4px 20px; flex-wrap: wrap; }
+  .w-compare-numbers { flex: 1 1 335px; min-width: 0; }
+  .w-compare-actions { display: flex; align-items: center; gap: 12px; }
+  .w-compare-actions > span { margin-right: auto; color: var(--ink-3); }
+  .w-compare-actions button { min-width: 24px; display: grid; place-items: center; }
+  .w-compare-row { display: grid; grid-template-columns: 12px minmax(0,1fr) 48px 152px 58px; align-items: center; column-gap: 5px; min-height: 22px; white-space: nowrap; }
+  .w-compare-row::before { content: ""; border-top: 2px solid var(--accent); }
+  .w-compare-row:last-child::before { border-top: 2px dashed var(--avg-line); }
+  .w-compare-row > span:first-child { text-overflow: ellipsis; overflow: hidden; color: var(--ink); }
+  .w-compare-row > b, .w-compare-row > span:nth-child(3) { text-align: right; }
+  .w-compare-lines { flex: 1 1 290px; min-width: 0; text-align: center; }
+  .w-compare-lines svg { display: block; width: 100%; height: 56px; cursor: crosshair; touch-action: pan-y; }
+  .w-compare-lines path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .wchart:has(.w-compare, .w-compare-picker) { min-height: 328px; }
+  @media (max-width: 640px) {
+    .w-range { padding-inline: 5px; }
+    .w-range-tools, .w-range-result { width: 100%; justify-content: space-between; gap: 2px; }
+    .w-range-tools button { height: 30px; min-width: 28px; }
+    .w-range-result { font-size: 11px; order: 1; }
+    .w-range:has(.w-compare-toggle) { column-gap: 4px; }
+    .w-range:has(.w-compare-toggle) .w-range-tools { width: auto; flex: 1; }
+    .w-range:has(.w-compare-toggle) .w-range-tools button { padding-inline: 1px; }
+    .w-compare-row { font-size: 11px; grid-template-columns: 12px minmax(0,1fr) 42px 138px 51px; }
+    .wchart:has(.w-compare-lines) { height: 535px; }
+  }
   /* 从提醒进入时临时浮在图上，取数、切股和关闭时不占用图的高度。 */
   .w-alert-anchor { position: relative; z-index: 5; flex: 0 0 0; }
   .w-alert-focus { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 12px); padding: 3px 5px 3px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); box-shadow: var(--shadow-md); font-size: 12px; }

@@ -1343,17 +1343,21 @@ func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) bool {
 	}
 	q := s.strategyStatQueue()
 	q.mu.Lock()
-	var version string
+	var versions map[string]string
 	if len(q.failed) > 0 && slices.ContainsFunc(jobs, strategyStatJob.slow) {
 		q.mu.Unlock()
-		version, _ = s.store.MultiFactorDataVersion(context.Background())
+		keys := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			keys = append(keys, j.key)
+		}
+		versions, _ = s.store.MultiFactorCheckVersions(context.Background(), keys...)
 		q.mu.Lock()
 	}
 	accepted := true
 	for _, j := range jobs {
 		id := j.id()
 		if f, ok := q.failed[id]; ok {
-			if f.version == version && !j.wake {
+			if f.version == versions[j.key] && !j.wake {
 				accepted = false
 				continue
 			}
@@ -1415,7 +1419,8 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 		q.mu.Unlock()
 		var version string
 		if j.slow() {
-			version, _ = s.store.MultiFactorDataVersion(ctx)
+			versions, _ := s.store.MultiFactorCheckVersions(ctx, j.key)
+			version = versions[j.key]
 		}
 		reason := s.computeStrategyStat(job.BackgroundCompute(ctx), j)
 		failure := statFailure{version, reason}
@@ -1542,12 +1547,13 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) str
 	var check json.RawMessage
 	if it.env.Kind == registry.KindMultiFactor {
 		// v7-W5b：多因子的摘要和体检共用原方案那次回测，体检只多跑一次成本加倍。
-		version, e := s.store.MultiFactorDataVersion(ctx)
+		versions, e := s.store.MultiFactorCheckVersions(ctx, j.key)
+		version := versions[j.key]
 		if e != nil {
 			return "行情正在更新"
 		}
 		summary, check, err = s.multiFactorStatAndCheck(ctx, it, version)
-		if current, e := s.store.MultiFactorDataVersion(ctx); e != nil || current != version || errors.Is(err, store.ErrMarketChanging) {
+		if current, e := s.store.MultiFactorCheckVersions(ctx, j.key); e != nil || current[j.key] != version || errors.Is(err, store.ErrMarketChanging) {
 			return "行情正在更新"
 		}
 		if errors.Is(err, store.ErrMarketFilling) {

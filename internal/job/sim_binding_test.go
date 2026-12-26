@@ -484,7 +484,7 @@ func TestMultiFactorBindingProposalLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+	if err := r.followBinding(ctx, b, def, target, target.Date, false, false, now); err != nil {
 		t.Fatal(err)
 	}
 	proposals, err := r.store.SimProposals(ctx, account)

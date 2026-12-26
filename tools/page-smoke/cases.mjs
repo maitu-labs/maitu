@@ -33,6 +33,15 @@ const watchContent = {
   track: '[data-ux-block="track-record"]',
 }
 
+async function selectRange(page) {
+  const tools = page.locator('.wtools')
+  await tools.getByRole('button', { name: '量区间', exact: true, pressed: false }).click()
+  await tools.getByRole('button', { name: '量区间', exact: true, pressed: true }).waitFor()
+  const plot = page.locator('.w-range-plot')
+  await plot.press('Enter')
+  await plot.press('Enter')
+}
+
 export const cases = []
 for (const p of CENSUS_PAGES) {
   if (p.legacy) continue
@@ -59,6 +68,13 @@ cases.push(
   { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
+  { key: 'watch-minute-range', hash: '#/watch/stock/600519', selector: '.w-range-result:has-text("+1.00%"):has-text("2 手")', action: selectRange },
+  { key: 'watch-minute-compare', hash: '#/watch/stock/600519', selector: '.w-compare:has-text("科创50"):has-text("+0.50 个百分点")',
+    async action(page) {
+      await selectRange(page)
+      await page.getByRole('button', { name: '＋对比' }).click()
+      await page.getByRole('button', { name: '科创50 000688' }).click()
+    } },
 )
 
 for (const { path, route } of PAGE_META) {

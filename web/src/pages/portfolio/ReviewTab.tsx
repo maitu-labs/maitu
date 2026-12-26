@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, ApiError, type SimAttribution, type SimOrder, type SimView } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
-import { fmtNumber, money, signedMoney, signedPct } from '../../fmt'
+import { bigNum, fmtNumber, money, signedMoney, signedPct } from '../../fmt'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { SecName } from '../../ui/SecName'
@@ -144,7 +144,11 @@ function AttributionChart({ view, period }: { view: SimView; period: Period }) {
           return [label, ...parts].map(escapeHtml).join('<br/>')
         },
       },
-      xAxis: { type: 'value', axisLabel: { color: ink }, splitLine: { lineStyle: { color: chartTheme.css('--line'), type: 'dashed' } } },
+      xAxis: {
+        type: 'value', splitNumber: 2, scale: false,
+        axisLabel: { color: ink, hideOverlap: true, formatter: (v: number) => bigNum(v, 2) },
+        splitLine: { lineStyle: { color: chartTheme.css('--line'), type: 'dashed' } },
+      },
       yAxis: {
         type: 'category', data: rows.map((row) => attributionAxisLabel(row.code, row.name || view.names[row.code])),
         axisLabel: { color: ink, lineHeight: 13, rich: { code: { color: chartTheme.css('--ink-3'), fontSize: 10, fontFamily: chartTheme.css('--font-mono') || 'monospace' } } },
