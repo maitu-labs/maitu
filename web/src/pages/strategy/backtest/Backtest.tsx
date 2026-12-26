@@ -19,7 +19,7 @@ import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
 import { InsufficientState } from '../../../ui/StateViews'
 import { KpiStrip } from '../../../ui/KpiStrip'
 import { isInsufficient, toneOf } from '../../../ui/stateViewsModel'
-import { neverTradedReason, strategyLacksData } from './backtestRows'
+import { neverTradedReason, showBacktestField, strategyLacksData } from './backtestRows'
 import { useLatest } from '../../../hooks/useLatest'
 import { backtestConclusion } from '../../../backtestConclusion'
 import { BacktestConclusion } from '../../../ui/BacktestConclusion'
@@ -102,7 +102,7 @@ const SCHEMA: Group[] = [
     defaultOpen: true,
     fields: [
       { path: 'position.rule', label: '持仓规则', rule: true,
-        hint: '估值档持仓：便宜满仓、昂贵空仓、合理维持，下面的底仓与步长不起作用；估值底仓 + 温度计加减仓：按估值档定底仓，再按底部、顶部信号加减仓' },
+        hint: '估值档持仓：便宜满仓、昂贵空仓、合理维持；估值底仓 + 温度计加减仓：按估值档定底仓，再按底部、顶部信号加减仓' },
       { path: 'position.baseCheap', label: '低估便宜底仓', step: 0.05 },
       { path: 'position.baseFair', label: '估值合理底仓', step: 0.05 },
       { path: 'position.baseExpensive', label: '高估偏贵底仓', step: 0.05 },
@@ -585,7 +585,7 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
             </button>
             {isOpen && (
               <div className="mt-2 space-y-2 pb-1">
-                {g.fields.map((f) =>
+                {g.fields.filter(f => showBacktestField(f.path, getPath(p, 'position.rule'))).map((f) =>
                   f.rule ? (
                     // v6-W6（方案 6.2）：原来的“仓位只看估值”开关改成持仓规则二选一。
                     <div key={f.path} role="radiogroup" aria-label={f.label} className="grid gap-1 text-xs" title={f.hint}>

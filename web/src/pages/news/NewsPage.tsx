@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, ExternalLink, Search, Settings2, X } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
-import { bjClock, bjDateTime } from '../../fmt'
+import { bjDateTime } from '../../fmt'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { queryCache, useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
@@ -26,7 +26,7 @@ import { aiStatusTag, digestView, trackShort } from './newsAIModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
 import { useStreamStatus } from '../../hooks/streamHub'
 import { QuoteChange, type Quote } from './QuoteChange'
-import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, detailCodes, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { publishedAt, LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, detailCodes, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
 import { readStorage, writeStorage } from '../../safeStorage'
 import './news.css'
@@ -83,10 +83,6 @@ function useNewsQuotes(codes: string[]): Record<string, Quote> {
 function levelTag(importance: number) {
   if (importance <= 0) return null
   return <span className={`tag mr-1.5 ${importance >= 3 ? 'tag-bad' : importance === 2 ? 'tag-warn' : 'tag-muted'}`}>{importanceLabel(importance)}</span>
-}
-
-function hm(ts: number) {
-  return bjClock(ts, false)
 }
 
 /** 当前分段（跟着地址变）。 */
@@ -392,7 +388,7 @@ function NewsFeed() {
         <div><dt>24 小时资讯</dt><dd className="mono">{counts ? counts.all.total : '…'}</dd></div>
         <div><dt>与我相关</dt><dd className="mono">{counts ? <>{counts.mine.total}{counts.mine.unread > 0 && <span className="news-kpi-sub">{counts.mine.unread} 未读</span>}</> : '…'}</dd></div>
         <div><dt>重要 / 紧急</dt><dd className="mono">{counts ? <>{counts.all.important}<span className="news-kpi-sep">/</span><span className={counts.all.urgent ? 'text-[var(--bad)]' : ''}>{counts.all.urgent}</span></> : '…'}</dd></div>
-        <div><dt>当前列表最新一条</dt><dd className="mono">{latest ? hm(latest.firstSeen || latest.ts) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
+        <div><dt>当前列表最新一条</dt><dd className="mono">{latest ? publishedAt(latest) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
       </dl>
 
       <div className="news-grid">
@@ -487,7 +483,7 @@ function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsIt
     <article className={`news-row ${selected ? 'on' : ''} ${item.read ? 'read' : ''} ${fresh ? 'news-row-new' : ''}`} data-news-id={item.id} data-news-new={fresh ? '' : undefined} data-ux-block="news-item">
       <button type="button" className="news-row-main" aria-current={selected ? 'true' : undefined} onClick={onSelect}>
         <span className={`news-dot ${item.read ? '' : 'on'}`} aria-label={item.read ? '已读' : '未读'} />
-        <time className="mono news-time">{hm(item.ts)}</time>
+        <time className="mono news-time">{publishedAt(item)}</time>
         <span className="news-row-body">
           <span className="news-title">{levelTag(item.importance)}{text.headline}</span>
           {text.body && <span className="news-summary">{text.body}</span>}
