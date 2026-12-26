@@ -71,6 +71,72 @@ func presetResumeFixture(t *testing.T) (r *Runner, st *store.Store, path string,
 	return r, st, path, spec
 }
 
+// 卡片按多套条件共用逐期结果。保存为策略再复算时绕过内存缓存，每一期还要对上独立的历史截面。
+func TestPresetReplayAfterSave(t *testing.T) {
+	ctx := context.Background()
+	r, st, _, period := presetResumeFixture(t)
+	var funds []ds.Fundamental
+	for i := range 60 {
+		funds = append(funds, ds.Fundamental{
+			Code: fmt.Sprintf("600%03d", i), ReportDate: "2023-06-30", Published: "2023-08-01",
+			ROE: new(15.0), ProfitYoY: new(float64(70 - i)), DebtRatio: new(25.0), DivYieldTTM: new(3 + float64(i)/10),
+		})
+	}
+	if err := st.SaveFundamentals(ctx, funds, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	snapshots := map[string][]store.ScreenerRow{}
+	for _, p := range screen.Presets {
+		spec, ok := PresetBacktestSpec(p, period.From, period.To)
+		if !ok {
+			continue
+		}
+		t.Run(p.ID, func(t *testing.T) {
+			card, err := r.runMultiFactor(ctx, spec, presetScreenFilters())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := spec.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: p.Label, Spec: spec}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay, err := r.RunMultiFactorBacktest(WithFreshMultiFactor(ctx), saved.Spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(replay.Rebalances) != len(card.Rebalances) || pickedPeriods(replay.Rebalances) == 0 {
+				t.Fatalf("卡片 %d 期，复算 %d 期，非空 %d 期", len(card.Rebalances), len(replay.Rebalances), pickedPeriods(replay.Rebalances))
+			}
+			for i, got := range replay.Rebalances {
+				want := card.Rebalances[i]
+				if got.Decision != want.Decision || got.Exec != want.Exec || got.Universe != want.Universe || !reflect.DeepEqual(got.Picks, want.Picks) {
+					t.Fatalf("第 %d 期不一致，卡片 %+v，复算 %+v", i+1, want, got)
+				}
+				rows, ok := snapshots[got.Decision]
+				if !ok {
+					rows, _, err = st.BuildScreenerSnapshotAt(ctx, got.Decision)
+					if err != nil {
+						t.Fatal(err)
+					}
+					snapshots[got.Decision] = rows
+				}
+				top, err := PresetTop(ctx, st, p, rows, spec.TopN)
+				if err != nil || len(top) != len(got.Picks) {
+					t.Fatalf("%s 历史截面 %d 只，复算 %d 只，%v", got.Decision, len(top), len(got.Picks), err)
+				}
+				for j, pick := range got.Picks {
+					if pick.Code != top[j].Code || pick.Weight != 1/float64(len(top)) {
+						t.Fatalf("%s 第 %d 只应为 %s 等权，实际 %+v", got.Decision, j+1, top[j].Code, pick)
+					}
+				}
+			}
+		})
+	}
+}
+
 // 预设回测算到一半被打断，再接着算完：入选明细与一次跑完完全相同，净值只允许累加次序造成的末位误差；已经存下的期数不重算。
 func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	ctx := context.Background()

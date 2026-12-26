@@ -33,6 +33,12 @@ test('在跟踪时写上线进度，不再给“开始跟踪”；体检有结�
   assert.match(m, /基准 −40\.0%/)
 })
 
+test('已有账户绑定时直接修改跟踪，即使上线记录尚未返回', () => {
+  const m = html({ bindings: [{ accountId: 2, allocPct: .3, mode: 'proposal' }] })
+  assert.match(m, /修改跟踪/)
+  assert.doesNotMatch(m, /开始跟踪/)
+})
+
 test('还没有回测：写暂无结论和原因，没有数字区', () => {
   const m = html({ backtest: null, pending: true })
   assert.match(m, /data-verdict="none"/)

@@ -261,11 +261,15 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 		t.Errorf("第十一个交易日不能继续放行 %v %s", err, later.Check)
 	}
 	account := newAccount(t, r, now, "复核", 100000)
+	update("2020-01-03") // 读取策略后、提交前更正历史。
+	draft := SimBindingInput{StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}
+	if _, err := r.PreviewSimBindingDraft(ctx, account, draft, now); err == nil || !strings.Contains(err.Error(), "更正") {
+		t.Fatalf("只读试算也要识别历史更正: %v", err)
+	}
 	b := store.SimBinding{AccountID: account, StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}
 	if _, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now); err != nil {
 		t.Fatal(err)
 	}
-	update("2020-01-03") // 读取策略后、提交前更正历史。
 	target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
 	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
 		t.Fatal(err)
