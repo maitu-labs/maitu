@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/store"
 )
 
@@ -110,7 +111,7 @@ func calendarSchedule(ctx context.Context, st *store.Store, now time.Time) (map[
 	if err != nil {
 		return nil, err
 	}
-	rows, err := st.ReminderLockups(ctx, now.AddDate(0, 0, 1).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
+	rows, err := st.ReminderEvents(ctx, now.AddDate(0, 0, 1).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
@@ -119,11 +120,19 @@ func calendarSchedule(ctx context.Context, st *store.Store, now time.Time) (map[
 		if watched[r.Code] != store.SecStock {
 			continue
 		}
-		name, group := lockupLabel(r.Title)
-		key := r.Code + ":lockup:" + r.Date + ":" + group
-		label := "限售解禁"
-		if group != "" {
-			label += "（" + group + "）"
+		var key, name, label string
+		if r.ReportPeriod != "" {
+			key = r.Code + ":report:" + r.ReportPeriod + ":" + r.ReportType
+			name, _, _ = strings.Cut(r.Title, "财报：")
+			label = (events.Appointment{Period: r.ReportPeriod, Type: r.ReportType}).Label() + "预约披露"
+		} else {
+			var group string
+			name, group = lockupLabel(r.Title)
+			key = r.Code + ":lockup:" + r.Date + ":" + group
+			label = "限售解禁"
+			if group != "" {
+				label += "（" + group + "）"
+			}
 		}
 		text := strings.TrimSpace(strings.Join(strings.Fields(name), " ") + " " + r.Code + " · " + label)
 		out[key] = calendarLine{Key: key, Date: r.Date, Text: text}
@@ -153,27 +162,36 @@ func (e *EventSyncer) recheckLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	today := now.Format(time.DateOnly)
+	// 暂时移出自选或持仓不代表报告已披露。只按上次通知的日期清理。
+	cutoff := now.AddDate(0, 0, -200).Format(time.DateOnly)
+	for key, date := range state.Dates {
+		if date < cutoff {
+			delete(state.Dates, key)
+		}
+	}
 	cal, err := e.st.TradingCalendar(ctx, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
 	if err != nil {
 		return err
 	}
 	var lines []calendarLine
 	for key, line := range schedule {
-		if state.Dates[key] == line.Date || !reminderDue(cal, now, line.Date) {
+		old := state.Dates[key]
+		if old == line.Date {
 			continue
 		}
-		line.Text += " " + line.Date
+		// 只有财报以报告期和类型为键，解禁换日后是新的普通提醒。
+		if old != "" {
+			line.Text += "改至 " + line.Date + "（原 " + old + "）"
+		} else if reminderDue(cal, now, line.Date) {
+			line.Text += " " + line.Date
+		} else {
+			continue
+		}
 		state.Dates[key] = line.Date
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
 		return nil
-	}
-	for key, date := range state.Dates {
-		if date <= today {
-			delete(state.Dates, key)
-		}
 	}
 	slices.SortFunc(lines, func(a, b calendarLine) int { return strings.Compare(a.Text, b.Text) })
 	return e.commitDigest(ctx, state, lines, now)

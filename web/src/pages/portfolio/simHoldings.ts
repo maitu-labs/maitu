@@ -88,7 +88,7 @@ const shanghaiDay = (now: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 
 export function holdingEventsView(items: CalendarEvent[] | null | undefined, now: Date, limit = 8): { rows: HoldingEventRow[]; upcoming: HoldingEventRow[] } {
   const today = shanghaiDay(now)
   const weekAgo = shanghaiDay(new Date(now.getTime() - 7 * 86400000))
-  const dated = (items ?? []).filter((item) => item.code && item.date).map((item) => ({ ...item, past: String(item.date) < today }))
+  const dated = (items ?? []).filter((item) => item.code && item.date).map((item) => ({ ...item, past: item.type === 'report_published' || String(item.date) < today }))
   const upcoming = dated.filter((item) => !item.past).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.code).localeCompare(String(b.code)))
   // 没有未来事件时，退而列出时间窗内（最近 30 天）最近发生的 3 件，而不是说“近期没有事件”。
   const recent = dated.filter((item) => item.past && (upcoming.length === 0 || String(item.date) >= weekAgo)).sort((a, b) => String(b.date).localeCompare(String(a.date)))

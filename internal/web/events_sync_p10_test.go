@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,9 @@ type webFakeEvents struct{ fail bool }
 func (f webFakeEvents) Fetch(_ context.Context, kind events.Kind, _ events.Query) ([]events.Event, error) {
 	if f.fail || kind == events.KindSurvey {
 		return nil, errors.New("http 403")
+	}
+	if kind == events.KindAppointment {
+		return nil, nil
 	}
 	return []events.Event{{Kind: kind, Code: "600519", Name: "贵州茅台", Date: time.Now().In(ds.Shanghai).Format(time.DateOnly), Title: kind.Label() + "：示例"}}, nil
 }
@@ -93,7 +97,7 @@ func TestEventsSyncEndpointP10(t *testing.T) {
 		t.Fatalf("sync: %d %s", w.Code, w.Body)
 	}
 	var rep job.EventSyncReport
-	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil || rep.Inserted != 4 || len(rep.Kinds) != 5 {
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil || rep.Inserted != 4 || len(rep.Kinds) != len(events.AllKinds) {
 		t.Fatalf("rep=%+v err=%v", rep, err)
 	}
 	if w := do(h, http.MethodPost, "/api/events/sync", ``, cookies, "http://mt.local"); w.Code != http.StatusTooManyRequests {
@@ -152,5 +156,108 @@ func TestCalendarReminderDistance(t *testing.T) {
 	event := store.CorporateEvent{Source: store.CorporateEventSource, Type: "lockup", Date: "2026-12-28"}
 	if got := eventTradingLabel(store.TradingCalendar{event.Date: true}, now, event); got != "2026-12-28 · 1 个交易日后" || eventTradingLabel(nil, now, event) != "" {
 		t.Fatalf("周五至周一：%s", got)
+	}
+}
+
+func TestAppointmentWeekendLabel(t *testing.T) {
+	now := time.Date(2026, 10, 29, 8, 0, 0, 0, time.UTC)
+	event := store.CorporateEvent{Source: store.CorporateEventSource, Type: "appointment", Date: "2026-10-31"}
+	if got := eventTradingLabel(store.TradingCalendar{"2026-10-30": true}, now, event); got != "2026-10-31 · 前一交易日 10-30" || eventTradingLabel(nil, now, event) != "" {
+		t.Fatalf("周六披露：%s", got)
+	}
+	event.Type = "report_published"
+	if eventTradingLabel(store.TradingCalendar{"2026-10-30": true}, now, event) != "" {
+		t.Fatal("实披不倒计时")
+	}
+}
+
+func TestAppointmentMyDay(t *testing.T) {
+	now := time.Date(2026, 10, 15, 19, 0, 0, 0, ds.Shanghai)
+	reasons := eventReasons([]store.CorporateEvent{{Code: "600605", Date: "2026-10-16", Type: "report_published"}, {Code: "600519", Date: "2026-10-31", Type: "appointment"}}, now)
+	if len(reasons["600605"]) != 0 || len(reasons["600519"]) != 1 || reasons["600519"][0].Text != "10-31 财报预约" {
+		t.Fatal(reasons)
+	}
+}
+
+func TestAppointmentCalendarAndMyDay(t *testing.T) {
+	n, reasons := calendarAndMyDay(t, func(st *store.Store, now time.Time) {
+		ctx := t.Context()
+		if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+			t.Fatal(err)
+		}
+		day := func(n int) string { return now.AddDate(0, 0, n).Format(time.DateOnly) }
+		if err := st.ImportCorporateEvents(ctx, []store.CorporateEvent{{Code: "600519", Kind: store.SecStock, Type: "lockup", Date: day(1), Title: "解禁", Source: "csv"}}, now); err != nil {
+			t.Fatal(err)
+		}
+		rows := []store.ReportAppointment{
+			{Code: "600519", Period: "2026-12-31", Type: "4", Current: day(2), Title: "贵州茅台 财报：2026 年报"},
+			{Code: "600519", Period: "2027-03-31", Type: "1", Current: day(3), Title: "贵州茅台 财报：2027 一季报"},
+			{Code: "600519", Period: "2027-06-30", Type: "2", Current: day(3), Title: "贵州茅台 财报：2027 半年报"},
+		}
+		if _, _, err := st.SaveAppointments(ctx, rows, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := reasons["600519"]
+	if n != 4 || len(got) != 3 {
+		t.Fatalf("日历=%d 今日=%+v", n, got)
+	}
+	var annual, combined bool
+	for _, r := range got {
+		if strings.Contains(r.Text, "年报") && !strings.Contains(r.Text, "半年报") {
+			annual = true
+		}
+		if strings.Contains(r.Text, "一季报") && strings.Contains(r.Text, "半年报") {
+			combined = true
+		}
+	}
+	if !annual || !combined {
+		t.Fatal(got)
+	}
+}
+
+func TestAppointmentPublishedNotUpcoming(t *testing.T) {
+	srv, st, _, _ := newCloudTestServer(t)
+	srv.tdxMonitor = nil
+	now := srv.now().In(ds.Shanghai)
+	date := now.AddDate(0, 0, 1).Format(time.DateOnly)
+	if _, _, err := st.SaveAppointments(t.Context(), []store.ReportAppointment{{Code: "600519", Period: "2026-09-30", Type: "3", Current: date, Actual: date, Published: true, Title: "三季报已披露"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	got := srv.gatherStockDiag(t.Context(), "600519")
+	if len(got.Upcoming) != 0 || len(got.Past) != 1 {
+		t.Fatalf("已披露报告应归入历史：%+v / %+v", got.Upcoming, got.Past)
+	}
+}
+
+func TestAppointmentWeekendInAllCalendarScopes(t *testing.T) {
+	srv, st, h, cookies := newCloudTestServer(t)
+	ctx := t.Context()
+	now := srv.now().In(ds.Shanghai)
+	first := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, ds.Shanghai)
+	var days []store.CalendarDay
+	var sat time.Time
+	for d := first; d.Month() == first.Month(); d = d.AddDate(0, 0, 1) {
+		days = append(days, store.CalendarDay{Date: d.Format(time.DateOnly), Open: d.Weekday() != time.Saturday && d.Weekday() != time.Sunday})
+		if d.Day() > 7 && d.Weekday() == time.Saturday && sat.IsZero() {
+			sat = d
+		}
+	}
+	if _, err := st.ApplyOfficialCalendar(ctx, days, "test", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+		t.Fatal(err)
+	}
+	day := sat.Format(time.DateOnly)
+	if _, _, err := st.SaveAppointments(ctx, []store.ReportAppointment{{Code: "600519", Period: "2026-12-31", Type: "4", Current: day, Title: "贵州茅台 年报"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "?scope=market", "?codes=600519"} {
+		data := getJSON(t, h, cookies, "/api/calendar/events"+q).(map[string]any)
+		items := data["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["dateLabel"] != day+" · 前一交易日 "+sat.AddDate(0, 0, -1).Format("01-02") {
+			t.Errorf("%s %+v", q, items)
+		}
 	}
 }

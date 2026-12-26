@@ -626,7 +626,11 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 	to := local.AddDate(0, 0, 7).Format(time.DateOnly)
 	kinds := map[string]string{}
 	for _, c := range codes {
-		kinds[c] = store.SecStock
+		kind := store.SecStock
+		if _, ok := funds[c]; ok {
+			kind = store.SecFund
+		}
+		kinds[kind+":"+c] = kind
 	}
 	if evs, err := s.store.CorporateEvents(ctx, kinds, today, to); err == nil {
 		out = mergeReasons(out, eventReasons(evs, local))
@@ -788,13 +792,30 @@ func eventReasons(evs []store.CorporateEvent, local time.Time) map[string][]myda
 	tomorrow := local.AddDate(0, 0, 1).Format(time.DateOnly)
 	out := map[string][]mydayReason{}
 	seen := map[string]bool{}
+	reports := map[string]int{}
 	for _, e := range evs {
 		key := e.Code + "|" + e.Type
-		if seen[key] || e.Type == string(events.KindSurvey) || e.Type == string(events.KindHolder) {
+		label := events.Kind(e.Type).Label()
+		if e.Type == string(events.KindAppointment) {
+			key += "|" + e.Date
+			if e.ReportPeriod != "" {
+				name := (events.Appointment{Period: e.ReportPeriod, Type: e.ReportType}).Label()
+				if idx, ok := reports[key]; ok {
+					r := &out[e.Code][idx]
+					r.Text += "、" + name
+					r.Detail += "；" + strings.TrimSpace(e.Title)
+					continue
+				}
+				reports[key] = len(out[e.Code])
+				label += " · " + name
+			} else {
+				key += "|" + e.Title
+			}
+		}
+		if seen[key] || e.Type == "report_published" || e.Type == string(events.KindSurvey) || e.Type == string(events.KindHolder) {
 			continue
 		}
 		seen[key] = true
-		label := events.Kind(e.Type).Label()
 		when := e.Date
 		switch {
 		case e.Date == today:

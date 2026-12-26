@@ -148,7 +148,7 @@ func TestEventSyncerP10(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Codes != 1 || len(rep.Kinds) != 5 || rep.Inserted != 1 {
+	if rep.Codes != 1 || len(rep.Kinds) != len(events.AllKinds) || rep.Inserted != 1 {
 		t.Fatalf("rep=%+v", rep)
 	}
 	for _, k := range rep.Kinds {

@@ -83,9 +83,10 @@ func (p *Pusher) filterCalendar(ctx context.Context, row *store.NotifyDelivery, 
 	if len(v.Scope) != len(v.Lines) {
 		return false, nil
 	}
+	today := now.In(ds.Shanghai).Format(time.DateOnly)
 	lines := v.Lines[:0]
 	for i, k := range v.Scope {
-		if current, ok := schedule[k.Key]; ok && current.Date == k.Date {
+		if current, ok := schedule[k.Key]; ok && current.Date == k.Date && k.Date > today {
 			lines = append(lines, v.Lines[i])
 		}
 	}

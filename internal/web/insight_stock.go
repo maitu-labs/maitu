@@ -713,7 +713,7 @@ type stockDiagInput struct {
 }
 
 var stockEventLabel = map[string]string{
-	"earnings_forecast": "业绩预告", "lockup": "限售解禁", "holder_trade": "股东增减持", "buyback": "回购",
+	"appointment": "财报预约", "report_published": "财报披露", "earnings_forecast": "业绩预告", "lockup": "限售解禁", "holder_trade": "股东增减持", "buyback": "回购",
 	"institution_survey": "机构调研", "dividend": "分红",
 }
 
@@ -806,7 +806,7 @@ func (s *Server) gatherStockDiag(ctx context.Context, code string) stockDiagInpu
 				continue
 			}
 			ev := stockDiagEvent{Date: e.Date, Type: e.Type, Title: e.Title}
-			if e.Date > today {
+			if e.Date > today && e.Type != "report_published" {
 				in.Upcoming = append(in.Upcoming, ev)
 			} else {
 				in.Past = append(in.Past, ev)
