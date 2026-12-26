@@ -42,10 +42,10 @@ test('普通股票从已持有数量推算，待卖只扣可卖，卖出不足�
   p.order.side = 'sell'
   assert.equal(orderEstimate(p).position, '若本单成交 10.00% → 3.33%')
   p.order.qty = 2001
-  assert.equal(orderEstimate(p), null)
+  assert.deepEqual(orderEstimate(p), { estimate: '预计 20,010 元', position: '' })
   p.order.qty = 2000
   p.view = { ...p.view, account: { id: 2 }, replayVersion: 'two', state: { ...p.view.state, equity: 600000 } }
-  assert.equal(orderEstimate(p), null)
+  assert.deepEqual(orderEstimate(p), { estimate: '预计 20,000 元', position: '' })
   p.valuation.replayVersion = 'two'
   assert.equal(orderEstimate(p).position, '若本单成交 5.00% → 1.67%')
   p.view.state.equity = 0
@@ -84,20 +84,23 @@ test('盘中重估分母中的当前持仓，今日未完成再大也排除。�
   assert.equal(orderEstimate(closed).estimate, '预计 49,862 元')
 })
 
-test('限于当前报价和同一账户同日的估值，推送过期、停牌、待核、断流不推算', () => {
+test('只要数量和参考价有效，报价过期、停牌、待核、断流或账户未对上仍保留金额，省去两项推算', () => {
   const p = trading()
+  const amountOnly = { estimate: '预计 20,000 元', position: '' }
+  for (const price of [0, -1, NaN, Infinity]) assert.equal(orderEstimate({ ...p, price }), null)
   for (const diff of [{ halted: true }, { suspect: true }, { feed: 'slow' }, { date: '2026-12-24' },
     { volume: 0, open: 0 }, { code: '000001' }, { recvAt: p.now - 7000, arrivedAt: p.now - 7000 }]) {
-    assert.equal(orderEstimate({ ...p, snap: { ...p.snap, ...diff } }), null)
+    assert.deepEqual(orderEstimate({ ...p, snap: { ...p.snap, ...diff } }), amountOnly)
   }
-  assert.equal(orderEstimate({ ...p, stalled: true }), null)
-  for (const diff of [{ day: '2026-12-24' }, { waiting: 1 }, { equity: null }, { replayVersion: 'old' }, { atClose: 1 }]) {
+  assert.deepEqual(orderEstimate({ ...p, stalled: true }), amountOnly)
+  assert.deepEqual(orderEstimate({ ...p, valuation: null }), amountOnly)
+  assert.deepEqual(orderEstimate({ ...p, valuation: { ...p.valuation, replayVersion: 'old' } }), amountOnly)
+  for (const diff of [{ day: '2026-12-24' }, { waiting: 1 }, { equity: null }, { atClose: 1 }]) {
     assert.equal(orderEstimate({ ...p, valuation: { ...p.valuation, ...diff } }).position, '')
   }
-  assert.equal(orderEstimate({ ...p, valuation: null }).position, '')
   const closed = sample()
   closed.view.state.asOf = '2026-12-24'
-  assert.equal(orderEstimate(closed), null)
+  assert.deepEqual(orderEstimate(closed), { estimate: '预计 49,862 元', position: '' })
 })
 
 test('收盘后只认当天已收完的数据，休市新空仓账户仅用已核对的现金，卖光归零', () => {
@@ -108,11 +111,11 @@ test('收盘后只认当天已收完的数据，休市新空仓账户仅用已�
   p.valuation = { ...p.valuation, phase: 'closed', basis: 'close', equity: 300000, day: date }
   assert.match(orderEstimate(p).estimate, /1.63%/)
   p.snap.time = date + ' 14:57:00'
-  assert.equal(orderEstimate(p), null)
+  assert.deepEqual(orderEstimate(p), { estimate: '预计 49,862 元', position: '' })
   const stock = trading()
   stock.order = { ...stock.order, side: 'sell', qty: 3000 }
   stock.valuation.rows[0].sellable = 3000
   assert.equal(orderEstimate(stock).position, '若本单成交 10.00% → 0')
   stock.snap.time = date + ' 09:25:00'
-  assert.equal(orderEstimate(stock), null)
+  assert.deepEqual(orderEstimate(stock), { estimate: '预计 30,000 元', position: '' })
 })

@@ -81,6 +81,12 @@ cases.push(
       const panel = page.locator('[data-ux-block="quick-order"]')
       await panel.locator('.qo-toggle').click()
       await panel.locator('[data-match-date]').waitFor()
+      // 空仓卖出时只保留按参考价算的金额，切回买入后再检查两项推算。
+      await panel.getByRole('button', { name: '卖出', exact: true }).click()
+      await panel.getByRole('textbox').fill('1000')
+      await panel.getByText('预计 20,000 元', { exact: true }).waitFor()
+      if (await panel.getByText(/占20日均额|若本单成交/).count()) throw new Error('可卖不足仍显示推算')
+      await panel.getByRole('button', { name: '买入', exact: true }).click()
       const requests = []
       page.on('request', req => {
         if (new URL(req.url()).pathname.startsWith('/api/sim/')) requests.push(req.url())

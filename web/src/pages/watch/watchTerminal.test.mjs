@@ -101,6 +101,16 @@ test('ticks panel keeps a minimum height in the right rail (no min-h-0 override)
   assert.match(css, /\.wright > \[data-ux-block="ticks"\] \{[^}]*min-height: 160px/)
 })
 
+test('模拟盘关闭时快捷下单保留启用入口', async () => {
+  const { QuickOrder } = await import('./QuickOrder.tsx')
+  const html = render(h(QuickOrder, {
+    sec: { kind: 'stock', code: '600000', name: '浦发银行' },
+    sim: { status: 'off', accounts: [], view: null }, pending: [], open: false,
+  }))
+  assert.match(html, /模拟盘模块未启用/)
+  assert.match(html, /<a [^>]*href="#\/portfolio"[^>]*>去启用模拟盘<\/a>/)
+})
+
 // v7-W7：看盘页快捷下单的成交日与持仓页同一字段、同一写法（W6 的 nextMatchDate + matchSentence），不再写死“下一交易日”。
 test('watch quick order uses the server match date (nextMatchDate) like the portfolio page', async () => {
   const { readFileSync } = await import('node:fs')

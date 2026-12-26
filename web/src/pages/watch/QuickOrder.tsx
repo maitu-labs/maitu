@@ -138,7 +138,7 @@ export function QuickOrder({ sec, price, snap, daily, live = false, stalled = ''
   )
   if (!tradable) return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">指数与场外基金不能在模拟盘下单。</div></section>
   if (sim.status === 'off') {
-    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">模拟盘模块未启用。</div></section>
+    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo"><span className="muted">模拟盘模块未启用。启用后可在这里一键模拟买卖，并看到风控额度占用。</span><a className="btn" href="#/portfolio">去启用模拟盘</a></div></section>
   }
   if (sim.status === 'loading') return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">正在读取模拟盘账户…</div></section>
   if (sim.status === 'missing') return (
