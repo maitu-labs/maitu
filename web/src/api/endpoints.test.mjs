@@ -30,6 +30,14 @@ test('list endpoints pass arrays through and keep their query parameters', async
   assert.equal(calls[0].init.method, 'GET')
 })
 
+test('告警日志按证券取最近 11 条，精确定位一笔时也带证券', async () => {
+  const calls = respond([{ id: 3 }])
+  const { signal } = new AbortController()
+  await api.securityAlertLogs('stock', '000333', 11, signal)
+  await api.securityAlertLogs('fund', '510300', 1, signal, 3)
+  assert.deepEqual(calls.map((c) => c.url), ['/api/alerts/logs?kind=stock&code=000333&limit=11', '/api/alerts/logs?kind=fund&code=510300&limit=1&id=3'])
+})
+
 test('HTTP errors surface as ApiError with the server message', async () => {
   respond({ error: 'boom' }, 500)
   await assert.rejects(api.priceAlerts(), (err) => err instanceof ApiError && err.status === 500 && err.message === 'boom')

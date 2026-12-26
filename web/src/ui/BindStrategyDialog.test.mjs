@@ -99,3 +99,12 @@ test('规则更新时自动模拟保持拦截并说明原因', () => {
   assert.equal(autoSimBlockReason(rule(), 'updating'), pendingNote)
   assert.equal(autoSimBlockReason(rule({ pendingNote }), undefined), pendingNote)
 })
+
+test('绑定行只用可比样本给结论，已有到期不再预告首批', () => {
+  const text = (patch) => bindingLiveText({ kind: 'rule', live: { tracking: true, recorded: 38, matured: 30, excessN: 15,
+    minSamples: 30, horizon: 20, verdict: 'collecting', firstDue: '2026-11-16', ...patch } })
+  assert.match(text({}), /到期 30 · 可比 15\/30/)
+  assert.doesNotMatch(text({}), /首批|跑赢|跑输/)
+  assert.match(text({ verdict: 'tie', excessN: 30, avgExcess: 0 }), /持平/)
+  assert.match(text({ verdict: 'unknown', note: '规则更新，正在重算' }), /正在重算/)
+})

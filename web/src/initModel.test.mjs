@@ -83,3 +83,15 @@ test('the progress says the screener is usable once the prep is published, and s
   assert.equal(initScreenerReady(status('done', [phase('prep', 'done'), phase('stocks', 'done')])), false)
   assert.equal(initScreenerReady(status('running', [phase('stocks', 'running')])), false, 'upgraded instance without the phase')
 })
+
+test('今日页只给正在取数的那一步显示剩余时间', () => {
+  const prep = phase('prep', 'running', { done: 1800, total: 5000 })
+  const stocks = phase('stocks', 'pending', { estimate: '约 2 小时', done: 8, total: 7000 })
+  const first = status('running', [prep, stocks], { current: 'prep', etaSec: 1234 })
+  assert.match(initPhaseNote(prep, first), /预计还需约 21 分钟/)
+  assert.match(initPhaseNote(stocks, first), /预计约 2 小时/)
+  assert.doesNotMatch(initPhaseNote(stocks, first), /还需/)
+  const running = { ...stocks, state: 'running' }
+  assert.match(initPhaseNote(running, status('running', [running], { current: 'stocks', etaSec: 1234 })), /预计还需约 21 分钟/)
+  assert.doesNotMatch(initPhaseNote(running, status('paused', [running], { etaSec: 1234 })), /还需/)
+})

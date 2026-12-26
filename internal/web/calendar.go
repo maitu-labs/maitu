@@ -48,8 +48,10 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	if !scoped {
 		// 自选、组合与模拟盘持仓（与“同步最新事件”的自选 + 持仓范围同口径）。
 		codes = map[string]string{}
-		if watch, watchErr := job.WatchCodes(r.Context(), s.store); watchErr == nil {
-			checks["cn"] = job.CheckCNEvents(r.Context(), s.store, watch)
+		if watch, hasWatch, watchErr := job.EventWatchScope(r.Context(), s.store); watchErr == nil {
+			if hasWatch {
+				checks["cn"] = job.CheckCNEvents(r.Context(), s.store, watch)
+			}
 			for code, kind := range watch {
 				codes[kind+":"+code] = kind
 			}
@@ -82,7 +84,9 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	}
 	if !scoped {
 		us, check := s.usCalendarItems(r.Context(), fromDate, toDate)
-		checks["us"] = check
+		if check != nil {
+			checks["us"] = *check
+		}
 		items = append(items, us...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "checks": checks, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})

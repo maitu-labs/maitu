@@ -899,7 +899,7 @@ export default function Crypto() {
           : booting ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><p className="mlist-note" role="status">正在加载…</p></> : undefined}
         main={main}
         right={state?.configured && symbol
-          ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
+          ? <CryptoRail key={symbol} symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
             item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
           : booting || (state?.configured && state.symbols.length > 0) ? <div /> : undefined}
         bottomBar={bottomBar}

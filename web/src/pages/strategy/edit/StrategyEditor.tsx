@@ -12,7 +12,7 @@ import { ErrorState } from '../../../ui/StateViews'
 import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import StrategyCheckCard, { normalizeCheck } from '../../../ui/StrategyCheckCard'
 import { Menu, type MenuItem } from '../library/Menu'
-import { liveText } from '../library/libraryModel'
+import { liveSamples, strategyComparison } from '../../../strategyLive'
 import { ActivateDialog } from './ActivateDialog'
 import { ComparePanel } from './ComparePanel'
 import { NEW_NAME, SOURCE_TAG, shortVersion, specChanged, type WorkbenchEdit } from './editModel'
@@ -104,7 +104,8 @@ function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: b
 
 function LiveSection({ item, onBind }: { item: StrategyItem; onBind?: (mode: SimBindingMode) => void }) {
   const live = item.live
-  const text = liveText(live)
+  const { progress, matured } = liveSamples(live)
+  const result = live && (live.note || strategyComparison(live, item.kind))
   return (
     <section className="panel p-3 text-sm" data-ux-block="strategy-live" aria-label="上线记录">
       <div className="flex flex-wrap items-center gap-2">
@@ -113,9 +114,9 @@ function LiveSection({ item, onBind }: { item: StrategyItem; onBind?: (mode: Sim
         {item.bindings?.length && !live?.tracking ? <span>已在跟踪</span> : !live?.tracking
           ? <span className="text-[var(--ink-2)]">还没有开始记录 · <button type="button" className="text-[var(--accent)] underline-offset-2 hover:underline" data-action="track-only" disabled={!onBind} onClick={() => onBind?.('track')}>{onBind ? '开始只记录' : '先保存再记录'}</button></span>
           : <span className="text-[var(--ink-2)]" data-evidence="live">
-            {live.since ? `上线以来（${live.since} 起）` : '上线以来'} · 已记录 {live.recorded ?? 0} · 到期 {live.matured ?? 0}/{live.minSamples || 30}
-            {live.firstDue && (live.matured ?? 0) < (live.minSamples || 30) ? ` · 首批约 ${live.firstDue.slice(5)} 到期` : ''}
-            {text === '跑赢' || text === '跑输' ? ` · ${text}` : ''}
+            {live.since ? `上线以来（${live.since} 起）` : '上线以来'} · 已记录 {live.recorded ?? 0} · {progress}
+            {live.firstDue && !matured ? ` · 首批约 ${live.firstDue.slice(5)} 到期` : ''}
+            {result && ` · ${result}`}
           </span>}
       </div>
     </section>

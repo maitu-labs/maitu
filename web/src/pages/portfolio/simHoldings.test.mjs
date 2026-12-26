@@ -178,3 +178,11 @@ test('收盘和实时持仓都固定同一证券列，买卖仍按该行代码�
   assert.equal(source.match(/<td className="pinned-security"><SecName layout=\{narrow \? 'stack' : 'inline'\} code=\{p.code\}/g)?.length, 2)
   assert.equal(source.match(/onTrade\(\{ code: p.code, name: p.name, kind: p.kind, side: '(buy|sell)'/g)?.length, 2)
 })
+
+test('模拟持仓和复盘的超额标签在悬浮提示中说明价格指数口径', async () => {
+  const { readFileSync } = await import('node:fs')
+  for (const [file, label] of [['HoldingsTab', '总收益 · 超额'], ['ReviewTab', '净值与超额']]) {
+    const source = readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')
+    assert.match(source, new RegExp(`<HoverTip tip=[^>]*沪深300 价格指数[^>]*>${label}</HoverTip>`))
+  }
+})
