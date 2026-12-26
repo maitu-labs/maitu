@@ -256,3 +256,55 @@ func TestRepeatedMarketBatches(t *testing.T) {
 		})
 	}
 }
+
+func TestTotalReturnAndPublicationCorrections(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	today, old := now.Format(time.DateOnly), now.AddDate(0, -6, 0).Format(time.DateOnly)
+	h := func() string { return must(s.screenerHistoryVersion(ctx))(t) }
+	v := func() string { return must(s.MultiFactorDataVersion(ctx))(t) }
+	points := []ds.Point{{Date: old, Value: 111}, {Date: today, Value: 123}}
+	write := func() {
+		t.Helper()
+		if _, err := s.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", points, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	history, version := h(), v()
+	now = now.Add(time.Hour)
+	write()
+	if h() != history || v() != version {
+		t.Error("只变抓取时间不应重算")
+	}
+	points[1].Value++
+	write()
+	if h() != history || v() == version {
+		t.Error("只改近期全收益只推进最新版本")
+	}
+	points[0].Value++
+	write()
+	if h() == history {
+		t.Error("同一抓取时间修订历史全收益后不能继续放行旧体检")
+	}
+	history = h()
+	if err := s.ReplacePoints(ctx, ds.CNHS300TRClose, "csindex", points[1:], now); err != nil || h() == history {
+		t.Fatalf("删除旧实值也影响历史 %v", err)
+	}
+	period := now.AddDate(0, -8, 0).Format(time.DateOnly)
+	for i, save := range []func(string) error{
+		func(pub string) error {
+			return s.SaveFundamentals(ctx, []ds.Fundamental{{Code: "600001", ReportDate: period, Published: pub, ROE: new(2.0)}}, now)
+		},
+		func(pub string) error {
+			return s.SaveFinFile(ctx, ds.FinFile{Name: "test", Period: period}, []ds.FinReport{{Code: "600002", Period: period, Published: pub, ROE: new(2.0)}}, now)
+		},
+	} {
+		if err := save(old); err != nil {
+			t.Fatal(err)
+		}
+		history = h()
+		if err := save(today); err != nil || h() == history {
+			t.Errorf("财报来源 %d 公告日后移仍要按旧日失效 %v", i, err)
+		}
+	}
+}

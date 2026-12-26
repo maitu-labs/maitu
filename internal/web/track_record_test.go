@@ -245,13 +245,16 @@ func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
 	ctx := t.Context()
 	p, _ := screen.FindPreset("big-value")
 	spec, _ := job.PresetBacktestSpec(p, "2023-12-25", "2026-12-25")
-	b := job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st), From: spec.From, To: spec.To, ExcessCAGR: .001, Picked: 36, Eligible: 35}
+	b := job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st) + "|123|2026-01-01T00:00:00Z", From: spec.From, To: spec.To, ExcessCAGR: .001, Picked: 36, Eligible: 35}
 	if got := presetOverviewStats(&b); !got.Available || got.Verdict != btTie {
 		t.Fatal(got)
 	}
 	raw, _ := json.Marshal(b)
 	if err := st.SetSetting(ctx, "track.backtest.screener.big-value", string(raw)); err != nil {
 		t.Fatal(err)
+	}
+	if old, err := job.CachedPresetBacktest(ctx, st, p.ID); err != nil || old == nil || old.Preset != p.ID {
+		t.Fatalf("旧版摘要的全收益抓取时间不应让它失效: %+v %v", old, err)
 	}
 	if err := st.SetSetting(ctx, "screener.data_version", "10001"); err != nil {
 		t.Fatal(err)
