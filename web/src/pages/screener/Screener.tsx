@@ -627,7 +627,9 @@ export default function Screener() {
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })} title="按价值、质量、红利、成长、动量、低波六个因子加权打分排序">综合打分</button>
           {f.kind === 'fund'
             ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
-            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
+            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))}
+              title={activeDef ? '保留筛选条件，另用因子权重排序，和卡片上的回测口径不同' : '带入当前综合打分权重、成交额下限、TopN 与筛选条件，每个调仓日按当日截面重新筛选股票池'}>
+              {activeDef ? '另用因子打分' : '带入多因子回测'}</a>}
           <button type="button" className="btn btn-ghost ml-auto" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
             <RotateCcw className="h-3 w-3" />
             重置条件

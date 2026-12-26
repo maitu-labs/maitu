@@ -16,6 +16,7 @@ import { liveText } from '../library/libraryModel'
 import { ActivateDialog } from './ActivateDialog'
 import { ComparePanel } from './ComparePanel'
 import { NEW_NAME, SOURCE_TAG, shortVersion, specChanged, type WorkbenchEdit } from './editModel'
+import { findPreset } from '../../../screenerPresets'
 import '../library/library.css'
 
 // v6-W6（方案 6.2）：策略编辑页。四种 kind 共用一个页头（名称、类型、来源、版本、首页在用、复制并修改、保存、设为首页在用、
@@ -91,7 +92,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
 }) {
   const [item, setItem] = useState<StrategyItem | null>(null)
   const [error, setError] = useState('')
-  const [name, setName] = useState(newKind ? NEW_NAME[newKind] : '')
+  const [name, setName] = useState(() => newKind ? findPreset(prefill?.mf?.presetId ?? '')?.name ?? NEW_NAME[newKind] : '')
   const [editingName, setEditingName] = useState(!strategyKey)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)

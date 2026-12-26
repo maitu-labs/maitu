@@ -18,7 +18,7 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   const from = bt?.from ?? record?.from
   const to = bt?.to ?? record?.to
   const period = from && to ? `${from.slice(0, 4)}–${to.slice(0, 4)}` : ''
-  const base = { p, period, factors: factors[p.id] }
+  const base = { p, period, factors: factors[p.id], replay: undefined }
   const live = record?.live
   const liveText = record && live ? compactLiveView(record).text : ''
   const suffix = liveText ? ` · ${liveText}` : ''
@@ -39,8 +39,9 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   })
   const comparison = Math.abs(excess) <= TIE ? '与沪深300 全收益持平'
     : `${excess > 0 ? '跑赢' : '跑输'} ${Math.abs(excess * 100).toFixed(1)} 个百分点`
-  return { ...base, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
-    tip: [p.desc, verdict.text, trackRecordView(record, now).title].join('\n') }
+  const view = trackRecordView(record, now)
+  return { ...base, replay: view.replay, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
+    tip: [p.desc, verdict.text, view.title].join('\n') }
 }
 
 export function rankPresets(records: Record<string, PresetTrack>, now = new Date()) {
