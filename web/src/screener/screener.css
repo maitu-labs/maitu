@@ -53,3 +53,8 @@
   [data-ux-block="screener-result"] .table :is(th,td).screener-actions { right: auto; }
   [data-ux-block="screener-result"] .table .screener-actions .btn { min-width: 36px; height: 36px; }
 }
+
+.screener-preset-detail { min-width: 0; font-size: 12px; line-height: 1.6; }
+.screener-preset-detail summary { cursor: pointer; }
+.screener-preset-detail > div { max-width: 28em; overflow-wrap: anywhere; }
+.screener-presets:has(.screener-preset-detail[open]) { align-items: start; }

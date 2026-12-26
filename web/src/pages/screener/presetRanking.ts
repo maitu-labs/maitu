@@ -27,7 +27,7 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
     const reason = !record ? '读取失败' : record.status === 'matched' ? '口径不同'
       : record.reason?.includes('缺少') && record.reason.includes('中证实值') ? '缺沪深300 全收益实值'
       : record.reason?.includes('规则更新') ? '规则更新，正在重算' : reasons[record.status]
-    return { ...base, excess: null, label: VERDICT_LABEL.none, result: reason + suffix,
+    return { ...base, excess: null, detail: record?.reason, label: VERDICT_LABEL.none, result: reason + suffix,
       tip: [p.desc, from && to && `${from} 至 ${to}，对照沪深300 全收益（含分红）`, record?.reason].filter(Boolean).join('\n') }
   }
   const excess = annualExcess(bt.strategy.cagr, bt.baseline.cagr)
@@ -39,8 +39,9 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   })
   const comparison = Math.abs(excess) <= TIE ? '与沪深300 全收益持平'
     : `${excess > 0 ? '跑赢' : '跑输'} ${Math.abs(excess * 100).toFixed(1)} 个百分点`
-  return { ...base, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
-    tip: [p.desc, verdict.text, trackRecordView(record, now).title].join('\n') }
+  const detail = trackRecordView(record, now).title
+  return { ...base, excess, detail, label: verdict.label, result: `回测年化${comparison}${suffix}`,
+    tip: [p.desc, verdict.text, detail].join('\n') }
 }
 
 export function rankPresets(records: Record<string, PresetTrack>, now = new Date()) {

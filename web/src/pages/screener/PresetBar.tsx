@@ -25,14 +25,17 @@ export function PresetBar({ active, apply, onBenchmark }: Props) {
     }
   }, !records || refresh ? 10_000 : null, { immediate: true })
   const expanded = open ?? (!!records && more.some(({ p }) => p.id === active))
-  const entry = ({ p, period, result, label, factors, tip, excess }: typeof winners[number]) => (
+  const entry = ({ p, period, result, label, factors, tip, detail, excess }: typeof winners[number]) => (
     <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={active === p.id ? '' : undefined} className="screener-preset">
       <button type="button" aria-pressed={active === p.id} className="screener-preset-name" title={tip} onClick={() => apply(p.id, p.patch)}>
         <span>{p.name}</span>
-        <span data-ux-block="track-record" data-compact="" className={excess != null && excess < -TIE ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}>
-          {label} · {result}
-        </span>
       </button>
+      <details className="screener-preset-detail">
+        <summary data-ux-block="track-record" data-compact="" className={excess != null && excess < -TIE ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}>
+          {label} · {result}
+        </summary>
+        <div className="mt-1 whitespace-pre-line text-[var(--ink-2)]">{detail || tip}</div>
+      </details>
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ink-3)]">
         <span title={period ? tip : undefined}>{period ? `${period} · 沪深300 全收益（含分红）` : '因子研究'}</span>
         {factors.map((key) => <a key={key} className="text-[var(--accent)] hover:underline" href={pageHref('factors', { factor: key })}
