@@ -311,6 +311,10 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 
 // planNames 返回预览里出现的证券简称：委托、不会动的持仓、目标之外的持仓（股票与场内基金都查）。
 func (s *Server) planNames(ctx context.Context, plan *job.RebalancePlan) map[string]string {
+	return s.lookupPlanNames(ctx, plan, true)
+}
+
+func (s *Server) lookupPlanNames(ctx context.Context, plan *job.RebalancePlan, requestMissing bool) map[string]string {
 	var codes []string
 	for _, o := range plan.Orders {
 		codes = append(codes, o.Code)
@@ -322,7 +326,13 @@ func (s *Server) planNames(ctx context.Context, plan *job.RebalancePlan) map[str
 	for _, c := range codes {
 		secs = append(secs, store.Security{Kind: store.SecStock, Code: c}, store.Security{Kind: store.SecFund, Code: c})
 	}
-	rawNames := s.secNames(ctx, secs)
+	var rawNames map[string]string
+	if requestMissing {
+		rawNames = s.secNames(ctx, secs)
+	} else {
+		// 试算时名称缺失也不能触发后台补名写库。
+		rawNames, _ = s.store.SecurityNames(ctx, secs)
+	}
 	names := map[string]string{}
 	for _, c := range codes {
 		if n := rawNames["stock:"+c]; n != "" {

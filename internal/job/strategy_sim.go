@@ -34,6 +34,7 @@ const DefaultStrategyAllocPct = 0.3
 
 // StrategyRef 标明一次按策略生成的调仓归谁、能用多少资金（方案 v6 §4.5）。
 type StrategyRef struct {
+	previewOnly bool // 仅用于跟踪试算
 	// Key 由服务端按已保存的策略生成（cs:<id>、mf:<id>），决定能卖哪些持仓；空表示未保存的回测策略，只买不卖。
 	Key      string
 	Name     string
@@ -74,6 +75,7 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 // strategyTarget 是一条策略在最近一个收盘的目标：目标权重（相对资金上限）、范围、信号日。
 type strategyTarget struct {
 	Date       string
+	DataTo     string // 轮动期间行情会更新，目标仍沿用最近一次调仓决策
 	Targets    []sim.Target
 	Scope      []string // 范围（目标代码总在范围内）
 	OwnedScope bool     // 多因子：名下的全部持仓都在范围内（换掉的旧持仓要卖）
@@ -94,7 +96,7 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 	if spec.Rotation == nil && spec.Target.IsCrypto() {
 		return strategyTarget{}, ErrCryptoNotTradable
 	}
-	var date string
+	var date, dataTo string
 	var targets []sim.Target
 	var scope []string
 	if spec.Rotation != nil {
@@ -110,6 +112,9 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 			return strategyTarget{}, err
 		}
 		date = result.TargetDate
+		if n := len(result.Dates); n > 0 {
+			dataTo = result.Dates[n-1]
+		}
 		var codes []string
 		for code := range result.Target {
 			codes = append(codes, code)
@@ -153,13 +158,13 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 	if date == "" {
 		return strategyTarget{}, fmt.Errorf("策略尚无目标仓位")
 	}
-	return strategyTarget{Date: date, Targets: targets, Scope: scope, Note: "按策略目标仓位调仓（" + date + "）"}, nil
+	return strategyTarget{Date: date, DataTo: dataTo, Targets: targets, Scope: scope, Note: "按策略目标仓位调仓（" + date + "）"}, nil
 }
 
 // planTarget 按目标生成一个账户的调仓预览（范围、名下数量、资金上限见 PlanRebalance）。
 func (r *Runner) planTarget(ctx context.Context, id int64, t strategyTarget, ref StrategyRef, now time.Time) (*RebalancePlan, error) {
 	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, slices.Clone(t.Targets), t.Note, now,
-		PlanOptions{Mode: PlanStrategy, Codes: t.Scope, OwnedInScope: t.OwnedScope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
+		PlanOptions{Mode: PlanStrategy, Codes: t.Scope, OwnedInScope: t.OwnedScope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct, previewOnly: ref.previewOnly})
 	if err != nil {
 		return nil, err
 	}
