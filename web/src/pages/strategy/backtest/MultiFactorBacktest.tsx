@@ -12,7 +12,7 @@ import { useFullMarketBackfill } from '../../../useFullMarketBackfill'
 import EChart, { type EChartsOption } from '../../../EChart'
 import { useChartTheme } from '../../../hooks/useChartTheme'
 import { useVisibilityPoll } from '../../../hooks/useVisibilityPoll'
-import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
+import { MF_FACTORS, benchmarkMessage, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from '../../../multiFactorScreen'
 import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
 import { multiFactorReport } from '../../../researchReports'
@@ -23,7 +23,7 @@ import { DateField } from '../../../ui/TimeDateField'
 import type { WorkbenchEdit } from '../edit/editModel'
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
-// 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
+// 决策日 T 选股、T+1 收盘调仓；方案可保存并在模拟盘生成当期调仓提案。
 
 // 回测进行中隔这么久问一次是不是还在排队。
 const WAIT_POLL_MS = 3000
@@ -49,6 +49,8 @@ function fromSaved(spec: MultiFactorSpec): MultiFactorSpec {
 export default function MultiFactorBacktest({ edit, prefill }: { edit: WorkbenchEdit<MultiFactorSpec>; prefill?: Partial<MultiFactorSpec> }) {
   const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => (edit.spec ? fromSaved(edit.spec) : { ...defaultMultiFactorSpec(), ...prefill }))
+  const [progress, setProgress] = useState<Awaited<ReturnType<typeof api.multiFactorBenchmark>>>()
+  const [deferred, setDeferred] = useState<MultiFactorSpec>()
   const [result, setResult] = useState<MultiFactorResult | null>(null)
   const [sufficiency, setSufficiency] = useState<Sufficiency>()
   const backfill = useFullMarketBackfill()
@@ -109,6 +111,18 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     }
   }
 
+  // 补齐后仅接续点过运行的同一份参数。改参数或离开页面不替用户提交。
+  const message = benchmarkMessage(progress, spec)
+  useVisibilityPoll(async ({ active }) => {
+    const p = await api.multiFactorBenchmark().catch(() => null)
+    if (!p || !active()) return
+    setProgress(p)
+    if (deferred && !benchmarkMessage(p, deferred)) {
+      setDeferred(undefined)
+      if (deferred === spec) void run()
+    }
+  }, !progress || progress.message ? 10_000 : null, { immediate: true })
+
   const chart = useChartTheme()
   const navOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
@@ -127,17 +141,18 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       ],
       series: [
         { type: 'line', name: '多因子组合', data: result.equity, showSymbol: false, lineStyle: { width: 2, color: chart.accent }, itemStyle: { color: chart.accent } },
-        { type: 'line', name: '沪深300', data: result.bench, showSymbol: false, lineStyle: { width: 1.2, color: chart.ink3 }, itemStyle: { color: chart.ink3 } },
+        { type: 'line', name: '沪深300 全收益（含分红）', data: result.bench, showSymbol: false, lineStyle: { width: 1.2, color: chart.ink3 }, itemStyle: { color: chart.ink3 } },
         { type: 'line', name: '回撤', data: result.drawdown, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1, color: chart.bad }, itemStyle: { color: chart.bad }, areaStyle: { opacity: 0.15, color: chart.bad } },
       ],
     }
   }, [result, chart])
 
   const weightSum = totalWeight(cleanWeights(spec.weights))
-  const runLabel = busy ? '回测中…' : '运行回测'
+  const waiting = !!message && deferred === spec
+  const runLabel = busy ? '回测中…' : waiting ? '等待对照数据' : '运行回测'
   return (
     <BacktestWorkbench workbench="multifactor" paramsTitle="多因子方案参数"
-      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => void run()}><Play size={13} />{runLabel}</button>}
+      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy || waiting} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => message ? setDeferred(spec) : void run()}><Play size={13} />{runLabel}</button>}
       params={<>
       {prefill && carried.length > 0 && (
         <p className="m-0 text-xs text-[var(--ink-2)]" role="note">来自选股：已带入{carried.join('、')}</p>
@@ -203,16 +218,17 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
         )}
       </section>
       </>}>
-      <p className="m-0 text-xs text-[var(--ink-3)]" title="决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。">无未来函数：T 日选股、T+1 收盘调仓，含已退市股票</p>
+      <p className="m-0 text-xs text-[var(--ink-3)]" title="库里可能缺少已退市股票，财报用的是更正后的数，历史 ST 按现在的名称判断，实际结果可能更差。">收盘后选股，下一交易日收盘调仓，按复权价格计算收益</p>
+      {message && <p className="notice" role="status">{message}{waiting ? '，补齐后自动回测' : ''}</p>}
       {error && <ErrorState error={error} />}
       {busy && waitText && <p className="m-0 text-xs text-[var(--ink-2)]" role="status" data-compute-wait="">{waitText}</p>}
-      {!result && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
+      {!result && !error && !waiting && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
 
       {result && (
         <>
           <BacktestConclusion conclusion={backtestConclusion({
             subject: edit.subject, from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
-            base: { label: '沪深300', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
+            base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${backfill.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
@@ -227,7 +243,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'nav' && <>
           <section className="panel space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <strong>净值对比沪深300</strong>
+              <strong>净值对比沪深300 全收益（含分红）</strong>
               <span className="muted small mono">{result.dates[0]} – {result.dates.at(-1)} · 调仓 {result.rebalances.length} 次 · 耗时 {(elapsed / 1000).toFixed(1)}s</span>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -242,7 +258,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'yearly' && <>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
+            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
               {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></tr>)}
             </tbody></table></div>
           </section>

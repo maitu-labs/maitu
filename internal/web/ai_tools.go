@@ -547,7 +547,7 @@ func (b aiToolBackend) MultiFactorPreview(ctx context.Context, spec backtest.Mul
 	}
 	return map[string]any{
 		"spec": res.Spec, "summary": res.Summary, "yearly": res.Yearly, "warnings": res.Warnings,
-		"recentRebalances": lastN(res.Rebalances, 2), "rebalanceCount": len(res.Rebalances), "liquidations": len(res.Liquidations),
+		"benchmark": backtest.MultiFactorBenchmark, "recentRebalances": lastN(res.Rebalances, 2), "rebalanceCount": len(res.Rebalances), "liquidations": len(res.Liquidations),
 		"note": "收益与回撤为小数；仅本地数据试算，未保存",
 	}, nil
 }

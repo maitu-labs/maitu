@@ -67,8 +67,9 @@ export function backtestVerdictCell(row: SignalRow): SignalCell | null {
   if (!bt.available) return null
   const base = bt.baseline ?? '基准'
   if (bt.verdict === 'none') return { text: '算不出', tone: 'muted', tip: '回测：超额算不出，给不了结论' }
+  if (bt.verdict === 'tie') return { text: `与${base}持平`, tone: 'muted', tip: '年化差距在 ±0.1 个百分点以内，含边界' }
   const win = bt.verdict === 'win'
-  return { text: `${win ? '跑赢' : '跑输'}${base}`, tone: win ? undefined : 'warn', tip: `回测：平均超额${win ? '不低于' : '低于'} 0，对比「${base}」` }
+  return { text: `${win ? '跑赢' : '跑输'}${base}`, tone: win ? undefined : 'warn', tip: row.kind === 'screener' ? '年化差距超过 ±0.1 个百分点才算跑赢或跑输' : `回测：平均超额${win ? '不低于' : '低于'} 0，对比「${base}」` }
 }
 
 /** 没有回测时，回测段合成的一句（原因在悬停里）。 */
@@ -115,6 +116,7 @@ export function liveSettled(row: SignalRow): boolean {
 export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
+  if (lv.note) return { text: lv.note, tone: 'muted', tip: lv.note }
   if (lv.verdict === 'unknown') {
     const tip = [`上线：${lv.excessOf ?? '平均超额'}`, `已有 ${group(lv.matured)} 个到期样本，但和回测同一个基准暂时拿不到（回测还不可用），先不下结论。`, versionLine(row, now)]
     return { text: '算不出', tone: 'muted', sub: '基准暂不可用', tip: tip.filter(Boolean).join('\n') }
