@@ -341,14 +341,8 @@ func (ea screenerExt) fill(row *ScreenerRow, buf []screenerBar, asOfInt int) {
 		v := math.Round(ea.totalMV.Float64/1e8*100) / 100
 		row.TotalMV = &v
 	}
-	if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
-		p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
-		row.PEPct5Y = &p
-	}
-	if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
-		p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
-		row.PBPct5Y = &p
-	}
+	row.PEPct5Y = valuationPercentile(ea.pe.Float64, ea.peLE, ea.peN)
+	row.PBPct5Y = valuationPercentile(ea.pb.Float64, ea.pbLE, ea.pbN)
 }
 
 func (s *Store) screenerExts(ctx context.Context, codes []string, asOf int, withPct bool) (map[string]screenerExt, error) {

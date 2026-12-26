@@ -2,8 +2,38 @@ import '../test/registerTsx.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-const { autoSimBlockReason, bindBlockReason, bindTargetNote, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
-const { bindingLiveText, bindingCheckTag } = await import('../pages/portfolio/SimFollow.tsx')
+const { autoSimBlockReason, bindBlockReason, bindTargetNote, bindingOrderSummary, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
+const { bindingLiveText, bindingCheckTag, bindingPreviewKey, finishPreview } = await import('../pages/portfolio/SimFollow.tsx')
+
+test('已有跟踪回填额度和方式，账户空余与单策略可调上限分开计算', async () => {
+  const { bindingDefaults } = await import('./BindStrategyDialog.tsx')
+  const a = { strategyKey: 'cs:1', allocPct: .3, mode: 'proposal' }
+  const b = { strategyKey: 'cs:2', allocPct: .3, mode: 'track' }
+  assert.deepEqual(bindingDefaults([a, b], a.strategyKey, 'track'), { modifying: true, alloc: 30, mode: 'proposal', free: 40, limit: 70 })
+  assert.deepEqual(bindingDefaults([{ ...b, allocPct: .125 }], b.strategyKey), { modifying: true, alloc: 12.5, mode: 'track', free: 87.5, limit: 100 })
+  assert.deepEqual(bindingDefaults([b], a.strategyKey, 'track'), { modifying: false, alloc: 30, mode: 'track', free: 70, limit: 70 })
+})
+
+test('跟踪设置改变就撤下旧试算，迟到的成功或错误不能写回新清单', () => {
+  const row = { accountId: 1, id: 7, strategyKey: 'cs:9', specVersion: 'v1', allocPct: .3, mode: 'track' }
+  const key = bindingPreviewKey(row)
+  for (const change of [{ accountId: 2 }, { id: 8 }, { strategyKey: 'cs:8' }, { specVersion: 'v2' }, { allocPct: .1 }, { mode: 'proposal' }]) {
+    assert.notEqual(bindingPreviewKey({ ...row, ...change }), key)
+  }
+  const pending = { [key]: { seq: 2, value: '' } }
+  assert.deepEqual(finishPreview({}, key, 1, '已移除'), {})
+  assert.equal(finishPreview(pending, key, 1, '旧请求失败'), pending)
+  assert.equal(finishPreview(pending, key, 2, '新结果')[key].value, '新结果')
+})
+
+test('跟踪试算只列有委托的方向，空清单只显示能核实的原因', () => {
+  const summary = (sides, emptyReason) => bindingOrderSummary({ plan: { orders: sides.map(side => ({ side })), emptyReason } })
+  assert.equal(summary(['buy']), '买入 1 笔')
+  assert.equal(summary(['sell']), '卖出 1 笔')
+  assert.equal(summary(['sell', 'buy', 'buy']), '买入 2 笔 · 卖出 1 笔')
+  assert.equal(summary([], '预算不足一手'), '预算不足一手')
+  assert.equal(summary([]), '未生成委托')
+})
 
 const rule = (over = {}) => ({ key: 'cs:1', kind: 'rule', kindLabel: '条件择时', source: 'user', name: '均线', summary: '', target: { kind: 'stock', code: '600000', name: '浦发银行' }, copyable: true, hidden: false, check: null, bindings: [], ...over })
 
@@ -28,6 +58,7 @@ test('不能上模拟盘的策略写明原因', () => {
   assert.equal(bindBlockReason(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), '')
   assert.match(bindTargetNote(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), /510300/)
   assert.match(bindTargetNote(rule({ kind: 'thermo', source: 'builtin' })), /510300/)
+  assert.match(bindTargetNote(rule({ kind: 'multifactor', target: null })), /首次提案.*非调仓日/)
 })
 
 test('方式三种，资金上限默认 30%，下次评估写到分钟', () => {
@@ -59,6 +90,7 @@ test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释
   assert.match(src, /\{b\.hold && <p[^>]*data-field="hold" title=\{b\.hold\.tip\}>\{b\.hold\.text\}<\/p>\}/)
   assert.match(src, /b\.hold\?\.long && <span className="tag tag-bad"[^>]*title="[^"]*数据健康/, '连续多天取不到时单独醒目提示')
   assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')
+  assert.match(src, /emptyReason=\{pv\.plan\.emptyReason /, '立即试算沿用计划的不下单原因')
 })
 
 test('规则更新时自动模拟保持拦截并说明原因', () => {

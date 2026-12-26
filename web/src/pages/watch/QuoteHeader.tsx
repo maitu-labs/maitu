@@ -75,7 +75,7 @@ function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string;
           title={c.metric?.hint ?? (c.state === 'range' ? range52 : undefined)}>
           <span className="k">{c.state === 'pad' ? '\u00a0' : c.metric?.term ? <Term k={c.metric.term}>{c.label}</Term> : c.label}</span>
           {c.metric && <span className={`v ${c.metric.tone ?? ''}`}>{c.metric.value}</span>}
-          {c.range !== undefined && <span className="bar52" aria-label={`处于 52 周区间 ${Math.round(c.range)}% 位置`}><i style={{ left: `${c.range}%` }} /></span>}
+          {c.range !== undefined && <span className="bar52" aria-label={`处于 52 周收盘区间 ${Math.round(c.range)}% 位置`}><i style={{ left: `${c.range}%` }} /></span>}
           {c.state === 'missing' && <span className="v"><MissingValue reason={c.reason} /></span>}
         </div>
       ))}
@@ -158,7 +158,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
       </div></div>
       {realtime
         ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote || (extraPending ? '' : '暂时没有行情，本地也没有日线')}
-            range52={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`} />
+            range52={`52 周收盘区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`} />
         // 日线还在取时先占一行；取完仍没有（本地一根日线都没有的场外基金）就收掉，不留空行
         : (dailyNote || extraPending) && <div className="qnote">{dailyNote || '\u00a0'}</div>}
       {sec.kind === 'stock' && <StockToday code={sec.code} situations={situations} />}
