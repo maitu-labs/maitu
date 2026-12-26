@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -189,6 +190,12 @@ func CheckSimBindings(list []SimBinding) error {
 // ReplaceSimBindings 用 list 整体替换账户的绑定。被解绑、改了方式或资金上限的策略，它待确认的提案一并作废
 // （“策略或账户设置变了就作废提案”）。返回替换后的绑定。
 func (s *Store) ReplaceSimBindings(ctx context.Context, accountID int64, list []SimBinding, now time.Time) ([]SimBinding, error) {
+	return s.ReplaceSimBindingsIfCurrent(ctx, accountID, list, now, nil)
+}
+
+// ReplaceSimBindingsIfCurrent 在同一事务内先核对打开页面时的绑定，避免误删后来新增的绑定及其提案。
+// nil 兼容旧调用方，非 nil 的空切片表示打开时确实没有绑定。
+func (s *Store) ReplaceSimBindingsIfCurrent(ctx context.Context, accountID int64, list []SimBinding, now time.Time, expected []SimBinding) ([]SimBinding, error) {
 	if err := CheckSimBindings(list); err != nil {
 		return nil, err
 	}
@@ -218,6 +225,15 @@ func (s *Store) ReplaceSimBindings(ctx context.Context, accountID int64, list []
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if expected != nil {
+		snapshot := make(map[string]SimBinding, len(expected))
+		for _, b := range expected {
+			snapshot[b.StrategyKey] = b
+		}
+		if len(snapshot) != len(expected) || !maps.Equal(old, snapshot) {
+			return nil, fmt.Errorf("%w：跟踪设置已变化，请刷新后重新确认", ErrSimBindingInvalid)
+		}
 	}
 	keep := map[string]bool{}
 	for _, b := range list {

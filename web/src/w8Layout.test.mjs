@@ -14,6 +14,7 @@ test('选股：方案是一行标签，每个标签只挂一个紧凑战绩徽�
   assert.doesNotMatch(presetBlock, /<TrackRecordChip\b|api\.trackRecord\(/)
   assert.doesNotMatch(presetBlock, /历史战绩|\{p\.desc\}<\//, '方案说明进悬停（title），不再常驻')
   assert.match(s, /<PresetBar /)
+  assert.match(presetBlock, /<\/button>\s*<HoverTip[\s\S]*?<\/HoverTip>[\s\S]*?<details>\s*<summary/, '应用条件、查看口径和展开成绩是独立入口')
   assert.match(s, /data-ux-block="screener-result"/)
   assert.match(s, /data-ux-block="screener-results"/, '保留旧标记，v4 的场景仍按它找')
   assert.ok(s.indexOf('<PresetBar ') < s.indexOf('data-ux-block="screener-result"'))

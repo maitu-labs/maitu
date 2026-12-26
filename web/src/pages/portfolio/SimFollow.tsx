@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
 import { STRATEGY_UPDATING } from '../../strategyStatus'
@@ -51,21 +51,39 @@ function targetText(b: SimBindingInfo): string {
   return `目标仓位 ${pct(b.target.weight, 0)}（${b.target.date.slice(5)} 收盘）`
 }
 
+type Previews = Record<string, { seq: number; value: SimBindingPreview | string }>
+
+export function bindingPreviewKey(b: SimBindingInfo) {
+  return JSON.stringify([b.accountId, b.id, b.strategyKey, b.specVersion, b.allocPct, b.mode, b.updatedAt, b.gone])
+}
+
+export function finishPreview(old: Previews, key: string, seq: number, value: SimBindingPreview | string): Previews {
+  return old[key]?.seq === seq ? { ...old, [key]: { seq, value } } : old
+}
+
 export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => void }) {
   const accountId = view.account.id
   const [data, setData] = useState<SimBindingsResp | null>(null)
   const [proposals, setProposals] = useState<SimProposalV6[]>([])
-  const [previews, setPreviews] = useState<Record<string, SimBindingPreview | string>>({})
+  const [previews, setPreviews] = useState<Previews>({})
+  const previewSeq = useRef(0), loadSeq = useRef(0)
   const [dialog, setDialog] = useState<{ editing?: SimBindingInfo } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm(), toast = useToast()
 
+  const updateBindings = useCallback((next: SimBindingsResp) => {
+    setData(next)
+    const current = new Set(next.bindings.map(bindingPreviewKey))
+    setPreviews(old => Object.fromEntries(Object.entries(old).filter(([k]) => current.has(k))))
+  }, [])
   const load = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++loadSeq.current
     const [b, p] = await Promise.all([api.simBindings(accountId, signal), api.simProposalsV6(accountId, signal)])
-    setData(b)
+    if (signal?.aborted || seq !== loadSeq.current) return
+    updateBindings(b)
     setProposals(p)
-  }, [accountId])
+  }, [accountId, updateBindings])
   useEffect(() => {
     const ctrl = new AbortController()
     load(ctrl.signal).catch((e: Error) => { if (!ctrl.signal.aborted) setError(e.message) })
@@ -83,7 +101,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
     }
     finally { setBusy(false) }
   }
-  const put = (next: { strategyKey: string; allocPct: number; mode: SimBindingMode }[]) => api.putSimBindings(accountId, next)
+  const put = (next: { strategyKey: string; allocPct: number; mode: SimBindingMode }[]) => api.putSimBindings(accountId, next, data?.bindings ?? [])
   const current = () => (data?.bindings ?? []).map((b) => ({ strategyKey: b.strategyKey, allocPct: b.allocPct, mode: b.mode }))
   const pause = (b: SimBindingInfo) => void run(async () => {
     await put(current().map((x) => x.strategyKey === b.strategyKey ? { ...x, mode: 'track' as const } : x))
@@ -100,12 +118,13 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
     })
   }
   const preview = async (b: SimBindingInfo) => {
-    setPreviews((p) => ({ ...p, [b.strategyKey]: '' }))
+    const key = bindingPreviewKey(b), seq = ++previewSeq.current
+    setPreviews((p) => ({ ...p, [key]: { seq, value: '' } }))
     try {
       const r = await api.previewSimBinding(accountId, b.strategyKey)
-      setPreviews((p) => ({ ...p, [b.strategyKey]: r }))
+      setPreviews((p) => finishPreview(p, key, seq, r))
     } catch (e) {
-      setPreviews((p) => ({ ...p, [b.strategyKey]: e instanceof Error ? e.message : String(e) }))
+      setPreviews((p) => finishPreview(p, key, seq, e instanceof Error ? e.message : String(e)))
     }
   }
   const resolve = (p: SimProposalV6, approve: boolean) => void run(async () => {
@@ -134,7 +153,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
       <div className="divide-y divide-[var(--line)]">
         {bindings.map((b) => {
           const check = bindingCheckTag(b)
-          const pv = previews[b.strategyKey]
+          const pv = previews[bindingPreviewKey(b)]?.value
           return <div key={b.strategyKey} className="grid gap-1.5 px-4 py-3 text-sm" data-binding={b.strategyKey}>
             <div className="flex flex-wrap items-center gap-2">
               <strong>{b.strategyName}</strong>
@@ -164,7 +183,8 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
             {typeof pv === 'string' && pv !== '' && <ErrorState error={pv} />}
             {pv && typeof pv === 'object' && <div className="grid gap-1">
               <p className="muted m-0 text-xs">立即试算：按 {pv.date} 收盘算出的清单，只预览，不生成提案、不下单。{pv.gap && <span className="text-[var(--warn)]" data-field="gap"> 那天{pv.gap}，只供参考。</span>}</p>
-              <RebalancePreview orders={pv.plan.orders} info={pv} names={pv.names} prices={pv.plan.prices} checks={pv.checks} note={pv.plan.note} date={pv.date} />
+              <RebalancePreview orders={pv.plan.orders} info={pv} names={pv.names} prices={pv.plan.prices} checks={pv.checks} note={pv.plan.note} date={pv.date}
+                emptyReason={pv.plan.emptyReason || '未生成委托'} />
             </div>}
           </div>
         })}
@@ -194,6 +214,6 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
       </div>
     )}
     {dialog && <BindStrategyDialog accountId={accountId} editing={dialog.editing} onClose={() => setDialog(null)}
-      onSaved={(resp) => { setData(resp); reload() }} />}
+      onSaved={(resp) => { ++loadSeq.current; updateBindings(resp); reload() }} />}
   </section>
 }

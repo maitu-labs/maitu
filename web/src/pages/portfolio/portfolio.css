@@ -84,6 +84,14 @@
     .ph-trade .btn { padding: 0 4px; }
   }
 
+  @media (max-width: 639px) {
+    .table.static.ph-holdings :is(th, td) { padding-inline: 6px; }
+    .ph-holdings .ph-source { display: inline-block; max-width: 5em; white-space: normal; overflow-wrap: anywhere; }
+    .ph-holdings td .small { display: block; margin-left: 0; }
+    .ph-holdings .ph-trade .btn { min-width: 38px; height: 38px; }
+    .ph-trade .btn + .btn { margin-left: 6px; }
+  }
+
   /* 复盘分段的交易记录：限高滚动。 */
   .ph-orders-scroll { max-height: 520px; overflow: auto; }
 }

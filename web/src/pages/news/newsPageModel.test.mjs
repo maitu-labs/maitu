@@ -227,6 +227,19 @@ test('only a category the user clicks is remembered', async () => {
   assert.match(page, /onClick=\{\(\) => \{ writeStorage\(NEWS_CATEGORY_KEY, filter\); setRoute\(\{ category: filter, id: '' \}\) \}\}/)
 })
 
+test('从持仓动态进多标的资讯，详情、看盘和只看统计沿用所点持仓，不能注入无关代码', async () => {
+  const { detailCodes } = await import('./newsPageModel.ts')
+  const state = parseNewsRoute(['cls:1'], 'fromCode=002594', false)
+  assert.equal(state.fromCode, '002594')
+  assert.match(newsRouteHash(state), /fromCode=002594/)
+  assert.equal(parseNewsRoute([], 'fromCode=002594', true).fromCode, undefined)
+  assert.equal(parseNewsRoute(['cls:1'], 'fromCode=bogus', false).fromCode, undefined)
+  const codes = ['300695', 'sz002594', '002594']
+  assert.deepEqual(detailCodes(codes, state.fromCode), ['002594', '300695'])
+  assert.deepEqual(detailCodes(codes, '600519'), ['300695', '002594'])
+  assert.deepEqual(detailCodes(codes), ['300695', '002594'])
+})
+
 test('头条按返回窗口标日期，上午可跨到昨天，中午起只看当天', () => {
   const now = Date.parse('2026-12-26T10:00:00+08:00')
   assert.equal(topWindow(now - 86400000, now), '近 24 小时')
