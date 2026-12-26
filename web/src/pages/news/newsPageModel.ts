@@ -1,4 +1,5 @@
 // V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
+import { bjClock, bjDateTime } from '../../fmt.ts'
 import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
 import { newsCodeKind, newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
 
@@ -51,6 +52,14 @@ export function newsRouteHash(state: NewsPageState): string {
 
 const DAY_MS = 86_400_000
 const BJ_OFFSET = 8 * 3600_000
+
+export function topWindow(since: number, received: number): string {
+  return bjDay(since) < bjDay(received) ? '近 24 小时' : '今天'
+}
+
+export function publishedAt(item: { ts: number }, withDate = false): string {
+  return withDate ? bjDateTime(item.ts, { year: false, seconds: false }) : bjClock(item.ts, false)
+}
 
 function bjDay(ts: number): number {
   return Math.floor((ts + BJ_OFFSET) / DAY_MS)
