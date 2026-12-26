@@ -534,7 +534,11 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 			}
 		}
 		if r.mf != nil {
-			r.benchmarkGap = progress.For(r.mf.Spec.From, r.mf.Spec.To)
+			window, err := progress.ForMarket(ctx, s.store, r.mf.Spec)
+			if err != nil {
+				return "", err
+			}
+			r.benchmarkGap = window.For(r.mf.Spec.From, r.mf.Spec.To)
 			if msg := r.benchmarkGap; msg != "" {
 				r.env.Backtest, r.env.Check = nil, nil
 				r.env.Pending, r.env.PendingNote = true, msg
@@ -1544,6 +1548,9 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) str
 		summary, check, err = s.multiFactorStatAndCheck(ctx, it, version)
 		if current, e := s.store.MultiFactorDataVersion(ctx); e != nil || current != version || errors.Is(err, store.ErrMarketChanging) {
 			return "行情正在更新"
+		}
+		if errors.Is(err, store.ErrMarketFilling) {
+			return err.Error()
 		}
 		summary.DataVersion = version
 	} else {

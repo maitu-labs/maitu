@@ -414,6 +414,18 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
+	to, err := job.BacktestMarketDay(r.Context(), s.store, spec)
+	if err != nil {
+		if errors.Is(err, store.ErrMarketFilling) {
+			writeErr(w, http.StatusConflict, err.Error())
+		} else {
+			writeInternal(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	if to != "" && to != spec.To {
+		spec, ranking, _, _ = sbtSpec(req, to)
+	}
 	v, err := s.store.ScreenerBacktestVersion(r.Context())
 	if errors.Is(err, store.ErrMarketChanging) {
 		writeErr(w, http.StatusConflict, err.Error())

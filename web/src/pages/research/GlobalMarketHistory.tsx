@@ -1,6 +1,7 @@
 import { fmtNumber } from '../../fmt'
 import { useState } from 'react'
 import { api } from '../../api'
+import { OvernightDetails } from '../../OvernightDetails'
 import EChart from '../../EChart'
 import { ErrorState } from '../../ui/StateViews'
 
@@ -31,6 +32,7 @@ export default function GlobalMarketHistory({ from, hs300 }: { from: string; hs3
   return <section className="panel p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="m-0 text-base font-semibold">跨市场走势</h2>
+      <OvernightDetails recent />
       <button type="button" className="btn" disabled={busy || !selected.length} onClick={load}>{busy ? '载入中…' : '载入所选指标'}</button>
     </div>
     <div className="my-3 flex flex-wrap gap-3 text-xs">

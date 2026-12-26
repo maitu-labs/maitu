@@ -238,6 +238,28 @@ func TestAutoStrategyRequeuesAfterBusy(t *testing.T) {
 	t.Fatal("首次排队超时后没有自动补齐体检")
 }
 
+func TestMultiFactorIncompleteMarketKeepsSummary(t *testing.T) {
+	_, _, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	spec := backtest.MultiFactorSpec{From: seedStatCheckMarket(t, st), Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "正式日线未齐", Spec: spec}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveJSON(ctx, job.SettingInitState, job.InitStatus{State: job.InitPaused}); err != nil {
+		t.Fatal(err)
+	}
+	key := job.MultiFactorKey(saved.ID)
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := srv.computeStrategyStat(ctx, strategyStatJob{key: key, specVersion: store.MultiFactorSpecVersion(saved.Spec), dataDate: date, kind: "multifactor"})
+	if rows, err := st.StrategyStats(ctx, []string{key}); err != nil || len(rows[key]) != 0 || !strings.Contains(reason, "还没同步完") {
+		t.Fatalf("正式日线未齐不能写失败摘要，原因 %q，记录 %v，错误 %v", reason, rows[key], err)
+	}
+}
+
 func TestMultiFactorSameDayCorrection(t *testing.T) {
 	h, cookies, st, srv := newChatServer(t, "", nil)
 	ctx := t.Context()

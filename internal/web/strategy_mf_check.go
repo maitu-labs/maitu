@@ -14,6 +14,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -50,6 +51,9 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 	dctx, cancel := job.WithComputeLimits(ctx, multiFactorStatTimeout, multiFactorStatTimeout)
 	doubled, err := s.runner.RunMultiFactorBacktest(dctx, doubledSpec)
 	cancel()
+	if errors.Is(err, store.ErrMarketFilling) {
+		return summary, nil, err
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("web: multifactor check %s: 成本加倍回测失败：%v", it.env.Key, err)

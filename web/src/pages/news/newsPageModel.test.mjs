@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeText, groupByTime, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection } from './newsPageModel.ts'
+import { publishedAt, topWindow, changeText, groupByTime, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection } from './newsPageModel.ts'
 
 test('parseNewsRoute reads filters and falls back to mine or all', () => {
   assert.deepEqual(parseNewsRoute([], '', true), { category: 'mine', level: 0, unread: false, q: '', sources: [], id: '' })
@@ -238,4 +238,17 @@ test('从持仓动态进多标的资讯，详情、看盘和只看统计沿用�
   assert.deepEqual(detailCodes(codes, state.fromCode), ['002594', '300695'])
   assert.deepEqual(detailCodes(codes, '600519'), ['300695', '002594'])
   assert.deepEqual(detailCodes(codes), ['300695', '002594'])
+})
+
+test('头条按返回窗口标日期，上午可跨到昨天，中午起只看当天', () => {
+  const now = Date.parse('2026-12-26T10:00:00+08:00')
+  assert.equal(topWindow(now - 86400000, now), '近 24 小时')
+  assert.equal(topWindow(Date.parse('2026-12-26T00:00:00+08:00'), now + 7200000), '今天')
+  assert.equal(publishedAt({ ts: Date.parse('2026-12-25T14:37:00+08:00') }, true), '12-25 14:37')
+})
+
+test('最新一条、列表和头条都按发布时间，不用首次采集时间', () => {
+  const item = { ts: Date.parse('2026-12-26T07:39:21+08:00'), firstSeen: Date.parse('2026-12-26T07:41:00+08:00') }
+  assert.equal(publishedAt(item), '07:39')
+  assert.equal(publishedAt(item, true), '12-26 07:39')
 })

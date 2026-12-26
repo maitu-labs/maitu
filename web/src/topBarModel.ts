@@ -127,7 +127,7 @@ export function statusCapsuleView(input: StatusCapsuleInput): StatusCapsuleView 
   else if (input.initializing) parts.push('数据首次初始化中')
   else parts.push('数据正常')
   if (input.job) parts.push(`后台任务：${input.job.phase}${input.job.progress ? ` ${input.job.progress}` : ''}`)
-  return { text: input.marketLabel ?? '', clock: input.clock, warn, warnTone, label: `${parts.join('；')}。点开看详情与修复` }
+  return { text: input.marketLabel ? `A 股${input.marketLabel}` : '', clock: input.clock, warn, warnTone, label: `${parts.join('；')}。点开看详情与修复` }
 }
 
 export type MessageTab = 'news' | 'alerts'

@@ -421,8 +421,13 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 			row.Status = "matched"
 			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
 		}
-		if p.Factor != "" && progress.Screener != "" {
-			row.Benchmark = progress.Screener
+		window, err := progress.ForMarket(r.Context(), s.store, backtest.MultiFactorSpec{PresetID: p.ID})
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		if p.Factor != "" && window.Screener != "" {
+			row.Benchmark = window.Screener
 			row.Status, row.Backtest, row.Verdict = "pending", nil, verdictInsufficient
 		}
 		out[p.ID] = row

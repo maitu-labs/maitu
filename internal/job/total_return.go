@@ -2,18 +2,22 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sync"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/csindex"
+	"market-thermometer/internal/store"
 )
 
 // TotalReturnProgress 只报告真正缺点位的区间，不阻塞已能比较的较短回测。
 type TotalReturnProgress struct {
+	days     map[store.MarketNeeds]string
 	Screener string      `json:"screener,omitempty"`
 	FullDay  string      `json:"fullDay,omitempty"`
 	Gaps     [][2]string `json:"gaps,omitempty"`
@@ -75,8 +79,34 @@ func (r *Runner) BacktestBenchmark(ctx context.Context) (TotalReturnProgress, er
 	}
 	stats, err := r.store.StockStats(ctx)
 	p.FullDay = stats.Last
-	p.Screener = p.ForScreener()
+	p.days = make(map[store.MarketNeeds]string)
 	return p, err
+}
+
+// ForMarket 同一请求中，相同估值要求只查一次正式截止日。自导小样本的选股仍用日线末日。
+func (p TotalReturnProgress) ForMarket(ctx context.Context, st *store.Store, spec backtest.MultiFactorSpec) (TotalReturnProgress, error) {
+	if p.days == nil {
+		return p, nil
+	}
+	key := MarketNeeds(spec)
+	day, ok := p.days[key]
+	if !ok {
+		var err error
+		day, err = BacktestMarketDay(ctx, st, spec)
+		if err != nil && !errors.Is(err, store.ErrMarketFilling) {
+			return TotalReturnProgress{}, err
+		}
+		if err == nil && day == "" {
+			day = p.FullDay
+		}
+		p.days[key] = day
+	}
+	if day == "" {
+		return TotalReturnProgress{}, nil
+	}
+	p.FullDay = day
+	p.Screener = p.ForScreener()
+	return p, nil
 }
 
 // ForScreener 与选股任务共用截止日，不能从今天或最新指数日期倒推。

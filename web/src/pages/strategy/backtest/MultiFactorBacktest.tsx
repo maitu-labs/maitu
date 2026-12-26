@@ -116,14 +116,14 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   // 补齐后仅接续点过运行的同一份参数。改参数或离开页面不替用户提交。
   const message = benchmarkMessage(progress, spec)
   useVisibilityPoll(async ({ active }) => {
-    const p = await api.multiFactorBenchmark().catch(() => null)
+    const p = await api.multiFactorBenchmark(spec).catch(() => null)
     if (!p || !active()) return
     setProgress(p)
     if (deferred && !benchmarkMessage(p, deferred)) {
       setDeferred(undefined)
       if (deferred === spec) void run()
     }
-  }, !progress || progress.message ? 10_000 : null, { immediate: true })
+  }, !progress || progress.message ? 10_000 : null, { immediate: true, key: JSON.stringify([spec.presetId, spec.screen, !!spec.weights.value, !!spec.weights.pb]) })
 
   const chart = useChartTheme()
   const navOption = useMemo<EChartsOption | null>(() => {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -304,7 +305,7 @@ func TestScreenerBenchmarkWindow(t *testing.T) {
 		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: test.day, Value: 10}}, now); err != nil {
 			t.Fatal(err)
 		}
-		for _, path := range []string{"/api/track-record/presets", "/api/multifactor/benchmark"} {
+		for _, path := range []string{"/api/track-record/presets", "/api/multifactor/benchmark?screener=" + url.QueryEscape(`{"filters":{"kind":"stock"}}`)} {
 			rec := do(h, http.MethodGet, path, "", ck, "")
 			var rows map[string]presetTrack
 			var progress job.TotalReturnProgress

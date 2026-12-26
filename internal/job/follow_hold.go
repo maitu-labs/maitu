@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -150,8 +151,15 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 				last = max(last, c.Last)
 			}
 		}
-		// 广度只要求过半，调仓截面要全市场够数（见 store.FullMarketDay）；不够时同样先等，不然 mfTarget 报错后这一期就漏了。
-		full, err := r.store.FullMarketDay(ctx)
+		// 广度只要求过半，调仓截面要全市场够数（见 store.FormalMarketDay）；不够时同样先等，不然 mfTarget 报错后这一期就漏了。
+		needs := store.MarketNeeds{}
+		if def.MF != nil {
+			needs = MarketNeeds(*def.MF)
+		}
+		full, err := r.store.FormalMarketDay(ctx, needs, day)
+		if errors.Is(err, store.ErrMarketFilling) {
+			return dataGap{Text: err.Error(), Bars: true}, nil
+		}
 		if err != nil {
 			return dataGap{}, err
 		}
@@ -200,9 +208,7 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 	if day == "" || ctx.Err() != nil {
 		return
 	}
-	if r.hasFollowHold(ctx, day) {
-		r.followSimAccounts(ctx, now)
-	}
+	r.resumeHeldFollows(ctx, day, now)
 	r.mu.Lock()
 	watcher := r.strategyWatcher
 	r.mu.Unlock()
@@ -218,6 +224,13 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 			watcher.enqueue(now)
 			return
 		}
+	}
+}
+
+// resumeHeldFollows 只补当天仍在等待的跟踪策略。沿用收盘跟随的截止和去重规则。
+func (r *Runner) resumeHeldFollows(ctx context.Context, day string, now time.Time) {
+	if day != "" && ctx.Err() == nil && !r.followClosed(ctx, day, now) && r.hasFollowHold(ctx, day) {
+		r.evaluateSimAccounts(ctx, now, true)
 	}
 }
 
@@ -270,7 +283,7 @@ func (r *Runner) RecheckHeldFollows(ctx context.Context) {
 	// 也可能是在补齐之后、重算分数之前退出的：先按本地数据重算一次（幂等）。
 	r.score(jobCtx, &state, &detail)
 	if held && state == "done" {
-		r.followSimAccounts(jobCtx, now)
+		r.evaluateSimAccounts(jobCtx, now, true)
 		if !r.hasFollowHold(jobCtx, day) {
 			detail = "当天数据已补齐，等待中的策略已重新评估"
 		}

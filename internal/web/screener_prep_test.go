@@ -51,7 +51,7 @@ func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 选股页最新一天：两只股票来自预备截面，同一天的基金来自正式数据
-	if out := get("kind=all&limit=9"); out["prep"] != true || out["total"] != float64(3) || out["asOf"] != day || out["historyLacking"] != nil {
+	if out := get("kind=all&limit=9"); out["prep"] != true || out["total"] != float64(3) || out["backtestWait"] == nil || out["asOf"] != day || out["historyLacking"] != nil {
 		t.Fatalf("预备截面加正式的基金：%v", out)
 	}
 	if out := get("kind=fund&limit=9"); out["total"] != float64(1) {
