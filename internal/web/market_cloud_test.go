@@ -189,7 +189,9 @@ func TestMarketCloudFirstFailureAndRecovery(t *testing.T) {
 	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return failedCloudScan{} })
 	srv.home.market.ScanNow(ctx)
 	cookies := testAdminCookies(t, h)
-	reason := "行情读取失败，上次尝试 " + srv.home.market.Status().LastTry.In(ds.Shanghai).Format("01-02 15:04:05")
+	status := srv.home.market.Status()
+	reason := "行情读取失败，上次尝试 " + status.LastTry.In(ds.Shanghai).Format("01-02 15:04:05") +
+		"，预计 " + status.NextRetry.In(ds.Shanghai).Format("01-02 15:04:05") + " 重试"
 	for _, path := range []string{"/api/home/market", "/api/market/cloud", "/api/market/cloud?top=12"} {
 		resp := getJSON(t, h, cookies, path).(map[string]any)
 		if !strings.HasPrefix(resp["reason"].(string), reason) || resp["asOf"] != nil || resp["detail"] != nil {
@@ -255,6 +257,9 @@ func TestMarketCloudEndpoints(t *testing.T) {
 		t.Fatalf("开盘前：%s", got)
 	}
 	attempt := time.Date(2026, 12, 25, 2, 8, 15, 0, time.UTC)
+	if got := noSnapshotReason(job.HomeMarketStatus{Scanning: true, LastError: "x", LastTry: attempt}, "画出云图"); !strings.Contains(got, "正在重新读取") {
+		t.Fatalf("重试中不要提示过去的时间：%s", got)
+	}
 	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true, LastError: "x", LastTry: attempt}, "画出云图"); !strings.Contains(got, "行情读取失败，上次尝试 12-25 10:08:15") {
 		t.Fatalf("扫描失败优先说失败：%s", got)
 	}
