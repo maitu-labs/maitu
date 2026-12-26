@@ -100,11 +100,11 @@ test('version numbers stay stable after the oldest is dropped', () => {
 
 test('first save POSTs; later saves of the same draft PUT to the same key with the change as note', () => {
   const v1 = { id: 1, seq: 1, kind: 'rule', spec: rule(), summary: 's', via: 'rules', ai: false, change: '生成', stage: 'done' }
-  const first = saveRequest(v1, '均线', '原话', { generatedAt: '2026-12-19', dataTo: '2026-12-18' }, null)
+  const first = saveRequest(v1, '均线', '原话', null)
   assert.equal(first.method, 'POST')
   assert.equal(first.body.name, '均线')
   const v2 = { ...v1, id: 2, seq: 2, spec: rule({ stopLossPct: 10 }), change: '止损 8% → 10%' }
-  const again = saveRequest(v2, '均线', '原话', {}, 'cs:7')
+  const again = saveRequest(v2, '均线', '原话', 'cs:7')
   assert.equal(again.method, 'PUT')
   assert.equal(again.key, 'cs:7')
   assert.equal(again.body.note, 'v2：止损 8% → 10%')
@@ -124,13 +124,13 @@ test('an empty unparseable draft starts with the editor folded', () => {
 })
 
 test('save body: AI chain carries model and type, rules-only does not', () => {
-  const base = { id: 1, kind: 'rule', spec: rule(), summary: 's', via: 'rules', ai: false, change: '生成', stage: 'done' }
-  const plain = saveBody(base, '  我的均线  ', '沪深300 站上 120 日均线买入', { generatedAt: '2026-12-19', dataTo: '2026-12-18' })
+  const base = { id: 1, kind: 'rule', spec: rule(), summary: 's', via: 'rules', ai: false, generatedAt: '2026-12-19', dataTo: '2026-12-18', change: '生成', stage: 'done' }
+  const plain = saveBody(base, '  我的均线  ', '沪深300 站上 120 日均线买入')
   assert.equal(plain.name, '我的均线')
   assert.equal(plain.origin.type, undefined)
   assert.equal(plain.origin.model, undefined)
   assert.equal(plain.origin.text, '沪深300 站上 120 日均线买入')
-  const ai = saveBody({ ...base, ai: true, model: 'replay' }, 'x', 't', { generatedAt: '2026-12-19', dataTo: '2026-12-18' })
+  const ai = saveBody({ ...base, ai: true, model: 'replay' }, 'x', 't')
   assert.equal(ai.origin.type, 'ai')
   assert.equal(ai.origin.model, 'replay')
   assert.equal(ai.origin.dataTo, '2026-12-18')
@@ -200,12 +200,12 @@ test('v6-W7：“用一句话修改”以库里这条策略为 v1，来历链沿
 test('v6-W7：走过模型的一版不能 PUT 进一条非 AI 来源的策略（不绕过“AI 来源不能自动模拟”），改为新建 AI 来源的策略', () => {
   const base = { id: 1, seq: 1, kind: 'rule', spec: rule(), summary: 's', via: 'edit', ai: false, change: '已保存的版本', stage: 'done' }
   const viaModel = { ...base, id: 2, seq: 2, via: 'model', ai: true, model: 'replay', spec: rule({ stopLossPct: 10 }), change: '止损 8% → 10%' }
-  const toUser = saveRequest(viaModel, '我的均线', '原话', { dataTo: '2026-12-18' }, 'cs:7', false)
+  const toUser = saveRequest(viaModel, '我的均线', '原话', 'cs:7', false)
   assert.equal(toUser.method, 'POST', '库里那条是“我的”：新建')
   assert.equal(toUser.body.origin.type, 'ai')
   assert.equal(toUser.body.origin.model, 'replay')
-  assert.equal(saveRequest(viaModel, '我的均线', '原话', {}, 'cs:8', true).method, 'PUT', '库里那条本来就是 AI 来源：加一版')
-  assert.equal(saveRequest({ ...base, seq: 2, spec: rule({ stopLossPct: 9 }) }, '我的均线', '原话', {}, 'cs:7', false).method, 'PUT', '手改、没走模型：照常加一版')
+  assert.equal(saveRequest(viaModel, '我的均线', '原话', 'cs:8', true).method, 'PUT', '库里那条本来就是 AI 来源：加一版')
+  assert.equal(saveRequest({ ...base, seq: 2, spec: rule({ stopLossPct: 9 }) }, '我的均线', '原话', 'cs:7', false).method, 'PUT', '手改、没走模型：照常加一版')
   assert.equal(saveLabel('cs:7', 1, viaModel, false), '另存为一条 AI 策略')
   assert.equal(saveLabel('cs:8', 1, viaModel, true), '保存为新一版')
 })
@@ -216,7 +216,7 @@ test('v6-W7：?base=<AI 策略> 进来时 savedAI 为真，第一次保存写回
   const st = baseSaveState('cs:9', { editable: true, source: 'ai' }, v1)
   assert.deepEqual(st, { savedKey: 'cs:9', savedSeq: 1, savedAI: true })
   const v2 = { ...v1, id: 2, seq: 2, via: 'model', spec: { ...spec, stopLossPct: 10 }, change: '止损 0% → 10%' }
-  const req = saveRequest(v2, '我的 AI 策略', '原话', {}, st.savedKey, st.savedAI)
+  const req = saveRequest(v2, '我的 AI 策略', '原话', st.savedKey, st.savedAI)
   assert.equal(req.method, 'PUT')
   assert.equal(req.key, 'cs:9')
   assert.equal(saveLabel(st.savedKey, st.savedSeq, v2, st.savedAI), '保存为新一版')
@@ -266,7 +266,7 @@ test('回撤在改动说明、保存备注和编辑器中统一显示正数幅�
   const base = versionFromDraft(1, resp('lte', -12.25), null)
   assert.deepEqual(specDiff(base.spec, resp('lte', 12.25).spec), [])
   const next = versionFromDraft(2, resp('cross_down', -13.75), base, 2)
-  assert.equal(saveRequest(next, '回撤', '', {}, 'cs:1').body.note, 'v2：买入 距60日高点回撤 ≥ 12.25% → 距60日高点回撤 上穿 13.75%')
+  assert.equal(saveRequest(next, '回撤', '', 'cs:1').body.note, 'v2：买入 距60日高点回撤 ≥ 12.25% → 距60日高点回撤 上穿 13.75%')
 })
 
 test('年化样本不足时不显示零收益或虚构的超额', () => {
