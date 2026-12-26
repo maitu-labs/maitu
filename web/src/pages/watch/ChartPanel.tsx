@@ -69,7 +69,7 @@ function TimeSharePanel({ sec, levels, sources }: { sec: Sec; levels: PriceLevel
     synthetic: state?.synthetic,
     compare: range => <MinuteCompare sec={sec} sources={sources} day={days[0]} range={range} snapTime={snap?.time ?? ''} synthetic={!!state?.synthetic} />,
   }} days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
-    volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
+    isIndex={sec.kind === 'index'} volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
 // ---------------- 五日 ----------------
