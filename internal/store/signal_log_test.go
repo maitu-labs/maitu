@@ -2,8 +2,12 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 func TestSignalLogAppendOnlyAndDedup(t *testing.T) {
@@ -227,5 +231,103 @@ func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 		if phase != "new" && st.AvgRet != nil {
 			t.Fatal("旧结果不能参与汇总")
 		}
+	}
+}
+
+func TestOutcomeRecoveryAndVersionGuard(t *testing.T) {
+	st, ctx := openTemp(t), t.Context()
+	now := time.Now()
+	id, _, err := st.AppendSignal(ctx, SignalRecord{Kind: SignalStrategy, Subject: "mf:1", TradeDate: "2020-01-02", EmittedAt: now.AddDate(-5, 0, 0), DedupKey: "old", Payload: json.RawMessage(`{"kind":"multifactor","targets":[{"Code":"600000","Weight":1}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []SignalOutcome{{SignalID: id, Horizon: 1, EntryDate: "2020-01-02", ExitDate: "2020-01-03"}, {SignalID: id, Horizon: 5, EntryDate: "2020-01-02", ExitDate: "2020-01-09"}}
+	if err := st.SaveSignalOutcomes(ctx, items, now); err != nil {
+		t.Fatal(err)
+	}
+	v := must(st.ScreenerBacktestVersion(ctx))(t)
+	if _, err := st.db.Exec(`CREATE TRIGGER stop_version BEFORE INSERT ON meta WHEN NEW.key='screener.data_version'
+		BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: "2020-01-03", Value: 105}}, now); err == nil {
+		t.Fatal("没有模拟版本发布中断")
+	}
+	if _, err := st.db.Exec("DROP TRIGGER stop_version"); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := st.Paths()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = must(Open(path))(t)
+	defer st.Close()
+	if err := st.SaveSignalOutcomes(ctx, items, now, v); !errors.Is(err, ErrMarketChanging) {
+		t.Fatal("不能写回更正前的旧结果", err)
+	}
+	done := must(st.EvaluatedHorizons(ctx, []int64{id}))(t)
+	if done[id][1] || !done[id][5] {
+		t.Fatalf("全收益只影响使用该点的前瞻期 %v", done)
+	}
+	// 老结果没有额外记录代码，按原目标识别。只订正 5 日区间中的乘数。
+	if err := st.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{"600000": {{Date: "2020-01-06", Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RepairBars(ctx, "600000", map[string]float64{"2020-01-06": 1.02}, nil); err != nil || len(must(st.EvaluatedHorizons(ctx, []int64{id}))(t)[id]) != 0 {
+		t.Fatal("旧版持仓目标未作废", err)
+	}
+	if err := st.SaveSignalOutcomes(ctx, items, now); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "mt.db")
+	if err := st.BackupMetaTo(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetMarketProgress(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := must(Open(backup))(t)
+	defer rebuilt.Close()
+	if len(must(rebuilt.EvaluatedHorizons(ctx, []int64{id}))(t)[id]) != 0 || len(must(rebuilt.PendingSignals(ctx, 2, now, 0, 10))(t)) != 1 {
+		t.Error("重建行情应保留原信号，派生收益全部待重算")
+	}
+}
+
+func TestLargeOutcomeRecovery(t *testing.T) {
+	st, ctx := openTemp(t), t.Context()
+	// 半数为没有预存代码的旧战绩，另一半使用新格式。前 1000 只在区间内更正。
+	if _, err := st.db.Exec(`WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<49999)
+		INSERT INTO signal_log(kind,subject,emitted_at,trade_date,dedup_key)
+		SELECT 'alert', printf('%06d',600000+n%2000),'2020-01-02','2020-01-02',n FROM seq;
+		INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,max_dd,evaluated_at,market_codes)
+		SELECT id,5,'2020-01-02','2020-01-09',0,0,'old',CASE WHEN id%2=0 THEN json_array(subject) END FROM signal_log`); err != nil {
+		t.Fatal(err)
+	}
+	changes := outcomeChanges{}
+	for i, code := range marketCodes(2000) {
+		day := "2020-01-06"
+		if i >= 1000 {
+			day = "2020-01-10"
+		}
+		changes[code] = []string{day}
+	}
+	raw, _ := json.Marshal(changes)
+	if err := st.SetSetting(ctx, pendingScreenerWrite+st.pendingPrefix+"large", "20200106|"+string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := st.Paths()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	st = must(Open(path))(t)
+	defer st.Close()
+	t.Log("重开", time.Since(start))
+	var n int
+	if err := st.db.QueryRow("SELECT COUNT(*) FROM signal_outcome WHERE market_codes=''").Scan(&n); err != nil || n != 25000 {
+		t.Fatalf("待重算 %d %v", n, err)
+	}
+	if _, err := st.ScreenerBacktestVersion(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

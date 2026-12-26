@@ -133,3 +133,75 @@ func TestThreeDBSplitStorageAndParquet(t *testing.T) {
 		}
 	}
 }
+
+func importTestSnapshot(t *testing.T, source, dst *Store) SnapshotImport {
+	t.Helper()
+	ctx, now := t.Context(), time.Now()
+	sn := must(source.ExportParquetSnapshot(ctx, "unit", now))(t)
+	if err := os.CopyFS(dst.snapshotsDir(), os.DirFS(source.snapshotsDir())); err != nil {
+		t.Fatal(err)
+	}
+	result := must(dst.ImportSnapshot(ctx, sn.Name, now))(t)
+	if err := dst.DeleteSnapshot(sn.Name); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestSnapshotQueuesNewTencentBars(t *testing.T) {
+	if !SnapshotSupported {
+		t.Skip("仅 DuckDB 支持快照")
+	}
+	src, dst, ctx := openTemp(t), openTemp(t), t.Context()
+	bars := []ds.StockBar{{Date: "2020-01-02", Close: 10, Mult: 1}, {Date: "2020-01-03", Close: 8, Mult: 1}}
+	if err := src.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{"600000": bars, "600001": bars, "510300": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600001": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dst.PendingMultipliers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := importTestSnapshot(t, src, dst).Imported["stock_bar"]; n != 4 {
+		t.Fatal(n)
+	}
+	if todo, _, err := dst.PendingMultipliers(ctx); err != nil || len(todo) != 1 || todo[0].Code != "600000" {
+		t.Fatalf("只核对实际新增的腾讯股票 %v %v", todo, err)
+	}
+}
+
+func TestSnapshotOnlyChangedTablesAdvanceVersions(t *testing.T) {
+	if !SnapshotSupported {
+		t.Skip("仅 DuckDB 支持快照")
+	}
+	src, dst, ctx := openTemp(t), openTemp(t), t.Context()
+	bars := map[string][]ds.StockBar{"600001": {{Date: "2020-01-02", Close: 10, Mult: 1}}}
+	for _, s := range []*Store{src, dst} {
+		if err := s.SaveStockBars(ctx, "tdx", bars); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1d", []ds.Kline{{T: 1000, Close: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	v := must(dst.MultiFactorDataVersion(ctx))(t)
+	got := importTestSnapshot(t, src, dst)
+	if got.Imported["crypto_bar"] != 1 || got.Imported["stock_bar"] != 0 || must(dst.MultiFactorDataVersion(ctx))(t) != v {
+		t.Errorf("仅补加密行情不能影响选股：%+v", got)
+	}
+	recent := openTemp(t)
+	bars["600001"] = append(bars["600001"], ds.StockBar{Date: time.Now().Format(time.DateOnly), Close: 11, Mult: 1})
+	if err := recent.SaveStockBars(ctx, "tdx", bars); err != nil {
+		t.Fatal(err)
+	}
+	h := must(dst.screenerHistoryVersion(ctx))(t)
+	d := must(dst.AnalyticsVersion(ctx))(t)
+	if _, err := recent.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: time.Now().Format(time.DateOnly), Value: 100}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	importTestSnapshot(t, recent, dst)
+	if must(dst.screenerHistoryVersion(ctx))(t) != h || must(dst.AnalyticsVersion(ctx))(t) == d {
+		t.Error("只补近期日线应只推进近期版本")
+	}
+}

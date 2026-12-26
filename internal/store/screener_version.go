@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -27,11 +29,12 @@ const (
 // 每个 Store 使用独立前缀。启动时只处理当时遗留的登记，之后只处理自己的。
 func (s *Store) recoverScreenerWrite(ctx context.Context) error {
 	s.pendingPrefix = rand.Text() + "."
+	// 启动时没有在线写入竞争。遗留登记可能有多批，随开库处理完，不套单次在线发布时限。
 	return s.publishScreenerVersion(ctx, -1, pendingScreenerWrite)
 }
 
 // 登记按可能受影响的最早日期，提交后按实际变化日期推进。负数表示不影响选股。
-func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.Tx) error, after func() error) error {
+func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.Tx) error, after func() error, changes ...outcomeChanges) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
@@ -46,20 +49,51 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 			return err
 		}
 	}
-	if err := fn(tx); err != nil {
-		if first >= 0 {
-			_, _ = s.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM meta WHERE key=?", key)
+	// 回滚后只清本批登记。请求可能已取消，不能用原上下文清理。
+	abort := func(cause error) error {
+		_ = tx.Rollback()
+		if first < 0 {
+			return cause
 		}
-		return err
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, e := s.db.ExecContext(cleanup, "DELETE FROM meta WHERE key=?", key)
+		if e != nil {
+			s.versionLost.Store(true)
+			return errors.Join(cause, e)
+		}
+		return cause // 补日线用 sql.ErrNoRows 表示没有新增。
+	}
+	if err := fn(tx); err != nil {
+		return abort(err)
 	}
 	// 混合批次里的旧数据可能全都没变。提交前缩小登记，重启恢复时也按实际变化处理。
-	if first != *day {
-		if err := s.SetSetting(ctx, key, strconv.Itoa(*day)); err != nil {
-			return err
+	// 日期放在开头，旧登记和 CAST(value AS INTEGER) 仍可用。更正范围必须在行情提交前持久化。
+	value := strconv.Itoa(*day)
+	if len(changes) > 0 && len(changes[0]) > 0 {
+		raw, err := json.Marshal(changes[0])
+		if err != nil {
+			return abort(err)
+		}
+		value += "|" + string(raw)
+	}
+	if first != *day || strings.Contains(value, "|") {
+		if err := s.SetSetting(ctx, key, value); err != nil {
+			return abort(err)
 		}
 	}
-	if err := tx.Commit(); err != nil || first < 0 {
-		return err
+	if err := ctx.Err(); err != nil {
+		return abort(err)
+	}
+	if first < 0 {
+		return tx.Commit()
+	}
+	if err := tx.Commit(); err != nil {
+		if errors.Is(err, sql.ErrTxDone) || tx.Rollback() == nil {
+			return abort(err)
+		}
+		// 驱动已收到提交请求，无法确认是否落库。仍在写锁内，按可能已提交发布。
+		return errors.Join(err, s.bumpScreenerDataVersion(ctx, *day))
 	}
 	if after != nil {
 		err = after()
@@ -71,20 +105,42 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 }
 
 func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	return s.publishScreenerVersion(ctx, minDay, pendingScreenerWrite+s.pendingPrefix)
 }
 
 // 行情已提交，发布版本不能跟着请求取消。版本与清除登记在同一个元库事务里。
 func (s *Store) publishScreenerVersion(ctx context.Context, minDay int, prefix string) (err error) {
 	defer func() { s.versionLost.Store(err != nil) }()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := changedDays(ctx, tx, &minDay, "DELETE FROM meta WHERE key GLOB ? RETURNING CAST(value AS INTEGER)", prefix+"*"); err != nil {
+	rows, err := tx.QueryContext(ctx, "DELETE FROM meta WHERE key GLOB ? RETURNING value", prefix+"*")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var corrections []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return err
+		}
+		date, raw, ok := strings.Cut(value, "|")
+		if d, _ := strconv.Atoi(date); d >= 0 && (minDay < 0 || d < minDay) {
+			minDay = d
+		}
+		if ok {
+			corrections = append(corrections, raw)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := invalidateSignalOutcomes(ctx, tx, corrections); err != nil {
 		return err
 	}
 	if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
@@ -128,8 +184,12 @@ func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 
 // 版本和登记用同一条查询读取。空版本只允许直算，不能读写缓存。
 func (s *Store) screenerVersion(ctx context.Context, key string) (string, error) {
+	return s.readScreenerVersion(ctx, s.readDB, key)
+}
+
+func (s *Store) readScreenerVersion(ctx context.Context, db execQuerier, key string) (string, error) {
 	var v string
-	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
 		WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key GLOB ?)`, key, pendingScreenerWrite+"*").Scan(&v)
 	if err == sql.ErrNoRows || s.AnalyticsVersionLost() {
 		return "", nil

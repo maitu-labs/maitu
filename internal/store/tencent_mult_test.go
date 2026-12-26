@@ -163,3 +163,25 @@ func TestTencentMultiplierGap(t *testing.T) {
 		t.Fatalf("补缺写入的腾讯行没有登记: %v %v", todo, err)
 	}
 }
+
+func TestStockSourceOnlyPreservesVersions(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	const code = "600000"
+	bars := map[string][]ds.StockBar{code: {{Date: "2020-01-02", Close: 10, Mult: 1}, {Date: time.Now().Format(time.DateOnly), Close: 11, Mult: 1}}}
+	if err := s.SaveStockBars(ctx, "tencent", bars); err != nil {
+		t.Fatal(err)
+	}
+	v := must(s.MultiFactorDataVersion(ctx))(t)
+	for _, source := range []string{"tdx", "tencent"} {
+		if err := s.SaveStockBars(ctx, source, bars); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := s.duckRead.QueryRowContext(ctx, "SELECT COUNT(*) FROM stock_bar WHERE code=? AND source=?", code, source).Scan(&n); err != nil || n != 2 {
+			t.Fatal("来源未更新", n, err)
+		}
+		if got := must(s.MultiFactorDataVersion(ctx))(t); got != v {
+			t.Errorf("只换来源不应刷新 %s -> %s", v, got)
+		}
+	}
+}

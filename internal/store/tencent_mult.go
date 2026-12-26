@@ -108,6 +108,7 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 		return 0, 0, err
 	}
 	fixed, skipped, day := 0, 0, 0
+	changes := outcomeChanges{}
 	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
 		day = -1
 		res, err := tx.ExecContext(ctx, `DELETE FROM market_meta WHERE key=? AND value=?`, multPending+item.Code, item.stamp)
@@ -158,6 +159,7 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 				skipped++
 			} else {
 				fixed++
+				changes[item.Code] = append(changes[item.Code], b.Date)
 				if d := dateInt(b.Date); day < 0 || d < day {
 					day = d
 				}
@@ -167,7 +169,7 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 			_, err = tx.ExecContext(ctx, `INSERT INTO market_meta(key,value) VALUES(?,1) ON CONFLICT(key) DO NOTHING`, multDirty)
 		}
 		return err
-	}, nil)
+	}, nil, changes)
 	if err != nil {
 		return 0, 0, err
 	}
