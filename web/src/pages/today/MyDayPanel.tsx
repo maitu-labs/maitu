@@ -16,6 +16,13 @@ import { GlobalRows } from './GlobalRows'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
 
+export function holdingNote(h: MyDay['holdings'] | undefined, short = false): string {
+  if (!h) return ''
+  if (h.count > 0) return '等待报价'
+  if (h.accounts) return short ? '空仓' : '模拟盘空仓'
+  return short ? '无账户' : '没有模拟盘账户'
+}
+
 /**
  * v5 今日页左栏“我的”（方案 6.1）：持仓今日盈亏 · 持仓市值 · 实仓与沪深300 建议并排（v7 W1：不相减、不标颜色）；[异动 N ｜ 持仓 ｜ 全部] 标签；
  * 每行“名称 代码 · 价 · 涨跌 · 原因徽章”。徽章只用接口给的原因（row.reasons），持仓 / 自选只用接口的 group；
@@ -63,11 +70,11 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
           <div className="k">{past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'}</div>
           {holdingsWaiting(all) ? <div className="v v-note" title="集合竞价 9:15 开始后才有今天的报价">等待开盘</div> : h?.available && h.count > 0 && h.dayPnL != null
             ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs pct"> {pctText(h.dayPnLPct)}</span>}</div>
-            : <div className="v v-note" title={h?.note || undefined}>{h ? (h.accounts ? '模拟盘空仓' : '没有模拟盘账户') : ''}</div>}
+            : <div className="v v-note" title={h?.note || undefined}>{holdingNote(h)}</div>}
         </div>
         <div>
           <div className="k">持仓市值{h?.count ? ` · ${h.count} 只` : ''}</div>
-          {h?.available && h.count > 0 && h.value != null ? <div className="v">{moneyText(h.value)}</div> : <div className="v v-note">{h ? (h.accounts ? '空仓' : '无账户') : ''}</div>}
+          {h?.available && h.count > 0 && h.value != null ? <div className="v">{moneyText(h.value)}</div> : <div className="v v-note" title={h?.note || undefined}>{holdingNote(h, true)}</div>}
         </div>
         <div>
           <div className="k">仓位 / 建议</div>

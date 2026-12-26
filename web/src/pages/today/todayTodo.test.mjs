@@ -9,12 +9,20 @@ import { proposalCheckNote } from '../portfolio/portfolioModel.ts'
 import { adviceBasis, proposalTodoText, reasonLine } from './todayModel.ts'
 
 const { PositionPanel } = await import('./PositionPanel.tsx')
-const { MyDayItem } = await import('./MyDayPanel.tsx')
+const { MyDayItem, holdingNote } = await import('./MyDayPanel.tsx')
 const { ProposalTodo } = await import('./ProposalTodo.tsx')
 const { ProposalPreview } = await import('../../ProposalPreview.tsx')
 const { StrategyCard } = await import('../strategy/library/StrategyCard.tsx')
 const h = React.createElement
 const html = (el) => ReactDOMServer.renderToStaticMarkup(el)
+
+test('部分持仓缺价时，合计等报价，不能把持仓写成空仓', () => {
+  const partial = { count: 1, accounts: 1, available: false, note: '部分持仓暂时取不到报价' }
+  assert.equal(holdingNote(partial), '等待报价')
+  assert.equal(holdingNote(partial, true), '等待报价')
+  assert.equal(holdingNote({ count: 0, accounts: 1, available: true }), '模拟盘空仓')
+  assert.equal(holdingNote({ count: 0, accounts: 0, available: false }), '没有模拟盘账户')
+})
 
 const proposal = (over = {}) => ({ id: 10, accountId: 1, accountName: '主账户', strategy: '估值档持仓', signalDate: '2026-12-25', orders: 1, ...over })
 
