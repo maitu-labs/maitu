@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 )
 
 type listedCache struct {
@@ -27,6 +28,16 @@ type fundComparison struct {
 	Gap       *float64 `json:"gap,omitempty"`
 }
 
+// 净值复查和收盘差共用本地日历及 15:30 定稿线，休市日沿用最近交易日。
+func (s *Server) listedDays(ctx context.Context, now time.Time) (string, string, error) {
+	cal, err := s.store.TradingCalendar(ctx, now.AddDate(0, 0, -40).Format(time.DateOnly), ds.LatestFinalDate(now))
+	if err != nil {
+		return "", "", err
+	}
+	latest := job.HealthCalendar{TradingCalendar: cal}.Expected(now)
+	return latest, cal.Previous(latest), nil
+}
+
 // 场外 fund_nav 没有份额核验、分拆标记和首次取得时间。这里只在 meta 留每只最近一条，
 // 不动场外清单。切换代码取消首个请求时，不打断同代码其他读取者的共享请求。
 func (s *Server) listedUnit(ctx context.Context, code string, fetch func(context.Context, string) (ds.ListedUnit, error)) (listedCache, error) {
@@ -40,10 +51,21 @@ func (s *Server) listedUnit(ctx context.Context, code string, fetch func(context
 		}
 		var c listedCache
 		now := s.now().In(ds.Shanghai)
-		if json.Unmarshal([]byte(raw), &c) == nil && !now.Before(c.Checked) &&
-			c.Checked.In(ds.Shanghai).Format(time.DateOnly) == now.Format(time.DateOnly) &&
-			(!c.Failed || now.Sub(c.Checked) < 10*time.Minute) {
-			return c, nil
+		if json.Unmarshal([]byte(raw), &c) == nil && !now.Before(c.Checked) {
+			age := now.Sub(c.Checked)
+			if (c.Failed && age < 10*time.Minute) || (!c.Failed && age < 3*time.Hour) {
+				return c, nil
+			}
+			if !c.Failed {
+				// 晚间或跨境净值可能还没公布；仅在再次查看且仍落后时补查。
+				latest, _, err := s.listedDays(ctx, now)
+				if err != nil {
+					return nil, err
+				}
+				if c.Date == latest {
+					return c, nil
+				}
+			}
 		}
 		remote, stop := context.WithTimeout(ctx, 12*time.Second)
 		defer stop()
@@ -74,26 +96,18 @@ func (s *Server) listedComparison(ctx context.Context, code string, c listedCach
 		return out, nil
 	}
 	now := s.now().In(ds.Shanghai)
-	cutoff := ds.LatestFinalDate(now)
-	from := now.AddDate(0, 0, -40).Format(time.DateOnly)
-	cal, err := s.store.TradingCalendar(ctx, from, cutoff)
+	cutoff, prior, err := s.listedDays(ctx, now)
 	if err != nil {
 		return out, err
-	}
-	day, err := time.Parse(time.DateOnly, cutoff)
-	if err != nil {
-		return out, err
-	}
-	if !cal.Open(day) {
-		cutoff = cal.Previous(cutoff)
 	}
 	if c.Date > cutoff {
 		return out, nil
 	}
 	out.Date, out.FirstSeen, out.Name = c.Date, c.FirstSeen, c.Name
-	if c.Date != cutoff && c.Date != cal.Previous(cutoff) {
+	if c.Date != cutoff && c.Date != prior {
 		return out, nil
 	}
+	from := now.AddDate(0, 0, -40).Format(time.DateOnly)
 	bars, err := s.store.StockBars(ctx, code, from)
 	if err != nil {
 		return out, err
