@@ -10,7 +10,7 @@ import { useConfirm, useToast } from '../../ui/Feedback'
 import PortfolioAdvanced, { METHOD_NAMES } from './PortfolioAdvanced'
 import ResearchReportActions from '../../ResearchReport'
 import { portfolioReport } from '../../researchReports'
-import { contributionNote } from './portfolioView'
+import { benchmarkGapNote, contributionNote, portfolioBenchmark } from './portfolioView'
 import HoldingsNews from './HoldingsNews'
 import { benchmarkSourceLabel, industrySourceLabel } from '../../tdxView'
 import { AIDiagnosePortfolioButton } from '../../ui/AIWorkflowButtons'
@@ -357,7 +357,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
   const chartTheme = useChartTheme()
   const labels = useMemo(() => Object.fromEntries(r.assets.map((x) => [x.key, x.label])), [r.assets])
   const navOption = useMemo<EChartsOption | null>(() => {
-    if (r.dates.length === 0) return null
+    if (!r.dates.length) return null
     const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line'), accent = chartTheme.css('--accent'), bad = chartTheme.css('--bad')
     return {
       animation: false,
@@ -383,7 +383,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
       dataZoom: [{ type: 'inside', xAxisIndex: [0, 1] }, { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } }],
       series: [
         { name: '组合净值', type: 'line', data: r.nav, showSymbol: false, lineStyle: { width: 2, color: accent }, itemStyle: { color: accent } },
-        { name: '沪深300', type: 'line', data: r.benchNav, showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
+        ...(r.benchNav.length ? [{ name: portfolioBenchmark, type: 'line' as const, data: r.benchNav, showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } }] : []),
         { name: '回撤', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: r.drawdown, showSymbol: false, lineStyle: { width: 1.2, color: bad }, itemStyle: { color: bad }, areaStyle: { color: bad, opacity: 0.16 } },
       ],
     }
@@ -415,12 +415,12 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
   if (r.note) return <div className="panel empty">{r.note}{r.missing.length > 0 && `（缺数据：${r.missing.join('、')}）`}</div>
   const s = r.stats, b = r.bench
   const tiles: [string, string, string][] = [
-    ['总收益', signedPct(s.totalRet), `沪深300 ${signedPct(b.totalRet)}`],
-    ['年化收益', signedPct(s.cagr), `超额 ${signedPct(s.cagr - b.cagr)}`],
-    ['年化波动', pct(s.vol), `沪深300 ${pct(b.vol)}`],
-    ['最大回撤', signedPct(s.maxDD), `沪深300 ${signedPct(b.maxDD)}`],
-    ['夏普（无风险利率 0）', s.sharpe === null ? '—' : fmtNumber(s.sharpe,2), `沪深300 ${b.sharpe === null ? '—' : fmtNumber(b.sharpe,2)}`],
-    ['Beta / 相关系数', `${r.beta === null ? '—' : fmtNumber(r.beta,2)} / ${r.benchCorr === null ? '—' : fmtNumber(r.benchCorr,2)}`, '相对沪深300 日收益'],
+    ['总收益', signedPct(s.totalRet), `含分红基准 ${signedPct(b?.totalRet)}`],
+    ['年化收益', signedPct(s.cagr), `超额 ${signedPct(b && s.cagr - b.cagr)}`],
+    ['年化波动', pct(s.vol), `基准 ${pct(b?.vol)}`],
+    ['最大回撤', signedPct(s.maxDD), `基准 ${signedPct(b?.maxDD)}`],
+    ['夏普（无风险利率 0）', s.sharpe === null ? '—' : fmtNumber(s.sharpe,2), `基准 ${b?.sharpe == null ? '—' : fmtNumber(b.sharpe,2)}`],
+    ['Beta / 相关系数', `${r.beta === null ? '—' : fmtNumber(r.beta,2)} / ${r.benchCorr === null ? '—' : fmtNumber(r.benchCorr,2)}`, '相对全收益基准'],
   ]
   return (
     <>
@@ -436,6 +436,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         <strong>数据截断提示</strong>
         <ul className="mt-1 list-disc pl-5">{(r.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul>
       </div>}
+      {r.benchGap && <div className="notice" role="status">{benchmarkGapNote(r.benchGap)}</div>}
       <KpiStrip aria-label="组合绩效" className="pf-tiles" items={tiles.map(([label, value, sub]) => ({ label, value, sub }))} />
       {r.dca && (
         <section className="panel px-5 py-3.5">
@@ -447,7 +448,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
               <span className={dir(r.dca.totalRet)}>{signedPct(r.dca.totalRet)}</span>）
             </span>
             <span className="mono text-[var(--ink-2)]">
-              同期定投沪深300：¥{r.dca.benchValue.toLocaleString('zh-CN')}（{signedPct(r.dca.benchRet)}）
+              同期定投{portfolioBenchmark} {r.dca.benchValue == null ? '缺数据' : `¥${r.dca.benchValue.toLocaleString('zh-CN')}（${signedPct(r.dca.benchRet)}）`}
             </span>
           </div>
         </section>
@@ -498,7 +499,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         <section className="panel">
           <div className="panel-head"><strong>分年度</strong></div>
           <div className="table-scroll"><table className="table static">
-            <thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th></tr></thead>
+            <thead><tr><th>年份</th><th className="num">组合</th><th className="num">{portfolioBenchmark}</th><th className="num">超额</th></tr></thead>
             <tbody>
               {r.years.map((y) => (
                 <tr key={y.year}>
@@ -513,8 +514,7 @@ function Analysis({ a, trialName }: { a: PortfolioAnalysis; trialName?: string }
         </section>
       </div>
       <p className="disclaimer">
-        口径：股票、场内基金用不复权收盘价与除权乘数链式算出的后复权价（ETF 分红没有除权标注，收益会被低估）；场外基金用累计净值（T+1 公布）；
-        停牌日价格不变。基准沪深300 是价格指数、不含分红，而持仓收益含分红，超额收益每年约高估 2–3 个百分点。只描述历史表现，不构成投资建议。
+        对照为{portfolioBenchmark}。只描述历史表现，不构成投资建议。
       </p>
     </>
   )

@@ -1,14 +1,17 @@
 package screen
 
-import "net/url"
+import (
+	"net/url"
+	"reflect"
+)
 
 // Preset 是内置选股方案（与选股页 web/src/screenerPresets.ts 的 PRESETS 同 id、同条件、同白话名）。
-// 信号战绩按 id 记录每天收盘后的前 N 只，并用多因子截面回测估算历史表现。
+// 信号战绩按 id 记录每天收盘后的前 N 只，历史回测按同样的条件与排序取前 N 只。
 type Preset struct {
 	ID    string
 	Label string
 	Query url.Values // 在选股页默认条件（kind=stock、mvMin=50、sort=mv、desc=1）上覆盖
-	// Factor 是排序键在多因子截面回测里的近似因子；空表示不支持回测（例如 ETF）。
+	// Factor 是关联的研究因子，不用于回测排序；空表示不支持回测（例如 ETF）。
 	Factor string
 }
 
@@ -60,4 +63,14 @@ func (p Preset) Filter() Filter { return FromQuery(p.Query) }
 // Sort 返回排序键与是否降序。
 func (p Preset) Sort() (key string, desc bool) {
 	return p.Query.Get("sort"), p.Query.Get("desc") != "0"
+}
+
+// StockPresetFor 返回筛选条件完全相同的内置股票方案。每套条件只对应一个排序，调用方还须核对排序方向。
+func StockPresetFor(f Filter) (Preset, bool) {
+	for _, p := range Presets {
+		if p.Factor != "" && reflect.DeepEqual(f, p.Filter()) {
+			return p, true
+		}
+	}
+	return Preset{}, false
 }

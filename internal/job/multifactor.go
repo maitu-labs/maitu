@@ -15,10 +15,14 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里和因子研究共用一个名额，
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；沪深 300 交易日历，对照中证发布的全收益实值。小内存容器里和因子研究共用一个名额，
 // 同一时刻只算一份（见 compute_gate.go）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
-	return r.runMultiFactor(ctx, spec, nil)
+	var saved []screen.Filter
+	if spec.PresetID != "" { // 内置方案和后台重算共用已存下的逐期结果
+		saved = presetScreenFilters()
+	}
+	return r.runMultiFactor(ctx, spec, saved)
 }
 
 // multiFactorTask 是多因子类计算的排队任务；ctx 带 BackgroundCompute 标记时按后台任务排。
@@ -30,18 +34,26 @@ func multiFactorTask(ctx context.Context, label string) *ComputeTask {
 	return t
 }
 
+// presetScreenBlock 是后台准备内置方案时几期共用一遍取数：越多越省，但一块算完才落库，中途让路或超时要重算这一块。
+const presetScreenBlock = 12
+
 // preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：
 // 小内存容器里不和别的计算叠着占内存，用户点了什么就让路，算好的期数留着。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
 func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
-	cal, bench, err := r.multiFactorBacktestCalendar(ctx)
+	cal, bench, err := r.multiFactorBacktestCalendar(ctx, spec)
 	if err != nil {
 		return 0, 0, err
 	}
 	days := backtest.DecisionDays(spec, cal, bench)
-	src := r.store.MultiFactorSource(spec.From, spec.To)
-	src.SaveScreens(presetScreenFilters())
-	for _, d := range days {
+	var src *store.MultiFactorSource
+	for i, d := range days {
 		if err := multiFactorTask(ctx, "选股预设回测").Run(ctx, func(ctx context.Context) error {
+			// 每块轮到时新建数据源：块与块之间可能隔很久，要用当时的数据和版本；中途让路、重算时也从新的开始
+			if i%presetScreenBlock == 0 {
+				src = r.store.MultiFactorSource(spec.From, spec.To)
+				src.SaveScreens(presetScreenFilters())
+				src.Plan(days[i:min(i+presetScreenBlock, len(days))])
+			}
 			_, err := src.ScreenCodes(ctx, d, *spec.Screen)
 			return err
 		}); err != nil {
@@ -53,20 +65,79 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 }
 
 // runMultiFactor 同 RunMultiFactorBacktest；saved 里的筛选条件逐期结果落库复用（见 store.SaveScreens）。
+// 参数和数据都没变时直接返回上次的结果（multifactor_cache.go），不排队；同一组参数同时来几个请求时只算一份。
 func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSpec, saved []screen.Filter) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
+	fresh, _ := ctx.Value(freshMultiFactorKey{}).(bool)
+	for {
+		key, cacheable := r.multiFactorResultKey(ctx, spec)
+		if !cacheable {
+			return r.computeMultiFactor(ctx, spec, saved, fresh)
+		}
+		if !fresh {
+			if out, ok := r.mfResults.get(key); ok {
+				return out, nil
+			}
+		}
+		// 已经有同参请求在算：等它算完再回头取结果。各等各的，谁取消都只退出自己；
+		// 领头的那个取消或失败时没有结果可取，下一轮由等着的接手自己算。
+		done, leader := r.mfResults.join(key)
+		if !leader {
+			select {
+			case <-done:
+				fresh = false
+				continue
+			case <-ctx.Done():
+				return backtest.MultiFactorResult{}, ctx.Err()
+			}
+		}
+		defer r.mfResults.leave(key) // 计算中途 panic 也要放行等着的请求
+		return r.computeMultiFactor(ctx, spec, saved, fresh)
+	}
+}
+
+// computeMultiFactor 排队并计算一次回测，能存的结果存下来。
+func (r *Runner) computeMultiFactor(ctx context.Context, spec backtest.MultiFactorSpec, saved []screen.Filter, fresh bool) (backtest.MultiFactorResult, error) {
 	var out backtest.MultiFactorResult
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
-		cal, bench, err := r.multiFactorBacktestCalendar(ctx)
-		if err != nil {
-			return err
+		// 轮到之后再取一次键：排队时同一组参数可能已经有人算完，也以这一刻的数据版本为准
+		key, cacheable := r.multiFactorResultKey(ctx, spec)
+		if cacheable && !fresh {
+			if cached, ok := r.mfResults.get(key); ok {
+				out = cached
+				return nil
+			}
 		}
-		src := r.store.MultiFactorSource(spec.From, spec.To)
-		src.SaveScreens(saved)
-		out, err = backtest.RunMultiFactor(ctx, src, spec, cal, bench)
-		return err
+		for attempt := 0; ; attempt++ {
+			cal, bench, err := r.multiFactorBacktestCalendar(ctx, spec)
+			if err != nil {
+				return err
+			}
+			src := r.store.MultiFactorSource(spec.From, spec.To)
+			src.SaveScreens(saved)
+			if out, err = backtest.RunMultiFactor(ctx, src, spec, cal, bench); err != nil {
+				return err
+			}
+			if r.mfResults.computed != nil {
+				r.mfResults.computed()
+			}
+			// 回测是逐期读库的：算的过程中行情、财报或清单变了，前几期和后几期用的就不是同一份数据。
+			// 算完再核对一次版本，变了重算一遍；又变了就把这份结果交出去，但不存
+			after, still := r.multiFactorResultKey(ctx, spec)
+			if after == key {
+				// 名额还没放手就存好：排在后面的同参请求轮到时一定看得到
+				if cacheable && still {
+					r.mfResults.put(key, out)
+				}
+				return nil
+			}
+			if attempt > 0 {
+				return nil
+			}
+			key, cacheable = after, still
+		}
 	})
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
@@ -90,8 +161,8 @@ func (r *Runner) multiFactorCalendar(ctx context.Context) ([]string, map[string]
 
 // multiFactorBacktestCalendar 是回测用的交易日历：只到全市场日线够数的那一天。指数当天的点位先到、股票还没同步完时，
 // 按当天那几只选股会把整期换错。
-func (r *Runner) multiFactorBacktestCalendar(ctx context.Context) ([]string, map[string]float64, error) {
-	cal, bench, err := r.multiFactorCalendar(ctx)
+func (r *Runner) multiFactorBacktestCalendar(ctx context.Context, spec backtest.MultiFactorSpec) ([]string, map[string]float64, error) {
+	cal, _, err := r.multiFactorCalendar(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,7 +173,29 @@ func (r *Runner) multiFactorBacktestCalendar(ctx context.Context) ([]string, map
 	if full != "" {
 		cal = slices.DeleteFunc(cal, func(d string) bool { return d > full })
 	}
+	// 日历不能随全收益缺值缩短，尤其不能跳过成交日或退回价格外推的估计值。
+	bench, err := totalReturnCloses(ctx, r.store, spec.From, spec.To)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range cal {
+		if d >= spec.From && (spec.To == "" || d <= spec.To) && !(bench[d] > 0) {
+			return nil, nil, fmt.Errorf("%s 缺少 %s 的中证实值，暂不能比较", backtest.MultiFactorBenchmark, d)
+		}
+	}
 	return cal, bench, nil
+}
+
+func totalReturnCloses(ctx context.Context, st *store.Store, from, to string) (map[string]float64, error) {
+	pts, err := st.Series(ctx, ds.CNHS300TRClose, "csindex", from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(pts))
+	for _, p := range pts {
+		out[p.Date] = p.Value
+	}
+	return out, nil
 }
 
 // MultiFactorProposal 是多因子方案最新一期的目标持仓与调仓预览。

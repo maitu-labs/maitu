@@ -264,7 +264,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [auth])
 
-  // v4 P5：命令面板页面项与顶栏同口径（Polymarket 数据源未配置时不列）。
+  // v4 P5：命令面板页面项与顶栏同口径（Polymarket 数据源未配置时算没启用）；v11 P5：没启用的页面也交过去，搜得到、写明“未启用”。
   // 登录前 App 也会渲染到这里：没登录就不问美股插件，否则回 401。
   const navModules = useNavModules(modules, auth === 'in')
   // v4 P16：顶栏悬停预取下一页的分块与首个接口，空闲时低优先级预取各入口页分块。
@@ -272,7 +272,7 @@ export default function App() {
   usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
   const cmdItems = useMemo(
     // v6：编辑页、一句话建策略、高级工具（standalone）不单列成页面项：⌘K 里有“一句话建策略”动作、“参数网格”“母组合”快捷项和策略名搜索（W7）。
-    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules) && !pageMeta(p.path)?.standalone),
+    () => ALL_PAGES.filter((p) => !pageMeta(p.path)?.standalone).map((p) => ({ ...p, off: !isPageEnabled(p.path, navModules) })),
     [navModules],
   )
 

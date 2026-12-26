@@ -1,32 +1,31 @@
-/* v5 W8：选股页的方案标签（方案 6.6、U6）。批次 1 不改 styles.css，页面样式写在这里；颜色一律取 CSS 变量。 */
-.screener-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; }
+/* 内置方案共用一批统计。点名称应用条件，因子链接单独跳转。 */
+.screener-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; }
 .screener-presets-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.screener-more { border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
 .screener-preset {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 3px 4px 3px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--panel);
-  cursor: pointer;
-  transition: border-color 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
 }
 .screener-preset:hover { border-color: var(--ink-3); }
-@media (max-width: 639px) { .screener-preset { max-width: 100%; flex-wrap: wrap; } }
 .screener-preset[data-on] { border-color: var(--accent); background: var(--accent-soft); }
 .screener-preset-name {
+  display: grid;
+  gap: 2px;
   border: 0;
   background: transparent;
+  text-align: left;
   padding: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.5;
   cursor: pointer;
 }
-.screener-preset[data-on] .screener-preset-name { color: var(--accent); }
+.screener-preset-name > :first-child { color: var(--ink); font-size: 13px; font-weight: 600; }
+.screener-preset[data-on] .screener-preset-name > :first-child { color: var(--accent); }
+@media (max-width: 639px) { .screener-preset { width: 100%; } }
 
 /* v7 W4（方案 5.5）：结果表的“操作”列吸右——用户在“列显示”里加回很多列、表格横滚时，看 K 线和带入模拟盘的按钮仍然看得到。
    吸住的格子要不透明的底色（行悬停色是半透明叠加，这里按同样的比例混到面板色上），左侧一条分隔线。 */

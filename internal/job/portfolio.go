@@ -11,7 +11,7 @@ import (
 )
 
 // AnalyzePortfolio 读取本地数据分析组合：股票、场内基金用后复权价（由不复权收盘价与除权乘数链式计算），
-// 场外基金用累计净值；交易日历与基准为该市场的标的指数（沪深300）。
+// 场外基金用累计净值；沪深300 价格指数只提供交易日历，对照用中证全收益实值。
 func AnalyzePortfolio(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p store.Portfolio, start string, rebalance string, dca, costBps float64) (portfolio.Output, error) {
 	in, err := portfolioInput(ctx, st, hub, mkt, p)
 	if err != nil {
@@ -31,13 +31,20 @@ func AnalyzeAdvancedPortfolio(ctx context.Context, st *store.Store, hub *ds.Hub,
 }
 
 func portfolioInput(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p store.Portfolio) (portfolio.Input, error) {
-	bench, err := loadMetric(ctx, st, hub, mkt.Roles[market.RoleClose])
+	calendar, err := loadMetric(ctx, st, hub, mkt.Roles[market.RoleClose])
 	if err != nil {
 		return portfolio.Input{}, err
 	}
 	in := portfolio.Input{Bench: map[string]float64{}}
-	for _, pt := range bench {
+	for _, pt := range calendar {
 		in.Calendar = append(in.Calendar, pt.Date)
+	}
+	// 不走来源合并，避免用估算序列或价格指数填补全收益缺口。
+	bench, err := st.Series(ctx, ds.CNHS300TRClose, "csindex", "", "")
+	if err != nil {
+		return portfolio.Input{}, err
+	}
+	for _, pt := range bench {
 		in.Bench[pt.Date] = pt.Value
 	}
 	for _, it := range p.Items {

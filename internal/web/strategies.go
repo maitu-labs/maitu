@@ -415,6 +415,28 @@ func (r *resolvedStrategy) statFresh(date string) bool {
 		(!r.autoBound() || r.env.Kind == registry.KindThermo || len(r.env.Check) > 0)
 }
 
+// 即使行情末日没变，补齐全收益后也要重做之前缺对照的多因子摘要和体检。
+func (s *Server) totalReturnUpdated(ctx context.Context) {
+	s.invalidateDataHealth()
+	items, _, err := s.loadStrategies(ctx)
+	if err != nil {
+		log.Printf("补齐对照后读取多因子策略失败：%v", err)
+		return
+	}
+	date, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		log.Printf("补齐对照后读取行情日期失败：%v", err)
+		return
+	}
+	var jobs []strategyStatJob
+	for _, it := range items {
+		if it.mf != nil {
+			jobs = append(jobs, strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound(), afterTR: true})
+		}
+	}
+	s.enqueueStrategyStats(jobs)
+}
+
 // 自动模拟在收盘时必须有有效体检，升级后不能依赖用户打开策略库才重算。
 func (s *Server) refreshAutoStrategyStats(ctx context.Context) {
 	bindings, err := s.store.AllSimBindings(ctx)
@@ -495,6 +517,13 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 			}
 			if !st.Outdated && string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
+			}
+		}
+		if r.mf != nil && (r.env.Backtest == nil || !r.env.Backtest.Available) {
+			if msg := s.runner.TotalReturnProgress().For(r.mf.Spec.From, r.mf.Spec.To); msg != "" {
+				r.env.Backtest = nil
+				r.env.Pending, r.env.PendingNote = true, msg
+				continue
 			}
 		}
 		if enqueue && !r.statFresh(dataDate) {
@@ -1220,6 +1249,7 @@ type strategyStatJob struct {
 	key, specVersion, dataDate, kind string
 	auto                             bool
 	retries                          int
+	afterTR                          bool
 }
 
 // slow 报告这条任务是不是慢的那一类（多因子：每期要读全市场截面）。
@@ -1243,7 +1273,13 @@ func orderStrategyStatJobs(jobs []strategyStatJob) {
 	})
 }
 
-func (j strategyStatJob) id() string { return j.key + "|" + j.specVersion + "|" + j.dataDate }
+func (j strategyStatJob) id() string {
+	id := j.key + "|" + j.specVersion + "|" + j.dataDate
+	if j.afterTR {
+		return id + "|tr"
+	} // 缺数据时已排队退避的任务不能挡住这次补算
+	return id
+}
 
 type strategyStatQueue struct {
 	mu      sync.Mutex
@@ -1677,7 +1713,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 			return out, err
 		}
 		out.curve.Dates, out.curve.Equity = res.Dates, res.Equity
-		out.bench = registry.Curve{Name: "沪深300", Dates: res.Dates, Equity: res.Bench}
+		out.bench = registry.Curve{Name: backtest.MultiFactorBenchmark, Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
 		var history strategy.Result
@@ -1837,11 +1873,14 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	benchLabel := "第一条策略的标的买入持有"
+	if bench != nil && bench.Name == backtest.MultiFactorBenchmark {
+		benchLabel = bench.Name
+	}
 	if req.Benchmark != "" {
-		bench, benchLabel = nil, benchDef.Name
+		bench, benchLabel = nil, benchDef.Name+"（不含分红）"
 		bars, err := s.runner.LoadStrategyIndex(r.Context(), benchDef.Code, req.From, req.To, false)
 		if err == nil && len(bars) > 1 {
-			b := registry.Curve{Key: benchDef.Code, Name: benchDef.Name, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
+			b := registry.Curve{Key: benchDef.Code, Name: benchLabel, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
 			for i, bar := range bars {
 				b.Dates[i], b.Equity[i] = bar.Date, bar.Close
 			}

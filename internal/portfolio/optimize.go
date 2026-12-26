@@ -55,7 +55,7 @@ func sharedPrices(in Input) pricePanel {
 	for _, asset := range in.Assets {
 		found := false
 		for _, date := range in.Calendar {
-			if validPrice(asset.Prices[date]) && validPrice(in.Bench[date]) {
+			if validPrice(asset.Prices[date]) {
 				found = true
 				break
 			}
@@ -73,9 +73,6 @@ func sharedPrices(in Input) pricePanel {
 dates:
 	for _, date := range in.Calendar {
 		base := in.Bench[date]
-		if !validPrice(base) {
-			continue
-		}
 		for _, asset := range p.assets {
 			if !validPrice(asset.Prices[date]) {
 				continue dates

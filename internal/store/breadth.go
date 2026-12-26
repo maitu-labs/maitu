@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -114,16 +115,32 @@ func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time
 		return err
 	}
 	defer st.Close()
+	old, err := tx.PrepareContext(ctx, `SELECT kind FROM stock_list WHERE code=? AND COALESCE(last_date,0)>0`)
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	retyped := false
 	for _, x := range stocks {
 		kind := x.Kind
 		if kind == "" {
 			kind = ds.KindOf(x.Code)
 		}
+		var was string
+		if err := old.QueryRowContext(ctx, x.Code).Scan(&was); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		retyped = retyped || (was != "" && was != kind)
 		if _, err := st.ExecContext(ctx, x.Code, kind, x.Delisted, ts(now)); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil || !retyped {
+		return err
+	}
+	// 有日线的证券改了股票 / 基金类别：历史上每一天的股票池都跟着变，按历史行情版本存着的逐期筛选结果
+	// （preset_screen.go）和算好的回测要作废，当作改了一次历史行情
+	return s.bumpScreenerDataVersion(ctx, 0)
 }
 
 // StocksListedSince 返回 since 起写入过的在市证券：since 取最近一次成功取清单的时间时，就是那份清单

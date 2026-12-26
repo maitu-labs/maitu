@@ -37,7 +37,7 @@ const (
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
 	SettingScheduleStart    = "schedule.start"
 	SettingScheduleDeadline = "schedule.deadline"
-	// SettingPushTiming：v6-W3（方案 0.5 C1）“信号表现”表里择时信号一行的推送开关。默认推送，只有显式写 "off" 才不推；
+	// SettingPushTiming：v6-W3（方案 0.5 C1）“信号表现”表里择时信号一行的推送开关。仅 SetTrackPush 写入 on/off，未设置时默认关；
 	// 仍受信号推送总开关（SettingSignals）管：总开关关着时这一行开着也不推。
 	SettingPushTiming = "notify.track.timing"
 )
@@ -53,7 +53,7 @@ func TrackPushEnabled(ctx context.Context, st *store.Store, kind string) (enable
 		return false, false, nil
 	}
 	v, err := st.Setting(ctx, SettingPushTiming)
-	return v != "off", true, err
+	return v == "on", true, err
 }
 
 // SetTrackPush 设置“信号表现”某一行的推送开关；不可配置的行返回 false。

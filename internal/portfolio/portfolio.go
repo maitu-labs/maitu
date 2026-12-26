@@ -32,13 +32,13 @@ type Input struct {
 
 // DCASummary 是按月定投的汇总结果。
 type DCASummary struct {
-	Monthly    float64 `json:"monthly"`
-	Months     int     `json:"months"`
-	Invested   float64 `json:"invested"`
-	FinalValue float64 `json:"finalValue"`
-	TotalRet   float64 `json:"totalRet"`
-	BenchValue float64 `json:"benchValue"`
-	BenchRet   float64 `json:"benchRet"`
+	Monthly    float64  `json:"monthly"`
+	Months     int      `json:"months"`
+	Invested   float64  `json:"invested"`
+	FinalValue float64  `json:"finalValue"`
+	TotalRet   float64  `json:"totalRet"`
+	BenchValue *float64 `json:"benchValue"`
+	BenchRet   *float64 `json:"benchRet"`
 }
 
 // Stats 是收益风险指标，使用统一年化和无风险利率口径。
@@ -66,10 +66,10 @@ type AssetStat struct {
 
 // Year 是一个自然年的收益。
 type Year struct {
-	Year   string  `json:"year"`
-	Ret    float64 `json:"ret"`
-	Bench  float64 `json:"bench"`
-	Excess float64 `json:"excess"`
+	Year   string   `json:"year"`
+	Ret    float64  `json:"ret"`
+	Bench  *float64 `json:"bench"`
+	Excess *float64 `json:"excess"`
 }
 
 // Output 是分析结果。
@@ -81,7 +81,8 @@ type Output struct {
 	BenchNAV   []float64    `json:"benchNav"`
 	Drawdown   []float64    `json:"drawdown"`
 	Stats      Stats        `json:"stats"`
-	Bench      Stats        `json:"bench"`
+	BenchGap   string       `json:"benchGap,omitempty"`
+	Bench      *Stats       `json:"bench"`
 	Beta       *float64     `json:"beta"`
 	BenchCorr  *float64     `json:"benchCorr"`
 	Assets     []AssetStat  `json:"assets"`
@@ -122,7 +123,7 @@ func Analyze(in Input) Output {
 		out.Note = "没有可计算的持仓"
 		return out
 	}
-	// 起始日：所有持仓与基准都已有数据的最早交易日（不早于请求的起始日）
+	// 起始日：所有持仓都已有数据的最早交易日（不早于请求的起始日）
 	start := in.Start
 	for _, f := range firsts {
 		start = max(start, f)
@@ -142,7 +143,7 @@ func Analyze(in Input) Output {
 		}
 		return true
 	}
-	for len(cal) > 0 && (!(in.Bench[cal[0]] > 0) || !canTrade(cal[0])) {
+	for len(cal) > 0 && !canTrade(cal[0]) {
 		cal = cal[1:]
 	}
 	if len(cal) < 2 {
@@ -222,22 +223,28 @@ func Analyze(in Input) Output {
 		}
 	}
 	out.Warnings = assetWarnings(assets, lasts, cal)
-	bench := series(in.Bench)
-	out.BenchNAV = make([]float64, n)
-	for i := range cal {
-		out.BenchNAV[i] = bench[i] / bench[0]
+	// 对照缺一天也不前填或截短组合区间，仍返回组合自身的表现。
+	for _, d := range cal {
+		if !validPrice(in.Bench[d]) {
+			out.BenchGap = d
+			out.BenchNAV = nil
+			break
+		}
+		out.BenchNAV = append(out.BenchNAV, in.Bench[d]/in.Bench[cal[0]])
 	}
 	if in.DCA > 0 {
 		out.DCA = simulateDCA(cal, out.NAV, out.BenchNAV, in.DCA, canTrade)
 	}
 	out.Drawdown = drawdown(out.NAV)
-	out.Stats, out.Bench = stats(out.NAV, out.BenchNAV, turnover), stats(out.BenchNAV, nil, nil)
-
-	rp, rb := returns(out.NAV), returns(out.BenchNAV)
-	if v := variance(rb); v > 0 {
-		out.Beta = ptr(covariance(rp, rb) / v)
+	out.Stats = stats(out.NAV, out.BenchNAV, turnover)
+	if out.BenchNAV != nil {
+		out.Bench = new(stats(out.BenchNAV, nil, nil))
+		rp, rb := returns(out.NAV), returns(out.BenchNAV)
+		if v := variance(rb); v > 0 {
+			out.Beta = ptr(covariance(rp, rb) / v)
+		}
+		out.BenchCorr = ptr(pearson(rp, rb))
 	}
-	out.BenchCorr = ptr(pearson(rp, rb))
 
 	rets := make([][]float64, len(assets))
 	for k, a := range assets {
@@ -347,14 +354,17 @@ func years(cal []string, nav, bench []float64) []Year {
 		}
 		// 年度收益：上一年末（或区间起点）到本年最后一个交易日
 		base := max(startIdx-1, 0)
-		y := Year{Year: cal[startIdx][:4], Ret: nav[i-1]/nav[base] - 1, Bench: bench[i-1]/bench[base] - 1}
+		y := Year{Year: cal[startIdx][:4], Ret: nav[i-1]/nav[base] - 1}
 		if base == 0 && startIdx == 0 && cal[0][5:] > "01-10" {
 			y.Year += "（不完整）"
 		}
 		if i == len(cal) && cal[i-1][5:] < "12-20" {
 			y.Year += "（不完整）"
 		}
-		y.Excess = y.Ret - y.Bench
+		if bench != nil {
+			y.Bench = ptr(bench[i-1]/bench[base] - 1)
+			y.Excess = ptr(y.Ret - *y.Bench)
+		}
 		out = append(out, y)
 		startIdx = i
 	}
@@ -450,9 +460,11 @@ func simulateDCA(cal []string, nav, bench []float64, monthly float64, canTrade f
 	lastYM := ""
 	for i, d := range cal {
 		ym := d[:7]
-		if ym != lastYM && nav[i] > 0 && bench[i] > 0 {
+		if ym != lastYM && nav[i] > 0 {
 			pending += monthly
-			bmUnits += monthly / bench[i]
+			if bench != nil {
+				bmUnits += monthly / bench[i]
+			}
 			months++
 			lastYM = ym
 		}
@@ -467,14 +479,17 @@ func simulateDCA(cal []string, nav, bench []float64, monthly float64, canTrade f
 	}
 	invested := float64(months) * monthly
 	finalVal := pending + pfUnits*nav[len(nav)-1]
-	benchVal := bmUnits * bench[len(bench)-1]
-	return &DCASummary{
+	out := &DCASummary{
 		Monthly:    monthly,
 		Months:     months,
 		Invested:   math.Round(invested*100) / 100,
 		FinalValue: math.Round(finalVal*100) / 100,
 		TotalRet:   finalVal/invested - 1,
-		BenchValue: math.Round(benchVal*100) / 100,
-		BenchRet:   benchVal/invested - 1,
 	}
+	if bench != nil {
+		benchVal := bmUnits * bench[len(bench)-1]
+		out.BenchValue = ptr(math.Round(benchVal*100) / 100)
+		out.BenchRet = ptr(benchVal/invested - 1)
+	}
+	return out
 }

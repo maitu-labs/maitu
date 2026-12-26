@@ -609,6 +609,19 @@ func TestBuiltinStatVersionUpgrade(t *testing.T) {
 	}
 }
 
+func TestMultiFactorTotalReturnStatVersion(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	for _, key := range []string{"mf:1", "cs:1"} {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,'2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`, key, strategyStatPrefix+"same"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := s.CurrentStrategyStats(ctx, map[string]string{"mf:1": "same", "cs:1": "same"})
+	if err != nil || !stats["mf:1"].Outdated || len(stats["mf:1"].Check) > 0 || stats["cs:1"].Outdated || len(stats["cs:1"].Check) == 0 {
+		t.Fatal(stats, err)
+	}
+}
+
 func TestStrategyStatOldIndexBenchmark(t *testing.T) {
 	s, ctx := openTemp(t), t.Context()
 	check := json.RawMessage(`{"status":"pass"}`)

@@ -222,6 +222,11 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 // syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全：每个报告期本地都有某个版本（更新失败的沿用旧版本；
 // 清单暂时不可用时沿用本地财报）。清单不可用、本地也没有任何财报时报错。
 func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSource, res *valuationResult) (bool, error) {
+	// 选股预备取日线的同时在后台下财报（finQuietKey）：那时任务进度显示的是日线，这里不去改它。
+	update := r.update
+	if quiet, _ := ctx.Value(finQuietKey{}).(bool); quiet {
+		update = func(func(*Status)) {}
+	}
 	if until, why := r.finBlocked(); r.now().Before(until) {
 		// 不知道清单就不知道财报齐不齐：按“不齐”返回，只续算已有估值的股票，不做首次计算。
 		res.filesFailed++
@@ -229,7 +234,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		r.logf("财报文件服务器之前%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
 		return false, nil
 	}
-	r.update(func(s *Status) { s.Current = "财报文件清单" })
+	update(func(s *Status) { s.Current = "财报文件清单" })
 	files, err := src.FinFiles(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -274,8 +279,8 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	}
 	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
 	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
-	r.update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
-	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
+	update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
+	defer update(func(s *Status) { s.planned, s.processed = 0, 0 })
 	// 下载与解析并行，入库仍然一个一个来（写库本来就串行）。下好的结果一定交到下面的循环里：
 	// 分片到时、让路时别的文件正在入库，这个结果只是在排队，丢掉的话下一片要整个重下。
 	type fetched struct {
@@ -289,7 +294,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	for range min(finFileConc, len(todo)) {
 		wg.Go(func() {
 			for f := range jobs {
-				r.update(func(s *Status) { s.Current = finFileCurrent + f.Period })
+				update(func(s *Status) { s.Current = finFileCurrent + f.Period })
 				reports, err := src.FinReports(fetchCtx, f)
 				if err == nil && len(reports) == 0 {
 					err = errors.New("文件里没有任何股票")
@@ -344,7 +349,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			return false, err
 		}
 		res.files++
-		r.update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
+		update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
 	}
 	if ctx.Err() != nil || blocked {
 		return false, nil
@@ -354,6 +359,8 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	}
 	return true, r.noteFinFilesComplete(saveCtx)
 }
+
+type finQuietKey struct{}
 
 // settingFinFilesComplete：清单里每个报告期本地都有某个版本时记下时间。之后清单暂时取不到时，据此判断本地财报
 // 是不是可以沿用（见 syncFinFiles）。

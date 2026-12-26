@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { currentResult, priceDigits, SCREENER_MIN_POOL, screenerEmptyKind, screenerPoolTooThin } from './screenerPool.ts'
+import { currentResult, priceDigits, SCREENER_MIN_POOL, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool.ts'
 
 test('a pool of a few watched stocks is too thin; empty and full pools are handled elsewhere', () => {
   assert.equal(screenerPoolTooThin(4, false), true)
@@ -38,4 +38,13 @@ test('日期、条件或排序变化立即隐藏旧结果，只有匹配当前�
 test('混合导出逐行使用表格价格精度', () => {
   assert.equal((1.234).toFixed(priceDigits('fund')), '1.234')
   assert.equal((12.3).toFixed(priceDigits('stock')), '12.30')
+})
+
+test('the result title does not say "0 hits" when the list is withheld for missing history', () => {
+  assert.equal(screenerHitText(2727), ' 命中 2,727 只')
+  assert.equal(screenerHitText(0), ' 命中 0 只')
+  assert.equal(screenerHitText(0, ''), ' 命中 0 只')
+  const withheld = screenerHitText(0, '用到了近 5 年估值分位。')
+  assert.doesNotMatch(withheld, /命中|\d/)
+  assert.match(withheld, /还差完整的历史日线/)
 })

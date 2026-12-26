@@ -200,7 +200,7 @@ func TestBacktestWaitReportsQueue(t *testing.T) {
 
 	q := &screenerBacktestQueue{jobs: map[string]*screenerBacktestJob{}}
 	now := time.Now()
-	if _, _, err := q.submit("a", backtest.MultiFactorSpec{}, "", "", now); err != nil {
+	if _, _, err := q.submit("a", backtest.MultiFactorSpec{}, "", "", now, false); err != nil {
 		t.Fatal(err)
 	}
 	j := q.next(now)
