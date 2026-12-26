@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/strategy/registry"
@@ -22,7 +23,11 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	ctx := t.Context()
 	now := shAt("2026-12-25", "20:00")
 	day := latestFinalTradingDay(ctx, st, now)
-	tr := NewTrackRecorder(&Runner{store: st})
+	hub, err := ds.NewHub(ds.Env{}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTrackRecorder(NewRunner(st, hub, market.CN, now))
 	tr.now = func() time.Time { return now }
 	must := func(err error) {
 		t.Helper()
@@ -115,6 +120,14 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	must(err)
 	if n, err = tr.recordScreener(ctx); err != nil || n != 0 || done != day {
 		t.Fatalf("留档完成后没有正确去重 %d %q %v", n, done, err)
+	}
+
+	// 正式截面已齐，但只有一天的日线，回测失败写入空结果后不能再报告成功。
+	var logs strings.Builder
+	tr.logf = func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) }
+	must(tr.refreshPresetBacktests(ctx))
+	if !strings.Contains(logs.String(), "回测失败") || strings.Contains(logs.String(), "回测完成") {
+		t.Fatalf("缺少回测历史时的日志：%s", logs.String())
 	}
 }
 

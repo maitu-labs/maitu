@@ -511,7 +511,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		}
 		t.stalls, t.retryAt = 0, time.Time{}
 		delete(t.reached, p.ID)
-		t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		if err == nil {
+			t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		}
 	}
 	// 先让所有近三年卡片可用，余下的时间才准备长历史。沿用同一个预算与断点。
 	return t.refreshPresetHistory(bctx, now)

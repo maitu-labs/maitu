@@ -387,6 +387,13 @@ export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new 
 /** 首页“今日一句话”的解读类型（后端 internal/web/insight_today.go）。 */
 export const TODAY_BRIEF_KIND = 'today_brief'
 
+/** 重启后的首轮扫描可能失败，此时没有新快照时间，仍要刷新摘要。 */
+export function briefScanKey(market?: HomeMarket | null): string {
+  if (!market) return ''
+  if (market.sufficient && !market.restored) return market.asOf ?? ''
+  return market.scanning ? 'scanning' : market.scanFailed ? 'failed' : 'waiting'
+}
+
 /** bundle 里一项的数据：失败或缺失时 undefined（调用方对这一项回落单独请求）。 */
 export function bundleData<T>(item: HomeBundleItem<T> | undefined): T | undefined {
   return item && !item.error && item.data !== undefined && item.data !== null ? item.data : undefined

@@ -19,7 +19,7 @@ export type HomeMarket = {
   phase: MarketStatus
   indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
   sufficient: boolean; reason?: string; detail?: string; scanning?: boolean; stale?: boolean; staleReason?: string
-  restored?: boolean; snapshotLabel?: string; ranks?: HomeRanks
+  restored?: boolean; scanFailed?: boolean; snapshotLabel?: string; ranks?: HomeRanks
   /** 开盘前：下面是上一交易日收盘的数据。 */
   note?: string
   breadth?: HomeBreadth; amount?: HomeAmount; asOf?: string; day?: string; pages?: number

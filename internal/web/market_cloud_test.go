@@ -523,7 +523,11 @@ func TestMarketCloudRefreshesAfterBackfill(t *testing.T) {
 		t.Fatalf("补算前行业浮窗：%s", s)
 	}
 
-	day := now.In(ds.Shanghai).AddDate(0, 0, -1).Format(time.DateOnly)
+	// 休市时快照停在上一交易日，不能用自然日的“昨天”模拟昨收。
+	day, err := st.PrevTradingDay(ctx, srv.home.market.Status().Snapshot.QuoteDay)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mv := 1e12
 	bars, ext := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}
 	for _, code := range []string{"601398", "600036", "688981", "300750"} {
@@ -577,7 +581,10 @@ func TestMarketCloudFollowsPartialBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.home.market.ScanNow(ctx)
-	day := now.In(ds.Shanghai).AddDate(0, 0, -1).Format(time.DateOnly)
+	day, err := st.PrevTradingDay(ctx, srv.home.market.Status().Snapshot.QuoteDay)
+	if err != nil {
+		t.Fatal(err)
+	}
 	land := func(code string) {
 		t.Helper()
 		mv := 1e12

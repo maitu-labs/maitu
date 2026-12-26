@@ -901,12 +901,15 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 }
 
 func writeInternal(w http.ResponseWriter, code int, err error) {
-	if code < http.StatusInternalServerError {
+	msg := "internal server error"
+	if store.IsDiskFull(err) {
+		code, msg = http.StatusInsufficientStorage, "磁盘空间不足，请释放空间后再试"
+	} else if code < http.StatusInternalServerError {
 		writeErr(w, code, err.Error())
 		return
 	}
 	requestID := strconv.FormatUint(requestSequence.Add(1), 16)
 	log.Printf("web: request %s failed: %v", requestID, err)
 	w.Header().Set("X-Request-ID", requestID)
-	writeJSON(w, code, map[string]any{"code": code, "error": "internal server error", "requestId": requestID})
+	writeJSON(w, code, map[string]any{"code": code, "error": msg, "requestId": requestID})
 }
