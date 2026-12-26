@@ -8,6 +8,7 @@ export type TrackRecordStrategy = { name: string; label: string; cagr: number; t
 /** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
 export type PresetTrack = TrackRecord & {
   benchmark?: string
+  history?: RelativeHistory
   status: 'matched' | 'pending' | 'insufficient' | 'unsupported' | 'mismatch' | 'error'
   from?: string
   to?: string
@@ -96,6 +97,10 @@ export type RotationSpec = {
   safeAsset: string; costBps: number; from: string; to: string; split: string
 }
 export type YearlyStat = { year: string; return: number; benchmark: number; excess: number; maxDD: number }
+export type RelativeHistory = {
+  from: string; to: string; longest: number; current: number; peak?: string; last?: string
+  years: (YearlyStat & { partial?: boolean; missing?: boolean })[]
+}
 export type RotationResult = {
   spec: RotationSpec; dates: string[]; equity: number[]; benchEquity: number[]; weights: Record<string, number[]>
   target: Record<string, number>; targetDate: string; turnover: number; rebalances: number; limitBlocked?: number
@@ -171,6 +176,7 @@ export type MultiFactorSummary = {
   blockedBuys: number; blockedSells: number; limitBuys?: number; limitSells?: number; liquidations: number
 }
 export type MultiFactorResult = {
+  history?: RelativeHistory; presetHistory?: RelativeHistory
   spec: MultiFactorSpec; dates: string[]; equity: number[]; bench: number[]; drawdown: number[]
   summary: MultiFactorSummary; yearly: YearlyStat[]; rebalances: MultiFactorRebalance[]
   liquidations: { code: string; lastDate: string; date: string; value: number }[]; warnings: string[]

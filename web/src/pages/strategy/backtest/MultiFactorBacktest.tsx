@@ -1,13 +1,14 @@
 import { signedPct } from '../../../fmt'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Play, X } from 'lucide-react'
+import { Info, Play, X } from 'lucide-react'
 import { api, ApiError, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type Sufficiency } from '../../../api'
 import { RebalanceTable } from './RebalanceTable'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from '../../../backtestConclusion'
 import { queueWaitText } from '../../../computeWait'
 import { BacktestConclusion } from '../../../ui/BacktestConclusion'
-import { TermLabel } from '../../../ui/Term'
+import { HoverTip, TermLabel } from '../../../ui/Term'
+import { historyView } from '../../../relativeHistory'
 import { isInsufficient } from '../../../ui/stateViewsModel'
 import { useFullMarketBackfill } from '../../../useFullMarketBackfill'
 import EChart, { type EChartsOption } from '../../../EChart'
@@ -52,6 +53,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const [error, setError] = useState('')
   const [openRebalance, setOpenRebalance] = useState<string>('')
   const [resultTab, setResultTab] = useState<'nav' | 'yearly' | 'rebalances'>('nav')
+  const [shortHistory, setShortHistory] = useState(false)
   const [runId, setRunId] = useState('')
   const [waitText, setWaitText] = useState('')
   useVisibilityPoll(({ active }) => api.multiFactorWait(runId).then((w) => { if (active()) setWaitText(queueWaitText(w.queuedBehind, w.waitedSec)) }, () => {}),
@@ -95,6 +97,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     try {
       const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal, id)
       setResult(r.result)
+      setShortHistory(false)
       setOpenRebalance('')
       setSufficiency(r)
       setElapsed(r.elapsedMs)
@@ -143,6 +146,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   }, [result, chart])
 
   const weightSum = totalWeight(cleanWeights(spec.weights))
+  const history = (!shortHistory && result?.presetHistory) || result?.history
+  const view = historyView(history)
   const waiting = !!message && deferred === spec
   const runLabel = busy ? '回测中…' : waiting ? '等待对照数据' : '运行回测'
   return (
@@ -177,7 +182,10 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       )}
       <section className="grid gap-2 text-xs" aria-label="多因子方案参数">
         <div className="bt-form-2">
-          <label>起始日<DateField allowEmpty value={spec.from} onCommit={(from) => patch({ from })} /></label>
+          <div><label>起始日<DateField allowEmpty value={spec.from} onCommit={(from) => patch({ from })} /></label>
+            {!spec.screen && spec.rebalance === 'monthly' && spec.from > '2015-01-01' &&
+              <button type="button" className="text-xs text-[var(--accent)] hover:underline" onClick={() => patch({ from: '2015-01-01' })}>从 2015 年看</button>}
+          </div>
           <label>结束日<DateField allowEmpty placeholder="留空到最新" value={spec.to} onCommit={(to) => patch({ to })} /></label>
           <label>调仓频率
             <select value={spec.rebalance} onChange={(e) => patch({ rebalance: e.target.value as MultiFactorSpec['rebalance'] })}>
@@ -237,6 +245,23 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
             action={backfill.action} />
           {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           {!isInsufficient(sufficiency) && edit.compare}
+          {view && <section aria-label="相对沪深300 全收益" className="panel space-y-1 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <strong>相对沪深300 全收益</strong>
+              <HoverTip tip={<span className="whitespace-pre-line">{view.tip}</span>} className="inline-flex cursor-help text-[var(--ink-3)]">
+                <Info size={14} aria-label="年度胜负和落后天数的算法" />
+              </HoverTip>
+              <span className="mono muted text-xs">{view.range}</span>
+              {result.presetHistory && <button type="button" className="text-xs text-[var(--accent)] hover:underline" onClick={() => setShortHistory(!shortHistory)}>
+                {shortHistory ? '查看长区间' : '只看本次区间'}
+              </button>}
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span>{view.counts}</span>
+              {view.loss && <span className="text-[var(--warn)]">{view.loss}</span>}
+              {view.duration && <span>{view.duration}</span>}
+            </div>
+          </section>}
           {/* v6.1 P2-3：净值、分年度、逐期调仓明细（月频 5 年就有 60 行）原来一路平铺，改成标签页，只显示选中的一块。 */}
           <ResultTabs label="多因子回测结果" value={resultTab} onChange={setResultTab} tabs={[
             { key: 'nav', label: '净值对比' }, { key: 'yearly', label: '分年度' }, { key: 'rebalances', label: `逐期调仓明细（${result.rebalances.length} 期）` },
@@ -259,8 +284,20 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'yearly' && <>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th>{!isInsufficient(sufficiency) && <><th className="num">超额</th><th className="num">最大回撤</th></>}</tr></thead><tbody>
-              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td>{!isInsufficient(sufficiency) && <><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></>}</tr>)}
+            {view && <span className="muted ml-2 text-xs">{view.range}</span>}
+            <div className="table-scroll"><table className="table static"><thead><tr>
+              <th>年份</th>{!isInsufficient(sufficiency) && <th className="num">超额</th>}
+              <th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th>
+              {!isInsufficient(sufficiency) && <th className="num">最大回撤</th>}
+            </tr></thead><tbody>
+              {(history?.years ?? result.yearly).map((y) => <tr key={y.year}>
+                <td>{y.year}{'partial' in y && y.partial ? '（部分）' : ''}</td>
+                {'missing' in y && y.missing ? <td colSpan={4} className="muted">缺少因子或候选股</td> : <>
+                  {!isInsufficient(sufficiency) && <td className={`num mono ${view?.worstYear === y.year ? 'font-semibold text-[var(--warn)]' : ''}`}>{signedPct(y.excess, 2)}</td>}
+                  <td className="num mono">{signedPct(y.return, 2)}</td><td className="num mono">{signedPct(y.benchmark, 2)}</td>
+                  {!isInsufficient(sufficiency) && <td className="num mono">{signedPct(y.maxDD)}</td>}
+                </>}
+              </tr>)}
             </tbody></table></div>
           </section>
           </>}

@@ -29,7 +29,7 @@ export function PresetBar({ result, active, apply }: Props) {
     }
   }, !records || refresh ? 10_000 : null, { immediate: true, key: version })
   const expanded = open ?? (!!records && more.some(({ p }) => p.id === active))
-  const entry = ({ p, period, result, label, factors, tip, detail, excess, replay }: typeof winners[number]) => (
+  const entry = ({ p, period, result, label, factors, tip, detail, excess, replay, history }: typeof winners[number]) => (
     <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={active === p.id ? '' : undefined} className="screener-preset">
       <div className="flex items-center gap-1">
         <button type="button" aria-pressed={active === p.id} className="screener-preset-name" onClick={() => apply(p.id, p.patch)}>
@@ -45,6 +45,9 @@ export function PresetBar({ result, active, apply }: Props) {
           <div className="mt-1 whitespace-pre-line">{detail}</div>
         </details> : <span>{label} · {result}</span>}
       </div>
+      {history && <HoverTip tip={<span className="whitespace-pre-line">{history.tip}</span>} className="cursor-help text-xs text-[var(--ink-2)]">
+        {history.line}
+      </HoverTip>}
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ink-3)]">
         {active === p.id && replay && <a className="font-medium text-[var(--accent)] hover:underline" href={multiFactorHref(replay)}
           title="沿用这次回测的条件、排序、区间和费用，查看逐期名单，也可以保存后跟踪">按原方案复算 →</a>}

@@ -404,7 +404,8 @@ func presetTrackBacktest(p screen.Preset, cached *job.PresetBacktest) (*trackBac
 }
 
 type presetTrack struct {
-	Benchmark string `json:"benchmark,omitempty"`
+	Benchmark string                    `json:"benchmark,omitempty"`
+	History   *backtest.RelativeHistory `json:"history,omitempty"`
 	trackRecordResponse
 	Status string `json:"status"`
 	From   string `json:"from,omitempty"`
@@ -459,6 +460,9 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		if p.Factor != "" && window.Screener != "" {
 			row.Benchmark = window.Screener
 			row.Status, row.Backtest, row.Verdict = "pending", nil, verdictInsufficient
+		}
+		if row.Status == "matched" {
+			row.History = b.History
 		}
 		out[p.ID] = row
 	}

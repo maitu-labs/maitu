@@ -4,6 +4,26 @@ import { presetVersion, rankPresets } from './presetRanking.ts'
 import { PRESETS } from '../../screenerPresets.ts'
 import { backtestConclusion } from '../../backtestConclusion.ts'
 
+test('长历史独立于三年排名，缺因子和不足整年的结果不计胜负或最差年', () => {
+  const history = { from: '2015-01-05', to: '2026-12-25', longest: 1234, current: 1234,
+    peak: '2021-10-28', last: '2026-12-25', years: [
+      { year: '2015', excess: 0.05 }, { year: '2016', excess: -0.4, missing: true },
+      { year: '2019', excess: -0.12 }, { year: '2020', excess: -0.2161 },
+      { year: '2025', excess: 0 }, { year: '2026', excess: -0.5, partial: true },
+    ] }
+  const r = { ...record('garp', 0.01), history }
+  const view = rankPresets({ garp: r }).winners[0]
+  assert.equal(view.period, '2023–2026')
+  assert.match(view.history.line, /2020.*落后 21.61.*5\.1 年/)
+  assert.match(view.history.tip, /1234 个交易日/)
+  assert.match(view.history.tip, /退市股/)
+  assert.match(view.history.tip, /2015-01-05.*2026-12-25/)
+  assert.match(view.history.duration, /仍未收复/)
+  assert.equal(view.history.counts, '1 胜 2 负 1 平')
+  r.status = 'mismatch'
+  assert.equal(rankPresets({ garp: r }).more.find(v => v.p.id === 'garp').history, undefined)
+})
+
 const record = (id, excess, n = 0) => ({
   status: 'matched', subject: id, live: { count: 24, n }, minSamples: 30,
   backtest: { kind: 'screener', from: '2023-12-25', to: '2026-12-25', excess, periods: 37, spec: { presetId: id },

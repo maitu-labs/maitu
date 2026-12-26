@@ -82,7 +82,20 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sufficiency := multiFactorSufficiency(result)
-	writeJSON(w, http.StatusOK, map[string]any{"result": result, "elapsedMs": time.Since(began).Milliseconds(),
+	out := struct {
+		backtest.MultiFactorResult
+		History       *backtest.RelativeHistory `json:"history,omitempty"`
+		PresetHistory *backtest.RelativeHistory `json:"presetHistory,omitempty"`
+	}{MultiFactorResult: result}
+	if sufficiency.Sufficient {
+		out.History = backtest.RelativeHistoryOf(result)
+		if spec.PresetID != "" {
+			if b, err := job.CachedPresetBacktest(ctx, s.store, spec.PresetID); err == nil {
+				out.PresetHistory = b.ReplayHistory(result.Spec)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": out, "elapsedMs": time.Since(began).Milliseconds(),
 		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason})
 }
 
