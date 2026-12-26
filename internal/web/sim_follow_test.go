@@ -46,6 +46,8 @@ func TestSimFollowEndpointsValidateModeAndKeepAccountBoundaries(t *testing.T) {
 		{http.MethodGet, "/proposals", "", http.StatusOK},
 		{http.MethodPost, "/proposals/9999/approve", `{}`, http.StatusNotFound},
 		{http.MethodGet, "/attribution", "", http.StatusOK},
+		{http.MethodGet, "/attribution?from=2026-01-05", "", http.StatusOK},
+		{http.MethodGet, "/attribution?from=2026-02-30", "", http.StatusBadRequest},
 	} {
 		w := do(h, req.method, path+req.suffix, req.body, cookies, "http://mt.local")
 		if w.Code != req.status {

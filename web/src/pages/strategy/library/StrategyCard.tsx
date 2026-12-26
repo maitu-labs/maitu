@@ -52,7 +52,9 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   const bt = updating ? null : item.backtest
   const [showRule, setShowRule] = useState(false)
   const verdict = strategyVerdict(item)
-  const stale = updating ? '' : staleSummaryText(item)
+  const stale = updating ? '' : item.pendingNote === verdict.text && bt?.dataTo
+    ? `数据截至 ${bt.dataTo}`
+    : staleSummaryText(item)
   const check = checkText(updating ? null : item.check)
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)

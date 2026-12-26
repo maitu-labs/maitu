@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -116,19 +117,24 @@ func (s *Server) simAttribution(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	}
-	v, _, err := job.LoadSim(r.Context(), s.store, s.hub, market.CN, id, nil, s.now())
+	from := r.URL.Query().Get("from")
+	if _, err := time.Parse(time.DateOnly, from); from != "" && err != nil {
+		writeErr(w, http.StatusBadRequest, "归因起始日期无效")
+		return
+	}
+	state, cash, err := job.SimAttribution(r.Context(), s.store, s.hub, market.CN, id, from, s.now())
 	if s.simErr(w, err) {
 		return
 	}
-	items := make([]sim.HoldingAttribution, 0, len(v.State.Attribution))
-	secs := make([]store.Security, 0, len(v.State.Attribution))
-	for _, it := range v.State.Attribution {
+	items := make([]sim.HoldingAttribution, 0, len(state.Attribution))
+	secs := make([]store.Security, 0, len(state.Attribution))
+	for _, it := range state.Attribution {
 		secs = append(secs, store.Security{Kind: it.Kind, Code: it.Code})
 	}
 	names := s.secNames(r.Context(), secs)
-	for _, it := range v.State.Attribution {
+	for _, it := range state.Attribution {
 		it.Name = names[it.Kind+":"+it.Code]
 		items = append(items, it)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "asOf": v.State.AsOf, "equity": v.State.Equity, "initialCash": v.Account.Cash})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "asOf": state.AsOf, "equity": state.Equity, "initialCash": cash, "baseEquity": state.AttributionBase})
 }

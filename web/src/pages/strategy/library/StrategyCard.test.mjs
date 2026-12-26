@@ -60,3 +60,11 @@ test('旧大盘择时摘要等待重算，零回撤是有效值', () => {
   assert.doesNotMatch(m, /<details|data-evidence="backtest"/)
   assert.match(html({ backtest: { ...backtest, benchMaxDD: 0 } }), /基准 0\.0%/)
 })
+
+test('历史更正时说明只显示一次，旧数字和截止日可查', () => {
+  const m = html({ kind: 'multifactor', pending: true, pendingNote: '数据有更正，正在重算', check: null })
+  assert.match(m, /data-verdict="none"/)
+  assert.match(m, /数据截至 2026-01-02/)
+  assert.match(m, /看数字/)
+  assert.equal(m.match(/数据有更正/g)?.length, 1)
+})

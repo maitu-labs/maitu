@@ -58,7 +58,7 @@ export type SimProposal = {
   plan: SimPlan['plan']; reason?: string
 }
 export type SimAttribution = {
-  asOf: string; equity: number; initialCash: number
+  asOf: string; equity: number; initialCash: number; baseEquity: number
   items: { code: string; kind: string; name?: string; realized: number; unrealized: number; commission: number; stampDuty: number; sales: number; winRate: Num; avgHoldDays: Num; contribution: Num }[]
 }
 
