@@ -478,6 +478,22 @@ func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastBy
 	return tx.Commit()
 }
 
+// StockBarAtOrBefore 返回当日或之前最近一根有效日线，供停牌时沿用前收。
+func (s *Store) StockBarAtOrBefore(ctx context.Context, code, date string) (ds.StockBar, bool, error) {
+	var b ds.StockBar
+	var d int
+	err := s.duckRead.QueryRowContext(ctx, `SELECT d, close, mult FROM stock_bar
+		WHERE code=? AND d<=? AND close>0 ORDER BY d DESC LIMIT 1`, code, dateInt(date)).Scan(&d, &b.Close, &b.Mult)
+	if err == sql.ErrNoRows {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	b.Date = intDate(d)
+	return b, true, nil
+}
+
 func (s *Store) StockBars(ctx context.Context, code, after string) ([]ds.StockBar, error) {
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT d, close, mult FROM stock_bar WHERE code=? AND d>? ORDER BY d`, code, dateInt(after))
 	if err != nil {

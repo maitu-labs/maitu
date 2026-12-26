@@ -874,3 +874,65 @@ func TestCorrectedSuspendedEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestLongSuspensionReevaluatedAlone(t *testing.T) {
+	st, ctx := openTrackStore(t), t.Context()
+	var pts []ds.Point
+	var bars []ds.StockBar
+	for d := shAt("2025-01-02", "10:00"); len(pts) < 185; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		i, day := len(pts), d.Format(time.DateOnly)
+		pts = append(pts, ds.Point{Date: day, Value: 100})
+		if i == 0 || i == 120 {
+			if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalAlert, Subject: "600000",
+				EmittedAt: d, TradeDate: day, DedupKey: day}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i <= 65 || i > 120 {
+			price := 9.0
+			if i == 65 {
+				price = 10 // 4 月 3 日停牌前收，6 月 19 日入场时沿用
+			} else if i > 120 {
+				price = 11
+			}
+			bars = append(bars, ds.StockBar{Date: day, Close: price, Mult: 1})
+		}
+	}
+	now := shAt(pts[184].Date, "18:00")
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	check := func(n int, want float64) {
+		t.Helper()
+		if got, err := EvaluateTrackRecord(ctx, st, nil, now); err != nil || got != n {
+			t.Errorf("应写 %d 条，实际 %d %v", n, got, err)
+		}
+		for _, h := range TrackHorizons {
+			stats, err := st.SignalStats(ctx, store.SignalAlert, "600000", "", h)
+			if err != nil || stats.N != 2 || stats.Recomputing != 0 || stats.AvgRet == nil || !near(*stats.AvgRet, want) {
+				t.Errorf("%d 日期限应有两条可用战绩，平均收益 %.2f，实际可用 %d 条、待算 %d 条 %v", h, want, stats.N, stats.Recomputing, err)
+			}
+		}
+	}
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": bars}); err != nil {
+		t.Fatal(err)
+	}
+	check(8, .05)
+	bars[65].Close = 11
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": {bars[65]}}); err != nil {
+		t.Fatal(err)
+	}
+	check(4, 0) // 只有后一条信号待算，不能再借助第一条信号读到停牌前收。
+	check(0, 0)
+	entry := pts[120].Date
+	in, err := loadTrackInput(ctx, st, nil, entry, map[string]string{"600000": entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dates := in.stocks["600000"].dates; len(dates) != 1+len(pts[121:]) || dates[0] != pts[65].Date {
+		t.Fatalf("复牌日线之前应只补停牌前最后一根，实际 %v", dates)
+	}
+}
