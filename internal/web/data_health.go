@@ -211,7 +211,7 @@ var healthRecover = map[string]string{
 	job.HealthDomainIntradayBars: "每 30 分钟重新核对一次；数据源补齐分钟线后自动消失",
 	job.HealthDomainOverseasPair: "美股插件与海外指数各自例行同步后（北京时间早上）自动对齐",
 	job.HealthDomainAmountPair:   amountRecoverSource,
-	job.HealthDomainNews:         "资讯源恢复后下一轮拉取（约 1 分钟）自动恢复",
+	job.HealthDomainNews:         "下次拉取成功后自动恢复正常频率",
 }
 
 // healthRecoverFallback：其余没有专门说明的数据域。
@@ -652,7 +652,11 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 		if r.Error != "" && slices.Contains(sources, r.Source) {
 			failed++
 			lastErr, failedSource = r.Error, r.Source
-			failedNames = append(failedNames, s.newsSourceLastSeen(ctx, r.Source, now))
+			detail := s.newsSourceLastSeen(ctx, r.Source, now)
+			if r.RetryAt.After(now) {
+				detail += "，" + r.RetryAt.In(ds.Shanghai).Format("01-02 15:04:05") + " 重试"
+			}
+			failedNames = append(failedNames, detail)
 		}
 	}
 	if latest > 0 {
@@ -665,19 +669,21 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 	}
 	switch {
 	case count == 0:
-		d.Status, d.Detail = job.HealthMissing, "还没有收到任何资讯"
+		d.Status, d.Detail = job.HealthMissing, "还没有收到任何资讯"+which
 	case now.Sub(time.UnixMilli(latest)) > newsStaleAfter:
-		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新一条资讯在 %s，超过 %d 小时没有新资讯", d.Latest, int(newsStaleAfter.Hours()))
+		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新一条资讯在 %s，超过 %d 小时没有新资讯", d.Latest, int(newsStaleAfter.Hours()))+which
 	case failed*2 > len(sources):
 		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个资讯源最近一次拉取失败%s", failed, len(sources), which)
+	case failed > 0:
+		d.Status, d.Minor = job.HealthPartial, true
+		d.Detail = fmt.Sprintf("%d 个资讯源最近一次拉取失败%s，其余正常", failed, which)
 	default:
 		d.Status = job.HealthOK
-		if failed > 0 {
-			d.Detail = fmt.Sprintf("%d 个资讯源最近一次拉取失败%s，其余正常", failed, which)
-		}
 	}
-	if d.Status != job.HealthOK {
-		d.Fix = &job.HealthFix{Action: "news.fetch", Label: "立即拉取", Estimate: "约 10 秒"}
+	if d.Status != job.HealthOK && !d.Minor {
+		if failed < len(sources) {
+			d.Fix = &job.HealthFix{Action: "news.fetch", Label: "立即拉取", Estimate: "约 10 秒"}
+		}
 		if lastErr != "" {
 			d.LastError = job.NewHealthError(failedSource, lastErr, time.Time{})
 		}
@@ -685,7 +691,7 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 	return d
 }
 
-// newsSourceLastSeen 写“财联社，上次收到 12-21 09:12”：源的中文名 + 库里这个源最新一条资讯的时间（今天的只写时分）；
+// newsSourceLastSeen 写“财联社，上次收到 12-21 09:12（3 小时前）”：源的中文名 + 库里这个源最新一条资讯的时间（今天的只写时分）；
 // 库里没有这个源的资讯时写“还没收到过”。
 func (s *Server) newsSourceLastSeen(ctx context.Context, source string, now time.Time) string {
 	label := job.NewsSourceLabel(source)
@@ -701,7 +707,12 @@ func (s *Server) newsSourceLastSeen(ctx context.Context, source string, now time
 	if at.Format(time.DateOnly) == now.In(ds.Shanghai).Format(time.DateOnly) {
 		layout = "15:04"
 	}
-	return label + "，上次收到 " + at.Format(layout)
+	age := now.Sub(at)
+	elapsed := fmt.Sprintf("%d 分钟", max(0, int(age.Minutes())))
+	if age >= 2*time.Hour {
+		elapsed = fmt.Sprintf("%d 小时", int(age.Hours()))
+	}
+	return label + "，上次收到 " + at.Format(layout) + "（" + elapsed + "前）"
 }
 
 func (s *Server) quoteHealth() job.HealthDomain {
