@@ -69,6 +69,32 @@ cases.push(
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
   { key: 'watch-minute-range', hash: '#/watch/stock/600519', selector: '.w-range-result:has-text("+1.00%"):has-text("2 手")', action: selectRange },
+  { key: 'watch-order-estimate', hash: '#/watch/stock/600519',
+    selector: '.qo:has-text("预计 20,000 元 · 占20日均额 0.10%"):has-text("若本单成交 0 → 20.00%")',
+    async action(page) {
+      // 使用真实模拟账户及回放版本，把空仓估值时点对齐到浏览器和报价夹具的收盘日。
+      await page.route('**/api/sim/accounts/*/live', async route => {
+        const response = await route.fetch()
+        const live = await response.json()
+        await route.fulfill({ response, json: { ...live, phase: 'closed', day: '2026-12-18', basis: 'close', equity: live.cash } })
+      })
+      const panel = page.locator('[data-ux-block="quick-order"]')
+      await panel.locator('.qo-toggle').click()
+      await panel.locator('[data-match-date]').waitFor()
+      // 空仓卖出时只保留按参考价算的金额，切回买入后再检查两项推算。
+      await panel.getByRole('button', { name: '卖出', exact: true }).click()
+      await panel.getByRole('textbox').fill('1000')
+      await panel.getByText('预计 20,000 元', { exact: true }).waitFor()
+      if (await panel.getByText(/占20日均额|若本单成交/).count()) throw new Error('可卖不足仍显示推算')
+      await panel.getByRole('button', { name: '买入', exact: true }).click()
+      const requests = []
+      page.on('request', req => {
+        const path = new URL(req.url()).pathname
+        if (path.startsWith('/api/sim/') || path.endsWith('/series')) requests.push(path)
+      })
+      for (let i = 1; i <= 10; i++) await panel.getByRole('textbox').fill(String(i * 100))
+      if (requests.length) throw new Error('连续输入数量时额外请求模拟盘或日线')
+    } },
   { key: 'watch-minute-compare', hash: '#/watch/stock/600519', selector: '.w-compare:has-text("科创50"):has-text("+0.50 个百分点")',
     async action(page) {
       await selectRange(page)

@@ -54,7 +54,7 @@ export function seed(dir) {
 const date = '2026-12-18'
 const stock = { kind: 'stock', code: '600519', date, preClose: 19.98, trading: false, seq: 1 }
 const index = { kind: 'index', code: 'sh000001', date, preClose: 3999, trading: false, seq: 1 }
-const quote = { ...stock, price: 20, name: '示例股份0', change: 0.02, changePct: 0.1, time: '15:00:00',
+const quote = { ...stock, price: 20, name: '示例股份0', change: 0.02, changePct: 0.1, time: date + ' 15:00:00',
   open: 20, high: 21, low: 19, volume: 1000000, amount: 20000000, source: 'demo' }
 const sector = { count: 1, up: 1, down: 0, halted: 0, flat: 0, amount: quote.amount, pct: 0.001, size: 8e9, est: false }
 const us = '/api/securities/us/QQQ'
@@ -91,9 +91,18 @@ const responses = {
   [us + '/daily']: { code: 'QQQ', dates: [date], open: [50], high: [52], low: [49], close: [51], volume: [100], adjusted: 'split' },
 }
 
-export function offline(route, base) {
+export async function offline(route, base) {
   const url = new URL(route.request().url())
   if (url.origin !== base) return route.abort()
+  if (url.pathname === '/api/securities/stock/600519/series') {
+    // 浏览器固定在 12 月 18 日收盘，服务端跑在 CI 当天。只对齐这段无节假日的日历，日线仍读种子库。
+    const response = await route.fetch()
+    const series = await response.json()
+    const dates = Array.from({ length: 28 }, (_, i) => new Date(+now - (27 - i) * 86400000))
+      .filter(d => ![0, 6].includes(d.getUTCDay())).map(d => d.toISOString().slice(0, 10))
+    const sessionWindow = { asOf: date, tradingDay: true, lastComplete: date, dates }
+    return route.fulfill({ response, json: { ...series, sessionWindow } })
+  }
   if (url.pathname === '/api/crypto/klines' && url.searchParams.get('to') === '0') {
     // 用固定截止日读取本地 K 线，避免触发向交易所补取最新一根。
     url.searchParams.set('to', +now)

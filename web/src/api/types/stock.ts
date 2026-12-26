@@ -11,6 +11,8 @@ export type SecuritySeries = {
   valuation?: Partial<Record<'3y' | '5y' | 'all', { to: string; pe?: ValuationBand; pb?: ValuationBand }>> | null
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
   nextSession?: string; hasMore?: boolean; needsRefresh?: boolean
+  /** 本地交易日历。仅在最近 20 个完整交易日逐根对齐时返回 dates。 */
+  sessionWindow?: { asOf: string; tradingDay: boolean; lastComplete: string; dates?: string[] }
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
   peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; floatMv?: (number | null)[]; extFrom?: string
