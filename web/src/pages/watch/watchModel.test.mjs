@@ -326,7 +326,11 @@ test('基金收盘差固定在最后一格，缺报、停牌和切代码都不�
     assert.equal(statCells('fund', quote, {}, null, true).at(-1).label, '收盘差')
   }
   assert.equal(statLabels('stock').at(-1), '52 周')
-  const { fundGapText } = await import('./watchModel.ts')
+  const { fundGapText, fundGapKey } = await import('./watchModel.ts')
+  const loads = [undefined, '2026-12-25', '2026-12-25'].map(last => fundGapKey('159655', '2026-12-26', last))
+  assert.equal(loads[0], null, '日线还未到时不抢先查询')
+  assert.equal(new Set(loads.filter(Boolean)).size, 1)
+  assert.ok(fundGapKey('159655', '2026-12-26', ''), '没有日线仍可看净值日期')
   const gap = { code: '159655', date: '2026-12-24', gap: 1.987 / 1.8087 - 1 }
   assert.equal(fundGapText('159655', gap), '12/24 收盘差 +9.86%')
   assert.equal(fundGapText('161226', gap), '基金净值')

@@ -162,7 +162,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
       </div></div>
       {realtime
         ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote || (extraPending ? '' : '暂时没有行情，本地也没有日线')}
-            fundCode={sec.kind === 'fund' ? sec.code : undefined} lastDate={extra.lastClose?.date}
+            fundCode={sec.kind === 'fund' ? sec.code : undefined} lastDate={extraPending ? undefined : extra.lastClose?.date ?? ''}
             range52={extra.lo52 != null && extra.hi52 != null ? `52 周收盘区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）` : ''} />
         // 日线还在取时先占一行；取完仍没有（本地一根日线都没有的场外基金）就收掉，不留空行
         : (dailyNote || extraPending) && <div className="qnote">{dailyNote || '\u00a0'}</div>}

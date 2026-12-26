@@ -198,6 +198,11 @@ export function statLabels(kind: string): string[] {
   return [...base, kind === 'fund' ? '收盘差' : '52 周']
 }
 
+// 等本地日线首次加载完成再查。空串表示本地确实无日线，仍可核对净值日期。
+export function fundGapKey(code: string, day: string, lastDate?: string) {
+  return lastDate === undefined ? null : `fund-gap:${code}:${day}:${lastDate}`
+}
+
 export function fundGapText(code: string, data?: FundComparison) {
   if (!data?.date || data.code !== code) return '基金净值'
   const day = data.date.slice(5).replace('-', '/')
