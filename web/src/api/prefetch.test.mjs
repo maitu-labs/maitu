@@ -101,3 +101,30 @@ test('首屏早取：失败和写操作之后退回页面自己请求', async ()
   assert.equal(await b, undefined)
   assert.equal(store.take('/api/c'), undefined)
 })
+
+test('首屏已发出的请求不再悬停预取，切回页面只能取一次', async () => {
+  const e = env()
+  const store = createPrefetchStore(e.env)
+  const path = '/api/home/bundle'
+  store.adopt({ [path]: Promise.resolve({ data: 1 }) })
+  assert.equal(store.prefetch(path), false)
+  assert.deepEqual(e.calls, [])
+  assert.deepEqual(await store.take(path), { data: 1 })
+  assert.equal(store.take(path), undefined)
+  assert.equal(store.prefetch(path), true)
+  e.resolveAll(2)
+  assert.deepEqual(await store.take(path), { data: 2 })
+})
+
+test('资讯首屏键晚于悬停预取加入时，一次取走两边的同键结果', async () => {
+  const e = env()
+  const store = createPrefetchStore(e.env)
+  const early = {}
+  store.adopt(early)
+  const path = '/api/news?limit=50&category=all'
+  assert.equal(store.prefetch(path), true)
+  early['/api/news?category=all&limit=50'] = Promise.resolve({ data: 1 })
+  e.resolveAll(2)
+  assert.deepEqual(await store.take(path), { data: 2 })
+  assert.equal(store.take(path), undefined)
+})
