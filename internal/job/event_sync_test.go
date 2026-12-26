@@ -225,3 +225,89 @@ func TestEventSyncerBusy(t *testing.T) {
 	close(fake.block)
 	<-done
 }
+
+func TestLockupRefresh(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "lock.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 26, 4, 0, 0, 0, time.UTC)
+	if err := st.WatchStock(ctx, "stock", "301295", now); err != nil {
+		t.Fatal(err)
+	}
+	old := store.CorporateEvent{Kind: "stock", Code: "301295", Type: "lockup", Date: "2026-12-28", Source: EventSource, Title: "美硕科技 限售解禁：首发，实际可流通 7140 万股（约 17.86 亿元）"}
+	csv, other, unwatched, history := old, old, old, old
+	csv.Source, csv.Title = "csv", "手工"
+	other.Type = "holder_trade"
+	unwatched.Code = "603004"
+	history.Date = "2026-10-01"
+	oldPrice := old
+	oldPrice.Title = "美硕科技 限售解禁：首发，实际可流通 7140 万股（约 18 亿元）"
+	if err := st.ImportCorporateEvents(ctx, []store.CorporateEvent{old, oldPrice, csv, other, unwatched, history}, now); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeEvents{data: map[events.Kind][]events.Event{}}
+	s := NewEventSyncer(st, fake)
+	s.now = func() time.Time { return now }
+	syncOnce := func() (int, error) {
+		now = now.Add(time.Hour)
+		rep, err := s.Sync(ctx, EventScopeWatch, []events.Kind{events.KindLockup})
+		return rep.Inserted, err
+	}
+	read := func(want int) []store.CorporateEvent {
+		t.Helper()
+		items, err := st.CorporateEvents(ctx, nil, "2026-09-01", "2027-01-01")
+		if err != nil || len(items) != want {
+			t.Fatalf("got %+v %v, want %d", items, err, want)
+		}
+		for _, it := range items {
+			if it.Source == EventSource && it.Type == "lockup" && it.Title == old.Title {
+				t.Fatal("旧版错误流通数仍对外可见")
+			}
+		}
+		return items
+	}
+	read(5)
+	fake.fail = map[events.Kind]error{events.KindLockup: errors.New("半页")}
+	if _, err := syncOnce(); err == nil {
+		t.Fatal("不应接受半页")
+	}
+	fake.fail = nil
+	fake.data[events.KindLockup] = make([]events.Event, 2000)
+	if _, err := syncOnce(); err == nil {
+		t.Fatal("触顶不应替换")
+	}
+	read(5)
+	a := events.Event{Kind: events.KindLockup, Code: "301295", Date: old.Date, Title: "限售解禁：预计新增流通 1784.9998 万股（首发）"}
+	b := a
+	b.Title = "限售解禁：预计新增流通 20 万股（定增）"
+	fake.data[events.KindLockup] = []events.Event{a, b}
+	for _, want := range []int{2, 0} {
+		if n, err := syncOnce(); err != nil || n != want {
+			t.Fatalf("inserted=%d err=%v", n, err)
+		}
+		read(6)
+	}
+	a.Title = "限售解禁：预计新增流通 1785 万股（首发）"
+	fake.data[events.KindLockup] = []events.Event{a, b}
+	if n, err := syncOnce(); err != nil || n != 1 {
+		t.Fatalf("修订 %d %v", n, err)
+	}
+	read(6)
+	a.Date = "2026-12-30"
+	fake.data[events.KindLockup] = []events.Event{a}
+	if n, err := syncOnce(); err != nil || n != 1 {
+		t.Fatalf("改日 %d %v", n, err)
+	}
+	var kept int
+	for _, it := range read(5) {
+		if it.Source == "csv" || it.Type == other.Type || it.Code == unwatched.Code || it.Date == history.Date || it.Date == a.Date {
+			kept++
+		}
+	}
+	if kept != 5 {
+		t.Fatal("跨范围误删或旧值残留")
+	}
+}

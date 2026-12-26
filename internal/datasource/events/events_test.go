@@ -182,3 +182,33 @@ func TestMultiPageStrict(t *testing.T) {
 		t.Fatal("非末页不满页应报错")
 	}
 }
+
+func TestLockupFloat(t *testing.T) {
+	// 301295 美硕科技 2026-12-24 公告第四节：7140 万股解除限售，其中 5355.0002 万股转高管锁定。
+	for _, tt := range []struct {
+		code                string
+		added, after, total any
+		want                string
+	}{
+		{"301295", 1784.9998, 4724.9998, 7140.0, "预计新增流通 1784.9998 万股（占原流通 60.71%），解除限售 7140 万股"},
+		{"603004", 17664.0, 23552.0, 17664.0, "预计新增流通 17664 万股（占原流通 300%），解除限售 17664 万股"},
+		{"300404", 0.0, nil, 1175.9601, "预计新增流通 0 万股，解除限售 1175.9601 万股"},
+		{"000001", nil, 500.0, 10.0, "解除限售 10 万股"},
+		{"000001", 0.0001, 0.0001, nil, "预计新增流通 0.0001 万股"},
+		{"000001", "-", "NaN", -1.0, ""},
+	} {
+		row := map[string]any{"SECURITY_CODE": tt.code, "FREE_DATE": "2026-12-28", "CURRENT_FREE_SHARES": tt.added, "FREE_SHARES": tt.after, "ABLE_FREE_SHARES": tt.total, "ALIFT_MARKET_CAP": 178642.8, "FREE_SHARES_TYPE": "首发"}
+		ev, err := normalize(KindLockup, []map[string]any{row}, Query{})
+		want := "限售解禁"
+		if tt.want != "" {
+			want += "：" + tt.want
+		}
+		want += "（首发）"
+		if err != nil || len(ev) != 1 || ev[0].Title != want {
+			t.Errorf("%s got %+v, %v want %s", tt.code, ev, err, want)
+		}
+	}
+	if _, err := normalize(KindLockup, []map[string]any{{"SECURITY_CODE": "bad", "FREE_DATE": "2026-12-28"}}, Query{}); err == nil {
+		t.Fatal("异常行不能静默丢弃后覆盖本地数据")
+	}
+}

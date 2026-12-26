@@ -3,8 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"time"
 )
+
+const CorporateEventSource = "eastmoney_events"
 
 type CorporateEvent struct {
 	ID        int64  `json:"id"`
@@ -60,11 +64,29 @@ func (s *Store) CorporateEvents(ctx context.Context, codes map[string]string, fr
 	if err != nil {
 		return nil, err
 	}
+	// 旧缓存把解除限售总量标为实际可流通，且相同事件可能因市值变化有多条。
+	// 成功同步前只显示解禁类型，原记录不动，CSV 不受影响。
+	type legacyKey struct{ kind, code, day, title string }
+	seen := map[legacyKey]bool{}
 	for rows.Next() {
 		var event CorporateEvent
 		if err := rows.Scan(&event.ID, &event.Kind, &event.Code, &event.Type, &event.Date, &event.Title, &event.Source, &event.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if event.Type == "lockup" && event.Source == CorporateEventSource {
+			title, _, old := strings.Cut(event.Title, "，实际可流通 ")
+			if !old {
+				title, _, old = strings.Cut(event.Title, "（约 ")
+			}
+			if old {
+				key := legacyKey{event.Kind, event.Code, event.Date, title}
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				event.Title = title
+			}
 		}
 		if len(codes) == 0 {
 			out = append(out, event)
@@ -105,6 +127,56 @@ func (s *Store) InsertSyncedCorporateEvents(ctx context.Context, events []Corpor
 		return 0, err
 	}
 	defer tx.Rollback()
+	return insertSyncedEvents(ctx, tx, events, now)
+}
+
+// ReplaceSyncedEvents 只在查全后调用。按本次覆盖范围对账，保留未变化行的 ID 和时间。
+// 同日多种解禁、同种多批均保留。CSV 与联网同名时仍以 CSV 为准。
+func (s *Store) ReplaceSyncedEvents(ctx context.Context, typ string, codes map[string]string, from, to string, events []CorporateEvent, now time.Time) (int, error) {
+	type key struct{ kind, code, date, title string }
+	keep := make(map[key]bool, len(events))
+	for _, e := range events {
+		if e.Source != CorporateEventSource || e.Type != typ || e.Date < from || e.Date > to ||
+			e.Code == "" || e.Title == "" || (e.Kind != SecStock && e.Kind != SecFund) ||
+			(codes != nil && codes[e.Code] != e.Kind) {
+			return 0, errors.New("联网事件超出更新范围")
+		}
+		keep[key{e.Kind, e.Code, e.Date, e.Title}] = true
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id,kind,code,event_date,title FROM corporate_event WHERE source=? AND event_type=? AND event_date BETWEEN ? AND ?`, CorporateEventSource, typ, from, to)
+	if err != nil {
+		return 0, err
+	}
+	var stale []int64
+	for rows.Next() {
+		var id int64
+		var k key
+		if err := rows.Scan(&id, &k.kind, &k.code, &k.date, &k.title); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if (codes == nil || codes[k.code] == k.kind) && !keep[k] {
+			stale = append(stale, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range stale {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM corporate_event WHERE id=?`, id); err != nil {
+			return 0, err
+		}
+	}
+	return insertSyncedEvents(ctx, tx, events, now)
+}
+
+func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent, now time.Time) (int, error) {
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO corporate_event(kind,code,event_type,event_date,title,source,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,code,event_type,event_date,title) DO NOTHING`)
 	if err != nil {
 		return 0, err
