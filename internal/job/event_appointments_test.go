@@ -3,7 +3,6 @@ package job
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +10,6 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/store"
-	"market-thermometer/internal/store/storetest"
 )
 
 type appointmentFeed struct {
@@ -40,28 +38,17 @@ func (f *appointmentFeed) Fetch(_ context.Context, kind events.Kind, q events.Qu
 
 func TestAppointmentTimeline(t *testing.T) {
 	ctx := t.Context()
-	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "appointment.db"), store.Open)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := newDeliverEnv(t).st
 	now := time.Date(2026, 10, 13, 18, 0, 0, 0, ds.Shanghai)
-	if err = st.WatchStock(ctx, store.SecStock, "600605", now); err != nil {
+	if err := st.WatchStock(ctx, store.SecStock, "600605", now); err != nil {
 		t.Fatal(err)
 	}
-	var days []store.CalendarDay
-	for i := 1; i <= 31; i++ {
-		d := time.Date(2026, 10, i, 0, 0, 0, 0, ds.Shanghai)
-		days = append(days, store.CalendarDay{Date: d.Format(time.DateOnly), Open: d.Weekday() != time.Saturday && d.Weekday() != time.Sunday})
-	}
-	if _, err = st.ApplyOfficialCalendar(ctx, days, "test", now); err != nil {
-		t.Fatal(err)
-	}
+	reminderMonth(t, st, now)
 	f := &appointmentFeed{}
 	e := NewEventSyncer(st, f)
 	e.now = func() time.Time { return now }
 	e.cooldown = 0
-	if err = e.SetReminders(ctx, true); err != nil {
+	if err := e.SetReminders(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	var logs []CalendarDigest
@@ -69,7 +56,7 @@ func TestAppointmentTimeline(t *testing.T) {
 	run := func(date, actual, wantType, wantDay string, wantMsgs int, changes ...string) {
 		t.Helper()
 		a := &events.Appointment{Period: "2026-09-30", Type: "3", First: "2026-10-20", Current: date, Changes: changes, Actual: actual, Published: actual != ""}
-		f.row = events.Event{Kind: events.KindAppointment, Name: "汇通能源", Code: "600605", Date: date, Title: "三季报 " + date + " " + actual, Group: "2026-09-30:3", Appointment: a}
+		f.row = events.Event{Kind: events.KindAppointment, Name: "汇通能源", Code: "600605", Date: date, Title: "财报：2026 三季报 " + date + " " + actual, Appointment: a}
 		rep, err := e.Sync(ctx, EventScopeWatch, []events.Kind{events.KindAppointment})
 		if (err != nil) != f.fail {
 			t.Fatalf("同步: %+v %v", rep, err)
@@ -91,8 +78,10 @@ func TestAppointmentTimeline(t *testing.T) {
 	f.fail = true
 	run(first, "", "appointment", early, 1)
 	f.fail = false
-	run(late, "", "appointment", late, 2, early, late)
-	if f.rechecks != 1 || !strings.Contains(logs[1].Lines[0], "改至") {
+	run(late, "", "appointment", late, 1, early, late)
+	now = now.AddDate(0, 0, 8)
+	e.RecheckReminders(ctx)
+	if f.rechecks != 1 || len(logs) != 2 || !strings.Contains(logs[1].Lines[0], "改至") {
 		t.Fatal(f.rechecks, logs)
 	}
 	run(late, "", "appointment", late, 2, early, late)
@@ -112,20 +101,55 @@ func TestAppointmentOldCheck(t *testing.T) {
 	}
 }
 
-func TestAppointmentEnableFromCache(t *testing.T) {
-	env, _, e := calendarFixture(t)
+func TestAppointmentReopenAndRetry(t *testing.T) {
+	env, f, e := calendarFixture(t)
 	ctx := t.Context()
-	if _, _, err := env.st.SaveAppointments(ctx, []store.ReportAppointment{
-		{Code: "301295", Period: "2026-12-31", Type: "4", Current: "2026-12-28", Title: "美硕科技 财报：2026 年报"},
-		{Code: "301295", Period: "2026-09-30", Type: "3", Current: "2026-12-28", Actual: "2026-12-28", Published: true, Title: "美硕科技 财报：2026 三季报已披露"},
-	}, env.now); err != nil {
-		t.Fatal(err)
+	_, id := env.channel(t, "重试", errHTTP500, errHTTP500, errHTTP500, errHTTP500)
+	e.cooldown = 0
+	toggle := func(on bool) {
+		t.Helper()
+		if err := e.SetReminders(ctx, on); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := e.SetReminders(ctx, true); err != nil {
-		t.Fatal(err)
+	a := &events.Appointment{Period: "2026-09-30", Type: "3", First: "2026-12-28", Current: "2026-12-28"}
+	syncReport := func() {
+		t.Helper()
+		f.data[events.KindAppointment] = []events.Event{
+			{Kind: events.KindAppointment, Code: "301295", Name: "美硕科技", Title: "财报：2026 三季报", Date: a.Current, Appointment: a},
+			{Kind: events.KindAppointment, Code: "301295", Name: "美硕科技", Title: "财报：2026 半年报", Date: a.First, Appointment: &events.Appointment{Period: "2026-06-30", Type: "2", Current: a.First, Published: true}},
+		}
+		if _, err := e.Sync(ctx, "", []events.Kind{events.KindAppointment}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	syncReport()
+	toggle(true) // 首次开启只补尚未披露的预约
+	for _, wait := range []int{0, 10, 30, 60} {
+		env.now = env.now.Add(time.Duration(wait) * time.Second)
+		env.drain(t)
+	}
+	env.now = env.now.Add(80 * time.Second)
+	toggle(false)
+	a.Current = "2026-12-29"
+	a.Changes = []string{a.Current}
+	syncReport()
+	toggle(true)
+	a.Current = "2027-01-12"
+	a.Changes = append(a.Changes, a.Current)
+	syncReport()
+	e.RecheckReminders(ctx)
 	_, recent, err := e.Reminders(ctx)
-	if err != nil || len(recent) != 1 || len(recent[0].Lines) != 1 || !strings.Contains(recent[0].Lines[0], "年报") {
-		t.Fatalf("%+v %v", recent, err)
+	if err != nil || len(recent) != 3 || len(recent[2].Lines) != 1 || !strings.Contains(recent[2].Lines[0], "三季报") ||
+		!strings.Contains(recent[1].Lines[0], "改至 2026-12-29（原 2026-12-28）") ||
+		!strings.Contains(recent[0].Lines[0], "改至 2027-01-12（原 2026-12-29）") {
+		t.Errorf("重开后应按上次通知日期依次更正 %+v %v", recent, err)
+	}
+	a.Actual, a.Published = "2026-12-25", true
+	syncReport()
+	env.now = env.now.Add(40 * time.Second)
+	env.drain(t)
+	if received(id) != 0 {
+		t.Error("已披露的预约不应首发或重试")
 	}
 }

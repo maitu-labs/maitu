@@ -11,18 +11,16 @@ import (
 const CorporateEventSource = "eastmoney_events"
 
 type CorporateEvent struct {
-	ReportPeriod  string `json:"-"`
-	ReportType    string `json:"-"`
-	ReminderName  string `json:"-"`
-	ReminderGroup string `json:"-"`
-	ID            int64  `json:"id"`
-	Kind          string `json:"kind"`
-	Code          string `json:"code"`
-	Type          string `json:"type"`
-	Date          string `json:"date"`
-	Title         string `json:"title"`
-	Source        string `json:"source"`
-	UpdatedAt     string `json:"updatedAt"`
+	ReportPeriod string `json:"-"`
+	ReportType   string `json:"-"`
+	ID           int64  `json:"id"`
+	Kind         string `json:"kind"`
+	Code         string `json:"code"`
+	Type         string `json:"type"`
+	Date         string `json:"date"`
+	Title        string `json:"title"`
+	Source       string `json:"source"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
 func (s *Store) migrateCorporateEvents() error {
@@ -30,13 +28,8 @@ func (s *Store) migrateCorporateEvents() error {
 	if err != nil {
 		return err
 	}
-	if _, err = s.db.Exec(appointmentSchema); err != nil {
-		return err
-	}
-	if err = s.addColumnIfMissing("corporate_event", "reminder_name", "TEXT"); err != nil {
-		return err
-	}
-	return s.addColumnIfMissing("corporate_event", "reminder_group", "TEXT")
+	_, err = s.db.Exec(appointmentSchema)
+	return err
 }
 
 func (s *Store) ImportCorporateEvents(ctx context.Context, events []CorporateEvent, now time.Time) error {
@@ -194,7 +187,7 @@ func (s *Store) ReplaceSyncedEvents(ctx context.Context, typ string, codes map[s
 }
 
 func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent, now time.Time) (int, error) {
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO corporate_event(kind,code,event_type,event_date,title,source,updated_at,reminder_name,reminder_group) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(kind,code,event_type,event_date,title) DO NOTHING`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO corporate_event(kind,code,event_type,event_date,title,source,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,code,event_type,event_date,title) DO NOTHING`)
 	if err != nil {
 		return 0, err
 	}
@@ -204,7 +197,7 @@ func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent
 		if event.Kind != SecStock && event.Kind != SecFund || event.Code == "" || event.Date == "" || event.Type == "" || event.Title == "" || event.Source == "" {
 			continue
 		}
-		res, err := stmt.ExecContext(ctx, event.Kind, event.Code, event.Type, event.Date, event.Title, event.Source, ts(now), event.ReminderName, event.ReminderGroup)
+		res, err := stmt.ExecContext(ctx, event.Kind, event.Code, event.Type, event.Date, event.Title, event.Source, ts(now))
 		if err != nil {
 			return 0, err
 		}
@@ -228,12 +221,12 @@ func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 	return at.String, nil
 }
 
-// ReminderEvents 读已同步的解禁、未披露的财报预约，排除 CSV，不额外查询各股分红。
+// ReminderEvents 只取联网日程。移出窗口的待披露报告也保留身份，回到窗口时再比较上次通知日期。
 func (s *Store) ReminderEvents(ctx context.Context, from, to string) ([]CorporateEvent, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title,COALESCE(reminder_name,''),COALESCE(reminder_group,''),'','' FROM corporate_event
+	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title,'','' FROM corporate_event
  WHERE source=?1 AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ?2 AND ?3
- UNION ALL SELECT code,appointment_date,title,'','',period,report_type FROM report_appointment
- WHERE published=0 AND appointment_date BETWEEN ?2 AND ?3`, CorporateEventSource, from, to)
+ UNION ALL SELECT code,appointment_date,title,period,report_type FROM report_appointment
+ WHERE published=0`, CorporateEventSource, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +234,7 @@ func (s *Store) ReminderEvents(ctx context.Context, from, to string) ([]Corporat
 	var out []CorporateEvent
 	for rows.Next() {
 		var ev CorporateEvent
-		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title, &ev.ReminderName, &ev.ReminderGroup, &ev.ReportPeriod, &ev.ReportType); err != nil {
+		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title, &ev.ReportPeriod, &ev.ReportType); err != nil {
 			return nil, err
 		}
 		out = append(out, ev)

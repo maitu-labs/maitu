@@ -77,7 +77,7 @@ func appointments(rows []map[string]any, q Query) ([]Event, error) {
 			return nil, errors.New("财报预约重复，未更新")
 		}
 		seen[code+group] = true
-		out = append(out, Event{Kind: KindAppointment, Group: group, Code: code, Name: plain(str(r["SECURITY_NAME_ABBR"])), Title: a.title(), Date: a.Current, Appointment: &a})
+		out = append(out, Event{Kind: KindAppointment, Code: code, Name: plain(str(r["SECURITY_NAME_ABBR"])), Title: a.title(), Date: a.Current, Appointment: &a})
 	}
 	return out, nil
 }

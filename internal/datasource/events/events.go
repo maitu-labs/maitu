@@ -80,7 +80,6 @@ func ParseKind(s string) (Kind, bool) {
 // Event 是归一化后的事件（纯文本）。
 type Event struct {
 	Appointment *Appointment `json:"-"`
-	Group       string       `json:"-"` // 事件的稳定分组，不含日期与行情
 	Kind        Kind         `json:"kind"`
 	Code        string       `json:"code"`
 	Name        string       `json:"name"`
@@ -347,7 +346,7 @@ func normalize(kind Kind, rows []map[string]any, q Query) ([]Event, error) {
 				return nil, errors.New("东财解禁记录的代码或日期无效，未更新")
 			}
 			title := lockupTitle(r)
-			out = append(out, Event{Group: plain(str(r["FREE_SHARES_TYPE"])), Kind: kind, Code: code, Name: plain(str(r["SECURITY_NAME_ABBR"])), Date: d, Title: title})
+			out = append(out, Event{Kind: kind, Code: code, Name: plain(str(r["SECURITY_NAME_ABBR"])), Date: d, Title: title})
 		}
 	case KindHolder:
 		for _, r := range rows {

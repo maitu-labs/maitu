@@ -38,20 +38,22 @@ func (s *Store) PendingAppointments(ctx context.Context, from string) (map[strin
 }
 
 // SaveAppointments 只接受同一变更链的后续版本或实际披露，迟到旧页不能恢复倒计时。
-// 返回被接受的下标（含未变化的日程），给提醒任务使用。
-func (s *Store) SaveAppointments(ctx context.Context, items []ReportAppointment, now time.Time) ([]int, int, error) {
+// 返回接受的记录数和其中标题变化的记录数。
+func (s *Store) SaveAppointments(ctx context.Context, items []ReportAppointment, now time.Time) (int, int, error) {
+	if len(items) == 0 {
+		return 0, 0, nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	defer tx.Rollback()
-	var accepted []int
-	changed := 0
-	for i, a := range items {
+	var accepted, changed int
+	for _, a := range items {
 		var oldTitle string
 		err = tx.QueryRowContext(ctx, `SELECT title FROM report_appointment WHERE code=? AND period=? AND report_type=?`, a.Code, a.Period, a.Type).Scan(&oldTitle)
 		if err != nil && err != sql.ErrNoRows {
-			return nil, 0, err
+			return 0, 0, err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO report_appointment(code,period,report_type,first_date,changes,appointment_date,actual_date,published,title,first_seen,checked_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?)
@@ -63,21 +65,21 @@ func (s *Store) SaveAppointments(ctx context.Context, items []ReportAppointment,
  length(excluded.changes)>length(changes) AND substr(excluded.changes,1,length(changes))=changes))`,
 			a.Code, a.Period, a.Type, a.First, a.Changes, a.Current, a.Actual, a.Published, a.Title, ts(now), ts(now))
 		if err != nil {
-			return nil, 0, err
+			return 0, 0, err
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return nil, 0, err
+			return 0, 0, err
 		}
 		if n > 0 {
-			accepted = append(accepted, i)
+			accepted++
 			if oldTitle != a.Title {
 				changed++
 			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	return accepted, changed, nil
 }

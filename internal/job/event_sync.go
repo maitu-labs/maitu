@@ -178,7 +178,6 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 	e.mu.Unlock()
 	windows := eventWindows(e.now())
 	failed := 0
-	var reminders []events.Event
 	for _, kind := range kinds {
 		kr := EventKindReport{Kind: kind, Label: kind.Label()}
 		q, ok := windows[kind]
@@ -189,12 +188,10 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 			continue
 		}
 		if kind == events.KindAppointment {
-			upcoming, err := e.syncAppointments(ctx, q, filter, &kr)
-			if err != nil {
+			if err := e.syncAppointments(ctx, q, filter, &kr); err != nil {
 				kr.Error = err.Error()
 				failed++
 			}
-			reminders = append(reminders, upcoming...)
 			rep.Inserted += kr.Inserted
 			rep.Kinds = append(rep.Kinds, kr)
 			continue
@@ -226,7 +223,7 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 			if ev.Name != "" {
 				title = ev.Name + " " + title
 			}
-			rows = append(rows, store.CorporateEvent{ReminderName: ev.Name, ReminderGroup: ev.Group, Kind: secKind, Code: ev.Code, Type: string(ev.Kind), Date: ev.Date, Title: title, Source: EventSource})
+			rows = append(rows, store.CorporateEvent{Kind: secKind, Code: ev.Code, Type: string(ev.Kind), Date: ev.Date, Title: title, Source: EventSource})
 		}
 		kr.Kept = len(rows)
 		var n int
@@ -241,8 +238,6 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 		if err != nil {
 			kr.Error = err.Error()
 			failed++
-		} else if kind == events.KindLockup {
-			reminders = append(reminders, evs...)
 		}
 		kr.Inserted = n
 		rep.Inserted += n
@@ -250,14 +245,10 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 	}
 	rep.Finished = e.now()
 	e.recordCheck(ctx, rep, filter, windows)
-	if len(reminders) > 0 {
-		if err := e.remind(ctx, reminders, rep.Finished, true); err != nil {
-			e.logf("日历提醒失败：%v", err)
-		}
-	}
 	if failed == len(kinds) {
 		return rep, errors.New("全部事件子源同步失败")
 	}
+	e.RecheckReminders(ctx)
 	return rep, nil
 }
 
@@ -305,8 +296,8 @@ func (e *EventSyncer) runDaily(ctx context.Context) {
 	if failed {
 		if err != nil {
 			e.logf("事件日历自动同步失败：%v", err)
+			e.RecheckReminders(ctx)
 		}
-		e.RecheckReminders(ctx)
 		return
 	}
 	e.mu.Lock()
