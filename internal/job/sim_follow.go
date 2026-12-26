@@ -584,6 +584,11 @@ func (p *RebalancePlan) missingQuotes(latest string) string {
 // ---------- 收盘跟随 ----------
 
 func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
+	r.evaluateSimAccounts(ctx, now, false)
+}
+
+// 例行收盘评估全部绑定。补齐数据和启动补评只处理当天被拦下的同一版本策略。
+func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnly bool) {
 	local := now.In(ds.Shanghai)
 	day := local.Format(time.DateOnly)
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday || day != ds.LatestFinalDate(now) {
@@ -638,6 +643,10 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			var held, waiting bool // held：有还没补评估的拦截记录；waiting：这次仍不评估
 			if err == nil {
 				hold, held, err = loadFollowHold(ctx, r.store, def.Key, def.SpecVersion)
+			}
+			if heldOnly && err == nil && (!held || hold.Date != day) {
+				done[b.StrategyKey] = ev
+				continue
 			}
 			if err == nil {
 				ev.def, ev.decision = def, true

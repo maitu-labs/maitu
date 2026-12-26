@@ -84,7 +84,6 @@ const (
 	settingTrackScreenerDone = "track.screener_done" // 最近一次记录选股预设的交易日
 	settingTrackBacktestPre  = "track.backtest."     // + kind + "." + subject：缓存的回测摘要（JSON）
 	trackScreenerTopN        = 10                    // 每个预设每天留档的前 N 只
-	trackScreenerMinUniverse = 1000                  // 当日有行情的股票少于这么多时不记（全市场日线还没同步完）
 	trackBacktestYears       = 3                     // 预设回测区间（年）
 	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
 	trackTickEvery           = 15 * time.Minute
@@ -155,28 +154,38 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
 		return 0, err
 	}
-	stats, err := st.StockStats(ctx)
-	if err != nil || stats.Last < date {
-		return 0, err // 全市场日线还没到当天
-	}
-	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
-	if err != nil {
+	version, err := st.AnalyticsVersion(ctx)
+	if err != nil || version == "" {
 		return 0, err
 	}
-	if asOf != date {
-		return 0, nil
-	}
-	fresh := 0
-	for _, r := range rows {
-		if r.Kind == "stock" && r.Date == date {
-			fresh++
+	// 先核对各方案的字段，再共用一次快照。取数期间行情变化时，下一轮从头核对。
+	ready := make(map[store.MarketNeeds]bool)
+	var presets []screen.Preset
+	for _, p := range screen.Presets {
+		needs := MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID})
+		if _, checked := ready[needs]; !checked {
+			_, err := st.FormalMarketDay(ctx, needs, date)
+			if err != nil && !errors.Is(err, store.ErrMarketFilling) {
+				return 0, err
+			}
+			ready[needs] = err == nil
+		}
+		if ready[needs] {
+			presets = append(presets, p)
 		}
 	}
-	if fresh < trackScreenerMinUniverse {
+	if len(presets) == 0 {
 		return 0, nil
 	}
+	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
+	if err != nil || asOf != date {
+		return 0, err
+	}
+	if after, err := st.AnalyticsVersion(ctx); err != nil || after != version {
+		return 0, err
+	}
 	n := 0
-	for _, p := range screen.Presets {
+	for _, p := range presets {
 		top, err := PresetTop(ctx, st, p, rows, trackScreenerTopN)
 		if err != nil {
 			return n, err
@@ -195,12 +204,24 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 				values = append(values, nil)
 			}
 		}
-		if appendSignal(ctx, st, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
-			DedupKey: "screener:" + p.ID + ":" + date}, map[string]any{
+		payload, err := json.Marshal(map[string]any{
 			"preset": p.ID, "label": p.Label, "codes": codes, "sort": key, "values": values, "asOf": asOf,
-		}) {
+		})
+		if err != nil {
+			return n, err
+		}
+		_, inserted, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now, TradeDate: date,
+			DedupKey: "screener:" + p.ID + ":" + date, Payload: payload})
+		if err != nil {
+			return n, err // 不能标完成；已成功的预设下次按去重键跳过
+		}
+		if inserted {
 			n++
 		}
+	}
+	// 其他方案照常留档，缺数据的当日再试，跨日不补。
+	if len(presets) != len(screen.Presets) {
+		return n, nil
 	}
 	return n, st.SetSetting(ctx, settingTrackScreenerDone, date)
 }
@@ -390,18 +411,25 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	bctx, cancel := context.WithTimeout(ctx, trackBacktestBudget)
 	defer cancel()
 	stats, err := st.StockStats(ctx)
-	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
+	if err != nil || stats.Last == "" {
 		return err
 	}
 	for _, p := range screen.Presets {
 		if p.Factor == "" {
 			continue
 		}
+		to, err := st.FormalMarketDay(bctx, MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID}), "")
+		if errors.Is(err, store.ErrMarketFilling) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		cached, err := CachedPresetBacktest(ctx, st, p.ID)
 		if err != nil {
 			return err
 		}
-		if presetBacktestFresh(cached, stats.Last, stats.WithBars, now) {
+		if presetBacktestFresh(cached, to, stats.WithBars, now) {
 			continue
 		}
 		// 在读取交易日历之前取版本，避免清理时正在计算的旧结果覆盖新版。
@@ -416,7 +444,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		to := stats.Last
+
 		day, _ := time.Parse(time.DateOnly, to)
 		from := day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly)
 		spec, _ := PresetBacktestSpec(p, from, to)
@@ -425,7 +453,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err == nil {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
 		}
-		if errors.Is(err, store.ErrMarketChanging) {
+		if errors.Is(err, store.ErrMarketChanging) || errors.Is(err, store.ErrMarketFilling) {
 			return nil
 		}
 		if err != nil {
