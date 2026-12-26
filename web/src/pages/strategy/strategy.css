@@ -4,6 +4,16 @@
 /* ---- v6-W3 信号表现表（方案 6.4）：两组列（历史回测 ｜ 上线以来），整个表头贴着顶栏（48px）吸顶 ----
    overflow: hidden / auto 会让外层变成滚动容器，sticky 只会贴着它而不是页面；这里改成 clip（不建滚动容器，圆角照样裁）。 */
 .track-panel { overflow: clip; }
+
+/* 水平滚到入选列后，名单仍以可见表宽排版。 */
+.mf-rebalances .table-scroll { max-height: 480px; overflow: auto; container-type: inline-size; }
+.mf-picks {
+  position: sticky;
+  left: var(--cell-px);
+  width: min(100%, calc(100cqi - 2 * var(--cell-px) - 16px));
+  padding: 6px 0;
+  white-space: normal;
+}
 .track-table-wrap { overflow: visible; }
 .track-overview { width: 100%; }
 .track-overview thead {
