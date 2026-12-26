@@ -79,3 +79,10 @@ test('v8-G6：普通请求、不订推流，不引别的页面区；“持仓”
   const panel = readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8')
   assert.match(panel, /tab !== 'hold' && <GlobalRows \/>/)
 })
+
+test('加密行不把第三个信号折进通用详情，原因链接在整行覆盖层上面', () => {
+  const view = readFileSync(new URL('./GlobalRows.tsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('./today.css', import.meta.url), 'utf8')
+  assert.match(view, /row.kind === 'crypto' \? row.reasons : row.reasons.slice/)
+  assert.match(css, /\.myday-global \.reasons > a[^{]*\{[^}]*position: relative;[^}]*z-index: 1;/)
+})

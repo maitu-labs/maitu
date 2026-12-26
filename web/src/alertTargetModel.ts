@@ -4,6 +4,12 @@ import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
 import { newsCodeKind } from './newsLogic.ts'
 
+/** 弹窗订阅告警引擎同一个默认现货主题。推流缺 24 小时涨跌时不从图上的永续或其他交易所补值。 */
+export function spotAlertQuote(symbol: string | null, tick: { symbol: string; price: number; market?: string; pct24h?: number } | null): AlertQuote | undefined {
+  if (!symbol || !tick || tick.symbol !== symbol || tick.market !== 'spot' || !(tick.price > 0)) return undefined
+  return { price: tick.price, changePct: tick.pct24h != null && Number.isFinite(tick.pct24h) ? tick.pct24h : null }
+}
+
 export type AlertKind = 'stock' | 'fund' | 'crypto' | 'us'
 export type AlertOp = 'gte' | 'lte'
 /**

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoTick, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useConfirm, useToast } from './ui/Feedback'
@@ -21,7 +21,7 @@ import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { useStreamStatus } from './hooks/streamHub'
-import { alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
+import { spotAlertQuote, alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密现货', us: '美股' }
@@ -99,11 +99,11 @@ function useDialogQuote(target: QuoteTargetRef | null): AlertQuote | undefined {
   const cn = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
   useQuoteFeed(cn ? [cn] : [])
   const snap = useQuoteSnap(cn ? quoteKey(cn.kind, cn.code) : null)
-  const crypto = useCryptoQuotes(target?.kind === 'crypto' ? [target] : [])
+  const crypto = useCryptoDialogQuote(target?.kind === 'crypto' ? target : null)
   const us = useUSDialogQuote(target?.kind === 'us' ? target.code : null)
   if (!target) return undefined
   if (target.kind === 'us') return us
-  return target.kind === 'crypto' ? crypto[target.code] : snapQuote(snap)
+  return target.kind === 'crypto' ? crypto : snapQuote(snap)
 }
 
 /**
@@ -140,6 +140,23 @@ function useUSAlertWatch(active: boolean): Record<string, USAlertWatchItem> {
     if (res) setItems(res.items ?? {})
   }, active ? 30_000 : null, { immediate: true, key: active ? 'us' : '' })
   return items
+}
+
+// 仅打开弹窗时订阅。旧价格接口没有 pct24h，仅供实时流未到时显示现价。
+function useCryptoDialogQuote(target: QuoteTargetRef | null) {
+  const code = target?.code ?? null
+  const prices = useCryptoQuotes(target ? [target] : [])
+  const [tick, setTick] = useState<CryptoTick | null>(null)
+  useLiveStream<{ crypto_tick: CryptoTick }>(code ? `crypto:${code}` : null, {
+    crypto_tick: (next) => { if (next.symbol === code && next.market === 'spot') setTick(next) },
+  }, async () => ({}))
+  useEffect(() => { setTick(null) }, [code])
+  useEffect(() => {
+    if (!tick) return
+    const timer = window.setTimeout(() => setTick(null), 30_000)
+    return () => window.clearTimeout(timer)
+  }, [tick])
+  return spotAlertQuote(code, tick) ?? (code ? prices[code] : undefined)
 }
 
 /** 加密交易对的现价：用加密页已有的报价接口，30 秒刷新一次，后台标签页暂停。最多 10 只。 */
@@ -349,6 +366,10 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
   }
   const thresholdInput = useRef<HTMLInputElement>(null)
   const opSelect = useRef<HTMLSelectElement>(null)
+  const switchMetric = (next: AlertMetric) => {
+    if (next !== metric && thresholdInput.current) thresholdInput.current.value = ''
+    setMetric(next)
+  }
   const applyPreset = (pct: number) => {
     if (!formTarget || !formQuote) return
     const value = presetThreshold(formTarget.kind, formQuote.price, pct)
@@ -370,14 +391,14 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
             setKind(next)
-            if (!alertMetricsFor(next).includes(metric)) setMetric('price')
+            if (!alertMetricsFor(next).includes(metric)) switchMetric('price')
           }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="grid gap-1">代码<input className={inputClass} name="code" defaultValue={editing?.code} placeholder={kind === 'crypto' ? 'BTCUSDT' : kind === 'fund' ? '510300' : kind === 'us' ? 'AAPL' : '600519'} maxLength={24} required /></label>
           <label className="grid gap-1">名称（可选）<input className={inputClass} name="name" defaultValue={editing?.name} maxLength={80} /></label>
         </div>}
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => setMetric(e.target.value as AlertMetric)}>
-            {alertMetricsFor(kind).map((value) => <option key={value} value={value}>{metrics[value]}</option>)}
+          <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => switchMetric(e.target.value as AlertMetric)}>
+            {alertMetricsFor(kind).map((value) => <option key={value} value={value}>{kind === 'crypto' && value === 'change_pct' ? '24 小时涨跌幅 (%)' : metrics[value]}</option>)}
           </select></label>
           <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? prefillOp ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
           <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold ?? prefillThreshold} required /></label>

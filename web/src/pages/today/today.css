@@ -147,7 +147,8 @@
   .myday-global > .myday-list > li:hover { background: var(--panel-2); }
   .myday-global-link { min-width: 0; color: var(--ink); text-decoration: none; }
   .myday-global-link::after { position: absolute; inset: 0; content: ''; }
-  .myday-global .myday-more { position: relative; z-index: 1; }
+  .myday-global .reasons[data-crypto-reasons] { flex-wrap: wrap; }
+  .myday-global .reasons > a, .myday-global .myday-more { position: relative; z-index: 1; }
   .today-mine > .myday-global { flex: 1; min-height: 0; overflow-y: auto; }
 
   /* 3.2 市场：云图小图撑满，涨跌榜默认折叠在下面 */

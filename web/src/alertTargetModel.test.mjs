@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertMetricsFor, alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE } from './alertTargetModel.ts'
+import { spotAlertQuote, alertMetricsFor, alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE } from './alertTargetModel.ts'
+
+test('加密弹窗仅接受该币默认现货主题的 24 小时涨跌，缺失不补零', () => {
+  const tick = { price: 1234, market: 'spot', symbol: 'BTCUSDT', pct24h: -2.34 }
+  assert.deepEqual(spotAlertQuote('BTCUSDT', tick), { price: 1234, changePct: -2.34 })
+  assert.equal(spotAlertQuote('BTCUSDT', { ...tick, market: 'perp' }), undefined)
+  assert.equal(spotAlertQuote('ETHUSDT', tick), undefined)
+  assert.equal(spotAlertQuote('BTCUSDT', { ...tick, pct24h: 0 }).changePct, 0)
+  assert.equal(spotAlertQuote('BTCUSDT', { ...tick, pct24h: undefined }).changePct, null)
+})
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
