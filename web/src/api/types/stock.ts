@@ -2,7 +2,7 @@
 import type { AIInsightFact } from './ai.ts'
 import type { Num } from './common.ts'
 
-export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
+export type SecurityHit = { held?: boolean; watched?: boolean; code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
 export type BoardInfo = { code: string; name: string; kind: 'industry' | 'concept'; updatedAt: number }
 export type BoardWithCount = BoardInfo & { members: number }
 

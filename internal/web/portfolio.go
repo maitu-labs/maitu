@@ -17,6 +17,12 @@ import (
 	"market-thermometer/internal/store"
 )
 
+type paletteHit struct {
+	store.Security
+	Held    bool `json:"held,omitempty"`
+	Watched bool `json:"watched,omitempty"`
+}
+
 func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.SearchSecurities(r.Context(), r.URL.Query().Get("q"), 30)
 	if err != nil {
@@ -31,6 +37,23 @@ func (s *Server) searchSecurities(w http.ResponseWriter, r *http.Request) {
 	n, err := s.store.NameCount(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	// 只给命令面板的同码候选补充归属，避免为了排序回放账户或额外发请求。
+	if r.URL.Query().Get("palette") == "1" && len(list) > 0 {
+		hits := make([]paletteHit, len(list))
+		held, _ := s.store.SimHeldCodes(r.Context())
+		watch, _ := s.store.StockWatched(r.Context())
+		watched := make(map[string]bool, len(watch))
+		for _, it := range watch {
+			watched[it.Kind+":"+it.Code] = true
+		}
+		for i, it := range list {
+			hits[i].Security = it
+			hits[i].Held = held[it.Code] == it.Kind
+			hits[i].Watched = watched[it.Kind+":"+it.Code]
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": hits, "names": n})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": list, "names": n})

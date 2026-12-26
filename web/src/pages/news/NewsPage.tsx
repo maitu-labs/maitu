@@ -26,7 +26,7 @@ import { aiStatusTag, digestView, trackShort } from './newsAIModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
 import { useStreamStatus } from '../../hooks/streamHub'
 import { QuoteChange, type Quote } from './QuoteChange'
-import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, detailCodes, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
 import { readStorage, writeStorage } from '../../safeStorage'
 import './news.css'
@@ -55,6 +55,7 @@ function useRoute(hasMine: boolean): [NewsPageState, (next: Partial<NewsPageStat
   const update = useCallback((next: Partial<NewsPageState>) => {
     setState(current => {
       const merged = { ...current, ...next }
+      if (merged.id !== current.id) delete merged.fromCode
       const hash = newsRouteHash(merged)
       // 只改地址不新增历史（选中、筛选都是页内状态）；replaceState 不触发 hashchange。
       try { history.replaceState(history.state, '', hash) } catch { /* 嵌入环境禁止改写历史时照常工作 */ }
@@ -306,7 +307,10 @@ function NewsFeed() {
     listRef.current?.scrollTo({ top: 0 })
     void mergeNow()
   }
-  const selected = useMemo(() => items.find(item => item.id === selectedID) ?? (detailItem?.id === selectedID ? detailItem : null), [items, selectedID, detailItem])
+  const selected = useMemo(() => {
+    const article = items.find(item => item.id === selectedID) ?? (detailItem?.id === selectedID ? detailItem : null)
+    return article && { ...article, codes: detailCodes(article.codes, route.fromCode) }
+  }, [items, selectedID, detailItem, route.fromCode])
   // 深链打开的资讯不在当前列表里：按 id 单独取。
   useEffect(() => {
     if (!selectedID || items.some(item => item.id === selectedID) || detailItem?.id === selectedID || loading) return
@@ -316,6 +320,12 @@ function NewsFeed() {
   }, [selectedID, items, detailItem, loading])
 
   const detailRef = useRef<HTMLElement>(null)
+  // 从持仓动态直接打开文章时，等列表和正文加载完再把窄屏滚到详情。
+  useEffect(() => {
+    if (route.fromCode && selected?.id && !loading && window.matchMedia('(max-width: 1023px)').matches) {
+      detailRef.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [route.fromCode, selected?.id, loading])
   const select = useCallback((item: NewsItemWithAI) => {
     setRoute({ id: item.id })
     if (!item.read) {
@@ -554,7 +564,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
       {/* v7 N2：常用操作上移到标题下（1440×900 首屏内）；没开 AI 摘要时原因做成直达设置那一项的小标签，不再渲染复读正文的“规则摘要”框。 */}
       <div className="news-detail-ops" data-news-ops="">
-        {firstCode && <a className="btn h-7 px-2.5 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))} data-jump="news-watch">去看盘页</a>}
+        {firstCode && <a className="btn h-7 px-2.5 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))} data-jump="news-watch">{codes.length > 1 ? `看${cleanSecName(firstCode, item.names?.[firstCode]) || firstCode}` : '去看盘页'}</a>}
         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
         {aiMode !== 'ai' && aiTag && (aiTag.href
           ? <a className="tag tag-muted no-underline" href={hashHref(aiTag.href)} title={aiTag.title} data-jump="ai-settings">{aiTag.label}</a>
@@ -569,7 +579,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
         <TrackRecordChip kind="news" horizon={5} />
         {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {cleanSecName(firstCode, item.names?.[firstCode]) || firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
       </div>
-      <NewsActions item={item} />
+      <NewsActions key={firstCode} item={item} />
       <div className="news-actions">
         <label className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
           分类不对？
