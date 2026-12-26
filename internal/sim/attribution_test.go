@@ -40,4 +40,35 @@ func TestHoldingAttributionReconcilesWithAccountEquity(t *testing.T) {
 	if math.Abs(*fund.Contribution+*stock.Contribution-1) > 1e-9 || fund.Commission+stock.Commission+stock.StampDuty != state.Fees {
 		t.Fatalf("contribution and fee totals do not reconcile: %+v", state)
 	}
+	// 以上一收盘为起点，当天先送转再估值。区间内部分卖出、买入又清仓，停牌沿用前收。
+	for _, tt := range []struct {
+		from                         string
+		stock, fund, fees, base, sum float64
+		count                        int
+	}{
+		{dates[0], 2484, -110, 26, 20000, 2374, 2},
+		{dates[1], 2489, -110, 21, 19995, 2379, 2},
+		{dates[2], 1489, -105, 16, 20990, 1384, 2},
+		{dates[4], 500, 0, 0, 21874, 500, 1},
+		{"2026-01-12", 0, 0, 0, 22374, 0, 0},
+	} {
+		in.AttributionFrom = tt.from
+		_, s := Replay(in)
+		if len(s.Attribution) != tt.count || s.AttributionBase != tt.base || s.Equity != state.Equity {
+			t.Fatalf("%s 基点或条数错误：%+v", tt.from, s)
+		}
+		net := map[string]float64{}
+		var fees, sum float64
+		for _, row := range s.Attribution {
+			net[row.Code] = row.Realized + row.Unrealized
+			fees += row.Commission + row.StampDuty
+			sum += net[row.Code]
+			if row.Contribution == nil || math.Abs(*row.Contribution-net[row.Code]/tt.sum) > 1e-9 {
+				t.Fatalf("%s 贡献占比：%+v", tt.from, row)
+			}
+		}
+		if net["600000"] != tt.stock || net["510300"] != tt.fund || fees != tt.fees || sum != tt.sum || sum != s.Equity-s.AttributionBase {
+			t.Fatalf("%s 逐票 %v 费用 %v 共 %v", tt.from, net, fees, sum)
+		}
+	}
 }
