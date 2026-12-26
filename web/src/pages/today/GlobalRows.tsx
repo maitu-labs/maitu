@@ -100,7 +100,13 @@ function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
       {price && <span className={`num mono ${tone}`} data-live-price={row.kind === 'us' ? row.price : undefined} data-live-sec={row.kind === 'us' ? `us:${row.code}` : undefined}>{price}</span>}
       {pct && <span className={`num mono ${tone}`}>{pct}</span>}
       <div className="reasons">
-        {reasons.map((r) => <span key={r.kind + r.text} className={`tag ${globalReasonClass(r.tone, palette)}`}>{r.text}</span>)}
+        {reasons.map((r) => {
+          const target = row.kind === 'crypto' && globalRowHref(row, r)
+          const cls = `tag ${globalReasonClass(r.tone, palette)}`
+          return target
+            ? <a key={r.kind + r.text} className={`${cls} no-underline hover:underline`} href={hashHref(target)} title={r.detail}>{r.text}</a>
+            : <span key={r.kind + r.text} className={cls}>{r.text}</span>
+        })}
         {/* “详情”悬停或聚焦看依据，点它和点这一行一样进对应页面。 */}
         <HoverTip tip={tips.map((line) => <span key={line} className="mt-tip-row">{line}</span>)} className="myday-more" focusable={false} tipId={tipId}>
           <a className="tag tag-muted no-underline" href={hashHref(href)} aria-describedby={tipId} aria-label={`${label} 详情`}>{more > 0 ? `+${more}` : '详情'}</a>

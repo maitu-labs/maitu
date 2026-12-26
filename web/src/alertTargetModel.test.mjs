@@ -52,7 +52,7 @@ test('close-only metrics and missing quotes give no distance', () => {
 test('alert targets link to the watch or crypto page', () => {
   assert.equal(alertTargetHref('stock', '600519'), '#/watch?kind=stock&code=600519')
   assert.equal(alertTargetHref('fund', '510300'), '#/watch?kind=fund&code=510300')
-  assert.equal(alertTargetHref('crypto', 'BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT')
+  assert.equal(alertTargetHref('crypto', 'BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot')
   assert.equal(alertTargetHref('stock', 'bad'), '')
   // v8-G4：美股有了告警链路，进美股页（原来这里断言美股没有去处）。
   assert.equal(alertTargetHref('us', 'AAPL'), '#/us?code=AAPL')

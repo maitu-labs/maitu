@@ -40,8 +40,17 @@ test('v8 G7 P2-8：吸底标题写最要紧的一只和原因，其余写名字'
 
 test('v8-G6：点进对应页面；信号亮着时到那个交易所的永续', () => {
   assert.equal(globalRowHref(row({ code: 'BRK.B' })), '#/us?code=BRK.B')
-  assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT' }), '#/markets/crypto?symbol=BTCUSDT')
+  assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT' }), '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot')
   assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT', venue: 'okx' }), '#/markets/crypto?symbol=BTCUSDT&venue=okx&market=perp')
+})
+
+test('同一币种的价格告警回默认现货，过热和冰点分别跳到触发的交易所', () => {
+  const btc = { kind: 'crypto', code: 'BTCUSDT', venue: 'okx' }
+  const spot = '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot'
+  assert.equal(globalRowHref(btc, { kind: 'alert', market: 'spot' }), spot)
+  assert.equal(globalRowHref(btc, { kind: 'move' }), spot)
+  assert.equal(globalRowHref(btc, { kind: 'signal', venue: 'binance' }), '#/markets/crypto?symbol=BTCUSDT&venue=binance&market=perp')
+  assert.equal(globalRowHref(btc, { kind: 'alert' }), '', '复合规则没有单一市场')
 })
 
 test('v8-G6：价格与涨跌——指数不带 $，拿不到为空串（不写“—”和 0）', () => {

@@ -24,7 +24,7 @@ import { useStreamStatus } from './hooks/streamHub'
 import { alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
-const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', us: '美股' }
+const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密现货', us: '美股' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
 const closeCompositeMetrics = { has: (metric: CompositeMetric) => isCloseMetric(metric) }
@@ -240,13 +240,14 @@ function AlertLogRow({ item }: { item: PriceAlertLog }) {
       {item.kind === 'crypto' && (!item.name || item.name === item.code)
         ? <strong className="mono">{item.code}</strong>
         : <SecName code={item.code} name={item.name} kind={item.kind} className="font-semibold" />}
+      {item.kind === 'crypto' && <span className="tag tag-muted ml-1.5">现货</span>}
       <span className="ml-1.5">{logDetail(item)}</span>
     </span>
     <time className="muted shrink-0 text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time>
   </>
   const cls = 'flex flex-wrap items-baseline justify-between gap-2 py-3'
   return href
-    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密行情' : item.kind === 'us' ? '进美股页' : '进看盘'}>{body}</a>
+    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密现货' : item.kind === 'us' ? '进美股页' : '进看盘'}>{body}</a>
     : <div className={cls}>{body}</div>
 }
 
@@ -363,6 +364,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
+        {kind === 'crypto' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="crypto-market">只监控默认现货，不跟随图表切换交易所或永续。</p>}
         {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote" data-stalled={formStalled ? '' : undefined}><span className={`mono ${formStalled ? 'text-[var(--ink-3)]' : ''}`} {...livePriceAttrs(formTarget, formQuote.price)} data-live-stale={formStalled ? '' : undefined}>{quoteText(formTarget.kind, formQuote)}</span>{formStalled && <span className="muted ml-2 text-xs">{formStalled}</span>}</p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
@@ -407,6 +409,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <div className="min-w-0 break-words">
                 <AlertTargetName kind={item.kind} code={item.code} name={item.name} />
+                {item.kind === 'crypto' && <span className="tag tag-muted ml-1.5">默认现货</span>}
                 <div className="muted text-xs">{metrics[item.metric]} {item.op === 'gte' ? '≥' : '≤'} {item.threshold} · 冷却 {item.cooldownMin} 分钟{item.kind === 'us' && <span className="tag tag-muted ml-1.5" data-alert-part="us-session">仅常规时段</span>}</div>
                 {item.kind === 'us' && item.enabled && <USWatchLine item={usWatch[item.code]} />}
                 {item.enabled && <RuleDistance rule={item} quote={ruleQuotes[`${item.kind}:${item.code}`]} />}
@@ -450,7 +453,7 @@ function AlertDialog(props: AlertManagerProps) {
     return () => window.removeEventListener('hashchange', onClose)
   }, [onClose])
   return <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}
-    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
+    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto whitespace-normal rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
     <div className="grid gap-4 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
         <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}</h2>
