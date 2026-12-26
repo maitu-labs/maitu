@@ -26,6 +26,19 @@ type holdingStats struct {
 	sold, shareDays float64
 }
 
+// 区间净盈亏 = 区间内已实现 + 期末浮盈 − 期初浮盈。已清仓的票期末浮盈为零。
+func openingAttribution(ps map[string]*pos) map[string]*holdingStats {
+	rows := make(map[string]*holdingStats)
+	for code, p := range ps {
+		if p.qty > 1e-9 {
+			rows[code] = &holdingStats{HoldingAttribution: HoldingAttribution{
+				Code: code, Kind: p.kind, Unrealized: p.cost - p.qty*p.lastPrice,
+			}}
+		}
+	}
+	return rows
+}
+
 func tallySimFill(positions map[string]*pos, stats map[string]*holdingStats, o *Order, day int, params Params, journal *journalAccumulator) (float64, float64) {
 	row := stats[o.Code]
 	if row == nil {
