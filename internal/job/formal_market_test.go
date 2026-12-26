@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -292,4 +293,74 @@ func TestFormalMarketStandaloneValuationResumesHeldFollow(t *testing.T) {
 			t.Fatalf("估值补齐后应只补当天一份提案，任务 %s %s，提案 %d", status.State, status.Current, len(proposals))
 		}
 	}
+}
+
+// 绑定前后都只试算。即使计算名额被占满，也应立即说明正式数据缺口，不排回测任务、不写元库。
+func TestFormalMarketBindingPreviewReadOnly(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	item, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "只读试算", Spec: backtest.MultiFactorSpec{
+		From: days[0], TopN: 3, Weights: map[string]float64{"momentum": 100},
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := newAccount(t, r, now, "试算", 1e6)
+	draft := SimBindingInput{StrategyKey: MultiFactorKey(item.ID), AllocPct: 0.3, Mode: store.SimFollowProposal}
+	path, _ := r.store.Paths()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	version := func() int {
+		t.Helper()
+		var n int
+		if err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	old := heavyGate
+	heavyGate = &computeGate{}
+	defer func() { heavyGate = old }()
+	in, release, done := hold(t, testTask(heavyGate, "占位", false))
+	recv(t, in, "占住回测名额")
+	defer func() { release(); <-done }()
+	check := func(bound, ready bool) {
+		t.Helper()
+		before := version()
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		var preview *BindingPreview
+		var err error
+		if bound {
+			preview, err = r.PreviewSimBinding(c, account, draft.StrategyKey, now)
+		} else {
+			preview, err = r.PreviewSimBindingDraft(c, account, draft, now)
+		}
+		if ready {
+			if err != nil || preview == nil || preview.Date != days[len(days)-1] {
+				t.Fatalf("正式日线齐后应能试算：%v %v", preview, err)
+			}
+		} else if preview != nil || !errors.Is(err, store.ErrMarketFilling) {
+			t.Fatalf("正式数据不足不能生成试算结果：%v %v", preview, err)
+		}
+		if version() != before {
+			t.Fatal("只读试算写了元库")
+		}
+	}
+	check(false, false)
+	if _, err := r.SetSimBindings(ctx, account, []SimBindingInput{draft}, now); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	completeMFDay(t, r, days[len(days)-1])
+	check(false, true)
+	check(true, true)
 }
