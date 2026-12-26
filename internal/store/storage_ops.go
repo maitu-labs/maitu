@@ -417,6 +417,11 @@ func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string
 		if n == 0 {
 			continue
 		}
+		if tbl.name == "stock_bar" {
+			if err := queueSnapshotTencent(ctx, tx, parquetPath(dir, tbl.name)); err != nil {
+				return result, err
+			}
+		}
 		count := "SELECT COUNT(*) FROM " + tbl.name
 		var before, after int
 		if err := tx.QueryRowContext(ctx, count).Scan(&before); err != nil {
@@ -433,6 +438,28 @@ func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string
 		result.Skipped[tbl.name] = n - (after - before)
 	}
 	return result, nil
+}
+
+// 只登记即将插入的腾讯日线。旧库扫描只做一次，重导时也不能覆盖正在核对的任务。
+func queueSnapshotTencent(ctx context.Context, tx *sql.Tx, path string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT p.code FROM read_parquet(`+path+`) p
+		ANTI JOIN stock_bar b USING(code,d) WHERE p.source='tencent'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	codes := map[string]int{}
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return err
+		}
+		codes[code] = 1
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return queueTencent(ctx, tx, codes)
 }
 
 func (s *Store) syncSnapshotStocks(ctx context.Context, now time.Time) error {

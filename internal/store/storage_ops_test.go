@@ -133,3 +133,40 @@ func TestThreeDBSplitStorageAndParquet(t *testing.T) {
 		}
 	}
 }
+
+func importTestSnapshot(t *testing.T, source, dst *Store) SnapshotImport {
+	t.Helper()
+	ctx, now := t.Context(), time.Now()
+	sn := must(source.ExportParquetSnapshot(ctx, "unit", now))(t)
+	if err := os.CopyFS(dst.snapshotsDir(), os.DirFS(source.snapshotsDir())); err != nil {
+		t.Fatal(err)
+	}
+	result := must(dst.ImportSnapshot(ctx, sn.Name, now))(t)
+	if err := dst.DeleteSnapshot(sn.Name); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestSnapshotQueuesNewTencentBars(t *testing.T) {
+	if !SnapshotSupported {
+		t.Skip("仅 DuckDB 支持快照")
+	}
+	src, dst, ctx := openTemp(t), openTemp(t), t.Context()
+	bars := []ds.StockBar{{Date: "2020-01-02", Close: 10, Mult: 1}, {Date: "2020-01-03", Close: 8, Mult: 1}}
+	if err := src.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{"600000": bars, "600001": bars, "510300": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600001": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dst.PendingMultipliers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := importTestSnapshot(t, src, dst).Imported["stock_bar"]; n != 4 {
+		t.Fatal(n)
+	}
+	if todo, _, err := dst.PendingMultipliers(ctx); err != nil || len(todo) != 1 || todo[0].Code != "600000" {
+		t.Fatalf("只核对实际新增的腾讯股票 %v %v", todo, err)
+	}
+}
