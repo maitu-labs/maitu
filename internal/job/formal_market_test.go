@@ -284,14 +284,40 @@ func TestFormalMarketStandaloneValuationResumesHeldFollow(t *testing.T) {
 	if !r.hasFollowHold(ctx, day) {
 		t.Fatal("当天市值不足应先等")
 	}
+	// 甲等市值。收盘后才绑定的乙没有等待记录；另两条分别是旧版本和昨天的记录。
+	other := newAccount(t, r, now, "收盘后新绑", 1e6)
+	var inputs []SimBindingInput
+	for _, name := range []string{"乙", "已改版", "仅昨天等待"} {
+		saved, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: name, Spec: item.Spec}, now)
+		must(err)
+		k := MultiFactorKey(saved.ID)
+		inputs = append(inputs, SimBindingInput{StrategyKey: k, AllocPct: 0.3, Mode: store.SimFollowProposal})
+		switch name {
+		case "已改版":
+			must(r.store.SaveJSON(ctx, followHoldKey(k), followHold{Date: day, SpecVersion: "旧版本"}))
+		case "仅昨天等待":
+			def, err := r.ResolveStrategy(ctx, k, now)
+			must(err)
+			must(r.store.SaveJSON(ctx, followHoldKey(k), followHold{Date: days[len(days)-2], SpecVersion: def.SpecVersion}))
+		}
+	}
+	_, err = r.SetSimBindings(ctx, other, inputs, now)
+	must(err)
 	for range 2 {
 		status, err := r.RunValuation(ctx, true)
 		must(err)
 		proposals, err := r.store.SimProposals(ctx, account)
 		must(err)
-		if r.hasFollowHold(ctx, day) || len(proposals) != 1 || proposals[0].SignalDate != day {
+		if h, err := r.store.Setting(ctx, followHoldKey(key)); err != nil || h != "" || len(proposals) != 1 || proposals[0].SignalDate != day {
 			t.Fatalf("估值补齐后应只补当天一份提案，任务 %s %s，提案 %d", status.State, status.Current, len(proposals))
 		}
+		if got, err := r.store.SimProposals(ctx, other); err != nil || len(got) != 0 {
+			t.Fatalf("补市值不能给新绑定、旧版本、昨天的策略出提案，得到 %d 条 %v", len(got), err)
+		}
+	}
+	r.followSimAccounts(ctx, now)
+	if got, err := r.store.SimProposals(ctx, other); err != nil || len(got) != len(inputs) {
+		t.Fatalf("例行收盘仍应评估全部绑定，得到 %d 条 %v", len(got), err)
 	}
 }
 

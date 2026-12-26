@@ -230,7 +230,7 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 // resumeHeldFollows 只补当天仍在等待的跟踪策略。沿用收盘跟随的截止和去重规则。
 func (r *Runner) resumeHeldFollows(ctx context.Context, day string, now time.Time) {
 	if day != "" && ctx.Err() == nil && !r.followClosed(ctx, day, now) && r.hasFollowHold(ctx, day) {
-		r.followSimAccounts(ctx, now)
+		r.evaluateSimAccounts(ctx, now, true)
 	}
 }
 
@@ -283,7 +283,7 @@ func (r *Runner) RecheckHeldFollows(ctx context.Context) {
 	// 也可能是在补齐之后、重算分数之前退出的：先按本地数据重算一次（幂等）。
 	r.score(jobCtx, &state, &detail)
 	if held && state == "done" {
-		r.followSimAccounts(jobCtx, now)
+		r.evaluateSimAccounts(jobCtx, now, true)
 		if !r.hasFollowHold(jobCtx, day) {
 			detail = "当天数据已补齐，等待中的策略已重新评估"
 		}
