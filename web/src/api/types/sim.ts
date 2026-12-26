@@ -190,8 +190,9 @@ export type SimLive = {
   equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
   rows: SimLiveRow[]
   missing: number; suspect: string[]
-  /** 按收盘价计入的持仓数（rows[].reason 非空）。 */
+  /** 缺少当日报价的持仓数，非零时不展示当日盈亏合计。 */
   waiting?: number
+  /** 按收盘价计入的持仓数（rows[].reason 非空）。 */
   atClose: number
   closeDate: string
   /** 现在提交的模拟委托在哪一天按收盘价成交（YYYY-MM-DD）。 */

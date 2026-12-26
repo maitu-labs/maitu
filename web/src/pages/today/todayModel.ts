@@ -223,22 +223,27 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   let changed = false
   const rows = d.rows.map((r) => {
     const q = by.get(`${r.kind}:${r.code}`)
-    if (!q || (q.time && r.quoteTime && q.time < r.quoteTime && !q.quoteNote)) return r
+    if (!q) return r
+    // 收盘报价可能晚几秒才到。同一交易日先认正式日线，再比较时间；换日后可重新使用实时价。
+    const sameDay = !!q.time && q.time.slice(0, 10) === r.quoteTime?.slice(0, 10)
+    if (sameDay && !!q.daily !== !!r.daily && !q.waiting) {
+      if (r.daily) return r
+    } else if (!q.quoteNote && q.time && r.quoteTime && q.time < r.quoteTime) return r
     // 只有服务端按模拟回放核对过的持仓推送才带 quoteNote（空串表示恢复正常）。
     if (r.group === 'hold' && q.quoteNote) {
       const value = q.close && r.qty ? r.qty * q.close : null
-      if (q.quoteNote === r.quoteNote && value === r.value && q.time === r.quoteTime) return r
+      if (q.quoteNote === r.quoteNote && value === r.value && q.time === r.quoteTime && !!q.daily === !!r.daily && !!q.waiting === !!r.waiting) return r
       changed = true
-      return { ...r, price: null, preClose: null, pct: null, quoteNote: q.quoteNote, quoteTime: q.time, noTrade: false, value, dayPnL: null }
+      return { ...r, price: null, preClose: null, pct: null, quoteNote: q.quoteNote, quoteTime: q.time, daily: q.daily, waiting: q.waiting, noTrade: false, value, dayPnL: null }
     }
     if (!(q.price > 0) || (r.quoteNote && r.quoteNote !== '待报价' && q.quoteNote === undefined) || (r.group === 'hold' && !(q.preClose > 0))) return r
-    if (q.price === r.price && q.preClose === r.preClose && !!q.noTrade === !!r.noTrade &&
-        (!q.time || (q.time.slice(0, 10) === r.quoteTime?.slice(0, 10) && isPreOpenQuote(q.time) === isPreOpenQuote(r.quoteTime ?? '')))) return r
+    if (q.price === r.price && q.preClose === r.preClose && !!q.noTrade === !!r.noTrade && !!q.daily === !!r.daily &&
+        (!q.time || (sameDay && isPreOpenQuote(q.time) === isPreOpenQuote(r.quoteTime ?? '')))) return r
     changed = true
     const pct = q.preClose > 0 ? q.price / q.preClose - 1 : r.pct
     const dayPnL = r.group === 'hold' && r.qty && q.preClose > 0 ? r.qty * (q.price - q.preClose) : r.dayPnL
     const value = r.group === 'hold' && r.qty ? r.qty * q.price : r.value
-    return { ...r, quoteNote: undefined, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, noTrade: q.noTrade, dayPnL, value }
+    return { ...r, quoteNote: undefined, daily: q.daily, waiting: false, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, noTrade: q.noTrade, dayPnL, value }
   })
   if (!changed) return d
   const h = d.holdings
@@ -247,10 +252,10 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   const latest = rows.reduce((day, r) => r.group === 'hold' && !r.quoteNote && r.quoteTime && r.quoteTime > day ? r.quoteTime.slice(0, 10) : day, '')
   for (const [i, r] of rows.entries()) {
     if (r.group !== 'hold' || r.quoteNote || !latest || (r.quoteTime && r.quoteTime >= latest)) continue
-    rows[i] = { ...r, price: null, pct: null, preClose: null, dayPnL: null, value: null, quoteNote: '待报价' }
+    rows[i] = { ...r, price: null, pct: null, preClose: null, dayPnL: null, value: null, waiting: true, daily: false, quoteNote: '待报价' }
   }
   const held = rows.filter(r => r.group === 'hold')
-  const waiting = held.filter(r => r.quoteNote === '待报价' || r.value == null).length
+  const waiting = held.filter(r => r.waiting || r.value == null).length
   const cash = h.cash ?? (h.equity != null && h.value != null ? h.equity - h.value : null)
   const available = held.length === h.count && held.every(r => r.value != null)
   const value = available ? held.reduce((sum, r) => sum + (r.value ?? 0), 0) : null

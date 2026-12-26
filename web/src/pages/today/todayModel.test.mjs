@@ -319,3 +319,33 @@ test('推送改为除权或停牌只按收盘估值，恢复时重新计算', ()
     assert.ok(Math.abs(next.holdings.dayPnL - 10) < 1e-8)
   }
 })
+
+test('同日正式日线优先于稍晚的报价，另一只缺报时暂停合计，下一交易日重新接收报价', () => {
+  const make = (code, qty, price, preClose) => ({ group: 'hold', kind: 'stock', code, qty, price, preClose, value: qty * price,
+    dayPnL: qty * (price - preClose), quoteTime: '2026-12-25 15:00:03' })
+  const a = make('600000', 1000, 10.5, 10.2)
+  const b = { ...make('510300', 10000, 4.1, 4.05), kind: 'fund' }
+  const d = { rows: [a, b], holdings: { count: 2, available: true, value: 51500, equity: 61500, dayPnL: 800 } }
+  const bar = { kind: a.kind, code: a.code, time: '2026-12-25 15:00:00', daily: true, price: 10.4, preClose: 10.2, quoteNote: '' }
+  const partial = applyQuotes(d, [bar])
+  assert.equal(partial.rows[0].quoteTime, bar.time)
+  assert.equal(partial.rows[0].daily, true)
+  assert.equal(Math.round(partial.holdings.dayPnL), 700)
+  const late = { ...bar, daily: false, time: a.quoteTime, price: 10.5 }
+  assert.equal(applyQuotes(partial, [late]), partial)
+  const samePrice = applyQuotes(d, [{ ...bar, price: a.price }])
+  assert.equal(samePrice.rows[0].daily, true)
+  assert.equal(applyQuotes(samePrice, [{ ...late, price: 10.6 }]), samePrice)
+  const missing = { kind: b.kind, code: b.code, quoteNote: '暂无报价', waiting: true, close: 4.05, price: 0, preClose: 0, time: '' }
+  const gap = applyQuotes(partial, [missing])
+  assert.equal(gap.holdings.waiting, 1)
+  assert.equal(gap.holdings.dayPnL, null)
+  assert.equal(gap.holdings.dayPnLPct, null)
+  const full = applyQuotes(gap, [{ ...bar, kind: b.kind, code: b.code, price: b.price, preClose: b.preClose }])
+  assert.equal(Math.round(full.holdings.dayPnL), 700)
+  assert.equal(full.holdings.waiting, 0)
+  const next = applyQuotes(full, [{ ...late, time: '2026-12-28 10:00:00' }])
+  assert.equal(next.rows[0].price, 10.5)
+  assert.equal(next.holdings.waiting, 1)
+  assert.equal(next.holdings.dayPnL, null)
+})

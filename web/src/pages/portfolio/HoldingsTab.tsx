@@ -90,7 +90,7 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
           </div>
         </> : <>
           <div className="ph-asset-v mono">{money(s.equity)}</div>
-          <div className="ph-asset-sub mono">持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</div>
+          <div className="ph-asset-sub mono">{live?.waiting ? `今日 ${live.waiting} 只待报价` : <>持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</>}</div>
         </>}
       </div>
       <div className="ph-asset">

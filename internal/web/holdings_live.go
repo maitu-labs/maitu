@@ -164,7 +164,7 @@ type holdingsLiveResponse struct {
 	Basis string  `json:"basis,omitempty"`
 	Day   string  `json:"day,omitempty"`
 	Cash  float64 `json:"cash"`
-	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余（rows[].reason 非空）按本地收盘价计入，今日盈亏记 0、不进 DayPnLPct 的分母。
+	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余按本地收盘价计入。缺报或报价跨日时，日盈亏合计和涨跌幅留空。
 	Equity    *float64          `json:"equity"`
 	Value     *float64          `json:"value"`
 	DayPnL    *float64          `json:"dayPnL"`
@@ -174,7 +174,7 @@ type holdingsLiveResponse struct {
 	Rows      []holdingsLiveRow `json:"rows"`
 	Missing   int               `json:"missing"`           // 取不到报价的持仓数（按收盘价计入）
 	Suspect   []string          `json:"suspect"`           // 被护栏拦下的代码（按收盘价计入）
-	Waiting   int               `json:"waiting,omitempty"` // 报价还停在其他交易日的持仓数
+	Waiting   int               `json:"waiting,omitempty"` // 报价缺失或还停在其他交易日的持仓数
 	AtClose   int               `json:"atClose"`           // 按收盘价计的持仓数（暂无报价、报价待核、停牌、今日除权）
 	CloseDate string            `json:"closeDate"`
 	// NextMatchDate：现在提交的委托在哪一天按收盘价成交（今天之后的第一个交易日，按交易日历）。
@@ -393,6 +393,11 @@ func (s *Server) holdingSession(ctx context.Context, now time.Time, phase string
 	return holdingSession{now, day, phase == "closed", snap}
 }
 
+// 停牌、除权和报价待核按回放收盘估值，不参与日盈亏。缺报或跨日时整组等待。
+func holdingWaiting(reason string) bool {
+	return reason == "missing" || reason == "stale"
+}
+
 // holdingPrice 同时供持仓页、今日页和推送使用。核对基准取模拟回放的收盘，不能用今天刚入库的价格代替昨收。
 func (s *Server) holdingPrice(ctx context.Context, session holdingSession, m mydaySec, q LiveQuote, quoted bool) (mark holdingMark, reason string, daily bool) {
 	ref := holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now)
@@ -426,7 +431,7 @@ func (s *Server) holdingPrice(ctx context.Context, session holdingSession, m myd
 		}
 	}
 	reason = atCloseReason(mark, q, quoted, ref, session.day)
-	return mark, reason, daily && reason == ""
+	return mark, reason, daily
 }
 
 func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveResponse, error) {
@@ -483,14 +488,15 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 		row.Daily = daily
 		c := cost[row.Code]
 		if reason != "" {
-			// 没有可用的实时价：按本地收盘价计入市值和总资产，今日盈亏记 0（Fable 评审 #153 第 1 条，方案 5.1 第 2 条已更正）
+			// 没有可用的实时价：按本地收盘价计入市值和总资产，不参加日盈亏计算。
 			row.Reason, row.Daily = reason, false
+			if holdingWaiting(reason) {
+				resp.Waiting++
+			}
 			switch reason {
 			case "suspect":
 				row.Suspect = true
 				resp.Suspect = append(resp.Suspect, row.Code)
-			case "stale":
-				resp.Waiting++
 			case "missing":
 				resp.Missing++
 			}

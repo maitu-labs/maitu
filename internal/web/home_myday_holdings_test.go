@@ -212,19 +212,21 @@ func TestMyDayHoldingsSuspectCountsAtClose(t *testing.T) {
 	}
 }
 
-// 有一只持仓取不到报价：今日页整组不出数（与持仓页的“只含取到的部分”不同，今日页保持原样）。
+// 缺报持仓按回放收盘估市值，日盈亏合计等所有报价到齐。
 func TestMyDayHoldingsMissingQuoteHidesTotals(t *testing.T) {
 	f := newHoldingsFixture(t)
 	now := f.marketOpen()
 	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	resp := f.myDay(t)
 	h := resp["holdings"].(map[string]any)
-	if h["available"] != false || h["value"] != nil || h["dayPnL"] != nil || h["equity"] != nil || h["count"] != float64(2) ||
-		h["note"] != "部分持仓暂时取不到报价，持仓盈亏稍后再算" {
-		t.Fatalf("holdings = %v", h)
+	for _, totals := range []map[string]any{h, f.live(t)} {
+		if totals["dayPnL"] != nil || totals["dayPnLPct"] != nil || totals["waiting"] != float64(1) {
+			t.Fatalf("holdings = %v", totals)
+		}
+		wantNum(t, "持仓市值", totals["value"], 51000)
 	}
 	rows := mydayRowsByCode(resp)
-	if etf := rows["510300"]; etf["price"] != nil || etf["value"] != nil || etf["dayPnL"] != nil {
+	if etf := rows["510300"]; etf["price"] != nil || etf["value"] != float64(40500) || etf["waiting"] != true || etf["dayPnL"] != nil {
 		t.Fatalf("unquoted row = %v", etf)
 	}
 	wantNum(t, "600000 value", rows["600000"]["value"], 10500)
@@ -274,8 +276,14 @@ func TestMyDayHoldsPreviousDate(t *testing.T) {
 	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4, Date: day, Time: stamp}
 	before := f.myDay(t)
 	wantNum(t, "上一交易日", before["holdings"].(map[string]any)["dayPnL"], 700)
+	if f.live(t)["dayPnL"] != nil || f.stockPush(t)["time"] != stamp || f.stockPush(t)["waiting"] != false {
+		t.Fatal("盘前持仓页按收盘显示，今日页和推送保留上个交易日")
+	}
 	now = now.Add(2 * time.Hour)
 	open := f.myDay(t)
+	if f.live(t)["waiting"] != float64(2) || f.stockPush(t)["waiting"] != true {
+		t.Fatal("开盘后尚无当日报价")
+	}
 	if h := open["holdings"].(map[string]any); h["dayPnL"] != nil || h["waiting"] != float64(2) || mydayRowsByCode(open)["600000"]["quoteTime"] != stamp {
 		t.Fatalf("开盘后保留原日期并等待本日报价：%v", open)
 	}
@@ -317,7 +325,7 @@ func TestMyDaySameValuation(t *testing.T) {
 				}
 			}
 			item := f.stockPush(t)
-			if item["quoteNote"] != tc.note || item["close"] != 10.0 {
+			if item["quoteNote"] != tc.note || item["close"] != 10.0 || item["waiting"] != (tc.reason == "stale") {
 				t.Errorf("push: %v", item)
 			}
 		})

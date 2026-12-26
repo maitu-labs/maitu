@@ -58,6 +58,8 @@ type mydayRow struct {
 	QuoteTime string   `json:"quoteTime,omitempty"`
 	// QuoteNote：报价待核等说明（v7 H1）；有说明时 Price 为空，持仓市值按本地收盘估。
 	QuoteNote string `json:"quoteNote,omitempty"`
+	Daily     bool   `json:"daily,omitempty"`
+	Waiting   bool   `json:"waiting,omitempty"`
 	// NoTrade：报价那一天没有成交，Price 是前一次收盘；页面写“无成交”，不写 0.00%。
 	NoTrade bool          `json:"noTrade,omitempty"`
 	Qty     float64       `json:"qty,omitempty"`
@@ -461,28 +463,22 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 		if m.Group == mydayGroupHold {
 			held++
 			var reason string
-			var daily bool
-			mark, reason, daily = s.holdingPrice(ctx, session, m, q, quoted)
+			mark, reason, row.Daily = s.holdingPrice(ctx, session, m, q, quoted)
 			row.QuoteNote = holdingNotes[reason]
-			row.NoTrade = reason == "" && !daily && quoted && noTradeQuote(q)
-			switch reason {
-			case "":
+			row.NoTrade = reason == "" && !row.Daily && quoted && noTradeQuote(q)
+			row.Waiting = holdingWaiting(reason)
+			if row.Waiting {
+				waiting++
+			}
+			if reason == "" {
 				v, d, pv, _ := mark.amounts(m.Qty)
 				row.Value, row.DayPnL = floatPtr(v), floatPtr(d)
 				value, pnl, prevValue = value+v, pnl+d, prevValue+pv
-			case "missing":
+			} else if m.Close > 0 {
+				row.Value = floatPtr(m.Close * m.Qty)
+				value += *row.Value
+			} else {
 				quotedHold = false
-				waiting++
-			default:
-				if reason == "stale" {
-					waiting++
-				}
-				if m.Close > 0 {
-					row.Value = floatPtr(m.Close * m.Qty)
-					value += *row.Value
-				} else {
-					quotedHold = false
-				}
 			}
 		} else {
 			mark = markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now))
@@ -1117,7 +1113,7 @@ func (s *Server) mydaySession(ctx context.Context, now time.Time, snap *job.Home
 	return s.holdingSession(ctx, now, phase, snap)
 }
 
-// mydayQuotes 返回“我的”证券的实时报价（myday 主题推送用）。取不到时返回 nil（不推空数据）。
+// mydayQuotes 推送自选报价与持仓估值。实时源不可用时，持仓仍要推送正式日线或待报价状态。
 func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	mine, _, _ := s.loadMine(ctx)
 	if len(mine) == 0 {
@@ -1127,12 +1123,9 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	for _, m := range mine {
 		secs = append(secs, store.Security{Kind: m.Kind, Code: m.Code})
 	}
-	quotes, err := s.liveQuotesFor(ctx, secs)
-	if err != nil || len(quotes) == 0 {
-		return nil
-	}
+	quotes, _ := s.liveQuotesFor(ctx, secs)
 	session := s.mydaySession(ctx, s.now(), s.home.market.Status().Snapshot)
-	out := make([]map[string]any, 0, len(quotes))
+	var out []map[string]any
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
 		item := map[string]any{"kind": m.Kind, "code": m.Code}
@@ -1140,12 +1133,11 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 		if m.Group == mydayGroupHold {
 			mark, reason, daily := s.holdingPrice(ctx, session, m, q, ok)
 			item["quoteNote"] = holdingNotes[reason]
+			item["daily"], item["waiting"] = daily, holdingWaiting(reason)
 			q.Price, q.PreClose, q.Time = mark.Price, mark.PreClose, mark.Time
 			if reason != "" {
 				q.Price, q.PreClose = 0, 0
-				if reason != "missing" {
-					item["close"] = m.Close
-				}
+				item["close"] = m.Close
 			}
 			noTrade = noTrade && reason == "" && !daily
 		} else if !ok || q.Price <= 0 || q.Halted {

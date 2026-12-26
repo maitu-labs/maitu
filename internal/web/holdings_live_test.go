@@ -222,7 +222,9 @@ func TestSimLiveDuringSession(t *testing.T) {
 	}
 	wantNum(t, "value with one missing", resp["value"], value)
 	wantNum(t, "equity with one missing", resp["equity"], view.State.Cash+value)
-	wantNum(t, "dayPnL with one missing", resp["dayPnL"], 300)
+	if resp["waiting"] != float64(1) || resp["dayPnL"] != nil || resp["dayPnLPct"] != nil {
+		t.Fatalf("缺报不汇总：%v", resp)
+	}
 	if etf := liveRowsByCode(resp)["510300"]; etf["quoted"] != false || etf["suspect"] != nil || etf["reason"] != "missing" {
 		t.Fatalf("missing row = %v", etf)
 	}
@@ -250,7 +252,7 @@ func TestSimLiveDuringSession(t *testing.T) {
 	delete(f.quotes, "510300")
 	delete(f.quotes, "600000")
 	resp = f.live(t)
-	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["note"] != "实时报价暂时取不到，金额按收盘口径显示" {
+	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["waiting"] != float64(2) || resp["note"] != "实时报价暂时取不到，金额按收盘口径显示" {
 		t.Fatalf("no quotes = %v", resp)
 	}
 	for _, r := range liveRowsByCode(resp) {
@@ -318,7 +320,9 @@ func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 	if resp["estimated"] != false || resp["phase"] != "closed" || resp["basis"] != "close" || resp["missing"] != float64(1) {
 		t.Fatalf("after close = %v", resp)
 	}
-	wantNum(t, "after close dayPnL", resp["dayPnL"], 300)
+	if resp["waiting"] != float64(1) || resp["dayPnL"] != nil {
+		t.Fatalf("收盘缺报不汇总：%v", resp)
+	}
 	if resp["nextMatchDate"] == "" || resp["nextMatchDate"].(string) <= now.Format(time.DateOnly) {
 		t.Fatalf("nextMatchDate = %v", resp["nextMatchDate"])
 	}

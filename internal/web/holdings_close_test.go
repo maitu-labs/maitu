@@ -146,13 +146,16 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	}
 	same("全部入库", full)
 
-	// 入库后报价取不到也照样有当天的数（昨收由前一根收盘与除权乘数推出）；没有日线的停牌股按收盘价计
+	// 入库后取不到报价，已有日线的按前收与除权乘数估算，缺日线的仍按上个收盘价计
 	clear(f.quotes)
 	offline := f.live(t)
 	if offline["basis"] != "daily" || liveRowsByCode(offline)["600002"]["reason"] != "exrights" {
 		t.Fatalf("no quotes after sync = %v", offline)
 	}
-	wantNum(t, "没有报价时的今日盈亏", offline["dayPnL"], before["dayPnL"].(float64))
+	// 实时源断开后 600001 既没有当日日线也没有明确的停牌标记，不能推断为停牌。
+	if offline["waiting"] != float64(1) || offline["dayPnL"] != nil || offline["dayPnLPct"] != nil {
+		t.Fatalf("缺报不汇总：%v", offline)
+	}
 	wantNum(t, "没有报价时的总资产", offline["equity"], before["equity"].(float64))
 }
 
@@ -193,4 +196,59 @@ func TestSimLiveCloseNoQuotes(t *testing.T) {
 	if resp["basis"] != nil || resp["equity"] != nil || resp["note"] != "今天的收盘报价暂时取不到，金额按上一个收盘价显示" {
 		t.Fatalf("no quotes = %v", resp)
 	}
+}
+
+func TestHoldingClosePushMatchesBothPages(t *testing.T) {
+	f := newHoldingsFixture(t)
+	now := liveClock(recentWeekdays(time.Now(), 3), 16, 0)
+	f.srv.now = func() time.Time { return now }
+	day := now.Format(time.DateOnly)
+	stamp := day + " 15:00:03"
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Date: day, Time: stamp}
+	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Date: day, Time: stamp}
+
+	check := func(want float64, waiting int, daily bool) {
+		t.Helper()
+		md := f.myDay(t)
+		for _, h := range []map[string]any{md["holdings"].(map[string]any), f.live(t)} {
+			if waiting != 0 {
+				if h["dayPnL"] != nil || h["dayPnLPct"] != nil || h["waiting"] != float64(waiting) {
+					t.Errorf("缺 %d 只时合计 = %v，等待 = %v", waiting, h["dayPnL"], h["waiting"])
+				}
+			} else {
+				wantNum(t, "合计", h["dayPnL"], want)
+			}
+		}
+		items := f.srv.mydayQuotes(t.Context())
+		if len(items) != 2 {
+			t.Errorf("实时报价缺失也要推送持仓状态，得到 %v", items)
+			return
+		}
+		n := 0
+		for _, q := range items {
+			row := mydayRowsByCode(md)[q["code"].(string)]
+			if q["waiting"] == true {
+				n++
+			}
+			if q["code"] == "600000" && ((q["daily"] == true) != daily || (row["daily"] == true) != daily) {
+				t.Errorf("日线标志与来源不符：%v / %v", q, row)
+			}
+			if row["price"] != nil && (q["price"] != row["price"] || q["time"] != row["quoteTime"]) {
+				t.Errorf("推送与重取不符：%v / %v", q, row)
+			}
+		}
+		if n != waiting {
+			t.Errorf("推送待报价 %d，预期 %d", n, waiting)
+		}
+	}
+	check(800, 0, false)
+	delete(f.quotes, "510300")
+	check(0, 1, false)
+	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Date: day, Time: stamp}
+	f.syncBars(t, map[string][]ds.StockBar{"600000": todayBar(now, 10.4, 1)})
+	check(700, 0, true)
+	clear(f.quotes)
+	check(0, 1, true)
+	f.syncBars(t, map[string][]ds.StockBar{"510300": todayBar(now, 4.1, 1)})
+	check(700, 0, true)
 }
