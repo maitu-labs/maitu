@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"strconv"
 	"time"
-
-	ds "market-thermometer/internal/datasource"
 )
 
 const pendingScreenerWrite = "screener.pending."
@@ -155,10 +153,7 @@ func (s *Store) ScreenerBacktestVersion(ctx context.Context) (string, error) {
 	if v == "" {
 		return "", ErrMarketChanging
 	}
-	var count int
-	var fetched string
-	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(fetched_at),'') FROM raw_metric WHERE metric=? AND source='csindex'`, string(ds.CNHS300TRClose)).Scan(&count, &fetched)
-	return v + "|" + strconv.Itoa(count) + "|" + fetched, err
+	return v, nil
 }
 
 // MultiFactorDataVersion 的前半段决定旧结论能否继续展示和用于模拟，后半段只决定是否需要后台更新。

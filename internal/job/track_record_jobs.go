@@ -7,6 +7,7 @@ import (
 	"log"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -332,6 +333,12 @@ func PresetBacktestSpec(p screen.Preset, from, to string) (backtest.MultiFactorS
 		TopN: trackScreenerTopN, Weighting: "equal", CostBps: 10, StampDutyBps: 5, Screen: &f}, true
 }
 
+// 旧摘要的版本尾部还带有全收益行数和抓取时间。现在实值变动已推进行情版本。
+func (b *PresetBacktest) matchesDataVersion(version string) bool {
+	v, _, _ := strings.Cut(b.DataVersion, "|")
+	return v == version
+}
+
 // CachedPresetBacktest 读取缓存的预设回测摘要。
 func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string) (*PresetBacktest, error) {
 	raw, err := st.Setting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+presetID)
@@ -353,7 +360,7 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	if err != nil {
 		return nil, err
 	}
-	if out.DataVersion != v {
+	if !out.matchesDataVersion(v) {
 		return &PresetBacktest{}, nil
 	}
 	return &out, out.fillDays(ctx, st, map[[2]string]int{})
@@ -532,7 +539,7 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		var b PresetBacktest
 		if json.Unmarshal([]byte(value), &b) != nil || b.Preset != p.ID {
 			out[p.ID] = &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"摘要损坏，等待重算"}}
-		} else if b.CalendarRevision == rev && b.DataVersion != v {
+		} else if b.CalendarRevision == rev && !b.matchesDataVersion(v) {
 			out[p.ID] = &PresetBacktest{}
 		} else if b.CalendarRevision == rev {
 			if err := b.fillDays(ctx, st, counts); err != nil {

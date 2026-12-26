@@ -185,6 +185,9 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 		if err := markReportChanges(ctx, tx, rows, dateInt(now.In(ds.Shanghai).Format(time.DateOnly))); err != nil {
 			return err
 		}
+		if err := earlierPublication(ctx, tx, funds, true, &minDay); err != nil {
+			return err
+		}
 		// 财务指标：只补东财（source=''）没有的报告期；已是通达信来源的行随文件更新。
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at,source) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at, roe=excluded.roe,

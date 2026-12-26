@@ -30,11 +30,31 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 	day := 0
 	return s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
 		day = -1
+		if err := earlierPublication(ctx, tx, values, false, &day); err != nil {
+			return err
+		}
 		return bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
 			roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
 			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at, source='' WHERE `+fundamentalChange, 9, values, duckBulkChunk, &day)
 	}, nil)
+}
+
+// RETURNING 只能拿到新公告日。公告日后移时，从旧公告日起的截面也会变化。
+func earlierPublication(ctx context.Context, tx *sql.Tx, values [][]any, tdx bool, day *int) error {
+	dates := make([][]any, len(values))
+	for i, v := range values {
+		dates[i] = v[:3]
+	}
+	filter := ""
+	if tdx {
+		filter = " AND f.source='tdx'"
+	}
+	return bulkUpsert(ctx, tx, `WITH incoming(code,period,pub) AS (VALUES `,
+		`) SELECT CAST(REPLACE(COALESCE(NULLIF(f.published_at,''),f.report_date),'-','') AS INTEGER)
+        FROM stock_fundamental f JOIN incoming i ON f.code=i.code AND f.report_date=i.period
+        WHERE COALESCE(NULLIF(f.published_at,''),f.report_date)<COALESCE(NULLIF(i.pub,''),i.period)`+filter,
+		3, dates, duckBulkChunk, day)
 }
 
 // 财报以公布日为准，刷新抓取时间不影响历史。
