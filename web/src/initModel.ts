@@ -89,7 +89,7 @@ export function initScreenerReady(status: InitStatus): boolean {
 
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
-  const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
+  const expected = !phase.estimate ? '' : phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
   const running = status.state === 'running' && phase.state === 'running' && (!status.current || status.current === phase.key)
   const eta = running ? formatDuration(status.etaSec) : ''
   if (phase.key === 'prep' && phase.total && phase.state === 'running') {

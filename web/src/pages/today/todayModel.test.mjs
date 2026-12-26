@@ -252,11 +252,11 @@ test('a paused phase never claims to be running, in compact or full progress', a
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { InitProgress } = await import('./InitProgress.tsx')
-  const status = { state: 'paused', phases: [{ key: 'stocks', label: '日线', state: 'running', done: 43, total: 100 }] }
+  const status = { state: 'paused', etaSec: 1234, phases: [{ key: 'stocks', label: '日线', unlocks: '历史截面', state: 'running', done: 43, total: 100 }] }
   for (const variant of ['compact', 'full']) {
     const html = renderToStaticMarkup(createElement(InitProgress, { status, variant }))
     assert.match(html, /继续/)
-    assert.doesNotMatch(html, /进行中|animate-spin/)
+    assert.doesNotMatch(html, /进行中|animate-spin|预计还需|undefined/)
     assert.match(html, /43/)
   }
 })
