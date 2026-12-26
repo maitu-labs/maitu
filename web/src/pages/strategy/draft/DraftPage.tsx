@@ -1,18 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Sparkles } from 'lucide-react'
 import { api, draftApi, strategyApi } from '../../../api/endpoints'
-import type { CustomSpec, RotationSpec, SimBindingMode, StrategyDraftResp, StrategyIndex } from '../../../api/types'
+import type { CustomSpec, RotationSpec, SimBindingMode, StrategyIndex } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
 import { useToast } from '../../../ui/Feedback'
 import { PageHeader } from '../../../ui/PageHeader'
 import StrategyCheckCard from '../../../ui/StrategyCheckCard'
 import BindStrategyDialog from '../../../ui/BindStrategyDialog'
-import type { DraftCurve } from './DraftChart'
+import { compareDraft, periodText } from './draftComparison'
 import type { DraftReviewRequest } from './DraftReviewModal'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
   baseSaveState, defaultDraftName, draftUnsupported, type DraftUnsupported, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
-  pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
+  pct, pushVersion, specDiff, versionFromEdit, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
 
@@ -40,12 +40,10 @@ export default function DraftPage() {
   const [versions, setVersions] = useState<DraftVersion[]>([])
   const [currentId, setCurrentId] = useState<number | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
-  const [last, setLast] = useState<StrategyDraftResp | null>(null)
   const [genError, setGenError] = useState('')
   // v6.1 P2-1：模型判定这句话转不成规则时的白话和 AI 说明（不建版本、不回测；修改时保留当前版本）。
   const [unsupported, setUnsupported] = useState<DraftUnsupported | null>(null)
   const [editSpec, setEditSpec] = useState<DraftSpec | null>(null)
-  const [curves, setCurves] = useState<Record<number, DraftCurve>>({})
   const [usage, setUsage] = useState<Usage | null>(null)
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [name, setName] = useState('')
@@ -95,16 +93,16 @@ export default function DraftPage() {
   }, [])
 
   /** 回测（现有引擎）→ 成功后体检。 */
-  const evaluate = useCallback(async (v: DraftVersion, dataTo: string | undefined) => {
+  const evaluate = useCallback(async (v: DraftVersion) => {
     patchVersion(v.id, { stage: 'running', error: undefined })
     try {
       if (isRotation(v.spec)) {
         const r = await api.rotationBacktest(v.spec)
-        setCurves((m) => ({ ...m, [v.id]: { dates: r.dates, equity: r.equity, benchEquity: r.benchEquity, split: (v.spec as RotationSpec).split, benchLabel: '基准：标的池等权买入持有' } }))
+        patchVersion(v.id, { curve: { dates: r.dates, equity: r.equity, benchEquity: r.benchEquity, split: (v.spec as RotationSpec).split, benchLabel: '基准：标的池等权买入持有' } })
       } else {
         const spec = v.spec as CustomSpec
         const r = await api.runCustomBacktest(spec)
-        setCurves((m) => ({ ...m, [v.id]: { dates: r.result.dates, equity: r.result.equity, benchEquity: r.result.benchEquity, split: spec.split, benchLabel: `基准：${spec.target.name || spec.target.code} 买入持有` } }))
+        patchVersion(v.id, { curve: { dates: r.result.dates, equity: r.result.equity, benchEquity: r.result.benchEquity, split: spec.split, benchLabel: `基准：${spec.benchmark || [spec.target.name, spec.target.code].filter(Boolean).join(' ')} 买入持有` } })
       }
     } catch (e) {
       patchVersion(v.id, { stage: 'error', error: `回测没有算出来：${errText(e)}` })
@@ -112,7 +110,7 @@ export default function DraftPage() {
     }
     patchVersion(v.id, { stage: 'checking' })
     try {
-      const check = await draftApi.check({ kind: v.kind, spec: v.spec, attempt: v.seq, ...(v.ai ? { origin: { type: 'ai' as const, dataTo } } : {}) })
+      const check = await draftApi.check({ kind: v.kind, spec: v.spec, attempt: v.seq, ...(v.ai ? { origin: { type: 'ai' as const, dataTo: v.dataTo } } : {}) })
       patchVersion(v.id, { stage: 'done', check, ...(check.name ? { name: check.name } : {}) })
     } catch (e) {
       patchVersion(v.id, { stage: 'error', error: `体检没有算出来：${errText(e)}` })
@@ -130,13 +128,12 @@ export default function DraftPage() {
     setUnsupported(null)
     try {
       const resp = await draftApi.draft({ text: t, mode: 'auto', ...(base ? { base: base.spec } : {}) })
-      setLast(resp)
       if (!base) setOriginText(t)
       // v6.1 P2-1：转不成规则——只显示白话、AI 说明和句式示例；新生成时清掉旧草稿，修改时保留当前版本。
       const un = draftUnsupported(resp)
       if (un) {
         setUnsupported(un)
-        if (!base) { setVersions([]); setCurrentId(null); setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
+        if (!base) { setVersions([]); setCurrentId(null); setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
         setBusy(null)
         if (resp.via !== 'rules') loadUsage()
         return
@@ -144,12 +141,11 @@ export default function DraftPage() {
       const v = versionFromDraft(nextId.current++, resp, base, base ? nextSeq(versions) : 1)
       setVersions((list) => (base ? pushVersion(list, v) : [v]))
       setCurrentId(v.id)
-      if (!base) { setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
+      if (!base) { setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
       if (base) setRefine('')
       setBusy(null)
       if (resp.via !== 'rules') loadUsage()
-      // 数据截止日直接用这次的返回，不绕状态（状态要到下一次渲染才更新）。
-      if (resp.complete) await evaluate(v, resp.dataTo)
+      if (resp.complete) await evaluate(v)
     } catch (e) {
       setGenError(errText(e))
       setBusy(null)
@@ -169,7 +165,6 @@ export default function DraftPage() {
       setBaseInfo({ key, name: item.name })
       setVersions([v])
       setCurrentId(v.id)
-      setCurves({})
       setOriginText(item.origin?.text ?? '')
       setName(item.editable ? item.name : `${item.name}（改）`.slice(0, 40))
       setNameTouched(true)
@@ -177,7 +172,7 @@ export default function DraftPage() {
       setSavedKey(st.savedKey)
       setSavedSeq(st.savedSeq)
       setSavedAI(st.savedAI)
-      void evaluate(v, item.origin?.dataTo)
+      void evaluate(v)
     }, (e: unknown) => setBaseInfo({ key, name: key, error: errText(e) }))
   }, [query.base, evaluate])
 
@@ -198,11 +193,11 @@ export default function DraftPage() {
     if (!base) return
     const diff = specDiff(base.spec, spec)
     if (!diff.length) return
-    const v: DraftVersion = { id: nextId.current++, seq: nextSeq(versions), kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model, change: changeText(diff), stage: 'running', name: defaultDraftName(base) }
+    const v = versionFromEdit(nextId.current++, nextSeq(versions), base, spec, diff)
     setVersions((list) => pushVersion(list, v))
     setCurrentId(v.id)
-    void evaluate(v, last?.dataTo)
-  }, [versions, currentId, evaluate, last?.dataTo])
+    void evaluate(v)
+  }, [versions, currentId, evaluate])
   const onEdit = (spec: DraftSpec) => {
     setEditSpec(spec)
     window.clearTimeout(timer.current)
@@ -220,7 +215,7 @@ export default function DraftPage() {
     if (!nm) { toast.error('请先填写策略名称'); return null }
     setSaving(true)
     try {
-      const req = saveRequest(current, nm, originText || text, { generatedAt: last?.generatedAt, dataTo: last?.dataTo }, savedKey, savedAI)
+      const req = saveRequest(current, nm, originText || text, savedKey, savedAI)
       const key = req.method === 'POST' ? (await draftApi.save(req.body)).key : (await draftApi.saveVersion(req.key, req.body), req.key)
       setSavedKey(key)
       setSavedSeq(current.seq)
@@ -246,6 +241,14 @@ export default function DraftPage() {
     setBinding({ key, mode: where })
   }
 
+  const comparison = useMemo(() => current?.stage === 'done' && !editSpec ? compareDraft(current, versions) : null, [current, versions, editSpec])
+  const original = versions.find(v => v.id === current?.baseId)
+  const historyNote = current?.ai ? `生成前历史${current.dataTo ? `截至 ${current.dataTo}` : ''}，上线后才有独立记录。` : ''
+  const selectVersion = (id: number) => {
+    window.clearTimeout(timer.current)
+    setEditSpec(null)
+    setCurrentId(id)
+  }
   const review = () => {
     if (!current?.check?.backtest) return
     const c = conclusionParts(current.check)!
@@ -253,7 +256,11 @@ export default function DraftPage() {
       body: {
         kind: current.kind,
         summary: `${current.summary}\n回测 ${c.range}：年化 ${c.cagr}，基准 ${c.bench}；最大回撤 ${c.maxDD}；交易 ${c.trades}。${current.check.headline ? `体检：${current.check.headline}` : ''}`,
-        metrics: current.check.backtest,
+        metrics: {
+          ...current.check.backtest,
+          ...(comparison && 'periods' in comparison ? { comparison: { ...comparison, version: current.seq, original: current.baseSeq, change: current.change } } : {}),
+        },
+        warnings: [historyNote, comparison && ('reason' in comparison ? `不能比较：${comparison.reason}` : '两版使用同一段历史，反复试参可能过拟合。')].filter(Boolean),
       },
       prompt: '请对这条草稿策略的回测做一次「过拟合挑刺」评审，最后给出最多 3 条修改建议。',
     })
@@ -269,9 +276,8 @@ export default function DraftPage() {
   const resp = current?.resp
   const status = busyText(busy, current, !!editSpec)
   const concl = conclusionParts(current?.check)
-  const curve = current ? curves[current.id] : undefined
-  const doneVersions = versions.filter((v) => v.stage === 'done')
-  const benchCheck = useMemo(() => [...versions].reverse().find((v) => v.check?.backtest)?.check, [versions])
+  const curve = current?.curve
+  const doneVersions = versions.filter((v) => v.stage === 'done' && v.check?.backtest)
   const canSave = !!current && current.stage !== 'incomplete' && !busy && !editSpec && !saving
 
   return (
@@ -384,6 +390,7 @@ export default function DraftPage() {
           {concl && (
             <section className="panel p-3 draft-conclusion" data-ux-block="conclusion" data-evidence="backtest" aria-label="回测结论">
               <span className="draft-evidence">回测 {concl.range}</span>
+              {historyNote && <span className="draft-evidence">{historyNote}</span>}
               <span>年化 <b className="mono">{concl.cagr}</b>（基准 {concl.bench}{concl.excessPP != null && <>，{concl.beat ? '多' : '少'} {concl.excessPP} 个百分点</>}）</span>
               {concl.oos && <span>样本外（{concl.oos.split} 起）<b className="mono">{concl.oos.cagr}</b> / 基准 {concl.oos.bench}</span>}
               <span>最大回撤 <b className="mono">{concl.maxDD}</b>（基准 {concl.benchMaxDD}）</span>
@@ -398,47 +405,62 @@ export default function DraftPage() {
           {current && current.stage !== 'incomplete' && (
             <StrategyCheckCard check={current.check ?? null} loading={current.stage === 'checking'}
               error={current.stage === 'error' && current.error?.startsWith('体检') ? current.error.replace(/^体检没有算出来：/, '') : ''}
-              onRetry={() => void evaluate(current, last?.dataTo)} />
+              onRetry={() => void evaluate(current)} />
           )}
           {doneVersions.length > 0 && (
-            <section className="panel p-3" data-ux-block="draft-versions" aria-label="版本对比">
+            <section className="panel p-3 min-w-0" data-ux-block="draft-versions" aria-label="版本对比">
               <div className="flex flex-wrap items-center gap-2">
                 <strong>版本对比</strong>
-                {usage?.configured && current?.check?.backtest && (
+                {comparison && current && <span className="text-sm">v{current.seq} 从 v{current.baseSeq} 修改</span>}
+                {comparison && original && (
+                  <button type="button" className="btn btn-sm" onClick={() => selectVersion(original.id)}>回到 v{original.seq}</button>
+                )}
+                {usage?.configured && current?.check?.backtest && !editSpec && (
                   <button type="button" className="btn btn-sm inline-flex items-center gap-1 ml-auto" onClick={review}><Sparkles size={13} aria-hidden="true" />AI 挑刺</button>
                 )}
               </div>
-              <table className="table draft-versions">
-                <thead>
-                  <tr><th>版本</th><th>改了什么</th><th data-evidence="backtest">回测年化</th><th>样本外年化</th><th>最大回撤</th><th>交易</th><th>体检</th><th aria-label="操作" /></tr>
-                </thead>
-                <tbody>
-                  {[...doneVersions].reverse().map((v) => {
-                    const cells = versionCells(v)!
-                    return (
-                      <tr key={v.id} data-version={v.id} aria-current={v.id === currentId || undefined}>
-                        <td className="mono">v{v.seq}</td>
-                        <td className="draft-change">{v.change}</td>
-                        <td className="mono" data-evidence="backtest">{cells.cagr}</td>
-                        <td className="mono">{cells.oos}</td>
-                        <td className="mono">{cells.maxDD}</td>
-                        <td className="mono">{cells.trades}</td>
-                        <td><span className={`check-chip check-${v.check?.status ?? 'none'}`}>{cells.check}</span></td>
-                        <td>{v.id !== currentId && <button type="button" className="btn btn-sm" onClick={() => { window.clearTimeout(timer.current); setEditSpec(null); setCurrentId(v.id) }}>回到这一版</button>}</td>
-                      </tr>
-                    )
-                  })}
-                  {benchCheck?.backtest && (
-                    <tr className="draft-bench-row">
-                      <td>基准</td><td>买入持有</td>
-                      <td className="mono">{benchCheck.backtest.benchCagr == null ? '—' : `${(benchCheck.backtest.benchCagr * 100).toFixed(1)}%`}</td>
-                      <td className="mono">{benchCheck.backtest.oosBenchCagr == null ? '—' : `${(benchCheck.backtest.oosBenchCagr * 100).toFixed(1)}%`}</td>
-                      <td className="mono">{(benchCheck.backtest.benchMaxDD * 100).toFixed(1)}%</td>
-                      <td /><td /><td />
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+              {comparison && ('reason' in comparison
+                ? <p className="m-0 text-sm text-[var(--ink-2)]">{comparison.reason}，不能比较。</p>
+                : <div className="draft-delta">
+                    <strong>{comparison.summary}</strong>
+                    <details key={currentId}>
+                      <summary>近 12 个月　{periodText(comparison.periods[0])}</summary>
+                      {comparison.periods.map(p => <div key={p.from}><span>{p.from} 至 {p.to}</span>　{periodText(p)}</div>)}
+                    </details>
+                  </div>)}
+              <div className="overflow-x-auto">
+                <table className="table draft-versions">
+                  <thead>
+                    <tr><th>版本</th><th>改了什么</th><th data-evidence="backtest">回测年化</th><th>样本外年化</th><th>最大回撤</th><th>交易</th><th>体检</th></tr>
+                  </thead>
+                  <tbody>
+                    {[...doneVersions].reverse().map((v) => {
+                      const cells = versionCells(v)!
+                      const bt = v.check!.backtest!
+                      return (
+                        <Fragment key={v.id}>
+                          <tr data-version={v.id} aria-current={v.id === currentId || undefined}>
+                            <td>{v.id === currentId ? `v${v.seq}` : <button type="button" className="btn btn-sm" onClick={() => selectVersion(v.id)}>回到 v{v.seq}</button>}</td>
+                            <td className="draft-change">{v.baseSeq && `从 v${v.baseSeq} · `}{v.change}</td>
+                            <td className="mono" data-evidence="backtest">{cells.cagr}</td>
+                            <td className="mono">{cells.oos}</td>
+                            <td className="mono">{cells.maxDD}</td>
+                            <td className="mono">{cells.trades}</td>
+                            <td><span className={`check-chip check-${v.check?.status ?? 'none'}`}>{cells.check}</span></td>
+                          </tr>
+                          <tr className="draft-bench-row">
+                            <td>基准</td><td className="draft-change">{v.curve?.benchLabel.replace('基准：', '')}</td>
+                            <td className="mono">{pct(bt.benchCagr)}</td>
+                            <td className="mono">{pct(bt.oosBenchCagr)}</td>
+                            <td className="mono">{pct(bt.benchMaxDD)}</td>
+                            <td /><td />
+                          </tr>
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
               {nextSeq(versions) - 1 > 5 && <p className="m-0 text-sm text-[var(--warn)]">试得越多，越容易碰巧好看。现在是第 {nextSeq(versions) - 1} 版。</p>}
             </section>
           )}

@@ -100,7 +100,7 @@ func (s *clsSource) Fetch(ctx context.Context, cursor string) ([]ds.NewsItem, st
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		recordNewsHealth(ctx, u, resp.StatusCode, started, true)
-		return nil, cursor, fmt.Errorf("news source %s: HTTP %d", clsName, resp.StatusCode)
+		return nil, cursor, fmt.Errorf("news source %s: %w", clsName, &ds.HTTPError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")})
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
