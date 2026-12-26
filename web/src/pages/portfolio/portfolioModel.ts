@@ -341,11 +341,11 @@ export function basisTip(basis: LiveBasis | undefined): string {
 
 /**
  * /live 隔多久取一次（毫秒，null 不取）：交易时段 5 秒；收盘后到 15:06 仍 5 秒（收盘竞价的成交价可能晚几秒出来），
- * 之后每分钟一次，等当天日线入库；入库后不再取。盘前、休市日不取。
+ * 之后每分钟一次。daily 只说明已报价的持仓都用了日线，还有持仓待报价就继续取。盘前、休市日不取。
  */
-export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis } | null | undefined): number | null {
+export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis; waiting?: number } | null | undefined): number | null {
   if (ESTIMATED_PHASES.has(phase)) return 5000
-  if (phase !== 'closed' || live?.basis === 'daily') return null
+  if (phase !== 'closed' || (live?.basis === 'daily' && (live.waiting ?? 0) === 0)) return null
   const hm = /T(\d{2}:\d{2})/.exec(live?.asOf ?? '')?.[1] ?? ''
   return hm !== '' && hm < '15:06' ? 5000 : 60_000
 }
