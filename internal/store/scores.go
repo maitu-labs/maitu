@@ -172,6 +172,8 @@ type ParamSet struct {
 
 // SaveParams 保存参数集（按内容哈希去重）；activate=true 时设为唯一生效。
 func (s *Store) SaveParams(ctx context.Context, name string, p engine.Params, activate bool, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	defer s.bumpData()
 	b, err := json.Marshal(p)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"maps"
 	"math"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/sim"
 )
 
 // 多因子回测原来每个决策日各查一次全市场：DuckDB 每次都要把约 85 个交易日 × 全市场的行按证券排序开窗口，
@@ -535,12 +537,103 @@ func (s *Store) MultiFactorStaticVersion(ctx context.Context) (string, error) {
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
+	if err := s.hashIndustries(ctx, h); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12]), nil
+}
+
+func (s *Store) hashIndustries(ctx context.Context, h hash.Hash) error {
 	industries, err := s.AllPrimaryIndustries(ctx)
 	if err != nil {
-		return "", err
+		return err
 	}
 	for _, code := range slices.Sorted(maps.Keys(industries)) {
 		fmt.Fprintf(h, "%s\x00%s\n", code, industries[code].Name)
+	}
+	return nil
+}
+
+// MultiFactorCheckVersions 给体检的历史版本加上选股实际使用的名单。
+// 同一批策略只读一次主行业和风险警示名单，普通改名不改变体检有效性。
+func (s *Store) MultiFactorCheckVersions(ctx context.Context, keys ...string) (map[string]string, error) {
+	versions := make(map[string]string)
+	for _, key := range keys {
+		if strings.HasPrefix(key, StrategyKeyMF) {
+			versions[key] = ""
+		}
+	}
+	if len(versions) == 0 {
+		return versions, nil
+	}
+	base, err := s.MultiFactorDataVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	history, latest, _ := strings.Cut(base, "/")
+	for key := range versions {
+		versions[key] = base
+	}
+	items, err := s.MultiFactorStrategies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var st, industry string
+	for _, item := range items {
+		key := StrategyKeyMF + strconv.FormatInt(item.ID, 10)
+		if _, ok := versions[key]; !ok {
+			continue
+		}
+		v := ""
+		if item.Spec.ExcludeST {
+			if st == "" {
+				st, err = s.stVersion(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+			v += "+st:" + st
+		}
+		if item.Spec.MaxPerIndustry > 0 && item.Spec.MaxPerIndustry < item.Spec.TopN {
+			if industry == "" {
+				industry, err = s.industryVersion(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+			v += "+industry:" + industry
+		}
+		if v != "" {
+			versions[key] = history + "~" + v + "/" + latest
+		}
+	}
+	return versions, nil
+}
+
+func (s *Store) stVersion(ctx context.Context) (string, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT l.code,n.name FROM stock_list l JOIN security_name n ON n.code=l.code
+		WHERE l.kind='stock' ORDER BY l.code`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var code, name string
+		if err := rows.Scan(&code, &name); err != nil {
+			return "", err
+		}
+		if sim.IsSTName(name) {
+			fmt.Fprintln(h, code)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12]), rows.Err()
+}
+
+func (s *Store) industryVersion(ctx context.Context) (string, error) {
+	h := sha256.New()
+	if err := s.hashIndustries(ctx, h); err != nil {
+		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)[:12]), nil
 }

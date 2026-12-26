@@ -142,6 +142,8 @@ func (s *Store) SaveCustomStrategy(ctx context.Context, it CustomStrategyItem, n
 
 // SaveCustomStrategyNote 同 SaveCustomStrategy，note 写进新版本的备注。
 func (s *Store) SaveCustomStrategyNote(ctx context.Context, it CustomStrategyItem, note string, now time.Time) (int64, error) {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	b, err := json.Marshal(it.Spec)
 	if err != nil {
 		return 0, err

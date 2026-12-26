@@ -257,6 +257,12 @@ func (s *Store) InsertSimOrders(ctx context.Context, accountID int64, orders []s
 	return ids, nil
 }
 
+// LockStrategyEdit 只在落库和提交前复核时持有。需要两把锁时先取模拟委托锁，策略计算不占编辑锁。
+func (s *Store) LockStrategyEdit() func() {
+	s.strategyEditMu.Lock()
+	return s.strategyEditMu.Unlock
+}
+
 func (s *Store) LockSimOrders() func() {
 	s.simOrdersMu.Lock()
 	return s.simOrdersMu.Unlock
