@@ -562,7 +562,6 @@ export function AlertsTab() {
     void api.calendarReminders().then(result => { if (active) setCalendar(result.recent ?? []) }, () => {})
     return () => { active = false }
   }, [feed.calendar])
-  const latest = calendar[0]
   const [editor, setEditor] = useState<EditorRequest | null>(null)
   const [version, setVersion] = useState(0)
   useEffect(() => {
@@ -571,11 +570,13 @@ export function AlertsTab() {
   }, [])
   const closeEditor = useCallback(() => { setEditor(null); setVersion((value) => value + 1) }, [])
   return <div className="grid gap-3 p-3" data-ux-block="alerts-tab">
-    {latest && <a className="panel grid gap-1 p-3 text-xs" href="#/news?tab=calendar">
-      <strong>日历提醒 · {latest.at.slice(5, 16).replace('T', ' ')}</strong>
-      {latest.lines.slice(0, 4).map((line, index) => <span key={index}>{line}</span>)}
-      {latest.lines.length > 4 && <span>查看全部 {latest.lines.length} 项</span>}
-    </a>}
+    {calendar.length > 0 && <section className="panel grid gap-2 p-3 text-xs" aria-label="日历提醒">
+      <div className="flex justify-between"><strong>日历提醒</strong><a href="#/news?tab=calendar">打开日历</a></div>
+      {calendar.map((batch, index) => <details key={batch.at} open={index === 0}>
+        <summary className="cursor-pointer">{batch.at.slice(5, 16).replace('T', ' ')} · {batch.lines.length} 项</summary>
+        {batch.lines.map((line, i) => <div className="mt-1 break-words" key={i}>{line}</div>)}
+      </details>)}
+    </section>}
     <AlertManager key={version} compact onOpenEditor={setEditor} onClose={() => {}} recent={feed.recent} watchStatuses={Object.values(feed.watchStatuses)} />
     {editor && <ErrorBoundary resetKey="alert-dialog" onClose={closeEditor}>
       <AlertDialog onClose={closeEditor} startWithForm={!editor.section} editRule={editor.edit} initialSection={editor.section} recent={feed.recent} />
