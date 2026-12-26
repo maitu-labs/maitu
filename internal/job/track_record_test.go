@@ -719,3 +719,71 @@ func TestUnusualSignalSeenOnlyAfterWrite(t *testing.T) {
 		t.Fatal("重启后数据库已有的记录也应在内存去重")
 	}
 }
+
+func TestCorrectedTrackOutcomes(t *testing.T) {
+	st, ctx := openTrackStore(t), t.Context()
+	now := shAt("2024-01-08", "18:00")
+	days := []string{"2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"}
+	var pts []ds.Point
+	var bars []ds.StockBar
+	for i, day := range days {
+		pts = append(pts, ds.Point{Date: day, Value: 100})
+		bars = append(bars, ds.StockBar{Date: day, Close: 10 + float64(i)/10, Mult: 1})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	bench := func() {
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", pts, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bench()
+	if err := st.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{"600000": bars, "600001": bars}); err != nil {
+		t.Fatal(err)
+	}
+	for i, code := range []string{"600000", "600001", "600000"} {
+		day := days[i/2*2]
+		payload, _ := json.Marshal(map[string][]string{"codes": {code}})
+		if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: code + day, EmittedAt: shAt(day, "10:00"), TradeDate: day, DedupKey: code + day, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(n int, want float64) {
+		t.Helper()
+		if got, err := EvaluateTrackRecord(ctx, st, nil, now); err != nil || got != n {
+			t.Errorf("应仅重算 %d 条，实际 %d %v", n, got, err)
+		}
+		stats, err := st.SignalStats(ctx, store.SignalScreener, "600000"+days[0], "", 1)
+		if err != nil || stats.Count != 1 || stats.AvgExcess == nil || !near(*stats.AvgExcess, want) {
+			t.Errorf("超额应为 %.4f，实际 %+v %v", want, stats, err)
+		}
+	}
+	check(3, .01)
+	now = now.AddDate(2, 0, 0) // 超过普通追算期
+	todo, _, err := st.PendingMultipliers(ctx)
+	if err != nil || len(todo) != 2 {
+		t.Fatal(todo, err)
+	}
+	bars[1].Mult = 1.02
+	if n, _, err := st.ApplyMultipliers(ctx, todo[0], bars); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	check(1, .0302)
+	pts[1].Value = 105
+	bench()
+	check(2, -.0198)
+	bench()
+	check(0, -.0198)
+	// 普通日线重放也可能带回修订后的乘数。入场日乘数不影响相对收益。
+	bars[0].Mult = 1.1
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": bars}); err != nil {
+		t.Fatal(err)
+	}
+	check(0, -.0198)
+	bars[1].Mult = 1
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": bars}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, -.04)
+}

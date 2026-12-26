@@ -84,8 +84,9 @@ type SignalRecord struct {
 
 // SignalOutcome 是一条信号在某个前瞻期（交易日数）的表现。收益为小数。
 type SignalOutcome struct {
-	MissingTotalReturn bool // 缺少中证全收益实值，保留待重算标记，不参与汇总
-	EqualEstimate      bool // 缺少原始目标权重的策略按等权估算
+	MarketCodes        []string // 评估实际用到的证券，含行业抽样与组合对照。旧记录从信号本身取。
+	MissingTotalReturn bool     // 缺少中证全收益实值，保留待重算标记，不参与汇总
+	EqualEstimate      bool     // 缺少原始目标权重的策略按等权估算
 	SignalID           int64
 	Horizon            int
 	EntryDate          string
@@ -104,7 +105,10 @@ func (s *Store) migrateSignalLog() error {
 	if err := s.addColumnIfMissing("signal_outcome", "equal_estimate", "INTEGER"); err != nil {
 		return err
 	}
-	return s.addColumnIfMissing("signal_outcome", "tr_ready", "INTEGER")
+	if err := s.addColumnIfMissing("signal_outcome", "tr_ready", "INTEGER"); err != nil {
+		return err
+	}
+	return s.addColumnIfMissing("signal_outcome", "market_codes", "TEXT")
 }
 
 var errSignalInvalid = errors.New("signal_log: kind、subject、trade_date、dedup_key 不能为空")
@@ -143,7 +147,8 @@ func (s *Store) AppendSignal(ctx context.Context, rec SignalRecord) (id int64, i
 }
 
 // tr_ready 为空是旧结果，0 表示缺中证全收益，1 表示新口径。只对选股与多因子要求全收益。
-const currentOutcome = `((COALESCE(o.tr_ready,0)=1 OR (s.kind!='screener' AND (s.kind!='strategy' OR COALESCE(json_extract(s.payload,'$.kind'),'')!='multifactor'))) AND (s.kind!='strategy' OR o.equal_estimate IS NOT NULL OR COALESCE(json_extract(s.payload,'$.kind'),'') NOT IN ('rotation','multifactor')))`
+// market_codes 为空串表示行情订正后待重算，NULL 为未留存证券名单的旧记录。
+const currentOutcome = `(o.market_codes IS NOT '' AND (COALESCE(o.tr_ready,0)=1 OR (s.kind!='screener' AND (s.kind!='strategy' OR COALESCE(json_extract(s.payload,'$.kind'),'')!='multifactor'))) AND (s.kind!='strategy' OR o.equal_estimate IS NOT NULL OR COALESCE(json_extract(s.payload,'$.kind'),'') NOT IN ('rotation','multifactor')))`
 
 const signalActive = `NOT EXISTS (SELECT 1 FROM signal_log c WHERE c.supersedes = s.id)`
 
@@ -163,14 +168,14 @@ func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
 const signalColumns = `s.id,s.kind,s.subject,s.emitted_at,s.trade_date,s.params_version,s.source,s.dedup_key,s.supersedes,s.payload`
 
 // PendingSignals 返回 emitted_at ≥ since、id > afterID 的上线信号中还缺少某些前瞻期结果的记录（按 id 升序，最多 limit 条；
-// 被修正替代的旧记录不再评估，未升级口径的选股或策略结果不受起始时间限制）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
+// 被修正替代的旧记录不再评估，待重算的旧结果不受起始时间限制）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
 func (s *Store) PendingSignals(ctx context.Context, horizons int, since time.Time, afterID int64, limit int) ([]SignalRecord, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
 	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
-		WHERE s.source=? AND (s.emitted_at>=? OR (s.kind IN ('strategy','screener') AND EXISTS
-          (SELECT 1 FROM signal_outcome o WHERE o.signal_id=s.id AND NOT `+currentOutcome+`))) AND s.id>? AND `+signalActive+`
+		WHERE s.source=? AND (s.emitted_at>=? OR EXISTS
+          (SELECT 1 FROM signal_outcome o WHERE o.signal_id=s.id AND NOT `+currentOutcome+`)) AND s.id>? AND `+signalActive+`
 		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id AND `+currentOutcome+`) < ?
 		ORDER BY s.id LIMIT ?`, SignalSourceLive, ts(since), afterID, horizons, limit)
 	if err != nil {
@@ -237,8 +242,42 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
+// 按代码记录真正订正的乘数日期，空代码表示中证全收益。与版本一起发布，重启也能恢复。
+type outcomeChanges map[string][]string
+
+func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, raw string) error {
+	if raw == "rebuild" {
+		_, err := tx.ExecContext(ctx, "UPDATE signal_outcome SET market_codes=''")
+		return err
+	}
+	var changes outcomeChanges
+	if err := json.Unmarshal([]byte(raw), &changes); err != nil {
+		return err
+	}
+	for code, dates := range changes {
+		days, _ := json.Marshal(dates)
+		// 全收益只在首尾两天取值。乘数改变从当天起的复权价，入场当天的乘数在比值中约掉。
+		const mark = `UPDATE signal_outcome AS o SET market_codes='' FROM signal_log AS s
+			WHERE o.signal_id=s.id AND o.market_codes IS NOT '' AND `
+		if code == "" {
+			if _, err := tx.ExecContext(ctx, mark+`(s.kind='screener' OR (s.kind='strategy' AND json_extract(s.payload,'$.kind')='multifactor'))
+				AND (o.entry_date IN (SELECT value FROM json_each(?1)) OR o.exit_date IN (SELECT value FROM json_each(?1)))`, string(days)); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, mark+`EXISTS (SELECT 1 FROM json_each(?1) WHERE value>o.entry_date AND value<=o.exit_date)
+			AND ((o.market_codes IS NULL AND s.subject=?2) OR EXISTS (
+				SELECT 1 FROM json_tree(COALESCE(NULLIF(o.market_codes,''),s.payload)) j WHERE j.atom=?2
+				AND (o.market_codes IS NOT NULL OR j.path IN ('$.codes','$.pool') OR (j.path LIKE '$.targets[%]' AND lower(j.key)='code'))))`, string(days), code); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SaveSignalOutcomes 写入（或按重算结果覆盖）前瞻表现。
-func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, now time.Time) error {
+func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, now time.Time, version ...string) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -247,15 +286,29 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at,equal_estimate,tr_ready)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
-		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at, equal_estimate=excluded.equal_estimate,tr_ready=excluded.tr_ready`)
+	// 在写入事务内核对取数前的版本，不能让更正前算出的收益覆盖待重算状态。
+	if len(version) > 0 {
+		current, err := s.readScreenerVersion(ctx, tx, screenerDataVersionKey)
+		if err != nil {
+			return err
+		}
+		if current == "" || current != version[0] {
+			return ErrMarketChanging
+		}
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at,equal_estimate,tr_ready,market_codes)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
+		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at, equal_estimate=excluded.equal_estimate,tr_ready=excluded.tr_ready,market_codes=excluded.market_codes`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, o := range items {
-		var excess, hit any
+		var excess, hit, codes any
+		if o.MarketCodes != nil {
+			b, _ := json.Marshal(o.MarketCodes)
+			codes = string(b)
+		}
 		if o.Excess != nil {
 			excess = nf(*o.Excess)
 		}
@@ -265,7 +318,7 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 				hit = 1
 			}
 		}
-		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now), o.EqualEstimate, !o.MissingTotalReturn); err != nil {
+		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now), o.EqualEstimate, !o.MissingTotalReturn, codes); err != nil {
 			return err
 		}
 	}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,7 +33,7 @@ func (s *Store) recoverScreenerWrite(ctx context.Context) error {
 }
 
 // 登记按可能受影响的最早日期，提交后按实际变化日期推进。负数表示不影响选股。
-func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.Tx) error, after func() error) error {
+func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.Tx) error, after func() error, changes ...outcomeChanges) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	tx, err := s.duck.BeginTx(ctx, nil)
@@ -64,8 +66,17 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 		return abort(err)
 	}
 	// 混合批次里的旧数据可能全都没变。提交前缩小登记，重启恢复时也按实际变化处理。
-	if first != *day {
-		if err := s.SetSetting(ctx, key, strconv.Itoa(*day)); err != nil {
+	// 日期放在开头，旧登记和 CAST(value AS INTEGER) 仍可用。更正范围必须在行情提交前持久化。
+	value := strconv.Itoa(*day)
+	if len(changes) > 0 && len(changes[0]) > 0 {
+		raw, err := json.Marshal(changes[0])
+		if err != nil {
+			return abort(err)
+		}
+		value += "|" + string(raw)
+	}
+	if first != *day || strings.Contains(value, "|") {
+		if err := s.SetSetting(ctx, key, value); err != nil {
 			return abort(err)
 		}
 	}
@@ -105,8 +116,32 @@ func (s *Store) publishScreenerVersion(ctx context.Context, minDay int, prefix s
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := changedDays(ctx, tx, &minDay, "DELETE FROM meta WHERE key GLOB ? RETURNING CAST(value AS INTEGER)", prefix+"*"); err != nil {
+	rows, err := tx.QueryContext(ctx, "DELETE FROM meta WHERE key GLOB ? RETURNING value", prefix+"*")
+	if err != nil {
 		return err
+	}
+	defer rows.Close()
+	var corrections []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return err
+		}
+		date, raw, ok := strings.Cut(value, "|")
+		if d, _ := strconv.Atoi(date); d >= 0 && (minDay < 0 || d < minDay) {
+			minDay = d
+		}
+		if ok {
+			corrections = append(corrections, raw)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, raw := range corrections {
+		if err := invalidateSignalOutcomes(ctx, tx, raw); err != nil {
+			return err
+		}
 	}
 	if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
 		return err
@@ -149,8 +184,12 @@ func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 
 // 版本和登记用同一条查询读取。空版本只允许直算，不能读写缓存。
 func (s *Store) screenerVersion(ctx context.Context, key string) (string, error) {
+	return s.readScreenerVersion(ctx, s.readDB, key)
+}
+
+func (s *Store) readScreenerVersion(ctx context.Context, db execQuerier, key string) (string, error) {
 	var v string
-	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
 		WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key GLOB ?)`, key, pendingScreenerWrite+"*").Scan(&v)
 	if err == sql.ErrNoRows || s.AnalyticsVersionLost() {
 		return "", nil

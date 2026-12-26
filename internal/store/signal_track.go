@@ -42,8 +42,8 @@ const outcomeStats = `COUNT(o.signal_id) FILTER (WHERE ` + currentOutcome + `),
  AVG(o.hit) FILTER (WHERE ` + currentOutcome + `), COUNT(o.hit) FILTER (WHERE ` + currentOutcome + `),
  COUNT(o.hit) FILTER (WHERE o.hit=1 AND ` + currentOutcome + `),
  AVG(o.max_dd) FILTER (WHERE ` + currentOutcome + `), COUNT(*) FILTER (WHERE o.equal_estimate=1 AND ` + currentOutcome + `),
- COUNT(o.signal_id) FILTER (WHERE o.tr_ready IS NULL AND NOT ` + currentOutcome + `),
- COUNT(o.signal_id) FILTER (WHERE o.tr_ready=0)`
+ COUNT(o.signal_id) FILTER (WHERE (o.market_codes='' OR o.tr_ready IS NULL) AND NOT ` + currentOutcome + `),
+ COUNT(o.signal_id) FILTER (WHERE o.tr_ready=0 AND o.market_codes IS NOT '')`
 
 // SignalStatsFiltered 与 SignalStats 同口径（只统计 source=live、未被修正替代的记录），另按 filter 过滤 payload。
 func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version string, horizon int, filter SignalFilter) (SignalStats, error) {

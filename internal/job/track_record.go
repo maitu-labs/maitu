@@ -474,6 +474,7 @@ func evaluateSignal(rec store.SignalRecord, spec trackSpec, in trackInput, horiz
 		}
 		if o, ok := evaluateHorizon(spec, in, e, e+h); ok {
 			o.SignalID, o.Horizon = rec.ID, h
+			o.MarketCodes = slices.Concat(spec.codes, spec.benchCodes)
 			out = append(out, o)
 		}
 	}
@@ -733,6 +734,10 @@ func evaluateBatch(ctx context.Context, st *store.Store, hub *ds.Hub, pending []
 	if len(recs) == 0 {
 		return 0, nil
 	}
+	version, err := st.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		return 0, err
+	}
 	in, err := loadTrackInput(ctx, st, hub, minDate, earliest)
 	if err != nil {
 		return 0, err
@@ -751,7 +756,10 @@ func evaluateBatch(ctx context.Context, st *store.Store, hub *ds.Hub, pending []
 	for i, rec := range recs {
 		outcomes = append(outcomes, evaluateSignal(rec, specs[i], in, TrackHorizons, done[rec.ID])...)
 	}
-	return len(outcomes), st.SaveSignalOutcomes(ctx, outcomes, now)
+	if err := st.SaveSignalOutcomes(ctx, outcomes, now, version); err != nil {
+		return 0, err
+	}
+	return len(outcomes), nil
 }
 
 // loadTrackInput 读取沪深300 日历与收盘，以及待评估信号涉及的个股复权行情（从最早信号前 60 天起，覆盖停牌前的最后价格）。

@@ -386,9 +386,11 @@ func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source stri
 		}
 	}
 
+	var changes outcomeChanges
 	day := -1
 	if metric == ds.CNHS300TRClose && source == "csindex" {
 		day = 0
+		changes = outcomeChanges{}
 	}
 	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
 		if day == 0 {
@@ -416,6 +418,7 @@ func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source stri
 				return err
 			}
 			for date := range pos {
+				changes[""] = append(changes[""], date)
 				if d := dateInt(date); day < 0 || d < day {
 					day = d
 				}
@@ -433,7 +436,7 @@ func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source stri
 		}
 		return bulkUpsert(ctx, tx, `INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at) VALUES `,
 			` ON CONFLICT(metric,trade_date,source) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at`, 5, rows, 500)
-	}, nil)
+	}, nil, changes)
 	if err != nil {
 		return 0, err
 	}
