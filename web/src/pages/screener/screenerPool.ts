@@ -23,3 +23,11 @@ export function currentResult<T extends { filters: object }>(result: T | null, f
 export function priceDigits(kind: 'stock' | 'fund'): number {
   return kind === 'fund' ? 3 : 2
 }
+
+/**
+ * 结果标题里“命中多少只”那一段。新装预备期间条件用到了还没有的数据（lacking 非空）时不出名单，
+ * 这时不写“命中 0 只”（会被读成没有符合条件的），改写还差什么。
+ */
+export function screenerHitText(total: number, lacking?: string): string {
+  return lacking ? '：还差完整的历史日线，暂时不出名单' : ` 命中 ${total.toLocaleString()} 只`
+}

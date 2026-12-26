@@ -149,7 +149,9 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       crosshair: { mode: CrosshairMode.Magnet, horzLine: { labelVisible: false } },
       leftPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
       rightPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
-      timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },
+      timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true,
+        // 图表库默认每个分钟槽至少 0.5 像素：五日 1200 个槽要 600 像素，手机上放不下，会只剩最近两天。放开后窄屏整段压缩显示。
+        minBarSpacing: 0.05 },
       handleScroll: false,
       handleScale: false,
       // 十字线时间标签：分时只写“09:31”，五日写“12-18 09:31”（库默认的“21 12月 '26 09:31”太长，会盖住旁边的刻度）。

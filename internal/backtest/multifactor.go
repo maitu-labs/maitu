@@ -574,8 +574,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			return MultiFactorResult{}, errors.New("当前数据源不支持选股筛选条件")
 		}
 	}
-	// 内置选股方案不读因子截面，不用备
-	if planner, ok := data.(MultiFactorPlanner); ok && spec.PresetID == "" {
+	if planner, ok := data.(MultiFactorPlanner); ok {
 		planned := make([]string, len(decisions))
 		for k, i := range decisions {
 			planned[k] = days[i]

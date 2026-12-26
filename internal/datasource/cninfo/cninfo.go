@@ -208,7 +208,7 @@ func (c *Client) query(ctx context.Context, stock string, pageSize int) ([]Annou
 	if err != nil || resp.StatusCode != http.StatusOK {
 		ds.RecordSourceHealth(c.QueryURL, resp.StatusCode, time.Since(started), true)
 		if err == nil {
-			err = &ds.HTTPError{Status: resp.StatusCode}
+			err = &ds.HTTPError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 		}
 		return nil, fmt.Errorf("cninfo: %w", err)
 	}

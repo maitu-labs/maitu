@@ -110,6 +110,23 @@ func TestRadarPriceFallbackAndPersistence(t *testing.T) {
 	}
 }
 
+// 刚重启时先给本地缓存：响应要带上应到的交易日（跳过周末），页面才知道哪几行是旧的、在点位旁写日期。
+func TestRadarReportsExpectedSession(t *testing.T) {
+	_, st := newTestServerStore(t)
+	now := time.Date(2026, 12, 26, 0, 36, 0, 0, ds.Shanghai) // 周六
+	s := &Server{store: st, now: func() time.Time { return now }}
+	old := missingRadar(now, "fixture")
+	old.Items[0].Error, old.Items[0].Close, old.Items[0].Date = "", 100, "2026-12-22"
+	s.radarState.snapshot, s.radarState.expires = &old, now.Add(100*time.Hour)
+	if resp := requestRadar(t, s, nil, nil, false); resp.Expected != "2026-12-25" || resp.Items[0].Date != "2026-12-22" {
+		t.Fatalf("expected %q item %+v", resp.Expected, resp.Items[0])
+	}
+	now = time.Date(2026, 12, 28, 16, 0, 0, 0, ds.Shanghai) // 快照没换，但又收了一天
+	if resp := requestRadar(t, s, nil, nil, false); resp.Expected != "2026-12-28" {
+		t.Fatalf("应按请求时刻算：%q", resp.Expected)
+	}
+}
+
 func TestRadarDoesNotCacheEmptySnapshot(t *testing.T) {
 	_, st := newTestServerStore(t)
 	s := &Server{store: st, now: time.Now}

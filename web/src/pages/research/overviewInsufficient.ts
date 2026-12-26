@@ -35,6 +35,16 @@ export function splitRadarRows(items: readonly RadarRow[]): { ready: RadarRow[];
   return { ready, missing }
 }
 
+/**
+ * 点位旁要写的日期：这一行比应到的交易日旧（重启后先读到本地缓存、中证官网还没更新）时写“12-22”，最新的不写。
+ * 没有应到日期时和表里最新的一行比。
+ */
+export function radarLagDate(row: RadarRow, items: readonly RadarRow[], expected?: string): string {
+  if (!row.date) return ''
+  const newest = expected || items.reduce((max, item) => (!item.error && item.date > max ? item.date : max), '')
+  return row.date < newest ? row.date.slice(5) : ''
+}
+
 /** “另有 N 个指数暂无估值数据：A、B（原因：…）”。原因取第一条非空 error，去重后最多列 2 条。 */
 export function radarMissingSentence(missing: readonly RadarRow[]): string {
   if (missing.length === 0) return ''

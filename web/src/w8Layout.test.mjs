@@ -44,7 +44,7 @@ test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，
     assert.match(s, /<BacktestWorkbench workbench="(thermo|custom|rotation|multifactor|lab|combo)"/, file)
     assert.doesNotMatch(s, /type="date"/, `${file} 还有浏览器原生日期框`)
   }
-  // v6-W7：参数网格和母组合只在策略库的“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
+  // v6-W7：参数网格和母组合只在“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
   const tools = src('./pages/strategy/edit/ToolsPage.tsx')
   assert.match(tools, /const TemperatureLab = lazy\(\(\) => import\('\.\.\/backtest\/TemperatureLab'\)\)/)
   assert.match(tools, /const ComboWorkbench = lazy\(\(\) => import\('\.\.\/backtest\/ComboWorkbench'\)\)/)

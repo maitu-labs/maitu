@@ -49,6 +49,7 @@ test('jobLogLine：成功的 HTTP 状态不当作错误', () => {
 
 test('L14 16: the first backfill shows one overall percentage that does not go backwards', () => {
   assert.equal(jobProgress({ kind: 'init-stocks', done: 662, total: 7862 }), '8%')
+  assert.equal(jobProgress({ kind: 'init-prep', done: 2600, total: 5200 }), '50%')
   assert.equal(jobProgress({ kind: 'init-stocks', done: 7861, total: 7862 }), '99%', 'not 100% before it is done')
   assert.equal(jobProgress({ kind: 'init-valuation', done: 5, total: 90 }), '', 'recounts every slice')
   assert.equal(jobProgress({ kind: 'crosscheck', done: 5, total: 90 }), '5/90')

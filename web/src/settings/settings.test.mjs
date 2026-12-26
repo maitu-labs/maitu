@@ -169,7 +169,7 @@ test('audit: S14 changes read as plain Chinese sentences', () => {
   assert.equal(auditSentence(patchEntry({ news: { notify: { thresholds: { industry: 2 } } } })), '你把「行业」资讯的弹出阈值改为“≥重要”')
   const sources = NEWS_SOURCE_CHOICES.filter((s) => s.defaultOn && s.key !== 'sina_724').map((s) => s.key)
   const text = auditSentence(patchEntry({ news: { sources } }))
-  assert.match(text, /^你调整了资讯源：现在打开 9 个，关闭的有 /)
+  assert.match(text, /^你调整了资讯源：现在打开 8 个，关闭的有 /)
   assert.match(text, /新浪 7×24/)
   assert.equal(auditSentence(patchEntry({ news: { notify: { quietStart: '23:00', quietEnd: '07:00' } } })), '你把免打扰时段改为 23:00–07:00')
   assert.equal(auditSentence(patchEntry({ news: { notify: { quietStart: '', quietEnd: '' } } })), '你取消了免打扰时段')
@@ -302,4 +302,11 @@ test('v5 W11：通知设置的每一行（含 7 个分类阈值行）都是“�
 test('模拟盘缺价暂停记录展示账户与原因', () => {
   const text = auditPhrase({ action: 'pm.execution_paused', target: '7', detail: { reason: '持仓缺价，无法计算账户权益' } })
   assert.match(text, /账户 7.*持仓缺价/)
+})
+
+test('CoinDesk explains the access challenge and stays selectable', () => {
+  const source = NEWS_SOURCE_CHOICES.find((s) => s.key === 'coindesk_rss')
+  assert.equal(source.defaultOn, false)
+  assert.match(source.desc, /验证/)
+  assert.ok(toggleNewsSource(null, source.key, true).includes(source.key))
 })
