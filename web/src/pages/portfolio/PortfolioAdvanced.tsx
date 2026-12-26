@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { api, type FrontierPoint, type PortfolioAdvanced as AdvancedData, type PortfolioAllocation, type PortfolioStress } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
 import { useChartTheme } from '../../hooks/useChartTheme'
+import { portfolioBenchmark } from './portfolioView'
 import { ErrorState } from '../../ui/StateViews'
 
 export const METHOD_NAMES: Record<string, string> = { inverse_vol: '逆波动率', risk_parity: '风险平价', min_variance: '最小方差', max_sharpe: '最大夏普' }
@@ -100,7 +101,7 @@ export default function PortfolioAdvanced({ id, onTrial }: { id: number; onTrial
 
     {data && <section className="panel min-w-0 overflow-hidden" aria-label="历史压力情景">
       <div className="panel-head border-b border-[var(--line)]"><strong>历史压力情景</strong><span className="muted text-xs">窗口起点按目标权重买入；修复日数自最大回撤低点起计。</span></div>
-      <div className="table-scroll"><table className="table static"><thead><tr><th>情景与有效区间</th><th>当前组合</th><th>等权组合</th><th>沪深300</th></tr></thead><tbody>
+      <div className="table-scroll"><table className="table static"><thead><tr><th>情景与有效区间</th><th>当前组合</th><th>等权组合</th><th>{portfolioBenchmark}</th></tr></thead><tbody>
         {data.stress.map(item => <tr key={item.name}>
           <th scope="row"><div>{item.name}</div><div className="muted whitespace-nowrap text-xs tabular-nums">{item.dataFrom || item.from || '—'} 至 {item.dataTo || item.to || '—'}</div></th>
           <StressCell stats={item.portfolio} /><StressCell stats={item.equal} /><StressCell stats={item.benchmark} />

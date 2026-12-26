@@ -118,7 +118,7 @@ func TestDCAWaitsForTradableDay(t *testing.T) {
 		t.Errorf("pending: %+v", out.DCA)
 	}
 	in.Calendar = d
-	if out := Analyze(in); out.DCA == nil || out.DCA.FinalValue != 305 || out.DCA.Invested != 300 || out.DCA.BenchValue != 300 {
+	if out := Analyze(in); out.DCA == nil || out.DCA.FinalValue != 305 || out.DCA.Invested != 300 || out.DCA.BenchValue == nil || *out.DCA.BenchValue != 300 {
 		t.Errorf("two deposits: %+v", out.DCA)
 	}
 }
