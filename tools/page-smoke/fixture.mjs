@@ -61,7 +61,10 @@ const open = Date.parse('2026-12-18T14:30:00Z')
 const bars = Array.from({ length: 30 }, (_, i) => ({ t: open + i * 60000, o: 50, h: 52, l: 49, c: 51, v: 100 }))
 const responses = {
   '/api/securities/stock/600519/quote': quote,
-  '/api/securities/stock/600519/minute': { ...stock, synthetic: true, points: [{ i: 0, t: +now / 1000 - 30540, label: '09:31', price: 20, avg: 20, vol: 100 }] },
+  '/api/securities/stock/600519/minute': { ...stock, synthetic: true, points: [
+    { i: 0, t: +now / 1000 - 30540, label: '09:31', price: 20, avg: 20, vol: 100 },
+    { i: 1, t: +now / 1000 - 30480, label: '09:32', price: 20.2, avg: 20.13, vol: 200 },
+  ] },
   '/api/securities/stock/600519/ticks': { ...stock, available: true, ticks: [] },
   '/api/news/quotes': { '600519': quote },
   '/api/crypto/symbols': { venue: 'binance', total: 0, symbolsAt: +now, tickersAt: +now, stale: false, items: [] },
