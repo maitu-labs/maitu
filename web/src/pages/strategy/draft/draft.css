@@ -43,3 +43,10 @@
 .draft-chips-compact .mt-chip { flex: none; }
 .draft-chips-label { flex: none; font-size: 0.8125rem; color: var(--ink-2); }
 .draft-manual > summary { color: var(--ink-2); }
+.draft-delta { font-size: 0.875rem; line-height: 1.9; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.draft-delta summary { cursor: pointer; }
+.draft-delta details div { color: var(--ink-2); }
+@media (max-width: 639px) {
+  .draft-delta { font-size: 0.75rem; }
+  .draft-delta details div span { display: block; }
+}
