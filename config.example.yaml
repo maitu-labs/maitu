@@ -93,7 +93,7 @@ crypto:
 # 资讯采集。可选来源还有 jin10（金十）、cninfo_notice（巨潮公告）、tdx_unusual（盘中异动），默认不开。
 news:
   enabled: true
-  sources: [eastmoney_101, eastmoney_102, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss, cls_telegraph]
+  sources: [eastmoney_101, eastmoney_102, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, cointelegraph_rss, cls_telegraph]
   retention:                       # 保留天数：普通、重要、公告
     default_days: 7
     important_days: 365
