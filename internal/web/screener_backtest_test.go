@@ -195,6 +195,13 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
 		t.Fatal(err)
 	}
+	if start() != old {
+		t.Fatal("原值重复写入应复用任务")
+	}
+	bars["600000"][0].Close++
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
 	if next := start(); next == old {
 		t.Fatal("同日行情回填后仍复用旧任务")
 	} else {

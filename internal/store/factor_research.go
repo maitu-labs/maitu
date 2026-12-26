@@ -106,6 +106,9 @@ const factorResearchSaveTimeout = 10 * time.Second
 func (s *Store) saveFactorResearch(ctx context.Context, q factorResearchQueryKey, payload string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), factorResearchSaveTimeout)
 	defer cancel()
+	if _, current, err := s.factorResearchDataVersion(ctx); err != nil || current == "" || current != q.version {
+		return
+	}
 	if err := s.saveFactorResearchCache(ctx, q.version, q.key, payload); err != nil {
 		s.factorFallback.Store(&factorResearchFallback{q.key, payload})
 		log.Printf("store: 因子研究结果没有写进缓存，暂存于内存：%v", err)
@@ -168,6 +171,9 @@ func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (facto
 }
 
 func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQueryKey) (FactorResearch, bool) {
+	if q.version == "" {
+		return FactorResearch{}, false
+	}
 	// 表还没建时查询报错，按没有缓存处理；不在这里建表：建表要抢写锁，同步写库时页面会跟着等。
 	var cached string
 	if recent := s.factorFallback.Load(); recent != nil && recent.key == q.key {
@@ -195,8 +201,8 @@ func (s *Store) factorResearchDataVersion(ctx context.Context) (int64, string, e
 		return 0, "", err
 	}
 	version, err := s.screenerDataVersion(ctx)
-	if err != nil {
-		return 0, "", err
+	if err != nil || version == "" {
+		return int64(last), "", err
 	}
 	return int64(last), fmt.Sprintf("%s|%d.%s", factorResearchCacheVersion, last, version), nil
 }

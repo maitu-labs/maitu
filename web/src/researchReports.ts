@@ -1,4 +1,5 @@
 import { signedPct } from './fmt'
+import { findPreset } from './screenerPresets'
 import { benchmarkGapNote, portfolioBenchmark } from './pages/portfolio/portfolioView'
 import type { BtResult, ComboMetrics, ComboResult, CustomMetrics, MultiFactorResult, PortfolioAnalysis, ResearchBrief, YearlyStat } from './api'
 import type { ReportSection, ResearchDocument } from './ResearchReport'
@@ -92,11 +93,12 @@ export function portfolioReport(analysis: PortfolioAnalysis, trialName?: string)
 export function multiFactorReport(result: MultiFactorResult): ResearchDocument {
   const s = result.summary
   const spec = result.spec
-  const weights = Object.entries(spec.weights).map(([key, weight]) => `${key}×${weight}`).join('、')
+  const preset = spec.presetId && findPreset(spec.presetId)
+  const weights = Object.entries(spec.weights ?? {}).map(([key, weight]) => `${key}×${weight}`).join('、')
   return {
     title: '多因子截面回测报告', filename: `多因子回测-${spec.to}`,
     meta: [`回测区间 ${range(spec.from, spec.to)} · ${spec.rebalance} 调仓 ${result.rebalances.length} 次 · Top${spec.topN} ${spec.weighting === 'inv_vol' ? '逆波动加权' : '等权'}`,
-      `因子权重 ${weights || '—'} · 剔除 ST ${spec.excludeST ? '是' : '否'} · 行业上限 ${spec.maxPerIndustry || '不限'} · 成本 ${spec.costBps}bp + 印花税 ${spec.stampDutyBps}bp`],
+      `${preset ? `「${preset.name}」原排序 · ${preset.desc}` : `因子权重 ${weights || '—'}`} · 剔除 ST ${spec.excludeST ? '是' : '否'} · 行业上限 ${spec.maxPerIndustry || '不限'} · 成本 ${spec.costBps}bp + 印花税 ${spec.stampDutyBps}bp`],
     sections: [{ title: '组合表现', table: {
       columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '沪深300 全收益（含分红）年化', '超额年化'],
       rows: [[signedPct(s.totalRet), signedPct(s.cagr), signedPct(s.vol), signedPct(s.maxDD), fmt(s.sharpe), fmt(s.infoRatio), fmt(s.annualTurnover), signedPct(s.totalCost), signedPct(s.benchCAGR), signedPct(s.excessCAGR)]],

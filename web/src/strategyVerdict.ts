@@ -125,6 +125,7 @@ function make(level: VerdictLevel, text: string, gap: string, checks: VerdictChe
 
 /** 策略库里一条策略的结论。 */
 export function strategyVerdict(item: VerdictFacts): Verdict {
+  if (item.pending && item.pendingNote === '数据有更正，正在重算') return make('none', item.pendingNote, '', [])
   if (isStrategyUpdating(item)) return make('none', STRATEGY_UPDATING, '', [])
   const bt = item.backtest
   if (!bt) return make('none', item.pending ? (item.pendingNote || '回测正在后台计算') : '还没有回测', '', [])
