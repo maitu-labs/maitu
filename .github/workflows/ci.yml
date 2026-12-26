@@ -136,6 +136,48 @@ jobs:
       - name: Build
         run: pnpm --dir web bundle
 
+  page-smoke:
+    name: Web · page smoke (1440, 390)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build portable app and prepare browser driver
+        run: |
+          mkdir "$RUNNER_TEMP/browser"
+          echo '{}' > "$RUNNER_TEMP/browser/package.json"
+          pnpm --dir "$RUNNER_TEMP/browser" add --ignore-scripts playwright-core@1.66.1
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web bundle
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/mt" ./cmd/mt
+      # 只在新网络命名空间里开启回环。Chrome 和 mt 一起断网，以普通用户运行。
+      - name: Check pages offline
+        run: |
+          sudo unshare --net bash -ec 'ip link set lo up; exec sudo -u "$SUDO_USER" -- "$@"' _ \
+            env PATH="$RUNNER_TEMP:$PATH" NODE_PATH="$RUNNER_TEMP/browser/node_modules" \
+            CHROME_BIN="$(command -v google-chrome)" "$(command -v node)" tools/page-smoke/run.mjs
+      - name: Upload screenshots and reasons
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-failures
+          path: page-failures/
+          retention-days: 3
+          if-no-files-found: ignore
+
   # ─────────────────────────────────────────────────────────────────
   # 部署脚本：bash -n、shellcheck、compose config、wrapper / 参数校验 / 脚本自同步的离线测试
   # ─────────────────────────────────────────────────────────────────
