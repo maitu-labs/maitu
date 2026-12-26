@@ -32,6 +32,7 @@ import { TerminalLayout } from '../../ui/TerminalLayout'
 import { useBottomPanel } from './BottomTabs'
 import { ChartPanel, type AdjustMode } from './ChartPanel'
 import { accountOrders } from './accountOrders'
+import { hashHref } from '../../ui/stateViewsModel'
 import { OrderBook, TickList } from './DepthPanels'
 import { useTickFeed } from './feeds'
 import { acceptsSearchKey, dailyBasis, dailySnapshot, engineCode, hasDepth, hasRealtime, prevCloseColumn } from './liveModel'
@@ -601,7 +602,7 @@ function CNWatchPage() {
         {tabs.map((t) => {
           const on = !!sec && tabKey(t) === tabKey(sec)
           return (
-            <a key={tabKey(t)} className="wtab" href={simQuoteHash(t, pinned)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+            <a key={tabKey(t)} className="wtab" href={hashHref(simQuoteHash(t, pinned))} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
               {...middleClickClose(() => close(tabKey(t)))}>
               <TabName tab={t} /><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
               <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
@@ -640,7 +641,7 @@ function CNWatchPage() {
         <ul id="watch-options" className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
           {hits.map((h, i) => (
             <li key={`${h.kind}:${h.code}`}>
-              <a id={`watch-hit-${i}`} role="option" href={simQuoteHash(h, pinned)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
+              <a id={`watch-hit-${i}`} role="option" href={hashHref(simQuoteHash(h, pinned))} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
                 <span className="min-w-0 truncate">{h.name || '名称同步中'} <span className="mono text-[var(--ink-3)]">{h.code}</span></span>
                 <span className={`tag ${h.kind === 'us' ? 'tag-us' : 'tag-muted'}`}>{h.kind === 'us' ? '美股' : h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
               </a>
