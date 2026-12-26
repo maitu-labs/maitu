@@ -194,7 +194,7 @@ export default function LibraryPage() {
           {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} {...cardProps(it)} />)}</div>}
         </div>
       )}
-      {binding && <BindStrategyDialog strategyKey={binding.item.key} initialMode={binding.trackOnly ? 'track' : undefined} onClose={() => setBinding(null)} onSaved={() => void load()} />}
+      {binding && <BindStrategyDialog strategyKey={binding.item.key} specVersion={binding.item.specVersion} initialMode={binding.trackOnly ? 'track' : undefined} onClose={() => setBinding(null)} onSaved={() => void load()} />}
       {activating && <ActivateDialog strategyKey={activating.key} name={activating.name} onClose={() => setActivating(null)}
         onDone={() => { setActivating(null); void load() }} />}
     </div>

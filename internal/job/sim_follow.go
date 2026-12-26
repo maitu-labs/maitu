@@ -124,7 +124,7 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 	if err != nil {
 		return StrategyDef{}, ErrStrategyGone
 	}
-	home, err := st.ActiveParams(ctx, now)
+	home, err := st.ActiveParamsReadOnly(ctx)
 	if err != nil {
 		return StrategyDef{}, err
 	}
@@ -312,6 +312,7 @@ func (r *Runner) strategyTargetOf(ctx context.Context, def StrategyDef, now time
 // SimBindingInput 是设置绑定的一条请求。
 type SimBindingInput struct {
 	StrategyKey string  `json:"strategyKey"`
+	SpecVersion string  `json:"specVersion,omitempty"` // 弹窗打开时的版本；旧调用方可不传
 	AllocPct    float64 `json:"allocPct"`
 	Mode        string  `json:"mode"`
 }
@@ -322,32 +323,46 @@ func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBi
 	if err != nil {
 		return nil, err
 	}
+	list, _, err := r.validateSimBindings(ctx, old, in, now)
+	if err != nil {
+		return nil, err
+	}
+	return r.store.ReplaceSimBindings(ctx, accountID, list, now)
+}
+
+// 试算和确认共用完整校验。返回已校验的定义，避免试算时又读到另一个版本。
+func (r *Runner) validateSimBindings(ctx context.Context, old []store.SimBinding, in []SimBindingInput, now time.Time) ([]store.SimBinding, map[string]StrategyDef, error) {
+	defs := make(map[string]StrategyDef, len(in))
 	list := make([]store.SimBinding, 0, len(in))
 	for _, b := range in {
 		list = append(list, store.SimBinding{StrategyKey: b.StrategyKey, AllocPct: math.Round(b.AllocPct*10000) / 10000, Mode: b.Mode})
 	}
 	if err := store.CheckSimBindings(list); err != nil { // 数量、资金上限合计、方式：与策略无关的先查
-		return nil, err
+		return nil, nil, err
 	}
 	for _, b := range in {
 		def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
 		if err != nil {
 			if errors.Is(err, ErrStrategyGone) {
-				return nil, fmt.Errorf("%w：%s 不存在或已删除", store.ErrSimBindingInvalid, b.StrategyKey)
+				return nil, nil, fmt.Errorf("%w：%s 不存在或已删除", store.ErrSimBindingInvalid, b.StrategyKey)
 			}
-			return nil, err
+			return nil, nil, err
+		}
+		if b.SpecVersion != "" && def.SpecVersion != b.SpecVersion {
+			return nil, nil, fmt.Errorf("%w：「%s」版本已变，请刷新后重新确认", store.ErrSimBindingInvalid, def.Name)
 		}
 		if err := bindable(def); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if b.Mode == store.SimFollowAuto {
 			wasAuto := slices.ContainsFunc(old, func(o store.SimBinding) bool { return o.StrategyKey == b.StrategyKey && o.Mode == store.SimFollowAuto })
 			if reason := AutoSimBlock(def); reason != "" && !wasAuto {
-				return nil, fmt.Errorf("%w：「%s」不能选“自动模拟”：%s", store.ErrSimBindingInvalid, def.Name, reason)
+				return nil, nil, fmt.Errorf("%w：「%s」不能选“自动模拟”：%s", store.ErrSimBindingInvalid, def.Name, reason)
 			}
 		}
+		defs[b.StrategyKey] = def
 	}
-	return r.store.ReplaceSimBindings(ctx, accountID, list, now)
+	return list, defs, nil
 }
 
 // BindingInfo 是“策略跟踪”分段里的一行。
@@ -438,7 +453,7 @@ func NextEvalAt(ctx context.Context, st *store.Store, now time.Time) string {
 		day = day.AddDate(0, 0, 1)
 	}
 	for i := 0; i < 20; i++ {
-		if open, err := st.IsTradingDay(ctx, day.Format(time.DateOnly)); err == nil && open {
+		if open, err := st.IsTradingDayReadOnly(ctx, day.Format(time.DateOnly)); err == nil && open {
 			return day.Format(time.RFC3339)
 		}
 		day = day.AddDate(0, 0, 1)
@@ -458,6 +473,25 @@ type BindingPreview struct {
 	Gap string `json:"gap,omitempty"`
 }
 
+// PreviewSimBindingDraft 只在内存中把本条替换或追加到现有绑定中，不占用名额。
+func (r *Runner) PreviewSimBindingDraft(ctx context.Context, accountID int64, draft SimBindingInput, now time.Time) (*BindingPreview, error) {
+	old, err := r.store.SimBindings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	in := []SimBindingInput{draft}
+	for _, b := range old {
+		if b.StrategyKey != draft.StrategyKey {
+			in = append(in, SimBindingInput{StrategyKey: b.StrategyKey, AllocPct: b.AllocPct, Mode: b.Mode})
+		}
+	}
+	list, defs, err := r.validateSimBindings(ctx, old, in, now)
+	if err != nil {
+		return nil, err
+	}
+	return r.previewBinding(ctx, accountID, list[0], defs[draft.StrategyKey], now)
+}
+
 // PreviewSimBinding 立即试算一条绑定（周末也能算：用最近一个已收盘交易日）。
 func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key string, now time.Time) (*BindingPreview, error) {
 	list, err := r.store.SimBindings(ctx, accountID)
@@ -472,11 +506,15 @@ func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key str
 	if err != nil {
 		return nil, err
 	}
+	return r.previewBinding(ctx, accountID, list[i], def, now)
+}
+
+func (r *Runner) previewBinding(ctx context.Context, accountID int64, b store.SimBinding, def StrategyDef, now time.Time) (*BindingPreview, error) {
 	t, err := r.strategyTargetOf(ctx, def, now)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := r.planTarget(ctx, accountID, t, StrategyRef{Key: key, Name: def.Name, AllocPct: list[i].AllocPct}, now)
+	plan, err := r.planTarget(ctx, accountID, t, StrategyRef{Key: def.Key, Name: def.Name, AllocPct: b.AllocPct, previewOnly: true}, now)
 	if err != nil {
 		return nil, err
 	}
@@ -484,7 +522,11 @@ func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key str
 	if err != nil {
 		return nil, err
 	}
-	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode, Gap: gap.Text}, nil
+	dataTo := max(t.Date, t.DataTo)
+	if latest := latestFinalTradingDay(ctx, r.store, now); gap.Text == "" && dataTo < latest {
+		gap.Text = fmt.Sprintf("行情只到 %s，尚缺 %s 的数据，请等收盘同步后重算", dataTo, latest)
+	}
+	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: b.Mode, Gap: gap.Text}, nil
 }
 
 // ---------- 收盘跟随 ----------

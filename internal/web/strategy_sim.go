@@ -137,6 +137,19 @@ func (s *Server) simBindings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	}
+	// 弹窗只需要当前分配和总资产，不走会保存撮合结果的账户详情。
+	if r.URL.Query().Get("forBinding") == "1" {
+		v, err := job.PreviewSim(r.Context(), s.store, s.hub, market.CN, id, s.now())
+		if s.simErr(w, err) {
+			return
+		}
+		list, err := s.store.SimBindings(r.Context(), id)
+		if s.simErr(w, err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"equity": v.State.Equity, "bindings": list, "max": store.SimBindingMax})
+		return
+	}
 	if _, err := s.store.SimAccount(r.Context(), id); s.simErr(w, err) {
 		return
 	}
@@ -186,7 +199,7 @@ func (s *Server) putSimBindings(w http.ResponseWriter, r *http.Request) {
 	s.writeSimBindings(w, r, id)
 }
 
-// POST /api/sim/accounts/{id}/bindings/{key}/preview：立即试算。按最近一个收盘算一次调仓清单，只预览：不生成提案、不记信号、不下单。
+// POST .../bindings/preview 试算新设置；.../bindings/{key}/preview 试算已保存的绑定。两者都不发交易确认码。
 func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
 	if !ok {
@@ -195,7 +208,19 @@ func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
 	defer cancel()
-	p, err := s.runner.PreviewSimBinding(ctx, id, r.PathValue("key"), s.now())
+	now := s.now()
+	var p *job.BindingPreview
+	var err error
+	if key := r.PathValue("key"); key != "" {
+		p, err = s.runner.PreviewSimBinding(ctx, id, key, now)
+	} else {
+		var draft job.SimBindingInput
+		if !decodeJSON(w, r, &draft, 8<<10) {
+			return
+		}
+		draft.StrategyKey = strings.TrimSpace(draft.StrategyKey)
+		p, err = s.runner.PreviewSimBindingDraft(ctx, id, draft, now)
+	}
 	if errors.Is(err, job.ErrValuationUnknown) {
 		writeInternal(w, http.StatusConflict, err)
 		return
@@ -205,12 +230,12 @@ func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	checks := []string{}
 	if len(p.Plan.Orders) > 0 {
-		if checks, err = job.PreviewSimOrderChecks(ctx, s.store, s.hub, market.CN, id, p.Plan.Orders, "strategy", s.now()); s.simErr(w, err) {
+		if checks, err = job.PreviewSimOrderChecks(ctx, s.store, s.hub, market.CN, id, p.Plan.Orders, "strategy", now); s.simErr(w, err) {
 			return
 		}
 	}
 	resp := planResponse(p.Plan)
-	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, checks, s.planNames(ctx, p.Plan)
+	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, checks, s.lookupPlanNames(ctx, p.Plan, false)
 	resp["checkStatus"], resp["autoBlocked"], resp["mode"], resp["gap"] = p.CheckStatus, p.AutoBlocked, p.Mode, p.Gap
 	writeJSON(w, http.StatusOK, resp)
 }

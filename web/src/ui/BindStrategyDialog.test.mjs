@@ -2,8 +2,17 @@ import '../test/registerTsx.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-const { autoSimBlockReason, bindBlockReason, bindTargetNote, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
+const { autoSimBlockReason, bindBlockReason, bindTargetNote, bindingOrderSummary, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
 const { bindingLiveText, bindingCheckTag } = await import('../pages/portfolio/SimFollow.tsx')
+
+test('跟踪试算只列有委托的方向，空清单只显示能核实的原因', () => {
+  const summary = (sides, emptyReason) => bindingOrderSummary({ plan: { orders: sides.map(side => ({ side })), emptyReason } })
+  assert.equal(summary(['buy']), '买入 1 笔')
+  assert.equal(summary(['sell']), '卖出 1 笔')
+  assert.equal(summary(['sell', 'buy', 'buy']), '买入 2 笔 · 卖出 1 笔')
+  assert.equal(summary([], '预算不足一手'), '预算不足一手')
+  assert.equal(summary([]), '未生成委托')
+})
 
 const rule = (over = {}) => ({ key: 'cs:1', kind: 'rule', kindLabel: '条件择时', source: 'user', name: '均线', summary: '', target: { kind: 'stock', code: '600000', name: '浦发银行' }, copyable: true, hidden: false, check: null, bindings: [], ...over })
 
@@ -28,6 +37,7 @@ test('不能上模拟盘的策略写明原因', () => {
   assert.equal(bindBlockReason(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), '')
   assert.match(bindTargetNote(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), /510300/)
   assert.match(bindTargetNote(rule({ kind: 'thermo', source: 'builtin' })), /510300/)
+  assert.match(bindTargetNote(rule({ kind: 'multifactor', target: null })), /首次提案.*非调仓日/)
 })
 
 test('方式三种，资金上限默认 30%，下次评估写到分钟', () => {

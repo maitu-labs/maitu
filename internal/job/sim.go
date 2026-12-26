@@ -341,7 +341,7 @@ var ErrSimRiskRejected = errors.New("模拟委托未通过风控")
 
 // checkSimOrders 规整委托字段（就地修改 orders）并逐笔执行 sim.Checkers，返回与 orders 对齐的拒绝原因（通过为 nil）。
 // 第二个返回值是委托里证券的简称（代码 → 简称，取不到的没有）；第三个是无法开始检查的错误（数量不合法、代码无效、读库失败）。
-func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]error, map[string]string, error) {
+func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, persist bool) ([]error, map[string]string, error) {
 	if len(orders) == 0 || len(orders) > 100 {
 		return nil, nil, errors.New("一次须提交 1–100 笔委托")
 	}
@@ -357,7 +357,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		o.Qty = math.Round(o.Qty*10000) / 10000
 		codes = append(codes, o.Code)
 	}
-	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
+	v, prices, err := loadSim(ctx, st, hub, mkt, id, codes, now, persist)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -392,7 +392,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 // validateSimOrders 校验一批委托：任何一笔未通过 sim.Checkers 就返回包含全部拒绝原因的错误（整批不提交）。
 func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
-	errs, names, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now)
+	errs, names, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now, true)
 	if err != nil {
 		return err
 	}
@@ -415,7 +415,7 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 func PreviewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]string, error) {
 	unlock := st.LockSimOrders()
 	defer unlock()
-	errs, _, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now)
+	errs, _, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now, false)
 	if err != nil {
 		return nil, err
 	}
@@ -506,6 +506,7 @@ type RebalancePlan struct {
 	Prices map[string]float64 `json:"prices,omitempty"`
 	// ReservedCash 是同账户里别的策略或手工待成交买单预计占用的现金（按策略调仓时从可用资金里扣掉）。
 	ReservedCash float64 `json:"reservedCash,omitempty"`
+	EmptyReason  string  `json:"emptyReason,omitempty"` // 试算无委托时能确定的原因
 }
 
 // PlanScope 是调仓范围（证券代码）。
@@ -550,7 +551,8 @@ const (
 
 // PlanOptions 描述一次调仓的范围与资金上限。零值为 PlanAll。
 type PlanOptions struct {
-	Mode string
+	previewOnly bool // 跟踪试算不把旧挂单的回放结果写回账户
+	Mode        string
 	// SellOthers：目标组合方式下同时卖出目标之外的持仓（用户在预览里勾选确认）。
 	SellOthers bool
 	// 以下只用于 PlanStrategy。
@@ -571,7 +573,7 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 		}
 		codes = append(codes, targets[i].Code)
 	}
-	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
+	v, prices, err := loadSim(ctx, st, hub, mkt, id, codes, now, !opt.previewOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -650,6 +652,9 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 	if plan.Orders, err = sim.Rebalance(v.State, targets, prices, v.Account.Params, scope); err != nil {
 		return nil, err
 	}
+	if opt.previewOnly && len(plan.Orders) == 0 {
+		plan.EmptyReason = emptyBindingReason(v, plan, scope, prices)
+	}
 	for _, o := range plan.Orders {
 		if prices[o.Code] > 0 {
 			if plan.Prices == nil {
@@ -659,6 +664,38 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 		}
 	}
 	return plan, nil
+}
+
+// 只给出能按名下数量和整手约束核实的原因。现金不足、停牌或未能清掉的零股不算达标。
+func emptyBindingReason(v *SimView, plan *RebalancePlan, scope sim.Scope, prices map[string]float64) string {
+	owned := map[string]float64{}
+	for _, pos := range v.State.Positions {
+		if q := scope.OwnedQty(pos.Code, pos.Qty); scope.Contains(pos.Code) && q > 0 {
+			owned[pos.Code] = q
+		}
+	}
+	if plan.TargetWeight == 0 && len(owned) == 0 {
+		return "目标空仓，名下没有需要卖出的持仓"
+	}
+	budget := v.State.Equity * plan.AllocPct * (1 - sim.CashBuffer)
+	held := len(owned) > 0
+	for _, t := range plan.Targets {
+		if t.Weight == 0 {
+			continue
+		}
+		price := prices[t.Code]
+		if price <= 0 || math.Abs(t.Weight*budget/price-owned[t.Code]) >= float64(v.Account.Params.LotSize) {
+			return ""
+		}
+		delete(owned, t.Code)
+	}
+	if len(owned) > 0 {
+		return ""
+	}
+	if held {
+		return "名下持仓与目标的差额均不足一手"
+	}
+	return "各标的分到的预算均不足一手"
 }
 
 // PortfolioTargets 把组合的权重归一化为调仓目标（场外基金不支持）。

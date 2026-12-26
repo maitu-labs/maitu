@@ -137,6 +137,27 @@ func TestSimBindingEndpointsAndResolverParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("/api/sim/accounts/%d/bindings", account)
+	var budget struct {
+		Equity float64 `json:"equity"`
+	}
+	if err := json.Unmarshal(req(http.MethodGet, path+"?forBinding=1", "", http.StatusOK), &budget); err != nil || budget.Equity != 100000 {
+		t.Fatalf("只读回放应给出可分配资产：%+v %v", budget, err)
+	}
+	current := findStrategyItem(listStrategiesFor(t, req, "?forBinding=1").Items, csKey)
+	if current == nil || current.SpecVersion == "" {
+		t.Fatal("跟踪弹窗缺少当前版本")
+	}
+	draft := `{"strategyKey":"` + csKey + `","allocPct":0.3,"mode":"proposal","specVersion":"` + current.SpecVersion + `"}`
+	req(http.MethodPost, path+"/preview", strings.Replace(draft, current.SpecVersion, "old", 1), http.StatusBadRequest)
+	req(http.MethodPost, path+"/preview", strings.Replace(draft, "proposal", "auto_sim", 1), http.StatusBadRequest)
+	req(http.MethodPost, path+"/preview", draft+"{}", http.StatusBadRequest)
+	trial := req(http.MethodPost, path+"/preview", draft, http.StatusOK)
+	if strings.Contains(string(trial), `"confirm"`) {
+		t.Fatal("跟踪试算不能返回交易确认码")
+	}
+	if bs, err := st.SimBindings(ctx, account); err != nil || len(bs) != 0 {
+		t.Fatalf("试算不应建立绑定：%+v %v", bs, err)
+	}
 	cookies := testAdminCookies(t, h)
 	bad := do(h, http.MethodPut, path, `{"bindings":[{"strategyKey":"`+csKey+`","allocPct":0.3,"mode":"auto_sim"}]}`, cookies, "http://mt.local")
 	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "体检") {
@@ -167,6 +188,9 @@ func TestSimBindingEndpointsAndResolverParity(t *testing.T) {
 		Protected  []job.PlanHolding `json:"protected"`
 	}
 	raw = req(http.MethodPost, path+"/"+csKey+"/preview", "", http.StatusOK)
+	if string(trial) != string(raw) {
+		t.Fatalf("绑定前后试算口径不一致：%s / %s", trial, raw)
+	}
 	if err := json.Unmarshal(raw, &preview); err != nil || preview.Date == "" || preview.NextEvalAt == "" || preview.Plan.AllocPct != 0.3 || preview.Plan.StrategyKey != csKey {
 		t.Fatalf("立即试算：%s (%v)", raw, err)
 	}
