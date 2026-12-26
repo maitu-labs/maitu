@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OvernightContext } from './api'
-import { bjDateTime, fmtNumber } from './fmt'
+import { bjDateTime, dir, fmtNumber } from './fmt'
 import { useUSMarket } from './hooks/useUSMarket'
 import { OpenComparison } from './OpenComparison'
 import { pageHref } from './navigationModel'
@@ -26,15 +26,15 @@ export function OvernightFacts({ data, recent, installed }: { data: OvernightCon
           <div className="grid gap-2 rounded-lg border border-[var(--line)] p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-1">
               <span>纳指100 <span className="mono muted">NDX</span></span>
-              {ndx && <strong className="mono">{more && '累计 '}{signed(ndx.change)}%</strong>}
+              {ndx && <strong className={`mono ${dir(ndx.change)}`}>{more && '累计 '}{signed(ndx.change)}%</strong>}
               {!ndx && <span className="muted text-xs">{mismatch ? `${mismatch} 两源收盘价待核对` : '收盘日线待齐'}</span>}
             </div>
             {ndx && <div className="muted flex justify-between gap-1 text-xs">
               <span>{ndx.source}</span>
-              {more && <span>最后一场 {signed(ndx.last)}%</span>}
+              {more && <span className={dir(ndx.last)}>最后一场 {signed(ndx.last)}%</span>}
             </div>}
-            {vix && <div className="flex justify-between gap-1"><span>波动率 <span className="mono muted">VIX</span></span><span className="mono">{signed(vix.change)} 点</span></div>}
-            {us10y && <div className="flex justify-between gap-1"><span>美债10年 <span className="mono muted">US10Y</span></span><span className="mono">{signed(us10y.change, 1)} 基点</span></div>}
+            {vix && <div className="flex justify-between gap-1"><span>波动率 <span className="mono muted">VIX</span></span><span className={`mono ${dir(vix.change)}`}>{signed(vix.change)} 点</span></div>}
+            {us10y && <div className="flex justify-between gap-1"><span>美债10年 <span className="mono muted">US10Y</span></span><span className={`mono ${dir(us10y.change)}`}>{signed(us10y.change, 1)} 基点</span></div>}
           </div>
           {installed && <a className="mt-2 inline-block text-xs" href={pageHref('us', { code: 'NDX' })}>看纳指100走势 →</a>}
         </section>}

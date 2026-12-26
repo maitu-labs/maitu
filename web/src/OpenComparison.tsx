@@ -1,33 +1,38 @@
 import { useEffect, useState } from 'react'
 import { api, type OvernightComparison, type OvernightContext, type OvernightRow } from './api'
-import { fmtNumber } from './fmt'
+import { dir, fmtNumber } from './fmt'
 import { pageHref } from './navigationModel'
 import { quoteHash } from './quoteTargets'
 import { HoverTip } from './ui/Term'
 import { SecName } from './ui/SecName'
 
-const pct = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtNumber(Math.abs(n))}%`
+const pct = (n: number) => <span className={dir(n)}>{n > 0 ? '+' : n < 0 ? '−' : ''}{fmtNumber(Math.abs(n))}%</span>
 type Page = { group: 'watch' | 'hold'; page: number }
 
-function SampleDetails({ row, back }: { row: OvernightRow; back: () => void }) {
+export function SampleDetails({ row, back }: { row: OvernightRow; back: () => void }) {
+  const showMult = row.recent?.some(x => x.mult !== 1)
   return <section className="grid gap-2 text-xs">
     <div className="flex items-center justify-between">
       <SecName name={row.name} kind={row.kind} code={row.code} href={quoteHash(row)} />
       <button type="button" className="btn h-6 text-xs" onClick={back}>返回列表</button>
     </div>
-    {row.count > 0 && <div>{row.start} 至 {row.end} · 共 {row.count} 次，样本外 {row.test} 次</div>}
+    <div>
+      {row.count > 0 ? `${row.start} 至 ${row.end} · 共 ${row.count} 次，样本外 ${row.test} 次` : '暂无可用样本'}
+      <HoverTip tip={<>
+        {row.status !== 'few' && <span className="mb-1 block">样本外平均绝对误差（百分点） · 平时 {fmtNumber(row.baseMae, 3)}，同向 {fmtNumber(row.groupMae, 3)}。后一年逐日只用此前开盘中位数估计，误差越小越好。</span>}
+        剔除 · 缺连续收盘或乘数 {row.missingBar} 次，缺开盘或成交 {row.missingOpen} 次
+      </>}>
+        <button type="button" className="btn btn-ghost h-6 px-1" aria-label="核对样本统计口径">ⓘ</button>
+      </HoverTip>
+    </div>
     {row.status === 'stable' && <div>过去这种晚上，次日开盘中位数 {pct(row.gap)}（平时 {pct(row.normal)}），共 {row.count} 次。</div>}
-    {row.status !== 'few' && <div title="后一年逐日只用此前开盘中位数估计。平均绝对误差越小越好，单位为百分点。">
-      样本外平均绝对误差 · 平时 {fmtNumber(row.baseMae, 3)}，同向 {fmtNumber(row.groupMae, 3)} 个百分点
-    </div>}
     {row.status === 'few' && <div>至少需 30 次、样本外 10 次，且前两年有样本。</div>}
     {!!row.recent?.length && <table className="w-full text-right tabular-nums" aria-label="最近五次开盘">
-      <thead className="muted"><tr><th className="text-left">日期</th><th>昨收</th><th>开盘</th><th>除权乘数</th><th>缺口</th></tr></thead>
+      <thead className="muted"><tr><th className="text-left">日期</th><th>昨收</th><th>开盘</th>{showMult && <th>除权乘数</th>}<th>缺口</th></tr></thead>
       <tbody>{row.recent.map(x => <tr key={x.date}>
-        <td className="text-left">{x.date.slice(2)}</td><td>{x.prev}</td><td>{x.open}</td><td>{Number(x.mult.toFixed(5))}</td><td>{pct(x.gap)}</td>
+        <td className="text-left">{x.date.slice(2)}</td><td>{x.prev}</td><td>{x.open}</td>{showMult && <td>{Number(x.mult.toFixed(5))}</td>}<td>{pct(x.gap)}</td>
       </tr>)}</tbody>
     </table>}
-    <div className="muted">剔除 · 缺连续收盘或乘数 {row.missingBar} 次，缺开盘或成交 {row.missingOpen} 次</div>
   </section>
 }
 
