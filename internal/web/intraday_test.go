@@ -3,6 +3,8 @@ package web
 import (
 	"net/http"
 	"testing"
+
+	"market-thermometer/internal/quote"
 )
 
 func TestIntradayAndIndexRouteValidation(t *testing.T) {
@@ -22,5 +24,26 @@ func TestIntradayAndIndexRouteValidation(t *testing.T) {
 	}
 	if w := do(h, "GET", "/api/securities/stock/600519/quote", "", nil, ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("quote authentication: %d %s", w.Code, w.Body)
+	}
+}
+
+// 五日图的三页 1 分钟线和各周期分钟 K 必须与当日分时请求同一市场。
+func TestIntradayMarketMatchesMinute(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want uint8
+	}{
+		{"920008", quote.MarketBJ},
+		{"430047", quote.MarketBJ},
+		{"830799", quote.MarketBJ},
+		{"600519", quote.MarketSH},
+		{"510300", quote.MarketSH},
+		{"000001", quote.MarketSZ},
+		{"159915", quote.MarketSZ},
+	} {
+		key := quote.Key{Kind: quote.KindStock, Code: tc.code}
+		if got := tdxMarket(tc.code); got != tc.want || got != key.Market() {
+			t.Errorf("%s 分钟 K 市场=%d，分时市场=%d，期望 %d", tc.code, got, key.Market(), tc.want)
+		}
 	}
 }
