@@ -425,7 +425,7 @@ function CloudTable({ data, zoom, onLeave }: { data: ReturnType<typeof decodeClo
                     <tbody>
                       {s.stocks.map((st) => (
                         <tr key={st.code}>
-                          <td><a href={watchHref(st.code)} onClick={(e) => {
+                          <td><a href={`#/watch/stock/${encodeURIComponent(st.code)}`} onClick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) onLeave(st.code)
                           }}>{st.name} {st.code}</a></td>
                           <td>{pctText(st.pct)}</td>
