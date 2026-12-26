@@ -6,6 +6,13 @@ US stocks (via a plugin), crypto and an AI assistant are optional. Maitu is sing
 
 [Full README in Chinese](README.md)
 
+<picture>
+  <source media="(max-width: 540px)" srcset="docs/images/today-mobile.webp">
+  <img src="docs/images/today.webp" alt="Today shows index moves, market turnover, paper trading gains and losses, and watchlist activity">
+</picture>
+
+Captured on December 26, 2026, with closing prices from December 25 and a sample watchlist and portfolio. [Desktop](docs/images/today.webp) · [Mobile](docs/images/today-mobile.webp)
+
 ## Quick start
 
 You need a Linux machine (x86 or ARM) with Docker, 2 GB of memory (4 GB for the DuckDB build described below), and 10 GB of free disk space. The full market history takes a few GB, and you need room for another copy or two when you back up before an upgrade or compact the database.
