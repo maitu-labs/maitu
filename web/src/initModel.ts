@@ -89,15 +89,16 @@ export function initScreenerReady(status: InitStatus): boolean {
 
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
+  const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
+  const running = status.state === 'running' && phase.state === 'running' && (!status.current || status.current === phase.key)
+  const eta = running ? formatDuration(status.etaSec) : ''
   if (phase.key === 'prep' && phase.total && phase.state === 'running') {
-    const eta = formatDuration(status.etaSec)
     return `已取最近日线 ${phase.done ?? 0} / ${phase.total} 只${eta ? ` · 预计还需${eta}` : ''}`
   }
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
-    const eta = formatDuration(status.etaSec)
-    return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`
+    const timing = eta ? `预计还需${eta}` : phase.state === 'pending' ? expected : ''
+    return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${timing ? ` · ${timing}` : ''}`
   }
-  const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
   if (phase.state === 'pending') return expected
   if (phase.state === 'running') return phase.detail || expected
   return phase.detail ?? ''
