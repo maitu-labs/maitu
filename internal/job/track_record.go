@@ -49,17 +49,23 @@ func appendSignal(ctx context.Context, st *store.Store, rec store.SignalRecord, 
 	if st == nil {
 		return false
 	}
+	inserted, _ := appendSignalResult(ctx, st, rec, payload)
+	return inserted
+}
+
+// appendSignalResult 让需要在内存去重的调用方区分“库里已有”和“写入失败”。
+func appendSignalResult(ctx context.Context, st *store.Store, rec store.SignalRecord, payload any) (bool, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		log.Printf("信号表现：编码 %s 失败：%v", rec.Kind, err)
-		return false
+		return false, err
 	}
 	rec.Payload = raw
 	_, inserted, err := st.AppendSignal(ctx, rec)
 	if err != nil {
 		log.Printf("信号表现：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
 	}
-	return inserted
+	return inserted, err
 }
 
 // PositionAdvice 是收盘后的仓位建议（与首页 /api/overview 的 position 同一规则，见 engine.CurrentAdvice）。

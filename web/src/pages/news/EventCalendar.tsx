@@ -71,7 +71,7 @@ export default function EventCalendar() {
   const weeks = useMemo(() => groupByWeek(visible, today), [visible, today])
   // v7-W3：“自选 + 持仓 · 今天以后”为 0 条时，接着显示同一批证券近 14 天已发生的事件（还是 0 条就保持原来的一句话）。
   const recent = useMemo(() => (range === 'mine' && !includePast && base.length === 0 ? recentPastEvents(items, today) : []), [range, includePast, base.length, items, today])
-  const eventRows = (rows: CalendarEvent[]) => rows.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDateText(item, eventDay(item)) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} href={eventQuoteHref(item) || undefined} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)
+  const eventRows = (rows: CalendarEvent[]) => rows.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDateText(item, eventDay(item)) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} href={eventQuoteHref(item) || undefined} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td className="min-w-36">{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)
   const tableHead = <thead><tr><th>日期</th><th>标的</th><th>类型</th><th>事件</th><th>来源</th></tr></thead>
   const failedKinds = (report?.kinds ?? []).filter((k) => k.error)
 
@@ -98,10 +98,11 @@ export default function EventCalendar() {
     </div>
   </div>
 
+  const checkRows = range === 'mine' && loaded && !loadError ? calendarChecks(items, checks, today) : []
   const body = <>
     {tools}
-    {range === 'mine' && loaded && !loadError && <div className="panel grid gap-2 px-4 py-3 text-sm" aria-label="各市场事件检查">
-      {calendarChecks(items, checks, today).map(row => <div key={row.market} className="flex items-baseline gap-2" data-event-check={row.market}>
+    {checkRows.length > 0 && <div className="panel grid gap-2 px-4 py-3 text-sm" aria-label="各市场事件检查">
+      {checkRows.map(row => <div key={row.market} className="flex items-baseline gap-2" data-event-check={row.market}>
         <strong className="w-7 shrink-0">{row.label}</strong><span>{row.text}</span>
       </div>)}
     </div>}

@@ -87,19 +87,26 @@ func eventWindows(now time.Time) map[events.Kind]events.Query {
 
 // WatchCodes 返回自选、组合与模拟盘持仓中的 A 股 / 场内基金代码。
 func WatchCodes(ctx context.Context, st *store.Store) (map[string]string, error) {
+	codes, _, err := EventWatchScope(ctx, st)
+	return codes, err
+}
+
+// EventWatchScope 同时返回日历事件范围和是否有自选。仅有持仓时保留事件，不显示自选检查提示。
+func EventWatchScope(ctx context.Context, st *store.Store) (map[string]string, bool, error) {
 	codes := map[string]string{}
 	watched, err := st.StockWatched(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, item := range watched {
 		if item.Kind == store.SecStock || item.Kind == store.SecFund {
 			codes[item.Code] = item.Kind
 		}
 	}
+	hasWatch := len(codes) > 0
 	portfolios, err := st.Portfolios(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, p := range portfolios {
 		for _, item := range p.Items {
@@ -111,14 +118,14 @@ func WatchCodes(ctx context.Context, st *store.Store) (map[string]string, error)
 	// 模拟盘持仓也算“持仓”（V15）：组合与模拟盘页的持仓事件依赖这里把它们纳入同步范围。
 	held, err := st.SimHeldCodes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for code, kind := range held {
 		if kind == store.SecStock || kind == store.SecFund {
 			codes[code] = kind
 		}
 	}
-	return codes, nil
+	return codes, hasWatch, nil
 }
 
 // Sync 执行一次同步。kinds 为空表示全部类型。

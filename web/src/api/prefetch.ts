@@ -39,14 +39,10 @@ export function createPrefetchStore(env: PrefetchEnv): PrefetchStore {
   let generation = 0
   let early: EarlyRequests | undefined
   let earlyAt = 0
-  const takeEarly = (key: string): Promise<Prefetched | undefined> | undefined => {
+  const earlyPath = (key: string) => {
     if (!early) return undefined
     if (env.now() - earlyAt > PREFETCH_TTL_MS) { early = undefined; return undefined }
-    const path = Object.keys(early).find((p) => canonicalPath(p) === key)
-    if (path === undefined) return undefined
-    const promise = early[path]
-    delete early[path]
-    return promise
+    return Object.keys(early).find((p) => canonicalPath(p) === key)
   }
   const fresh = (e: Entry | undefined) => !!e && env.now() - e.at <= PREFETCH_TTL_MS
   return {
@@ -56,7 +52,7 @@ export function createPrefetchStore(env: PrefetchEnv): PrefetchStore {
     },
     prefetch(path) {
       const key = canonicalPath(path)
-      if (fresh(entries.get(key))) return false
+      if (fresh(entries.get(key)) || earlyPath(key) !== undefined) return false
       const gen = generation
       let promise: Promise<Prefetched | undefined>
       try {
@@ -83,7 +79,11 @@ export function createPrefetchStore(env: PrefetchEnv): PrefetchStore {
       const e = entries.get(key)
       entries.delete(key)
       // 早取的请求本身就是页面要发的那个（自带 30 秒超时），一直等它，不另发一次。
-      const promise = fresh(e) ? e!.promise : takeEarly(key)
+      // 资讯首屏请求可能晚于悬停预取加入。同键只用一次，不能下次再读到另一份。
+      const first = earlyPath(key)
+      const boot = early && first !== undefined ? early[first] : undefined
+      if (early && first !== undefined) delete early[first]
+      const promise = fresh(e) ? e!.promise : boot
       if (!promise) return undefined
       const gen = generation
       // 取走即删、只给一个调用方，不必复制。

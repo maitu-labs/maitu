@@ -93,7 +93,7 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
         </>}
       </div>
       <div className="ph-asset">
-        <div className="ph-asset-k"><span>总收益 · 超额</span>{est && closeDay && <span className="ph-asset-tag" title="总收益与超额按上一个收盘日的净值算，不含左边的今日盈亏">截至 {closeDay} 收盘</span>}</div>
+        <div className="ph-asset-k"><HoverTip tip="超额为账户总收益率减去同期沪深300 价格指数收益率，不含指数分红。">总收益 · 超额</HoverTip>{est && closeDay && <span className="ph-asset-tag" title="总收益与超额按上一个收盘日的净值算，不含左边的今日盈亏">截至 {closeDay} 收盘</span>}</div>
         <div className={`ph-asset-v mono ${simDir(ret)}`}>{signedPct(ret, 2)}<small>{signedMoney(s.equity - a.cash)}</small></div>
         <div className="ph-asset-sub mono">
           {st?.excessRet != null ? <>超额 <span className={simDir(st.excessRet)}>{signedPct(st.excessRet, 2)}</span>（沪深300 {signedPct(st.benchRet ?? 0, 2)}）</>
