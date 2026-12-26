@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type OvernightContext } from './api'
 import { bjDateTime, fmtNumber } from './fmt'
 import { useUSMarket } from './hooks/useUSMarket'
+import { OpenComparison } from './OpenComparison'
 import { pageHref } from './navigationModel'
 import { Drawer } from './ui/HelpDrawer'
 import { ErrorState, LoadingState } from './ui/StateViews'
@@ -37,6 +38,7 @@ export function OvernightFacts({ data, recent, installed }: { data: OvernightCon
           </div>
           {installed && <a className="mt-2 inline-block text-xs" href={pageHref('us', { code: 'NDX' })}>看纳指100走势 →</a>}
         </section>}
+    <OpenComparison data={data} recent={recent} />
     {!!news?.length && <section>
       <h3 className="m-0 text-sm font-semibold">海外与宏观快讯</h3>
       {news.map(item => <a className="mt-2 block no-underline" key={item.id} href={`#/news/${encodeURIComponent(item.id)}?category=all`} title={item.title}>
@@ -70,7 +72,7 @@ export function OvernightDetails({ recent = false }: { recent?: boolean }) {
   const close = useCallback(() => setOpen(false), [])
   return <>
     <button type="button" className="shrink-0 cursor-pointer border-0 bg-transparent px-1 text-xs text-[var(--accent)] hover:underline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      {recent ? '上次开盘前' : '看隔夜详情'}
+      {recent ? '上次开盘前' : '看我的 A 股'}
     </button>
     {open && <OvernightDrawer recent={recent} onClose={close} />}
   </>
