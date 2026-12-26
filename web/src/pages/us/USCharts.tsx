@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, type USDaily, type USIntraday, type USQuote } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { canReplaceDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
+import { alertAxisDigits } from '../../kline/alertLevels'
 import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
@@ -18,7 +19,7 @@ export type USPeriod = '1m' | '5m' | '1d'
 export const US_PERIODS: { id: USPeriod; label: string }[] = [{ id: '1m', label: '分时（1 分）' }, { id: '5m', label: '5 分（五日）' }, { id: '1d', label: '日 K' }]
 export const parseUSPeriod = (v: string | null): USPeriod => (v === '5m' || v === '1d' ? v : '1m')
 
-type ChartProps = { load: USLoad; code: string; quote: USQuote | null; technical: ReturnType<typeof useTechnicalSettings>[0]; palette: 'cn' | 'us' }
+type ChartProps = { onReady: () => void; priceLevels?: KlineData['priceLevels']; load: USLoad; code: string; quote: USQuote | null; technical: ReturnType<typeof useTechnicalSettings>[0]; palette: 'cn' | 'us' }
 
 const Message = ({ children }: { children: ReactNode }) => <div className="us-chart"><div className="us-chart-msg" role="status">{children}</div></div>
 
@@ -26,7 +27,7 @@ export function USChart({ period, trading, ...props }: ChartProps & { period: US
   return period === '1d' ? <USDailyChart {...props} /> : <USIntradayChart {...props} period={period} trading={trading} />
 }
 
-function USIntradayChart({ load: initial, code, period, quote, trading, technical, palette }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
+function USIntradayChart({ load: initial, code, period, quote, trading, technical, palette, priceLevels, onReady }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
   const [res, setRes] = useState<USIntraday | null>(null)
   const [error, setError] = useState('')
   const req = useRef(0)
@@ -44,20 +45,22 @@ function USIntradayChart({ load: initial, code, period, quote, trading, technica
     if (!bars.length) return null
     const last = bars[bars.length - 1].c
     return withTechnicalIndicators({
+      priceLevels,
       dates: bars.map((b) => bjEtLabel(b.t)), times: bars.map((b) => Math.floor(b.t / 1000)), tz: 28_800,
       open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), close: bars.map((b) => b.c), volume: bars.map((b) => b.v),
-      title: period === '1m' ? `1 分钟 K 线（美东 ${res?.date ?? ''}）` : '5 分钟 K 线（最近 5 个交易日）', liveNote: period === '1m' && trading ? '盘中更新' : undefined, digits: usDigits(last), currency: '美元',
+      title: period === '1m' ? `1 分钟 K 线（美东 ${res?.date ?? ''}）` : '5 分钟 K 线（最近 5 个交易日）', liveNote: period === '1m' && trading ? '盘中更新' : undefined, digits: alertAxisDigits(usDigits(last), priceLevels), currency: '美元',
       // 1 分钟线只有当天一个常规时段（最多 390 根），整段显示，不按默认的最近 250 根截掉开盘后的部分。
       initialBars: period === '1m' ? bars.length : undefined,
     }, technical, undefined, palette)
-  }, [bars, technical, palette, period, res?.date, trading])
+  }, [bars, technical, palette, priceLevels, period, res?.date, trading])
+  useEffect(() => { if (res || error) onReady() }, [res, error, onReady])
   if (error) return <Message>分钟 K 暂时取不到：{error}</Message>
   if (!res) return <Message>正在取美股分钟 K…</Message>
   if (!data) return <Message>这个时段还没有分钟 K。美股常规时段北京时间夏令时 21:30、冬令时 22:30 开盘。</Message>
   return <div className="us-chart"><LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
 }
 
-function USDailyChart({ load, code, quote, technical, palette }: ChartProps) {
+function USDailyChart({ load, code, quote, technical, palette, priceLevels, onReady }: ChartProps) {
   const [res, setRes] = useState<USDaily | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -83,12 +86,14 @@ function USDailyChart({ load, code, quote, technical, palette }: ChartProps) {
     if (!rows || !rows.dates.length) return null
     const last = rows.close[rows.close.length - 1]
     return withTechnicalIndicators({
+      priceLevels,
       dates: rows.dates, open: rows.open, high: rows.high, low: rows.low, close: rows.close, volume: rows.volume,
-      title: '日 K（按拆股前复权）', digits: usDigits(last), currency: '美元',
+      title: '日 K（按拆股前复权）', digits: alertAxisDigits(usDigits(last), priceLevels), currency: '美元',
     }, technical, undefined, palette)
-  }, [rows, technical, palette])
+  }, [rows, technical, palette, priceLevels])
   // 日 K 双击某一天：弹出那一天（美东）的分时卡片（useUSDayMinute，见 USDayMinute.tsx）。
   const day = useUSDayMinute(code, '', rows?.dates ?? NO_DATES, data?.digits ?? 2)
+  useEffect(() => { if (res || error) onReady() }, [res, error, onReady])
   if (error) return <Message>日线暂时取不到：{error}</Message>
   if (!res) return <Message>正在取美股日线…</Message>
   if (!data) return <Message>还没有 {code} 的日线。{res.note ?? ''}</Message>
