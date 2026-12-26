@@ -8,7 +8,7 @@ package web
 //     加密：过热或冰点信号亮着；24 小时涨跌超过 ±8%；24 小时内有告警触发。
 //   - 同一条里原因按“告警触发 > 财报临近 > 过热或冰点 > 大涨跌”排，行也按各自第一个原因排。
 //   - 财报日和报价头、事件日历用同一份数据和同一个函数（us_earnings.go）；过热、冰点与告警引擎同一口径
-//     （job.ComputePerpMetrics，资金费率、持仓量、基差过期时不算亮着）；加密价格读本地 1 小时线（ai_page_context.go）。
+//     （job.LoadCryptoDerivatives，资金费率、持仓量、基差过期时不算亮着）；加密价格读本地 1 小时线（ai_page_context.go）。
 //   - 只有美股报价可能要问插件（宿主缓存 3 秒 / 60 秒），限时 homeGlobalQuoteTimeout，取不到就用本地日线；其余只读本地库。
 //     没装美股插件、没配加密时直接返回空数组，不碰插件。
 //   - 涨跌幅都是百分数（−6.2 表示 −6.2%）；拿不到的价格不给字段，前端那一格就不出现。
@@ -378,26 +378,18 @@ func (s *Server) homeGlobalCrypto(ctx context.Context, now time.Time, alerts map
 func (s *Server) homeGlobalSignals(ctx context.Context, now time.Time, sym string, venues []string, oiPeriod string) (out []homeGlobalReason, venue string) {
 	at := map[string]int{} // 信号种类 → out 里的下标
 	for _, v := range venues {
-		m, err := job.ComputePerpMetrics(ctx, s.store, v, sym, oiPeriod, now)
+		d, err := job.LoadCryptoDerivatives(ctx, s.store, v, sym, oiPeriod, cryptoDerivDays, now)
 		if err != nil {
 			log.Printf("web: home global perp %s %s: %v", v, sym, err)
 			continue
 		}
-		if m.Signal == nil || *m.Signal == 0 {
-			continue
-		}
-		kind, label, tone := "overheat", "杠杆过热", "bad"
-		if *m.Signal < 0 {
-			kind, label, tone = "freeze", "冰点", "info"
-		}
-		signals, err := job.LoadCryptoDerivativesSignals(ctx, s.store, []string{v}, sym, oiPeriod, cryptoDerivDays, now)
-		if err != nil {
-			log.Printf("web: home global perp %s %s: %v", v, sym, err)
-			continue
-		}
-		for _, sig := range signals {
-			if sig.Kind != kind || sig.Status != "triggered" || len(sig.Reasons) == 0 {
+		for _, sig := range d.Signals {
+			if sig.Status != "triggered" || len(sig.Reasons) == 0 {
 				continue
+			}
+			kind, label, tone := sig.Kind, "杠杆过热", "bad"
+			if kind == "freeze" {
+				label, tone = "冰点", "info"
 			}
 			detail := homeGlobalVenueName(v) + "：" + strings.Join(sig.Reasons, "；") + "。数据到北京 " + time.UnixMilli(sig.AsOf).In(ds.Shanghai).Format("01-02 15:04")
 			if venue == "" {

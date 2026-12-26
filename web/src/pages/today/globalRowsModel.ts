@@ -7,6 +7,16 @@ import { pageHref } from '../../navigationModel.ts'
 import { cleanSecName } from '../../ui/secNameModel.ts'
 import { pctText, toneOf } from './todayModel.ts'
 
+// 本次没能核对合约状态。只保留有日期的行情和已触发的告警，撤掉永续入口。
+export function dropPerpSignals(data: HomeGlobal | null): HomeGlobal | null {
+  if (!data?.crypto?.length) return data
+  const crypto = data.crypto.flatMap(row => {
+    const reasons = row.reasons.filter(reason => reason.kind !== 'signal')
+    return reasons.length ? [{ ...row, venue: undefined, reasons }] : []
+  })
+  return { ...data, crypto }
+}
+
 /** 每组最多露出几条，多的折成“还有 n 只”。 */
 export const GLOBAL_ROWS_MAX = 5
 

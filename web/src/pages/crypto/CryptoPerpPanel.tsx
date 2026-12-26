@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { startVisibilityPoll, useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { api, type CryptoDerivatives, type CryptoDerivativesFlow, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
 import { cssVar } from '../../cssVar'
@@ -7,12 +7,13 @@ import { useLiveStream } from '../../hooks/useLiveStream'
 import { marketPalette, type Market } from '../../marketPalette'
 import { bjAxisLabel, fmtNumber } from '../../fmt'
 import {
-  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, historyOnly, insufficientSignals, signalTimes,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from '../../PriceAlerts'
 import { perpAlertPreset } from '../../compositeConditions'
 import { ErrorState } from '../../ui/StateViews'
+import { HoverTip } from '../../ui/Term'
 import { HelpTip } from '../../ui/HelpTip'
 
 const DAYS_OPTIONS = [1, 7, 30]
@@ -30,7 +31,7 @@ export function DerivativesBadges({ signals }: { signals: DerivativesSignal[] | 
       const c = overheat ? 'var(--bad)' : 'var(--t-cold-1)' // 杠杆过热红 / 冰点蓝，随主题变量
       return <span key={`${s.kind}:${s.venue}:${i}`} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
         style={{ color: c, backgroundColor: `color-mix(in srgb, ${c} 14%, transparent)` }}
-        title={s.reasons.join('；')}>
+        title={s.reasons.join('；') + '。仅说明拥挤，未验证涨跌。'}>
         {signalBadgeLabel(s.kind)}{s.venue ? ` · ${s.venue === 'okx' ? 'OKX' : '币安'}` : ''}
       </span>
     })}
@@ -83,11 +84,19 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
     const ctrl = new AbortController()
     setData(null)
     setError('')
-    api.cryptoPerpDerivatives(symbol, venue, days, ctrl.signal).then(
-      r => { if (!ctrl.signal.aborted) setData(r) },
-      e => { if (!ctrl.signal.aborted) setError((e as Error).message) },
-    )
-    return () => ctrl.abort()
+    const poll = startVisibilityPoll(({ active }) => api.cryptoPerpDerivatives(symbol, venue, days, ctrl.signal).then(
+      r => {
+        if (!active()) return
+        setData(r)
+        setError('')
+      },
+      e => {
+        if (!active()) return
+        setData(historyOnly)
+        setError((e as Error).message)
+      },
+    ), 5 * 60_000, { immediate: true })
+    return () => { poll.stop(); ctrl.abort() }
   }, [symbol, venue, days, perpOk])
 
   // 切换交易所 / 品种时清空强平列表与不可用标记（useLiveStream 随 topic 变化重建唯一订阅）。
@@ -117,7 +126,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
   const oi = useMemo(() => data?.oi ?? [], [data])
   const basis = useMemo(() => data?.basis ?? [], [data])
   const lsr = useMemo(() => data?.lsr ?? [], [data])
-  const latestFunding = funding[funding.length - 1]
+  const latestFunding = data?.settled
   // v8-G5：主动买卖比、大户持仓多空比。服务端已按 6 小时规则筛过：没有或过期时是空数组，这时整块不出现。
   const flow = data as (CryptoDerivatives & CryptoDerivativesFlow) | null
   const taker = useMemo(() => flow?.taker ?? [], [flow])
@@ -245,6 +254,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
   const venueList = perpVenuesKey.split(',').filter(Boolean)
   const insufficient = insufficientSignals(data?.signals)
+  const missing = [...new Set(insufficient.flatMap(s => s.reasons))]
 
   return <section className="panel overflow-hidden" aria-label="合约指标" data-ux-block="crypto-perp-panel">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
@@ -252,7 +262,13 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
         <strong className="text-sm font-semibold">合约指标</strong>
         <HelpTip helpKey="crypto-perp-panel" label="合约指标" />
         <DerivativesBadges signals={data?.signals} />
-        {latestFunding && <span className="text-xs text-[var(--ink-2)] mono">最新 {fmtRatePct(latestFunding.rate)}（年化 {fmtAnnualPct(latestFunding.annualized)}）</span>}
+        {data && !error && <HoverTip tip={`${signalTimes(data.asOf)}。当前判断与告警都用最近 3 天的结算间隔估算年化。切换天数只影响图表。过热和冰点仅说明拥挤，未验证涨跌。`}>
+          <span className="text-xs text-[var(--ink-2)] mono">
+            {latestFunding && <>本地结算 {fmtRatePct(latestFunding.rate)}{latestFunding.annualized != null && `（年化 ${fmtAnnualPct(latestFunding.annualized)}）`}</>}
+            {!data.signals.length && ' · 未触发'}
+            {' ⓘ'}
+          </span>
+        </HoverTip>}
         {perpOk && venue && <>
           <SetCompositeAlertButton label="过热设为告警" preset={perpAlertPreset(symbol, venue, 'overheat')} />
           <SetCompositeAlertButton label="冰点设为告警" preset={perpAlertPreset(symbol, venue, 'freeze')} />
@@ -270,14 +286,14 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
     {insufficient.length > 0 && (
       <div className="border-b border-[var(--line)] px-4 py-1.5 text-[11px] text-[var(--ink-3)]" role="status">
-        数据不足：{insufficient.map(s => `${s.venue === 'okx' ? 'OKX' : '币安'} ${s.reasons.join('、')}`).join('；')}
+        {insufficient.map(s => signalBadgeLabel(s.kind)).join('、')}暂无法判断 · {missing.join('、')}
       </div>
     )}
     {error && <ErrorState error={error} className="mx-4 mt-2" />}
 
     <div className="flex flex-col gap-3 p-3 lg:flex-row">
       <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2">
-        <ChartCard title="资金费率" note={latestFunding ? `最新 ${fmtRatePct(latestFunding.rate)}（年化 ${fmtAnnualPct(latestFunding.annualized)}）` : undefined} empty={funding.length === 0}>
+        <ChartCard title="资金费率" note={funding.length ? `截至 ${chartTimeLabel(funding[funding.length - 1].t)}` : undefined} empty={funding.length === 0}>
           <EChart option={fundingOption} height={200} />
         </ChartCard>
         <ChartCard title="持仓量与价格" note="持仓 USD · 副轴永续价格" empty={oi.length === 0}>

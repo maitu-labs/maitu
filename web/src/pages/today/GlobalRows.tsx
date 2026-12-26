@@ -12,7 +12,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { HoverTip } from '../../ui/Term'
-import { foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
+import { dropPerpSignals, foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
 
 const REFRESH_MS = 60_000
 
@@ -21,8 +21,14 @@ export function GlobalRows() {
   const { modules } = useUIModules()
   const usPalette = useUSStockPalette()
   const cryptoPalette = useCryptoPalette()
-  // 偶尔一次取不到时留着上一次的（每行都写着数据日期），不闪没。
-  const load = useCallback(() => homeGlobalApi.get().then(setData, () => {}), [])
+  const requestId = useRef(0)
+  const load = useCallback(() => {
+    const id = ++requestId.current
+    return homeGlobalApi.get().then(
+      next => { if (id === requestId.current) setData(next) },
+      () => { if (id === requestId.current) setData(dropPerpSignals) },
+    )
+  }, [])
   useVisibilityPoll(load, REFRESH_MS, { immediate: true })
   // 告警触发的推送一到就取一次（v8 G7 P2-8），不等下一个 60 秒。推送由外壳统一收（PriceAlerts 的 AlertCenter），这里不另订。
   const alertId = useAlertFeed().recent?.id

@@ -1,6 +1,6 @@
 // X4：合约指标面板纯逻辑——面板交易所默认、信号 status 过滤、强平行文案/5 分钟合计/汇总文案、
 // 基差数据不足判断与数值格式化。UI 组件只消费这些结果。
-import type { DerivativesSignal } from '../../api'
+import type { CryptoDerivatives, DerivativesSignal } from '../../api'
 
 export type LiqRow =
   | { kind: 'liq'; time: number; side: 'long' | 'short'; price: number; qty: number | null; qtyUsd: number | null }
@@ -45,6 +45,16 @@ export function liqTimeLabel(ms: number): string {
 export function chartTimeLabel(ms: number): string {
   const p = Object.fromEntries(shStamp.formatToParts(new Date(ms)).map(x => [x.type, x.value]))
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`
+}
+
+// 刷新失败不复用旧灯或旧结算数字，历史曲线仍可核对。
+export function historyOnly(prev: CryptoDerivatives | null): CryptoDerivatives | null {
+  return prev ? { ...prev, settled: null, signals: [] } : null
+}
+
+export function signalTimes(stamp: CryptoDerivatives['asOf']): string {
+  const time = (t: number) => t > 0 ? chartTimeLabel(t) : '暂无'
+  return `北京时间 · 费率 ${time(stamp.funding)}，持仓量 ${time(stamp.oi)}，基差 ${time(stamp.basis)}`
 }
 
 // 数值格式化：费率 4 位小数百分比、年化 1 位百分比、金额按万/亿缩写、价格按加密精度。
