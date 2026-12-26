@@ -245,7 +245,7 @@ func (s *Server) homeBreadthView(snap *job.HomeMarketSnapshot) map[string]any {
 		amount["prevFilling"] = true // 上一交易日的全市场日线还没补齐：不写放量缩量
 	}
 	return map[string]any{
-		"breadth": b, "amount": amount, "asOf": rfc3339OrEmpty(snap.AsOf), "day": snap.Day, "pages": snap.Pages,
+		"breadth": b, "amount": amount, "ranks": snap.Ranks, "asOf": rfc3339OrEmpty(snap.AsOf), "day": snap.Day, "pages": snap.Pages,
 	}
 }
 
@@ -270,15 +270,12 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 		"phase":   marketPhase(now, tradingDay),
 		"indices": indices, "indicesAsOf": rfc3339OrEmpty(idxAt), "indicesError": idxErr,
 	}
-	st := s.home.market.Status()
+	st := s.home.market.DisplayStatus(ctx, now)
 	payload["scanning"] = st.Scanning
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["sufficient"] = false
-		payload["reason"] = noSnapshotReason(st, "显示涨跌家数和成交额")
-		if st.LastError != "" {
-			payload["detail"] = st.LastError
-		}
+		payload["reason"] = noSnapshotReason(st.HomeMarketStatus, "显示涨跌家数和成交额")
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}
@@ -286,15 +283,37 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 		payload[k] = v
 	}
 	payload["sufficient"] = true
-	if st.NoTrades {
+	displayScanState(payload, st)
+	writeJSON(w, http.StatusOK, payload)
+}
+
+// 大小云图、市场带和涨跌榜共用时间口径。重启后的第一轮无论是否开市都继续等推送。
+func displayScanState(payload map[string]any, st job.HomeDisplayStatus) {
+	if st.LastError != "" {
+		payload["scanFailed"] = true
+	}
+	if st.Restored {
+		payload["restored"] = true
+		if st.LatestClose {
+			return
+		}
+	}
+	if st.NoTrades && !st.Restored {
 		payload["note"] = "今天还没开盘，下面是上一交易日收盘的数据"
 	}
-	if st.LastError != "" {
+	if st.Restored || st.LastError != "" {
+		snap := st.Snapshot
+		label := snap.AsOf.In(ds.Shanghai).Format("01-02 15:04")
+		if scanFinal(snap, snap.QuoteDay) && len(snap.QuoteDay) == 10 {
+			label = snap.QuoteDay[5:] + " 收盘"
+		}
 		payload["stale"] = true
-		payload["staleReason"] = "最近一轮扫描失败，显示的是上一轮的数据"
-		payload["detail"] = st.LastError
+		payload["snapshotLabel"] = "快照 " + label
+		payload["staleReason"] = "历史快照 · " + label + "，非实时行情"
+		if st.LastError != "" {
+			payload["staleReason"] = "行情读取失败，显示 " + label + " 的快照"
+		}
 	}
-	writeJSON(w, http.StatusOK, payload)
 }
 
 // scanFinal 报告这一轮扫描的成交额是否已是全天：quoteDay（行情所属的交易日）收盘之后才扫的。
@@ -389,7 +408,7 @@ func (c *prevAmountCache) invalidate() {
 func noSnapshotReason(st job.HomeMarketStatus, then string) string {
 	switch {
 	case st.LastError != "":
-		return "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
+		return "行情读取失败，上次尝试 " + st.LastTry.In(ds.Shanghai).Format("01-02 15:04:05") + "，稍后自动重试"
 	case st.NoTrades:
 		return "今天还没有成交，集合竞价撮合（9:25）后" + then
 	}

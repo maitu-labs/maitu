@@ -194,7 +194,7 @@ export default function TodayPage() {
   // 推送：指数 3 秒一跳、每轮全市场扫描后的家数；断线时每 12 秒兜底拉一次。
   useLiveStream<HomeEvents>('home', {
     home_indices: (ev) => setMarket((m) => (m ? { ...m, indices: ev.indices, indicesAsOf: ev.asOf, indicesError: ev.error } : m)),
-    home_breadth: (ev) => setMarket((m) => (m ? { ...m, ...ev, sufficient: true, reason: undefined, stale: false, note: undefined } : m)),
+    home_breadth: (ev) => setMarket((m) => (m ? { ...m, ...ev, sufficient: true, reason: undefined, stale: false, staleReason: undefined, restored: false, snapshotLabel: undefined, note: undefined } : m)),
   }, async () => { await loadMarket(); return {} })
   useLiveStream<MyDayEvents>('myday', {
     myday_quotes: (ev) => setMyDay((d) => (d ? applyQuotes(d, ev.items ?? []) : d)),
@@ -203,8 +203,8 @@ export default function TodayPage() {
       mydayTimer.current = window.setTimeout(() => { void loadMyDay() }, 800)
     },
   }, async () => { await loadMyDay(); return {} })
-  // 还没扫完全市场时每 10 秒看一次（推送到了会直接更新）。
-  useVisibilityPoll(() => loadMarket(), market && !market.sufficient ? 10_000 : null)
+  // 首轮推送可能早于 bundle 返回。只在尚未拿到本次启动的行情时兜底，失败原因也能及时显示。
+  useVisibilityPoll(() => loadMarket(), market && (!market.sufficient || market.restored) ? 10_000 : null)
 
   const fixDomain = useCallback(async (domain: DataHealthDomain) => {
     setFixing(domain.domain)
@@ -252,7 +252,7 @@ export default function TodayPage() {
   const today = status?.date ?? ''
   const suggested = overview?.position ? overview.position.weight : null
   const events = useMemo(() => weekEvents(myday?.rows ?? [], today), [myday, today])
-  const conclusion = marketConclusion(market)
+  const conclusion = market?.stale ? '' : marketConclusion(market)
   const note = [market?.note ? `${market.note}。` : '', PHASE_NOTE[phase] ?? ''].filter(Boolean).join(' ')
   const hasSituations = situationsReady(lower?.situations)
   const tabs = todoTabs({ situations: hasSituations, unusual: modules?.tdxUnusual !== false, phase })
@@ -298,7 +298,7 @@ export default function TodayPage() {
             </Panel>
           ) : primed ? <CloudMapCompact className="today-cloud" />
             : <section className="panel today-cloud" aria-label="行业云图" aria-busy="true"><LoadingState rows={4} label="正在加载行业云图…" className="p-3" /></section>}
-          {modules?.tdxTopBoard !== false && lower && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} />}
+          {modules?.tdxTopBoard !== false && lower && <RankPanel market={market} live={live} />}
         </div>
         <div className="today-col today-todo">
           <ProposalTodo items={myday?.proposals ?? []} onChanged={() => void loadMyDay()} />
