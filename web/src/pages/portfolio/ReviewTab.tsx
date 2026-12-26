@@ -165,7 +165,7 @@ function AttributionChart({ view, period }: { view: SimView; period: Period }) {
           <EChart option={option} height={Math.max(120, Math.min(12, result.items.length) * 26 + 36)} />
         </div>
       ) : <p className="muted px-4 text-sm" role="status">{result ? '区间内没有持仓和成交。' : '正在回放账户成交…'}</p>}
-      {result && <ReviewTotals result={result} />}
+      {result && <ReviewTotals result={result} accountId={accountId} />}
     </section>
   )
 }

@@ -16,7 +16,7 @@ import { aiStatusTag, digestView, horizonLine, trackShort } from './newsAIModel'
  * “不构成投资建议”只在 AI 模式下出现。
  * 评审标记沿用 P2 的 AI 卡片：data-ux-block="ai-insight"、模式 data-insight-mode，依据句带 data-cite（帮助条目键 news-ai-digest）。
  */
-export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIResp | null }) {
+export function NewsAIDigest({ item, ai, simAccount }: { simAccount?: number; item: NewsItemWithAI; ai: NewsAIResp | null }) {
   const view = digestView(item, ai)
   const track = ai?.track
   const tag = view.mode === 'rule' ? aiStatusTag(ai) : null
@@ -38,7 +38,7 @@ export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIRes
               <dt>影响对象</dt>
               <dd className="flex flex-wrap items-baseline gap-x-2">
                 {view.targets.map(t => t.type === 'stock'
-                  ? <SecName key={`s:${t.code}`} code={t.code} name={t.name || undefined} href={securityNewsHref(t.code, item.id)} />
+                  ? <SecName key={`s:${t.code}`} code={t.code} name={t.name || undefined} href={securityNewsHref(t.code, item.id, simAccount)} />
                   : <span key={`i:${t.code}`}>{t.name}<span className="muted text-[11px]">（行业）</span></span>)}
               </dd>
             </div>

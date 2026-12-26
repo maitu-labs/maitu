@@ -6,6 +6,13 @@ import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
 
+// 历史项指定的账户失效时等待重新选择，不能把委托表单切到另一户。
+export function portfolioAccount(accounts: readonly { id: number }[], state: { portfolioAccount?: number } | null, current = 0) {
+  const id = state?.portfolioAccount ?? current
+  if (accounts.some(a => a.id === id)) return id
+  return state?.portfolioAccount === undefined ? accounts[0]?.id ?? 0 : 0
+}
+
 export type PortfolioTab = 'holdings' | 'follow' | 'review'
 export type PortfolioSegment = PortfolioTab | 'plans'
 
@@ -209,7 +216,7 @@ export function newsMentionsFund(title: string, code: string, name = ''): boolea
  * v6.1 P2-4：funds 是持仓里的场内基金（ETF 等）。基金只收它自己的事件和标题里带它名称或代码的资讯，挂在它上面的大盘新闻
  * （“A 股收盘……”“两市成交额……”）不进；一条资讯同时关联持有的股票和基金时记在股票上。
  */
-export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3, funds: Iterable<string> = []): FeedItem[] {
+export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3, funds: Iterable<string> = [], accountId?: number): FeedItem[] {
   const today = bjDay(now.getTime())
   const newsFrom = recentTradingStart(now, newsDays)
   const heldSet = new Set(held)
@@ -234,7 +241,7 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
     push({
       id: `n:${n.id}`, type: 'news', date: bjDay(n.ts).slice(5), code, name: names[code] || n.names?.[code] || n.names?.[n.codes.find((c) => plainCode(c) === code) ?? ''] || '',
       tag: n.importance >= 3 ? '突发' : n.importance === 2 ? '重要' : '公告新闻', tone: n.importance >= 3 ? 'bad' : n.importance === 2 ? 'warn' : 'muted', title: n.title,
-      newsHref: `#/news/${encodeURIComponent(n.id)}?fromCode=${encodeURIComponent(code)}`,
+      newsHref: `#/news/${encodeURIComponent(n.id)}?fromCode=${encodeURIComponent(code)}${accountId === undefined ? '' : `&simAccount=${accountId}`}`,
     })
   }
   return out
