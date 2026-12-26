@@ -406,6 +406,11 @@ export const api = {
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
   priceAlertLogs: (limit = 50, signal?: AbortSignal) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`, signal),
+  securityAlertLogs: (kind: string, code: string, limit: number, signal: AbortSignal, id?: number) => {
+    const q = new URLSearchParams({ kind, code, limit: String(limit) })
+    if (id !== undefined) q.set('id', String(id))
+    return requestList<PriceAlertLog>(`/api/alerts/logs?${q}`, signal)
+  },
   compositeAlerts: () => requestList<CompositeAlert>('/api/alerts/composite'),
   saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
   deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),

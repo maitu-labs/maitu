@@ -84,7 +84,7 @@ function NavPanel({ period, onRange }: { period: Period; onRange: (range: Review
   return (
     <section className="panel chart-panel" aria-label="净值与超额" data-ux-block="review-curve">
       <div className="panel-head flex-wrap gap-2">
-        <strong><HoverTip tip={`按${baseDate ? baseDate + ' 收盘总资产' : '开户资金'}计算；沪深300 为价格指数。滑块只缩放曲线。`}>净值与超额</HoverTip></strong>
+        <strong><HoverTip tip={`按${baseDate ? baseDate + ' 收盘总资产' : '开户资金'}计算。超额为账户收益率减去同期沪深300 价格指数收益率，不含指数分红。滑块只缩放曲线。`}>净值与超额</HoverTip></strong>
         <HelpTip helpKey="review-curve" label="净值与超额" />
         <div className="flex gap-1" role="group" aria-label="复盘区间">
           {(Object.keys(REVIEW_RANGES) as ReviewRange[]).map(k => <button key={k} type="button" aria-pressed={range === k}
@@ -195,8 +195,18 @@ function Orders({ orders, name, accountId, journal, onChanged, onError }: { orde
     { key: 'amount', label: '金额', render: (o) => o.status === 'filled' ? money(o.amount ?? 0) : '', sortValue: (o) => o.amount, className: 'num mono' },
     { key: 'fee', label: '费用', render: (o) => o.status === 'filled' ? money(o.fee ?? 0) : '', sortValue: (o) => o.fee, className: 'num mono' },
     { key: 'source', label: '来源 / 说明', render: (o) => <><span className={o.strategyName ? 'text-[var(--accent)]' : 'muted'}>{orderSourceLabel(o)}</span>{o.note && <div className="muted">{o.note}</div>}</> },
-    { key: 'actions', label: '操作 / 复盘', render: (o) => <div onClick={(e) => e.stopPropagation()}>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}{o.status === 'filled' && (reviewId === o.id ? <SimReview accountId={accountId} order={o} name={name(o.code)} journal={journal} onClose={() => setReviewId(undefined)} onSaved={onChanged} /> : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>{o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}{o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}</div> },
-  ], [accountId, cancel, journal, name, onChanged, reviewId])
+    { key: 'actions', label: '操作 / 复盘', render: (o) => (
+      <div onClick={(e) => e.stopPropagation()}>
+        {o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}
+        {o.status === 'filled' && <>
+          <button type="button" className="btn btn-ghost" aria-expanded={reviewId === o.id}
+            onClick={() => setReviewId(reviewId === o.id ? undefined : o.id)}>{reviewId === o.id ? '收起复盘' : '复盘'}</button>
+          {reviewId !== o.id && o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}
+          {reviewId !== o.id && o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}
+        </>}
+      </div>
+    ) },
+  ], [accountId, cancel, name, reviewId])
   return (
     <section className="panel" aria-label="交易记录" data-ux-block="review-orders">
       <div className="panel-head">
@@ -205,7 +215,13 @@ function Orders({ orders, name, accountId, journal, onChanged, onError }: { orde
         <span className="muted mono text-xs">{orders.length} 笔</span>
       </div>
       {list.length === 0 ? <EmptyState title="还没有委托" hint="所有委托都先经过模拟盘风控检查。" action={null} /> : (
-        <div className="ph-orders-scroll"><DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders" /></div>
+        <div className="ph-orders-scroll">
+          <DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders"
+            expanded={reviewId == null ? undefined : {
+              key: reviewId,
+              render: (o) => <SimReview accountId={accountId} order={o} name={name(o.code)} journal={journal} onClose={() => setReviewId(undefined)} onSaved={onChanged} />,
+            }} />
+        </div>
       )}
     </section>
   )

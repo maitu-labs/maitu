@@ -40,6 +40,7 @@ export type DerivativesLSRPoint = { t: number; ratio: number; longPct: Num; shor
 export type CryptoDerivatives = {
   symbol: string; venue: string; days: number
   funding: DerivativesFundingPoint[]; oi: DerivativesOIPoint[]; basis: DerivativesBasisPoint[]; lsr: DerivativesLSRPoint[]
+  settled: DerivativesFundingPoint | null
   signals: DerivativesSignal[]; asOf: { funding: number; oi: number; basis: number; lsr: number }
 }
 export type CryptoLiquidation = { venue: string; symbol: string; side: 'long' | 'short'; price: number; qty: Num; qtyUsd: Num; time: number }

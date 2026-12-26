@@ -105,8 +105,25 @@ func (s *Server) deletePriceAlert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listPriceAlertLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind, code := q.Get("kind"), q.Get("code")
+	var id int64
+	if q.Has("kind") || q.Has("code") || q.Has("id") {
+		if kind == "" || ds.TradingKind(code) != kind {
+			writeErr(w, http.StatusBadRequest, "证券代码与类别不匹配")
+			return
+		}
+		if q.Has("id") {
+			var err error
+			id, err = strconv.ParseInt(q.Get("id"), 10, 64)
+			if err != nil || id <= 0 {
+				writeErr(w, http.StatusBadRequest, "无效的告警记录号")
+				return
+			}
+		}
+	}
 	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 200 {
 			writeErr(w, http.StatusBadRequest, "记录数量须为 1–200")
@@ -114,7 +131,7 @@ func (s *Server) listPriceAlertLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	items, err := s.store.PriceAlertLogs(r.Context(), limit)
+	items, err := s.store.PriceAlertLogsFor(r.Context(), kind, code, id, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "告警记录读取失败")
 		return

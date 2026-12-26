@@ -95,7 +95,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
             {profile && <div><dt>交易</dt><dd>{profile}</dd></div>}
             {check.status !== 'unsupported' && <div><dt>体检</dt><dd>
               {checkPending ? <span data-check-pending="">{checkPending}</span> : <>{check.text}{check.reason && <span className="strat-card-reason"> · {check.reason}</span>}</>}</dd></div>}
-            {item.live?.tracking && <div><dt>上线</dt><dd><b data-evidence="live">{liveText(item.live)}</b></dd></div>}
+            {item.live?.tracking && <div><dt>上线</dt><dd><b data-evidence="live">{liveText(item.live, item.kind)}</b></dd></div>}
           </dl>
         </details>
       )}

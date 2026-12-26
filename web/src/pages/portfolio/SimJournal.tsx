@@ -1,5 +1,5 @@
 import { fmtNumber, signedPct } from '../../fmt'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from '../../api'
 import EChart from '../../EChart'
 import { cssVar } from '../../cssVar'
@@ -20,6 +20,8 @@ export function SimReview({ accountId, order, name, journal, onClose, onSaved }:
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const saveRequest = useLatest()
+  const editor = useRef<HTMLDivElement>(null)
+  useEffect(() => { editor.current?.scrollIntoView({ block: 'center', inline: 'nearest' }) }, [])
   const selected = splitTags(tags)
   const save = async () => {
     const task = saveRequest.start()
@@ -38,16 +40,20 @@ export function SimReview({ accountId, order, name, journal, onClose, onSaved }:
     }
   }
 
-  return <div className="grid gap-2 w-80 max-w-[calc(100vw-5rem)]">
-    <SaleSummary order={order} name={name} sale={journal.data?.sales?.[order.id]} loading={!journal.data && !journal.error} />
-    <div className="flex flex-wrap gap-1">
-      {quickTags.map(tag => <button key={tag} type="button" className={`btn ${selected.includes(tag) ? 'btn-primary' : 'btn-ghost'}`}
-        disabled={saving} aria-pressed={selected.includes(tag)} onClick={() => setTags((selected.includes(tag) ? selected.filter(item => item !== tag) : [...selected, tag]).join('，'))}>{tag}</button>)}
+  return <div ref={editor} className="ph-review-detail">
+    {order.side === 'sell'
+      ? <SaleSummary order={order} name={name} sale={journal.data?.sales?.[order.id]} loading={!journal.data && !journal.error} />
+      : <div className="muted">{name} {order.code} · <span className="inline-block">{order.fillDate} 买入 {order.qty.toLocaleString('zh-CN')} {order.kind === 'fund' ? '份' : '股'}</span></div>}
+    <div className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap gap-1">
+        {quickTags.map(tag => <button key={tag} type="button" className={`btn ${selected.includes(tag) ? 'btn-primary' : 'btn-ghost'}`}
+          disabled={saving} aria-pressed={selected.includes(tag)} onClick={() => setTags((selected.includes(tag) ? selected.filter(item => item !== tag) : [...selected, tag]).join('，'))}>{tag}</button>)}
+      </div>
+      <label className="field"><span>复盘标签（逗号分隔，最多 8 个）</span><input value={tags} disabled={saving} onChange={e => setTags(e.target.value)} /></label>
+      <label className="field"><span>复盘心得</span><textarea className="input h-auto resize-y py-1.5" rows={3} value={note} disabled={saving} onChange={e => setNote(e.target.value)} /></label>
+      {error && <ErrorState error={error} />}
+      <div className="actions"><button className="btn btn-primary" disabled={saving} onClick={save}>保存</button><button className="btn btn-ghost" disabled={saving} onClick={onClose}>取消</button></div>
     </div>
-    <label className="field"><span>复盘标签（逗号分隔，最多 8 个）</span><input value={tags} disabled={saving} onChange={e => setTags(e.target.value)} /></label>
-    <label className="field"><span>复盘心得</span><textarea rows={3} value={note} disabled={saving} onChange={e => setNote(e.target.value)} /></label>
-    {error && <ErrorState error={error} />}
-    <div className="actions"><button className="btn btn-primary" disabled={saving} onClick={save}>保存</button><button className="btn btn-ghost" disabled={saving} onClick={onClose}>取消</button></div>
   </div>
 }
 

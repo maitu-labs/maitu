@@ -327,3 +327,80 @@ func TestScreenerBenchmarkWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestStrategyLiveComparableSamples(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	const key = "builtin:ma200"
+	def, err := job.ResolveStrategy(ctx, st, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/track-record?kind=strategy"
+	for _, q := range []string{"", "&subject=cs:999"} {
+		if w := do(h, http.MethodGet, path+q, "", ck, ""); w.Code != 400 && w.Code != 404 {
+			t.Fatalf("missing strategy %s: %d", q, w.Code)
+		}
+	}
+	read := func(days int) trackRecordResponse {
+		t.Helper()
+		w := do(h, http.MethodGet, path+"&subject="+key+"&horizon="+strconv.Itoa(days), "", ck, "")
+		var resp trackRecordResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+			t.Fatalf("get live: %d %s", w.Code, w.Body)
+		}
+		return resp
+	}
+	var results []store.SignalOutcome
+	for i := range 32 {
+		version, source := def.SpecVersion, store.SignalSourceLive
+		if i == 30 {
+			version = "previous"
+		}
+		if i == 31 {
+			source = store.SignalSourceBacktest
+		}
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalStrategy, Subject: key, ParamsVersion: version, Source: source,
+			DedupKey: strconv.Itoa(i), EmittedAt: now, TradeDate: "2026-10-09"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := i%2 == 0
+		for _, days := range []int{1, 5, 20, 60} {
+			o := store.SignalOutcome{SignalID: id, Horizon: days, Ret: .02, Hit: &hit}
+			switch days {
+			case 1:
+				o.Excess = f64(0)
+				o.Hit = nil
+			case 5:
+				o.Excess = f64(-.01)
+			case 20:
+				if i >= 15 {
+					o.Excess = f64(.01)
+				}
+			}
+			results = append(results, o)
+		}
+	}
+	if err := st.SaveSignalOutcomes(ctx, results, now); err != nil {
+		t.Fatal(err)
+	}
+	for days, n := range map[int]int{20: 15, 60: 0} {
+		r := read(days)
+		if r.Live.N != 30 || r.Live.HitN != 30 || r.Live.Hits != 15 || r.Live.HitRate == nil || *r.Live.HitRate != .5 ||
+			r.Live.ExcessN == nil || *r.Live.ExcessN != n || r.Sufficient || r.Live.AvgExcess != nil || r.Verdict != verdictInsufficient {
+			t.Fatalf("%d days: %+v", days, r)
+		}
+		lv := liveOverviewStats(r.Live, r.Sufficient, days, store.SignalStrategy)
+		if lv.ExcessN == nil || *lv.ExcessN != n || lv.HitRate == nil || *lv.HitRate != .5 || lv.AvgExcess != nil || lv.Verdict != job.TrackLiveCollecting {
+			t.Fatalf("overview: %+v", lv)
+		}
+	}
+	if r := read(1); !r.Sufficient || r.Live.AvgExcess == nil || *r.Live.AvgExcess != 0 || r.Live.HitRate != nil || r.Verdict != verdictTie {
+		t.Fatalf("zero is comparable: %+v", r)
+	}
+	if r := read(5); !r.Sufficient || r.Verdict != verdictLags {
+		t.Fatalf("loss: %+v", r)
+	}
+}

@@ -104,6 +104,8 @@ type CryptoDerivatives struct {
 	TopPosition []DerivativesLSR    `json:"topPosition"`
 	Signals     []DerivativesSignal `json:"signals"`
 	AsOf        DerivativesAsOf     `json:"asOf"`
+	Settled     *DerivativesFunding `json:"settled"` // 未过期的最近一次结算，年化与告警一致。
+	metrics     PerpMetrics
 }
 
 // CryptoDerivativesSummary 是 resonance 的 derivatives 字段（聚合各永续交易所信号）。
@@ -118,13 +120,14 @@ func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, 
 		Taker: []DerivativesTaker{}, TopPosition: []DerivativesLSR{}}
 	from := now.UnixMilli() - int64(days)*24*time.Hour.Milliseconds()
 
-	rates, err := st.FundingRates(ctx, venue, symbol, from, 0)
+	readFrom := min(from, now.Add(-perpLookbackDays*24*time.Hour).UnixMilli())
+	rates, err := st.FundingRates(ctx, venue, symbol, readFrom, 0)
 	if err != nil {
 		return out, err
 	}
-	out.Funding = buildDerivativesFunding(rates)
+	out.Funding = buildDerivativesFunding(perpSince(rates, from, func(p store.FundingRatePoint) int64 { return p.T }))
 
-	obs, err := st.OpenInterests(ctx, venue, symbol, oiPeriod, from, 0)
+	obs, err := st.OpenInterests(ctx, venue, symbol, oiPeriod, readFrom, 0)
 	if err != nil {
 		return out, err
 	}
@@ -147,7 +150,7 @@ func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, 
 		out.OI = append(out.OI, p)
 	}
 
-	out.Basis, err = buildDerivativesBasis(ctx, st, venue, symbol, from)
+	out.Basis, err = buildDerivativesBasis(ctx, st, venue, symbol, readFrom)
 	if err != nil {
 		return out, err
 	}
@@ -160,8 +163,8 @@ func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, 
 		out.LSR = append(out.LSR, DerivativesLSR{T: p.T, Ratio: p.Ratio, LongPct: p.LongPct, ShortPct: p.ShortPct})
 	}
 
-	if n := len(out.Funding); n > 0 {
-		out.AsOf.Funding = out.Funding[n-1].T
+	if n := len(rates); n > 0 {
+		out.AsOf.Funding = rates[n-1].T
 	}
 	if n := len(out.OI); n > 0 {
 		out.AsOf.OI = out.OI[n-1].T
@@ -172,7 +175,9 @@ func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, 
 	if n := len(out.LSR); n > 0 {
 		out.AsOf.LSR = out.LSR[n-1].T
 	}
-	out.Signals = derivativeSignals(out.Funding, out.OI, out.Basis, venue, perpOIPeriodMS[oiPeriod])
+	out.metrics, out.Signals, out.Settled = evaluatePerp(rates, out.OI, out.Basis, venue, oiPeriod, now)
+	out.OI = perpSince(out.OI, from, func(p DerivativesOI) int64 { return p.T })
+	out.Basis = perpSince(out.Basis, from, func(p DerivativesBasis) int64 { return p.T })
 
 	// v8-G5：主动买卖比、大户持仓多空比。触发条件不动，只在已触发信号的理由末尾追加（withFlowReasons）。
 	out.Taker, out.TopPosition, err = loadDerivativesFlow(ctx, st, venue, symbol, oiPeriod, from, now)
@@ -254,18 +259,6 @@ func buildDerivativesBasis(ctx context.Context, st *store.Store, venue, symbol s
 		out = append(out, DerivativesBasis{T: b.T, Perp: b.Close, Spot: sc, Basis: basis, BasisPct: basis / sc})
 	}
 	return out, nil
-}
-
-// derivativeSignals 评估杠杆过热与冰点；触发或缺数据时各产出一条信号（reasons 说明条件值或缺少的数据）。
-func derivativeSignals(funding []DerivativesFunding, oi []DerivativesOI, basis []DerivativesBasis, venue string, oiPeriodMS int64) []DerivativesSignal {
-	out := []DerivativesSignal{}
-	if sig, ok := evalOverheat(funding, oi, basis, venue, oiPeriodMS); ok {
-		out = append(out, sig)
-	}
-	if sig, ok := evalFreeze(funding, venue); ok {
-		out = append(out, sig)
-	}
-	return out
 }
 
 // evalOverheat：年化≥30% 且 OI 24h 增幅≥10% 且基差率≥0.1% 且高于 24h 前。

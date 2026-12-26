@@ -32,7 +32,7 @@ export function CryptoRail({ symbol, intervals, interval, chartIntervals, onPick
 }) {
   const [signals, setSignals] = useState<CryptoResonance | null | undefined>(undefined)
   const [funding, setFunding] = useState<CryptoFunding | null | undefined>(undefined)
-  useVisibilityPoll(({ active }) => api.cryptoResonance(symbol).then((r) => { if (active()) setSignals(r) }, () => { if (active()) setSignals((cur) => cur ?? null) }), 60_000, { immediate: true, key: `${symbol}|${syncing}` })
+  useVisibilityPoll(({ active }) => api.cryptoResonance(symbol).then((r) => { if (active()) setSignals(r) }, () => { if (active()) setSignals(null) }), 60_000, { immediate: true, key: `${symbol}|${syncing}` })
   useVisibilityPoll(({ active }) => api.cryptoFunding(symbol).then((r) => { if (active()) setFunding(r.funding) }, () => { if (active()) setFunding(null) }), 5 * 60_000, { immediate: true, key: symbol })
 
   const up = market === 'cn' ? 'up' : 'us-up'
@@ -72,7 +72,7 @@ export function CryptoRail({ symbol, intervals, interval, chartIntervals, onPick
         </ul>}
       </Panel>
 
-      <Panel title="资金费率" meta={funding ? venueLabel(funding.source) : undefined} helpKey="crypto-funding" data-ux-block="crypto-funding" className={RAIL_PANEL}
+      <Panel title="资金费率" meta={funding ? `${venueLabel(funding.source)} · 5 分钟缓存` : undefined} helpKey="crypto-funding" data-ux-block="crypto-funding" className={RAIL_PANEL}
         loading={funding === undefined}>
         <div className="grid gap-2 px-3 py-2.5 text-xs">
           {funding
