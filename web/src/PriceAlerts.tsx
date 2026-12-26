@@ -461,7 +461,9 @@ function AlertDialog(props: AlertManagerProps) {
     className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
     <div className="grid gap-4 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}</h2>
+        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}
+          {target?.kind === 'us' && target.name && target.name !== target.code && <span className="mono muted ml-1.5">{target.code}</span>}
+        </h2>
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
       <AlertManager {...props} compact={false} onOpenEditor={undefined} />
