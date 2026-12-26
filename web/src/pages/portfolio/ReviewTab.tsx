@@ -5,6 +5,7 @@ import { fmtNumber, money, signedMoney, signedPct } from '../../fmt'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { SecName } from '../../ui/SecName'
+import { simQuoteHash } from '../../quoteTargets'
 import { HoverTip } from '../../ui/Term'
 import { HelpTip } from '../../ui/HelpTip'
 import { AIInsightCard } from '../../ui/AIInsight'
@@ -183,7 +184,7 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   const columns = useMemo<DataColumn<SourcedOrder>[]>(() => [
     { key: 'id', label: '#', render: (o) => <span className="mono muted">{o.id}</span>, sortValue: (o) => o.id },
     { key: 'placed', label: '提交', render: (o) => <span className="mono nowrap">{o.placedDate}</span>, sortValue: (o) => o.placedDate },
-    { key: 'security', label: '证券', render: (o) => <SecName code={o.code} name={name(o.code)} kind={o.kind} href={`#/watch/${o.kind}/${o.code}`} /> },
+    { key: 'security', label: '证券', render: (o) => <SecName code={o.code} name={name(o.code)} kind={o.kind} href={simQuoteHash(o, accountId)} /> },
     { key: 'side', label: '方向', render: (o) => <span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> },
     { key: 'qty', label: '数量', render: (o) => qtyText(o.qty), sortValue: (o) => o.qty, className: 'num mono' },
     { key: 'status', label: '状态', render: (o) => { const [label, cls] = STATUS[o.status] ?? [o.status, 'tag-muted']; return <><span className={`tag ${cls}`}>{label}</span>{o.reason && <div className="muted small">{o.reason}</div>}</> } },

@@ -12,6 +12,7 @@ import { noTradeNote } from '../../quoteChange'
 import { beijingDate } from '../../tdxView'
 import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { SecName } from '../../ui/SecName'
+import { simQuoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { Segmented } from '../../ui/Segmented'
@@ -184,10 +185,11 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
   }
   const row = (p: HoldingRow, src: string, key: string) => {
     const lr = groups ? sourceValuation(liveBy.get(p.code), p.qty) : liveBy.get(p.code)
-    if (est) return <LiveHoldingRow key={key} narrow={narrow} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} basis={live.basis} trade={tradeButtons(p, lr)} />
+    const href = simQuoteHash(p, view.account.id)
+    if (est) return <LiveHoldingRow key={key} href={href} narrow={narrow} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} basis={live.basis} trade={tradeButtons(p, lr)} />
     return (
       <tr key={key}>
-        <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+        <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={href} /></td>
         <td className="num mono">{qtyText(p.qty)}</td>
         <td className="num mono nowrap" title={`成本价 / 最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>
           {p.avgCost != null ? fmtNumber(p.avgCost, priceDigits(p.kind)) : ''}<span className="muted"> / </span>{fmtNumber(p.price, priceDigits(p.kind))}
@@ -249,7 +251,8 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
  * 交易时段的一行：现价与今日涨跌取推送快照（推流断了或没订阅时用 /live 的价），市值、今日盈亏、浮动盈亏取服务端。
  * 现价元素带 data-live-price / data-live-sec（方案 7.2 第 1 项），金额带 data-estimated（第 2 项）。
  */
-function LiveHoldingRow({ narrow, p, lr, src, equity, subscribed, stalled, basis, trade }: {
+function LiveHoldingRow({ href, narrow, p, lr, src, equity, subscribed, stalled, basis, trade }: {
+  href: string
   narrow: boolean; p: HoldingRow; lr: SimLiveRow | undefined; src: string; equity: number; subscribed: boolean; stalled: boolean; basis: SimLive['basis']; trade: ReactNode
 }) {
   const live = basis === 'live'
@@ -268,7 +271,7 @@ function LiveHoldingRow({ narrow, p, lr, src, equity, subscribed, stalled, basis
   const priceSource = lr?.daily ? '今天已入库的收盘价' : !live ? '今天的收盘报价' : shown.from === 'push' ? '实时推送' : '每 5 秒刷新'
   return (
     <tr>
-      <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+      <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={href} /></td>
       <td className="num mono">{qtyText(p.qty)}</td>
       <td className="num mono nowrap">
         {p.avgCost != null ? fmtNumber(p.avgCost, digits) : ''}<span className="muted"> / </span>
