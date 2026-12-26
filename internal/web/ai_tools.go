@@ -408,6 +408,7 @@ func (b aiToolBackend) PortfolioSim(ctx context.Context, q tools.PortfolioQuery)
 			"note": "内存回放预览（不撮合入库）；pending 委托以页面实际撮合为准",
 		}
 		if journal, err := job.LoadSimJournal(ctx, s.store, s.hub, market.CN, q.AccountID, s.now()); err == nil {
+			journal.Sales = nil // 副驾只读原有分组汇总，不展开逐笔交易。
 			account["journal"] = journal
 		}
 		out["account"] = account
