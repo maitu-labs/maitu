@@ -545,6 +545,20 @@
   .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .table-scroll .table th { white-space: nowrap; }
   .table-scroll .table thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
+  /* 窄表滚到行尾操作时，仍能核对本行的名称和代码。 */
+  @media (max-width: 639px) {
+    .table-scroll .table .pinned-security {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: var(--panel);
+      box-shadow: inset -1px 0 0 var(--line);
+    }
+    .table-scroll .table thead th.pinned-security { z-index: 3; background: var(--panel-2); }
+    .table-scroll .table td.pinned-security .sec-stack { width: 6em; }
+    .table-scroll .pinned-security .sec-name { white-space: normal; overflow-wrap: anywhere; }
+    .table-scroll .table tr:hover td.pinned-security { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+  }
   .scroll-y .table thead th {
     position: sticky;
     top: 0;

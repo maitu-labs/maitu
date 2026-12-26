@@ -137,16 +137,16 @@ func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	if retyped || listingChanged {
+		minDay := 0 // 证券类别变更影响全部历史截面，退市状态只影响近期。
+		if !retyped {
+			minDay = dateInt(time.Now().Format(time.DateOnly))
+		}
+		if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
+			return err
+		}
 	}
-	if retyped { // 股票 / 基金类别变了，历史上每一天的股票池都跟着变。
-		return s.bumpScreenerDataVersion(ctx, 0)
-	}
-	if listingChanged { // 仅退市状态变了：最新截面要重建，历史截面仍包含后来退市的证券。
-		return s.bumpScreenerDataVersion(ctx, dateInt(time.Now().Format(time.DateOnly)))
-	}
-	return nil
+	return tx.Commit()
 }
 
 // StocksListedSince 返回 since 起写入过的在市证券：since 取最近一次成功取清单的时间时，就是那份清单
@@ -201,7 +201,8 @@ func (s *Store) SaveStockPack(ctx context.Context, source string, bars map[strin
 	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, ext, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
-const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
+const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source
+	WHERE (stock_bar.close IS DISTINCT FROM excluded.close OR stock_bar.mult IS DISTINCT FROM excluded.mult OR stock_bar.source IS DISTINCT FROM excluded.source)`
 
 // SaveStockBatch 在同一个 DuckDB 事务里写入日线（来源 → 代码 → 日线）与同一批拉取顺带记下的扩展字段
 // （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
@@ -284,59 +285,6 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 		return nil
 	}
 
-	s.duckWriteMu.Lock()
-	dtx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
-	for _, b := range batches {
-		rows := make([][]any, len(b.flat))
-		for i, r := range b.flat {
-			rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
-		}
-		onConflict := conflict
-		if b.source == "tencent" {
-			if err := queueTencent(ctx, dtx, b.last); err != nil {
-				dtx.Rollback()
-				s.duckWriteMu.Unlock()
-				return err
-			}
-			// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
-			if conflict == stockBarUpsert {
-				onConflict += ` WHERE NOT (excluded.mult=1 AND stock_bar.mult<>1 AND stock_bar.close=excluded.close)`
-			}
-		}
-		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, onConflict, 5, rows, 600); err != nil {
-			dtx.Rollback()
-			s.duckWriteMu.Unlock()
-			return err
-		}
-		first, last := b.flat[0].d, b.flat[0].d
-		for _, r := range b.flat {
-			first, last = min(first, r.d), max(last, r.d)
-		}
-		if err := noteBarDaysTx(ctx, dtx, first, last); err != nil {
-			dtx.Rollback()
-			s.duckWriteMu.Unlock()
-			return err
-		}
-	}
-	if err := upsertStockExtTx(ctx, dtx, extRows, false); err != nil {
-		dtx.Rollback()
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	err = dtx.Commit()
-	s.duckWriteMu.Unlock()
-	if err != nil {
-		return err
-	}
-	// 日线已经提交：日期索引没推进成功也要加版本号，否则按版本缓存的结果会一直是旧的。
-	for _, b := range batches {
-		err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last, cover))
-	}
 	minDay := math.MaxInt
 	for _, b := range batches {
 		for _, r := range b.flat {
@@ -346,7 +294,43 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	for _, r := range extRows {
 		minDay = min(minDay, r.d)
 	}
-	return errors.Join(err, s.bumpScreenerDataVersion(ctx, minDay))
+	return s.writeMarketChanges(ctx, &minDay, func(dtx *sql.Tx) error {
+		minDay = -1
+		// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
+		for _, b := range batches {
+			rows := make([][]any, len(b.flat))
+			for i, r := range b.flat {
+				rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
+			}
+			onConflict := conflict
+			if b.source == "tencent" {
+				if err := queueTencent(ctx, dtx, b.last); err != nil {
+					return err
+				}
+				// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
+				if conflict == stockBarUpsert {
+					onConflict += ` AND NOT (excluded.mult=1 AND stock_bar.mult<>1 AND stock_bar.close=excluded.close)`
+				}
+			}
+			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, onConflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
+				return err
+			}
+			first, last := b.flat[0].d, b.flat[0].d
+			for _, r := range b.flat {
+				first, last = min(first, r.d), max(last, r.d)
+			}
+			if err := noteBarDaysTx(ctx, dtx, first, last); err != nil {
+				return err
+			}
+		}
+		return upsertStockExtTx(ctx, dtx, extRows, false, &minDay)
+	}, func() error {
+		var err error
+		for _, b := range batches {
+			err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last, cover))
+		}
+		return err
+	})
 }
 
 // advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。

@@ -433,6 +433,10 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		spec, ranking, _, _ = sbtSpec(req, to)
 	}
 	v, err := s.store.ScreenerBacktestVersion(r.Context())
+	if errors.Is(err, store.ErrMarketChanging) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

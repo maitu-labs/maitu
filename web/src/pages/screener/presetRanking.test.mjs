@@ -82,3 +82,17 @@ test('对照补齐和回测重算期间只刷新批量结果，完成后停止',
   assert.equal(rankPresets({ garp: { status: 'pending' } }).refresh, true)
   assert.equal(rankPresets({ garp: record('garp', 0.08) }).refresh, false)
 })
+
+test('触屏展开回测摘要可核对持股范围、调仓时间、年化、回撤和基准，口径不符不带旧成绩', () => {
+  const item = record('big-value', 0.12)
+  Object.assign(item.backtest.spec, { topN: 10, weighting: 'equal', rebalance: 'monthly' })
+  item.backtest.note = '按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。'
+  const { winners, more } = rankPresets({ 'big-value': item, garp: item })
+  assert.deepEqual(winners[0].detail.split('\n'), [
+    '年化 17.0% · 最大回撤 10.0%',
+    '沪深300 年化 5.0%（含分红）',
+    '每月选前 10 只等权，2023-12 至 2026-12',
+  ])
+  assert.match(winners[0].tip, /前 10 只等权.*月末/)
+  assert.equal(more.find((v) => v.p.id === 'garp').detail, undefined)
+})

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { narrowScreenerColumns, neededKey } from "./liveModel.ts"
+import { displayColumns } from "../ui/dataTableColumns.ts"
 import { pricedBasisText, SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, rowNeedsQuote, sectionDay, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
 import { backtestedOnText, beijingDay, readBacktestCache, wideHint, writeBacktestEntry, BACKTEST_CACHE_KEY, BACKTEST_CACHE_MAX } from './backtestCache.ts'
 
@@ -230,4 +232,15 @@ const SCREENER_INIT_LIKE = { sort: 'mv', mvMin: '50', peMin: '', peMax: '', pbMi
 
 test('用了价格条件时写明价格是哪一刻的、其余是哪天的', () => {
   assert.equal(pricedBasisText('2026-12-22', '2026-12-23 14:32:05'), '价格、涨跌按 14:32 的价筛，其余按 12-22 收盘')
+})
+
+test('手机首列固定证券，当前排序指标紧随，切回宽表仍用原来的列顺序与隐藏偏好', () => {
+  for (const [sort, key] of [['divYieldTtm', neededKey('divYieldTtm')], ['compositeScore', 'compositeScore'], ['pe', 'pe']]) {
+    const columns = ['watch', 'code', 'close', key, 'actions'].map((k) => ({ key: k }))
+    const hidden = new Set(['code', key, 'watch'])
+    const mobile = narrowScreenerColumns(columns, sort)
+    assert.deepEqual(displayColumns(mobile, hidden).map((c) => c.key), ['code', key, 'close', 'actions'])
+    assert.deepEqual(displayColumns(columns, hidden).map((c) => c.key), ['close', 'actions'])
+    assert.equal(columns[0].key, 'watch')
+  }
 })
