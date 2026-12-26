@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/screen"
 )
 
 // P9-C4 多因子截面回测的本地数据读取与方案存储。
-// 截面在 DuckDB 中按决策日窗口聚合（只取 d ≤ 决策日的行情、published_at < 决策日的财报、除权日 ≤ 决策日的分红），
-// 不把全市场日线装入内存。
+// 截面按决策日点时计算（只取 d ≤ 决策日的行情、published_at < 决策日的财报、除权日 ≤ 决策日的分红）。
+// 只取一天时在库里按窗口聚合；回测报过多期名单（Plan）时按证券分批读一段区间、在内存里逐期算，见 multifactor_panel.go。
+// 两条路都不把全市场日线一次装进内存。
 
 // MultiFactorSource 实现 backtest.MultiFactorData。
 type MultiFactorSource struct {
@@ -32,6 +34,13 @@ type MultiFactorSource struct {
 	primary map[string]Board  // 股票 → 当前通达信主行业（选股筛选的行业条件与行业内分位用）
 	action  *CorpActions
 	saved   []screen.Filter // 逐期筛选结果要落库的条件（SaveScreens），空表示不落库
+
+	// 多期共用的取数（multifactor_panel.go）
+	panelMu sync.Mutex
+	plan    []int               // 回测报来的决策日（升序）；空表示逐日单独取
+	block   map[int][]crossRow  // 当前这一块决策日的截面
+	exp     map[float64]float64 // DuckDB 算过的 exp
+	funds   map[string][]fundRow
 }
 
 type mfMeta struct {
@@ -99,18 +108,24 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		return nil, err
 	}
 	d := dateInt(date)
-	fundamentals, err := m.s.fundamentalsAt(ctx, date)
+	// 回测报过多期名单时：财报整张表只读一次，名单里的决策日一块一块地共用一遍日线和估值（multifactor_panel.go）
+	fundamental, err := m.fundamentalLookup(ctx, date)
 	if err != nil {
 		return nil, err
 	}
-	var rows []crossRow
-	if duckDialect() {
-		rows, err = m.s.crossRowsSQL(ctx, at)
-	} else {
-		rows, err = m.s.sqliteScan().crossSection(ctx, slices.Sorted(maps.Keys(m.meta)), at)
-	}
+	rows, planned, err := m.plannedRows(ctx, d)
 	if err != nil {
 		return nil, err
+	}
+	if !planned {
+		if duckDialect() {
+			rows, err = m.s.crossRowsSQL(ctx, at)
+		} else {
+			rows, err = m.s.sqliteScan().crossSection(ctx, slices.Sorted(maps.Keys(m.meta)), at)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := []backtest.MFStock{}
 	for _, r := range rows {
@@ -135,7 +150,7 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		if r.pb.Valid {
 			st.PB = new(r.pb.Float64)
 		}
-		if f, ok := fundamentals[code]; ok {
+		if f, ok := fundamental(code); ok {
 			st.ROE, st.DebtRatio, st.ProfitYoY, st.DivYield = f.ROE, f.DebtRatio, f.ProfitYoY, f.DivYieldTTM
 		}
 		if closeV > 0 {
@@ -147,6 +162,28 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		out = append(out, st)
 	}
 	return out, nil
+}
+
+// fundamentalLookup 返回取 date 当日可用财报的函数。有多期名单时用读进内存的整张表，否则当场查这一天。
+func (m *MultiFactorSource) fundamentalLookup(ctx context.Context, date string) (func(code string) (ds.Fundamental, bool), error) {
+	if !m.planned() {
+		at, err := m.s.fundamentalsAt(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		return func(code string) (ds.Fundamental, bool) { f, ok := at[code]; return f, ok }, nil
+	}
+	m.panelMu.Lock()
+	defer m.panelMu.Unlock()
+	if m.funds == nil {
+		funds, err := m.s.fundamentalHistory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		m.funds = funds
+	}
+	funds := m.funds
+	return func(code string) (ds.Fundamental, bool) { return fundamentalAt(code, funds[code], date) }, nil
 }
 
 // crossRow 是一只证券在决策日的行情与估值（p20 / p60 是 20 / 60 个交易日前的复权价）。

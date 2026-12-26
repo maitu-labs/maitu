@@ -1,10 +1,9 @@
 // v7 W4（方案 5.5、C2）：“这组条件过去 3 年回测”改成点了才跑。点过的条件记在本地：
-// 跑完的直接显示结果和“回测于 mm-dd”；离开页面时还在排队或在跑的，回来按任务 id 接着查，不重新发起。
+// 离开页面时还在排队或在跑的，回来按任务 id 接着查，不重新发起。跑完的只记“算过”（done），不记结果
+// （v11：键里没有股票清单和简称，记结果会显示过时的数）：回到同一组条件时自动再提交一次，由服务端决定用不用上次的结果。
 // node --test 见 backtestCache.test.mjs。只用可擦除的类型语法；storage 读写可注入。
-import type { ScreenerConditionBacktest } from '../api'
-
-/** 本地记住的一组条件的回测：id 是服务端任务 id；result 与 doneAt（北京日期 YYYY-MM-DD）在跑完后才有。 */
-export type BacktestEntry = { id: string; result?: ScreenerConditionBacktest; doneAt?: string; at: number }
+/** 本地记住的一组条件的回测：id 是服务端任务 id；done 表示这组条件算完过。 */
+export type BacktestEntry = { id: string; done?: boolean; at: number }
 
 // a4 与历史选股截面同步换版，旧成交额口径的条件回测需重新发起。
 export const BACKTEST_CACHE_KEY = 'mt-screener-backtests-a6'
@@ -22,8 +21,9 @@ export function readBacktestCache(getItem: GetItem): Record<string, BacktestEntr
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
     const out: Record<string, BacktestEntry> = {}
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const e = v as Partial<BacktestEntry> | null
-      if (e && typeof e.id === 'string' && e.id) out[k] = { id: e.id, result: e.result, doneAt: e.doneAt, at: typeof e.at === 'number' ? e.at : 0 }
+      // 旧版本把结果也存在这里：带 result 的当作“算过”，结果本身不要
+      const e = v as (Partial<BacktestEntry> & { result?: unknown }) | null
+      if (e && typeof e.id === 'string' && e.id) out[k] = { id: e.id, done: e.done === true || e.result != null, at: typeof e.at === 'number' ? e.at : 0 }
     }
     return out
   } catch {

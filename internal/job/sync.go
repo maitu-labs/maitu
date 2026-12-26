@@ -68,6 +68,7 @@ type Runner struct {
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
 	tr                  totalReturnSync
+	mfResults           mfResultCache // 多因子回测结果（multifactor_cache.go）
 
 	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
 	// 零值 Runner（测试）为 nil，退化为不跟踪。

@@ -26,8 +26,8 @@ import (
 //	GET  /api/screener/backtest/{id}                                        → 任务状态（排队位置、已用时间、结果）
 //
 // 复用多因子截面回测（job.Runner.RunMultiFactorBacktest）。内置股票方案按页面原列与方向排序，其余用单因子
-// 或综合打分取前 10 只等权持有。一次只跑一个，其余排队；条件、数据版本和日历修订号都相同时可复用结果，显式重算除外。
-// 选股页每次改条件都可能发起一个新任务：带上 replaces 时，被取代的任务如果还在排队就撤掉（已在跑的跑完留作缓存）。
+// 或综合打分取前 10 只等权持有。一次只跑一个，其余排队；条件、数据版本和日历修订号都相同且还没算完的任务接续，算完的重新提交（多因子结果缓存决定要不要真算）。
+// 选股页每次改条件都可能发起一个新任务：带上 replaces 时，被取代的任务如果还在排队就撤掉（已在跑的跑完）。
 
 const (
 	sbtYears    = 3
@@ -90,6 +90,7 @@ type screenerBacktestJob struct {
 
 	spec        backtest.MultiFactorSpec
 	ranking     string
+	force       bool // 显式重算：不用存下来的多因子结果
 	queuedAt    time.Time
 	startedAt   time.Time
 	finishedAt  time.Time
@@ -138,7 +139,7 @@ func (q *screenerBacktestQueue) snapshot(j *screenerBacktestJob, now time.Time) 
 
 var errSBTQueueFull = errors.New("回测排队的任务太多了，请过一两分钟再试")
 
-// submit 登记任务；同一 id 的排队或运行中任务复用，显式重算和失败任务跳过完成缓存。
+// submit 登记任务；同一 id 的排队或运行中任务接续，已结束的重新提交。force 让这次计算不用留着的多因子结果。
 func (q *screenerBacktestQueue) submit(id string, spec backtest.MultiFactorSpec, ranking, replaces string, now time.Time, force bool) (screenerBacktestJob, bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -148,16 +149,18 @@ func (q *screenerBacktestQueue) submit(id string, spec backtest.MultiFactorSpec,
 			delete(q.jobs, replaces)
 		}
 	}
-	if j, ok := q.jobs[id]; ok && (j.State == "failed" || (force && j.State == "done")) {
+	// 只接续还在排队或在算的同一任务。算完的不按任务 id 复用：id 里没有股票清单、简称这些，
+	// 重新提交一遍，数据没变的话多因子结果缓存零点几秒就返回（job.multifactor_cache.go）
+	if j, ok := q.jobs[id]; ok && (j.State == "queued" || j.State == "running") {
+		return q.snapshot(j, now), false, nil
+	} else if ok {
 		delete(q.jobs, id)
 		q.kept = slices.DeleteFunc(q.kept, func(x string) bool { return x == id })
-	} else if ok {
-		return q.snapshot(j, now), false, nil
 	}
 	if len(q.pending) >= sbtMaxQueue {
 		return screenerBacktestJob{}, false, errSBTQueueFull
 	}
-	j := &screenerBacktestJob{ID: id, State: "queued", spec: spec, ranking: ranking, queuedAt: now}
+	j := &screenerBacktestJob{ID: id, State: "queued", spec: spec, ranking: ranking, force: force, queuedAt: now}
 	q.jobs[id] = j
 	q.pending = append(q.pending, id)
 	return q.snapshot(j, now), q.running == "", nil
@@ -230,6 +233,9 @@ func (s *Server) runScreenerBacktests() {
 			bctx, cancel := job.WithComputeLimits(ctx, sbtTimeout, sbtTimeout)
 			bctx, wait := job.WatchCompute(bctx)
 			q.watch(j, wait)
+			if j.force {
+				bctx = job.WithFreshMultiFactor(bctx)
+			}
 			res, err := s.runner.RunMultiFactorBacktest(bctx, j.spec)
 			timedOut := errors.Is(context.Cause(bctx), context.DeadlineExceeded)
 			cancel()
@@ -438,18 +444,8 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) screenerBacktestGet(w http.ResponseWriter, r *http.Request) {
-	v, err := s.store.ScreenerBacktestVersion(r.Context())
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	rev, err := s.store.HS300CalendarRevision(r.Context())
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
 	job, ok := s.screenerBTQueue().get(r.PathValue("id"), s.now())
-	if !ok || job.ID != sbtID(job.spec, rev, v) {
+	if !ok {
 		writeErr(w, http.StatusNotFound, "回测任务已过期，请重新发起")
 		return
 	}
