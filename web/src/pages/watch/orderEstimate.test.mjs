@@ -13,7 +13,8 @@ function sample(kind = 'fund', code = '160416', price = 2.14) {
     kind, price, now, stalled: false,
     order: { code, side: 'buy', qty: 23300 },
     snap: { kind, code, price, date, time: date + ' 15:00:00', trading: false, feed: 'closed', volume: 900000 },
-    daily: { kind, code, dates, amount: dates.map((_, i) => i ? 3060600 : 1e10) },
+    daily: { kind, code, dates, close: dates.map(() => price), amount: dates.map((_, i) => i ? 3060600 : 1e10),
+      sessionWindow: { asOf: '2026-12-26', tradingDay: false, lastComplete: date, dates: dates.slice(-20) } },
     view: { account: { id: 1 }, replayVersion: 'one', state: { cash: 300000, equity: 300000, positions: null, asOf: date },
       riskUsage: { maxPositionPct: 0, positions: [{ code, pct: 20 }] }, orders: [{ code, side: 'buy', qty: 5000, status: 'pending' }] },
     valuation: { replayVersion: 'one', phase: 'holiday', rows: [] },
@@ -29,6 +30,37 @@ test('160416 收盘按元显示，待买和不限额都不改变已成交持仓�
   assert.equal(orderEstimate(etf).estimate, '预计 50,000 元 · 占20日均额 0.00071%')
   etf.order.qty = 0
   assert.equal(orderEstimate(etf), null)
+})
+
+test('160416 缺 12 月 10 日整根日线时不把 11 月 27 日巨额成交补进均额，仍可核对当日仓位', () => {
+  const p = sample()
+  const i = dates.indexOf('2026-12-10')
+  p.daily.dates = dates.filter((_, j) => j !== i)
+  p.daily.amount.splice(i, 1)
+  assert.equal(p.daily.dates.length, 20)
+  const withoutAverage = { estimate: '预计 49,862 元', position: '若本单成交 0 → 16.62%' }
+  assert.deepEqual(orderEstimate(p), withoutAverage)
+  delete p.daily.sessionWindow.dates
+  assert.deepEqual(orderEstimate(p), withoutAverage)
+})
+
+test('12 月 26 日新空仓无回放日，11 月 26 日旧收盘价或未经当日日历核对的价格只算金额', () => {
+  const p = sample()
+  p.view.state.asOf = ''
+  p.snap.date = '2026-11-26'
+  p.snap.time = '2026-11-26 15:00:00'
+  const amountOnly = { estimate: '预计 49,862 元', position: '' }
+  assert.deepEqual(orderEstimate({ ...p, daily: null }), amountOnly)
+  const fallback = { ...p, snap: undefined }
+  assert.equal(orderEstimate(fallback).position, '若本单成交 0 → 16.62%')
+  assert.deepEqual(orderEstimate({ ...fallback, daily: { ...p.daily, dates: ['2026-11-26'], close: [2.14] } }), amountOnly)
+  assert.deepEqual(orderEstimate({ ...fallback, daily: { ...p.daily, close: [2.15] } }), amountOnly)
+  p.daily.dates = []
+  assert.deepEqual(orderEstimate(p), amountOnly)
+  p.snap = sample().snap
+  assert.deepEqual(orderEstimate({ ...p, daily: { ...p.daily, sessionWindow: undefined } }), amountOnly)
+  p.daily.sessionWindow.asOf = '2026-12-25'
+  assert.deepEqual(orderEstimate(p), amountOnly)
 })
 
 test('普通股票从已持有数量推算，待卖只扣可卖，卖出不足不推算，换账户后不沿用旧估值', () => {
@@ -55,6 +87,7 @@ test('普通股票从已持有数量推算，待卖只扣可卖，卖出不足�
 function trading() {
   const p = sample('stock', '300001', 10)
   p.now = Date.parse(date + 'T10:30:00+08:00')
+  p.daily.sessionWindow = { asOf: date, tradingDay: true, lastComplete: '2026-12-24', dates: dates.slice(0, -1) }
   Object.assign(p.snap, { trading: true, time: date + ' 10:30:00', feed: 'live', arrivedAt: p.now, recvAt: p.now, source: 'tdx' })
   Object.assign(p.valuation, { phase: 'open', day: date, basis: 'live', equity: 299000, suspect: [] })
   const row = { kind: p.kind, code: p.order.code, qty: 3000, sellable: 2000, value: 29000 }
@@ -108,6 +141,7 @@ test('收盘后只认当天已收完的数据，休市新空仓账户仅用已�
   p.view.state.asOf = ''
   assert.equal(orderEstimate(p).position, '若本单成交 0 → 16.62%')
   p.now = Date.parse(date + 'T15:45:00+08:00')
+  Object.assign(p.daily.sessionWindow, { asOf: date, tradingDay: true })
   p.valuation = { ...p.valuation, phase: 'closed', basis: 'close', equity: 300000, day: date }
   assert.match(orderEstimate(p).estimate, /1.63%/)
   p.snap.time = date + ' 14:57:00'

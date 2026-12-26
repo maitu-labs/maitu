@@ -16,16 +16,19 @@ type Inputs = {
 }
 
 // 日线成交额按日期对齐。取末尾完整的 20 格，不能跳过空格往前凑，也不能把盘中的今日累计当成全天。
-function averageAmount(data: SecuritySeries | null, date: string, intraday: boolean) {
-  if (!data?.amount || data.needsRefresh || data.amount.length !== data.dates.length) return null
+function averageAmount(data: SecuritySeries, date: string, intraday: boolean) {
+  const sessions = data.sessionWindow?.dates
+  if (sessions?.length !== 20 || sessions.at(-1) !== data.sessionWindow?.lastComplete) return null
+  if (!data.amount || data.needsRefresh || data.amount.length !== data.dates.length) return null
   const last = data.dates.at(-1)
   if (last !== date && !(intraday && last && last < date && data.nextSession === date)) return null
   const end = data.dates.length - (intraday && last === date ? 1 : 0)
   if (end < 20) return null
   let total = 0
-  for (let i = end - 20; i < end; i++) {
+  for (const [offset, session] of sessions.entries()) {
+    const i = end - 20 + offset
     const amount = data.amount[i]
-    if (!data.dates[i] || (i && data.dates[i] <= data.dates[i - 1]) || amount == null || !Number.isFinite(amount) || amount <= 0) return null
+    if (data.dates[i] !== session || amount == null || !Number.isFinite(amount) || amount <= 0) return null
     total += amount
   }
   return Number.isFinite(total) ? total / 20 : null
@@ -63,17 +66,20 @@ export function orderEstimate({ order, kind, price, stalled, snap, daily, view, 
   if (stalled || !view.replayVersion || live?.replayVersion !== view.replayVersion) return base
   const data = daily?.kind === kind && daily.code === code ? daily : null
   const today = beijingDate(now)
-  const day = snap?.date ?? data?.dates.at(-1)
-  if (!day || day > today || (data?.dates.at(-1) ?? '') > day || (snap?.trading && day !== today)) return base
+  const calendar = data?.sessionWindow
+  if (!data || calendar?.asOf !== today || !calendar.lastComplete) return base
+  const day = snap?.date ?? data.dates.at(-1)
+  if (!day || day > today || (data.dates.at(-1) ?? '') > day || (snap?.trading && day !== today)) return base
+  if (!snap && (data.close.length !== data.dates.length || data.close.at(-1) !== price)) return base
   if (snap && (snap.kind !== kind || snap.code !== code || snap.price !== price || snap.halted || snap.suspect ||
     snap.feed === 'slow' || snap.feed === 'suspect' || noTrade(snap) || !snap.time.startsWith(day))) return base
 
   const intraday = day === today && (live.phase === 'lunch' || !!snap?.trading)
   if (intraday) {
-    if (!snap || clockOf(snap.time) < '09:30') return base
+    if (!calendar.tradingDay || calendar.lastComplete >= today || !snap || clockOf(snap.time) < '09:30') return base
     if (live.phase === 'lunch' ? clockOf(snap.time) < '11:30' : statusView(snap, 'connected', now, today).tone !== 'live') return base
   } else {
-    if (snap && clockOf(snap.time) < '15:00') return base
+    if (day !== calendar.lastComplete || (snap && clockOf(snap.time) < '15:00')) return base
     if (day < today && ((live.phase !== 'holiday' && live.phase !== 'pre') || (view.state.asOf && view.state.asOf !== day))) return base
     if (day === today && live.phase !== 'closed') return base
   }

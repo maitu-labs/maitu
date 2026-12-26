@@ -89,10 +89,11 @@ cases.push(
       await panel.getByRole('button', { name: '买入', exact: true }).click()
       const requests = []
       page.on('request', req => {
-        if (new URL(req.url()).pathname.startsWith('/api/sim/')) requests.push(req.url())
+        const path = new URL(req.url()).pathname
+        if (path.startsWith('/api/sim/') || path.endsWith('/series')) requests.push(path)
       })
       for (let i = 1; i <= 10; i++) await panel.getByRole('textbox').fill(String(i * 100))
-      if (requests.length) throw new Error('连续输入数量时额外请求模拟盘')
+      if (requests.length) throw new Error('连续输入数量时额外请求模拟盘或日线')
     } },
   { key: 'watch-minute-compare', hash: '#/watch/stock/600519', selector: '.w-compare:has-text("科创50"):has-text("+0.50 个百分点")',
     async action(page) {

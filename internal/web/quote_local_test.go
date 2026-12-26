@@ -111,6 +111,63 @@ func TestBeijingShareDailyDoesNotAskBuiltinSources(t *testing.T) {
 	}
 }
 
+func TestSecuritySeriesCompleteSessions(t *testing.T) {
+	h, cookies, st, s := newChatServer(t, "", nil)
+	now := time.Date(2026, 12, 26, 11, 0, 0, 0, ds.Shanghai)
+	s.now = func() time.Time { return now }
+	read := func() (string, []string) {
+		t.Helper()
+		rec := do(h, http.MethodGet, "/api/securities/fund/160416/series?local=1", "", cookies, "")
+		var out struct {
+			SessionWindow struct {
+				AsOf, LastComplete string
+				TradingDay         bool
+				Dates              []string
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%d %s %v", rec.Code, rec.Body, err)
+		}
+		window := out.SessionWindow
+		if window.AsOf != now.Format(time.DateOnly) || window.TradingDay != (now.Day() == 25) {
+			t.Fatalf("日历未对齐到请求日：%+v", window)
+		}
+		return window.LastComplete, window.Dates
+	}
+	if last, dates := read(); last != "2026-12-25" || len(dates) != 0 {
+		t.Fatalf("空库也应按日历给出最后完整日：%s %v", last, dates)
+	}
+	var bars []ds.StockBar
+	var days []store.CalendarDay
+	for d := now.AddDate(0, 0, -30); d.Year() == 2026; d = d.AddDate(0, 0, 1) {
+		date := d.Format(time.DateOnly)
+		open := d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && date != "2026-12-10"
+		if open && d.Before(now) {
+			bars = append(bars, ds.StockBar{Date: date, Close: 2.14, Mult: 1})
+		}
+		if d.Month() == time.December {
+			days = append(days, store.CalendarDay{Date: date, Open: open})
+		}
+	}
+	if err := st.SaveStockBars(t.Context(), "fixture", map[string][]ds.StockBar{"160416": bars}); err != nil {
+		t.Fatal(err)
+	}
+	if last, dates := read(); last != "2026-12-25" || len(dates) != 0 {
+		t.Fatalf("缺交易日 12 月 10 日却向前凑满：%s %v", last, dates)
+	}
+	// 同样的日线，只有本地日历明确这天休市才算连续。
+	if _, err := st.ApplyOfficialCalendar(t.Context(), days, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
+	if last, dates := read(); last != "2026-12-25" || len(dates) != 20 || dates[0] != "2026-11-27" {
+		t.Fatalf("休市日不应算缺口：%s %v", last, dates)
+	}
+	now = time.Date(2026, 12, 25, 10, 30, 0, 0, ds.Shanghai)
+	if last, dates := read(); last != "2026-12-24" || len(dates) != 20 || dates[19] != last {
+		t.Fatalf("盘中不能计入当日：%s %v", last, dates)
+	}
+}
+
 func TestLocalIndexRefreshUsesTradingCalendar(t *testing.T) {
 	h, cookies, st, s := newChatServer(t, "", nil)
 	now := time.Date(2024, 12, 25, 19, 0, 0, 0, ds.Shanghai)

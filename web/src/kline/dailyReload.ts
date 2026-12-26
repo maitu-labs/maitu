@@ -40,11 +40,11 @@ export function canReplaceDaily(current: DateRange | null, next: DateRange, aske
 }
 
 // 过夜时日线可能仍截至昨天，只有接口确认的下一交易日发生变化。保留等待期间向左翻出的历史。
-export function refreshDaily<T extends DateRange & { nextSession?: string }>(current: T | null, next: T, askedFirst: string) {
+export function refreshDaily<T extends DateRange & { nextSession?: string; sessionWindow?: unknown }>(current: T | null, next: T, askedFirst: string) {
   if (canReplaceDaily(current, next, askedFirst)) return next
   const last = current?.dates.at(-1)
   if (current && last && last === next.dates.at(-1) && next.nextSession && next.nextSession > last && next.nextSession !== current.nextSession) {
-    return { ...current, nextSession: next.nextSession }
+    return { ...current, nextSession: next.nextSession, sessionWindow: next.sessionWindow }
   }
   return current
 }
