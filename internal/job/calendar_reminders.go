@@ -134,6 +134,9 @@ func (e *EventSyncer) remind(ctx context.Context, items []events.Event, now time
 				continue
 			}
 			label := ev.Kind.Label()
+			if ev.Appointment != nil {
+				label = ev.Appointment.Label() + "预约披露"
+			}
 			// 仅一对一改期才更正，不能把同类的另一批解禁认作改期。
 			if len(sent) == 1 && len(dates) == 1 {
 				label += "改至 " + date + "（原 " + sent[0] + "）"

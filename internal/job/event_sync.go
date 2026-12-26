@@ -52,8 +52,8 @@ type EventSyncReport struct {
 	Finished time.Time         `json:"finishedAt"`
 }
 
-// EventSyncer 把业绩预告 / 解禁 / 增减持 / 回购 / 机构调研幂等写入 corporate_event（P10-A2）。
-// 为避免批量请求触发封 IP，不逐只查询：每类事件按全市场近期时间窗取一次（东财限速串行，单次同步 ≤ 十余次请求），
+// EventSyncer 把财报预约 / 业绩预告 / 解禁 / 增减持 / 回购 / 机构调研幂等写入本地日历。
+// 为避免批量请求触发封 IP，不逐只查询：每类事件按全市场近期时间窗取一次（东财限速串行，财报预约另按报告期复查），
 // 再按范围在本地过滤。同一时间只允许一次同步，两次同步至少间隔 3 分钟。
 type EventSyncer struct {
 	st       *store.Store
@@ -80,11 +80,12 @@ func eventWindows(now time.Time) map[events.Kind]events.Query {
 	today := now.In(ds.Shanghai)
 	day := func(d int) string { return today.AddDate(0, 0, d).Format(time.DateOnly) }
 	return map[events.Kind]events.Query{
-		events.KindForecast: {From: day(-30), To: day(0), Limit: 2000},
-		events.KindLockup:   {From: day(-7), To: day(90), Limit: 2000},
-		events.KindHolder:   {From: day(-30), To: day(0), Limit: 1000},
-		events.KindBuyback:  {From: day(-30), To: day(0), Limit: 500},
-		events.KindSurvey:   {From: day(-30), To: day(0), Limit: 2000},
+		events.KindAppointment: {From: day(0), To: day(30), Limit: 12000},
+		events.KindForecast:    {From: day(-30), To: day(0), Limit: 2000},
+		events.KindLockup:      {From: day(-7), To: day(90), Limit: 2000},
+		events.KindHolder:      {From: day(-30), To: day(0), Limit: 1000},
+		events.KindBuyback:     {From: day(-30), To: day(0), Limit: 500},
+		events.KindSurvey:      {From: day(-30), To: day(0), Limit: 2000},
 	}
 }
 
@@ -180,6 +181,17 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 			kr.Error = "未知事件类型"
 			rep.Kinds = append(rep.Kinds, kr)
 			failed++
+			continue
+		}
+		if kind == events.KindAppointment {
+			upcoming, err := e.syncAppointments(ctx, q, filter, &kr)
+			if err != nil {
+				kr.Error = err.Error()
+				failed++
+			}
+			reminders = append(reminders, upcoming...)
+			rep.Inserted += kr.Inserted
+			rep.Kinds = append(rep.Kinds, kr)
 			continue
 		}
 		evs, err := e.fetch.Fetch(ctx, kind, q)

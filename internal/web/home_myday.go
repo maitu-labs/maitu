@@ -790,7 +790,7 @@ func eventReasons(evs []store.CorporateEvent, local time.Time) map[string][]myda
 	seen := map[string]bool{}
 	for _, e := range evs {
 		key := e.Code + "|" + e.Type
-		if seen[key] || e.Type == string(events.KindSurvey) || e.Type == string(events.KindHolder) {
+		if seen[key] || e.Type == "report_published" || e.Type == string(events.KindSurvey) || e.Type == string(events.KindHolder) {
 			continue
 		}
 		seen[key] = true

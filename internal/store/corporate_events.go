@@ -23,6 +23,10 @@ type CorporateEvent struct {
 
 func (s *Store) migrateCorporateEvents() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS corporate_event (id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,code TEXT NOT NULL,event_type TEXT NOT NULL,event_date TEXT NOT NULL,title TEXT NOT NULL,source TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(kind,code,event_type,event_date,title))`)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(appointmentSchema)
 	return err
 }
 
@@ -60,7 +64,11 @@ func (s *Store) ImportCorporateEventsCount(ctx context.Context, events []Corpora
 
 func (s *Store) CorporateEvents(ctx context.Context, codes map[string]string, from, to string) ([]CorporateEvent, error) {
 	var out []CorporateEvent
-	rows, err := s.db.QueryContext(ctx, `SELECT id,kind,code,event_type,event_date,title,source,updated_at FROM corporate_event WHERE event_date>=? AND event_date<=? ORDER BY event_date,code`, from, to)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,kind,code,event_type,event_date,title,source,updated_at FROM corporate_event WHERE event_date BETWEEN ?1 AND ?2
+ UNION ALL SELECT -id,'stock',code,CASE WHEN published THEN 'report_published' ELSE 'appointment' END,
+ CASE WHEN published THEN actual_date ELSE appointment_date END AS event_date,title,?3,checked_at FROM report_appointment
+ WHERE CASE WHEN published THEN actual_date ELSE appointment_date END BETWEEN ?1 AND ?2
+ ORDER BY event_date,code`, from, to, CorporateEventSource)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +213,7 @@ func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent
 // 界面据此区分“还没同步过事件”和“时间窗内确实没有事件”。
 func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 	var at sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM corporate_event`).Scan(&at); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM (SELECT MAX(updated_at) AS updated_at FROM corporate_event UNION ALL SELECT MAX(checked_at) FROM report_appointment)`).Scan(&at); err != nil {
 		return "", err
 	}
 	return at.String, nil

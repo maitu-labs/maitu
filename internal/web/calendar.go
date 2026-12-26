@@ -74,7 +74,7 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	cal, _ := s.store.TradingCalendar(r.Context(), calendarDate(s.now().Unix()), toDate)
+	cal, _ := s.store.TradingCalendar(r.Context(), calendarDate(s.now().AddDate(0, 0, -30).Unix()), toDate)
 	eventSecs := make([]store.Security, 0, len(corporate))
 	for _, event := range corporate {
 		eventSecs = append(eventSecs, store.Security{Kind: event.Kind, Code: event.Code})
@@ -90,14 +90,36 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, us...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "checks": checks, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "checks": checks, "fallback": "可点击「同步最新事件」联网拉取财报预约、业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
 
 // 自选和持仓日历仅在完整覆盖时显示剩余交易日。缺失日历仍显示原日期。
 func eventTradingLabel(cal store.TradingCalendar, now time.Time, event store.CorporateEvent) string {
 	now = now.In(datasource.Shanghai)
-	if event.Type != "lockup" || event.Source != store.CorporateEventSource || event.Date <= now.Format(time.DateOnly) {
+	if (event.Type != "lockup" && event.Type != "appointment") || event.Source != store.CorporateEventSource || event.Date <= now.Format(time.DateOnly) {
 		return ""
+	}
+	if event.Type == "appointment" {
+		day, err := time.ParseInLocation(time.DateOnly, event.Date, datasource.Shanghai)
+		if err != nil {
+			return ""
+		}
+		if open, known := cal[event.Date]; day.Weekday() == time.Saturday || day.Weekday() == time.Sunday || known && !open {
+			for range 30 {
+				day = day.AddDate(0, 0, -1)
+				if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+					continue
+				}
+				open, known := cal[day.Format(time.DateOnly)]
+				if !known {
+					return ""
+				}
+				if open {
+					return event.Date + " · 前一交易日 " + day.Format("01-02")
+				}
+			}
+			return ""
+		}
 	}
 	n := 0
 	for d := now.AddDate(0, 0, 1); d.Format(time.DateOnly) <= event.Date; d = d.AddDate(0, 0, 1) {

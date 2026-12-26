@@ -37,19 +37,22 @@ const datacenterURL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 type Kind string
 
 const (
-	KindForecast Kind = "earnings_forecast"
-	KindLockup   Kind = "lockup"
-	KindHolder   Kind = "holder_trade"
-	KindBuyback  Kind = "buyback"
-	KindSurvey   Kind = "institution_survey"
+	KindAppointment Kind = "appointment"
+	KindForecast    Kind = "earnings_forecast"
+	KindLockup      Kind = "lockup"
+	KindHolder      Kind = "holder_trade"
+	KindBuyback     Kind = "buyback"
+	KindSurvey      Kind = "institution_survey"
 )
 
 // AllKinds 按同步顺序列出全部事件类型。
-var AllKinds = []Kind{KindForecast, KindLockup, KindHolder, KindBuyback, KindSurvey}
+var AllKinds = []Kind{KindForecast, KindLockup, KindHolder, KindBuyback, KindSurvey, KindAppointment}
 
 // Label 返回事件类型中文名。
 func (k Kind) Label() string {
 	switch k {
+	case KindAppointment:
+		return "财报预约"
 	case KindForecast:
 		return "业绩预告"
 	case KindLockup:
@@ -76,20 +79,23 @@ func ParseKind(s string) (Kind, bool) {
 
 // Event 是归一化后的事件（纯文本）。
 type Event struct {
-	Group string `json:"-"` // 事件的稳定分组，不含日期与行情
-	Kind  Kind   `json:"kind"`
-	Code  string `json:"code"`
-	Name  string `json:"name"`
-	Date  string `json:"date"` // YYYY-MM-DD
-	Title string `json:"title"`
+	Appointment *Appointment `json:"-"`
+	Group       string       `json:"-"` // 事件的稳定分组，不含日期与行情
+	Kind        Kind         `json:"kind"`
+	Code        string       `json:"code"`
+	Name        string       `json:"name"`
+	Date        string       `json:"date"` // YYYY-MM-DD
+	Title       string       `json:"title"`
 }
 
 // Query 是一次抓取的时间窗与上限。From/To 为 YYYY-MM-DD（To 可空）；Code 可空（全市场）。
 type Query struct {
-	From  string
-	To    string
-	Code  string
-	Limit int
+	Period string   // 仅财报预约复查使用
+	Codes  []string // 仅财报预约的批量代码过滤
+	From   string
+	To     string
+	Code   string
+	Limit  int
 }
 
 // Client 是东财数据中心客户端；限速与熔断使用进程级共享的 ds.Eastmoney（与研报等东财接口共用）。
@@ -123,6 +129,7 @@ type spec struct {
 }
 
 var specs = map[Kind]spec{
+	KindAppointment: {report: "RPT_PUBLIC_BS_APPOIN", sortCols: "APPOINT_PUBLISH_DATE,SECURITY_CODE,REPORT_DATE", sortTypes: "1,1,1", codeField: "SECURITY_CODE", dateField: "APPOINT_PUBLISH_DATE", filter: func(q Query) string { return dateRange("APPOINT_PUBLISH_DATE", q) }},
 	KindForecast: {report: "RPT_PUBLIC_OP_NEWPREDICT", sortCols: "NOTICE_DATE,SECURITY_CODE,REPORT_DATE,PREDICT_FINANCE_CODE", sortTypes: "-1,1,-1,1",
 		codeField: "SECURITY_CODE", dateField: "NOTICE_DATE", filter: func(q Query) string { return dateRange("NOTICE_DATE", q) }},
 	KindLockup: {report: "RPT_LIFT_STAGE", sortCols: "FREE_DATE,SECURITY_CODE", sortTypes: "1,1",
@@ -168,16 +175,39 @@ func (c *Client) Fetch(ctx context.Context, kind Kind, q Query) ([]Event, error)
 	if q.Code != "" && !codeRe.MatchString(q.Code) {
 		return nil, fmt.Errorf("非法代码 %q", q.Code)
 	}
-	if q.Limit <= 0 || q.Limit > 5000 {
+	maxLimit := 5000
+	if kind == KindAppointment {
+		maxLimit = 12000
+	}
+	if q.Limit <= 0 || q.Limit > maxLimit {
 		q.Limit = 500
 	}
 	filter := sp.filter(q)
+	if kind == KindAppointment {
+		if q.Period != "" {
+			if !dayRe.MatchString(q.Period) || len(q.Codes) == 0 {
+				return nil, errors.New("复查财报预约须指定报告期和代码")
+			}
+			filter += fmt.Sprintf("(REPORT_DATE='%s')", q.Period)
+		}
+		if len(q.Codes) > 0 {
+			for _, code := range q.Codes {
+				if !codeRe.MatchString(code) {
+					return nil, errors.New("财报预约代码无效")
+				}
+			}
+			filter += `(SECURITY_CODE in ("` + strings.Join(q.Codes, `","`) + `"))`
+		}
+	}
 	if q.Code != "" {
 		filter = fmt.Sprintf(`(%s="%s")`, sp.codeField, q.Code) + filter
 	}
 	rows, err := c.datacenter(ctx, sp.report, filter, sp.sortCols, sp.sortTypes, q.Limit)
 	if err != nil {
 		return nil, err
+	}
+	if kind == KindAppointment && len(rows) >= q.Limit {
+		return nil, errors.New("财报预约触及上限，未更新")
 	}
 	// 服务端筛选只是请求：逐行核对代码与日期，接口忽略筛选时报错而不是把别的数据当结果。
 	for _, r := range rows {
@@ -281,6 +311,8 @@ func (c *Client) datacenter(ctx context.Context, report, filter, sortCols, sortT
 func normalize(kind Kind, rows []map[string]any, q Query) ([]Event, error) {
 	var out []Event
 	switch kind {
+	case KindAppointment:
+		return appointments(rows, q)
 	case KindForecast:
 		// 一次预告按指标拆多行：按（代码、公告日、报告期）合并成一条事件，最多列 2 个指标。
 		type key struct{ code, notice, report string }

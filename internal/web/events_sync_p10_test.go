@@ -25,6 +25,9 @@ func (f webFakeEvents) Fetch(_ context.Context, kind events.Kind, _ events.Query
 	if f.fail || kind == events.KindSurvey {
 		return nil, errors.New("http 403")
 	}
+	if kind == events.KindAppointment {
+		return nil, nil
+	}
 	return []events.Event{{Kind: kind, Code: "600519", Name: "贵州茅台", Date: time.Now().In(ds.Shanghai).Format(time.DateOnly), Title: kind.Label() + "：示例"}}, nil
 }
 
@@ -93,7 +96,7 @@ func TestEventsSyncEndpointP10(t *testing.T) {
 		t.Fatalf("sync: %d %s", w.Code, w.Body)
 	}
 	var rep job.EventSyncReport
-	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil || rep.Inserted != 4 || len(rep.Kinds) != 5 {
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil || rep.Inserted != 4 || len(rep.Kinds) != len(events.AllKinds) {
 		t.Fatalf("rep=%+v err=%v", rep, err)
 	}
 	if w := do(h, http.MethodPost, "/api/events/sync", ``, cookies, "http://mt.local"); w.Code != http.StatusTooManyRequests {
@@ -152,5 +155,25 @@ func TestCalendarReminderDistance(t *testing.T) {
 	event := store.CorporateEvent{Source: store.CorporateEventSource, Type: "lockup", Date: "2026-12-28"}
 	if got := eventTradingLabel(store.TradingCalendar{event.Date: true}, now, event); got != "2026-12-28 · 1 个交易日后" || eventTradingLabel(nil, now, event) != "" {
 		t.Fatalf("周五至周一：%s", got)
+	}
+}
+
+func TestAppointmentWeekendLabel(t *testing.T) {
+	now := time.Date(2026, 10, 29, 8, 0, 0, 0, time.UTC)
+	event := store.CorporateEvent{Source: store.CorporateEventSource, Type: "appointment", Date: "2026-10-31"}
+	if got := eventTradingLabel(store.TradingCalendar{"2026-10-30": true}, now, event); got != "2026-10-31 · 前一交易日 10-30" || eventTradingLabel(nil, now, event) != "" {
+		t.Fatalf("周六披露：%s", got)
+	}
+	event.Type = "report_published"
+	if eventTradingLabel(store.TradingCalendar{"2026-10-30": true}, now, event) != "" {
+		t.Fatal("实披不倒计时")
+	}
+}
+
+func TestAppointmentMyDay(t *testing.T) {
+	now := time.Date(2026, 10, 15, 19, 0, 0, 0, ds.Shanghai)
+	reasons := eventReasons([]store.CorporateEvent{{Code: "600605", Date: "2026-10-16", Type: "report_published"}, {Code: "600519", Date: "2026-10-31", Type: "appointment"}}, now)
+	if len(reasons["600605"]) != 0 || len(reasons["600519"]) != 1 || reasons["600519"][0].Text != "10-31 财报预约" {
+		t.Fatal(reasons)
 	}
 }
