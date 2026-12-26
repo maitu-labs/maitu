@@ -798,6 +798,13 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 				var stamp struct{ DataVersion string }
 				return dataVersion == "" || json.Unmarshal(raw, &stamp) != nil || stamp.DataVersion != dataVersion
 			}
+			var sample struct {
+				Available       bool
+				EligiblePeriods *int
+			}
+			if json.Unmarshal(st.Backtest, &sample) == nil && sample.Available && sample.EligiblePeriods == nil {
+				st.Backtest = json.RawMessage("null") // 旧摘要只检查了天数，不能判断胜负。
+			}
 			st.Stale = stale(st.Backtest)
 			st.CheckStale = ck != "null" && stale(st.Check)
 		}

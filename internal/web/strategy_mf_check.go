@@ -24,7 +24,7 @@ var multiFactorStatTimeout = 10 * time.Minute
 var errMultiFactorCheckSync = errors.New("多因子体检要跑两次全市场回测（约几分钟），只对已保存的方案做：保存后随策略库卡片在后台计算，算完卡片和编辑页会显示")
 
 // multiFactorStatAndCheck 跑原方案回测得到卡片摘要，再跑一次成本加倍，得到 3 项体检（落库用的 JSON）。
-// 原方案回测失败时返回错误（摘要写原因、体检留空）；成本加倍那次失败时只记日志，体检留空。原方案排队太久没轮到时返回 job.ErrComputeBusy。
+// 原方案或成本加倍失败时记录原因，体检留空。原方案排队太久没轮到时返回 job.ErrComputeBusy。
 func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrategy, version string) (registry.BacktestSummary, json.RawMessage, error) {
 	if it.mf == nil {
 		return registry.BacktestSummary{}, nil, errors.New("多因子方案不存在")
@@ -47,10 +47,15 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 		if ctx.Err() == nil {
 			log.Printf("web: multifactor check %s: 成本加倍回测失败：%v", it.env.Key, err)
 		}
+		summary.CheckError = "上次成本加倍回测失败"
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, job.ErrComputeBusy) {
+			summary.CheckError = "上次成本加倍回测超时"
+		}
 		return summary, nil, nil
 	}
 	res, err := backtest.CheckMultiFactor(base, doubled, capped, "", checkOptionsFor(it))
 	if err != nil {
+		summary.CheckError = "上次无法比较原方案与成本加倍的回测"
 		log.Printf("web: multifactor check %s: %v", it.env.Key, err)
 		return summary, nil, nil
 	}
@@ -58,22 +63,33 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 	return summary, s.checkStatJSON(res, summary.To, version), nil
 }
 
+type checkUnavailable string
+
+func (e checkUnavailable) Error() string { return string(e) }
+
 // savedMultiFactorCheck 给同步体检接口用：返回库里这条多因子方案当前版本、当前数据日期的体检结果；
 // 没有（还没算或数据日期变了）时排进后台队列并返回 ok=false。
 func (s *Server) savedMultiFactorCheck(ctx context.Context, it *resolvedStrategy) (backtest.CheckResult, bool, error) {
-	_, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, true)
+	date, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, false)
 	if err != nil {
 		return backtest.CheckResult{}, false, err
-	}
-	if it.env.Pending || len(it.env.Check) == 0 || string(it.env.Check) == "null" {
-		return backtest.CheckResult{}, false, nil
 	}
 	var stored struct {
 		backtest.CheckResult
 		DataTo string `json:"dataTo"`
 	}
-	if err := json.Unmarshal(it.env.Check, &stored); err != nil || it.env.Backtest == nil || stored.DataTo != it.env.Backtest.DataTo || stored.Status == backtest.CheckStatusUnsupported {
-		return backtest.CheckResult{}, false, nil
+	if !it.env.Pending && it.env.Backtest != nil && json.Unmarshal(it.env.Check, &stored) == nil && stored.DataTo == it.env.Backtest.DataTo {
+		switch stored.Status {
+		case job.CheckPass, job.CheckCaution, job.CheckFail:
+			return stored.CheckResult, true, nil
+		}
 	}
-	return stored.CheckResult, true, nil
+	if it.env.PendingNote != "" {
+		return backtest.CheckResult{}, false, checkUnavailable(it.env.PendingNote)
+	}
+	j := strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound()}
+	if !s.enqueueStrategyStats([]strategyStatJob{j}) {
+		return backtest.CheckResult{}, false, checkUnavailable("体检队列已满或服务正在关闭，请稍后重新体检")
+	}
+	return backtest.CheckResult{}, false, nil
 }

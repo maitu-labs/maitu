@@ -30,18 +30,20 @@ export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Par
 
 /**
  * 体检卡的挂载位置（方案 6.2“体检”）：W4b 的 ui/StrategyCheckCard，显示 strategy_stat 里落库的结果（随卡片摘要每个数据日重算）。
- * 条件择时、轮动可以“重新体检”（按库里这一版重算并落库）；温度计不做体检，卡片写明原因；多因子 3 项体检随卡片摘要在后台算，没有“重新体检”。
+ * 条件择时、轮动可以“重新体检”（按库里这一版重算并落库）；温度计不做体检，卡片写明原因；多因子体检在后台算，缺少结论时可以再次请求。
  */
 function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: boolean; onChecked: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const check = normalizeCheck(item.check)
-  const checkable = item.kind === 'rule' || item.kind === 'rotation'
+  const toast = useToast()
+  const checkable = item.kind === 'rule' || item.kind === 'rotation' || (item.kind === 'multifactor' && !check)
   const recheck = async () => {
     setBusy(true)
     setError('')
     try {
-      await draftApi.check({ key: item.key })
+      const result = await draftApi.check({ key: item.key })
+      if (result.pending && result.reason) toast.success(result.reason)
       onChecked()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

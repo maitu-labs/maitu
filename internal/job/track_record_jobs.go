@@ -241,6 +241,7 @@ type PresetBacktest struct {
 	Picked int `json:"picked"`
 	// Eligible 是候选股达到持股数 2 倍的调仓期数（与多因子回测页的样本判定同一规则，见 backtest.EligiblePeriods）。
 	Eligible int `json:"eligible"`
+	Days     int `json:"days,omitempty"`
 	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
 	Universe         int    `json:"universe"`
 	DataVersion      string `json:"dataVersion"`
@@ -289,14 +290,33 @@ func (b *PresetBacktest) Usable() (bool, string) {
 		return false, reason
 	case b.Picked == 0:
 		return false, "回测期内一只股票也没选出（全市场日线、估值或财报还不全），数据补齐后自动重算"
-	case b.Eligible < backtest.MFMinPeriods:
-		return false, "回测期 " + strconv.Itoa(b.Rebalances) + " 次调仓里只有 " + strconv.Itoa(b.Eligible) + " 次符合条件的股票够 " +
-			strconv.Itoa(trackScreenerTopN*backtest.MFUniverseMultiple) + " 只（持股数的 2 倍），不到 " + strconv.Itoa(backtest.MFMinPeriods) +
-			" 次，样本不够给出年化（数据补齐后每天自动重算）"
-	case !b.MatchesPreset():
+	}
+	if reason := backtest.MultiFactorSampleReason(trackScreenerTopN, b.Eligible, -1, b.Days); reason != "" {
+		return false, reason
+	}
+	if !b.MatchesPreset() {
 		return false, "回测与当前方案的选股口径不同，等待重算"
 	}
 	return true, ""
+}
+
+// 逐期名单和已存的预设摘要不用重新回测，按实际起止日从本地交易日历补天数。
+// 一次读多个预设时，相同区间只查一次。
+func (b *PresetBacktest) fillDays(ctx context.Context, st *store.Store, counts map[[2]string]int) error {
+	if b.Days != 0 || b.From == "" || b.To == "" || b.Eligible < backtest.MFMinPeriods {
+		return nil
+	}
+	key := [2]string{b.From, b.To}
+	if n, ok := counts[key]; ok {
+		b.Days = n
+		return nil
+	}
+	c, err := st.HS300TotalReturnRange(ctx, b.From, b.To)
+	if err == nil {
+		b.Days = c.Required
+		counts[key] = b.Days
+	}
+	return err
 }
 
 // PresetBacktestSpec 返回预设对应的多因子截面回测方案；不支持的预设（ETF）返回 false。
@@ -330,7 +350,7 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	if out.DataVersion != v {
 		return &PresetBacktest{}, nil
 	}
-	return &out, nil
+	return &out, out.fillDays(ctx, st, map[[2]string]int{})
 }
 
 // presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
@@ -485,6 +505,7 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		return nil, err
 	}
 	out := map[string]*PresetBacktest{}
+	counts := map[[2]string]int{}
 	for _, p := range screen.Presets {
 		value := raw[prefix+p.ID]
 		if value == "" {
@@ -496,6 +517,9 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		} else if b.CalendarRevision == rev && b.DataVersion != v {
 			out[p.ID] = &PresetBacktest{}
 		} else if b.CalendarRevision == rev {
+			if err := b.fillDays(ctx, st, counts); err != nil {
+				return nil, err
+			}
 			out[p.ID] = &b
 		}
 	}

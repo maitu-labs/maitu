@@ -622,6 +622,33 @@ func TestMultiFactorTotalReturnStatVersion(t *testing.T) {
 	}
 }
 
+func TestMultiFactorLegacySample(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	version, err := s.MultiFactorDataVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "mf:1"
+	for _, tc := range []struct {
+		fields string
+		hide   bool
+	}{
+		{`"available":true`, true},
+		{`"available":true,"eligiblePeriods":12`, false},
+		{`"available":false`, false},
+	} {
+		bt := json.RawMessage(`{"dataVersion":"` + version + `",` + tc.fields + `}`)
+		check := json.RawMessage(`{"status":"pass","dataVersion":"` + version + `"}`)
+		if err := s.SaveStrategyStat(ctx, key, "same", "2026-12-18", bt, check, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := s.CurrentStrategyStats(ctx, map[string]string{key: "same"})
+		if st := stats[key]; err != nil || (string(st.Backtest) == "null") != tc.hide || st.Stale != tc.hide || st.CheckStale || string(st.Check) != string(check) {
+			t.Fatalf("仅缺少有效期数的成绩需要重算 %s: %+v %v", tc.fields, st, err)
+		}
+	}
+}
+
 func TestStrategyStatOldIndexBenchmark(t *testing.T) {
 	s, ctx := openTemp(t), t.Context()
 	check := json.RawMessage(`{"status":"pass"}`)

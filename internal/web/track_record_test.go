@@ -197,7 +197,7 @@ func TestPresetTracksBatch(t *testing.T) {
 	}
 	p, _ := screen.FindPreset("ma200-up")
 	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
-	raw, _ := json.Marshal(job.PresetBacktest{DataVersion: testScreenerVersion(t, st), Preset: p.ID, Version: job.PresetBacktestVersion, Spec: &spec, From: spec.From, To: spec.To,
+	raw, _ := json.Marshal(job.PresetBacktest{Days: 750, DataVersion: testScreenerVersion(t, st), Preset: p.ID, Version: job.PresetBacktestVersion, Spec: &spec, From: spec.From, To: spec.To,
 		Warnings: []string{"缺前收"}, Rebalances: 37, Picked: 37, Eligible: 37, CAGR: 0.1, BenchCAGR: 0.08, ExcessCAGR: 0.02})
 	if err := st.SetSettings(ctx, map[string]string{
 		"track.backtest.screener.ma200-up": string(raw),
@@ -244,7 +244,7 @@ func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
 	ctx := t.Context()
 	p, _ := screen.FindPreset("big-value")
 	spec, _ := job.PresetBacktestSpec(p, "2023-12-25", "2026-12-25")
-	b := job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st), From: spec.From, To: spec.To, ExcessCAGR: .001, Picked: 36, Eligible: 35}
+	b := job.PresetBacktest{Days: 750, Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st), From: spec.From, To: spec.To, ExcessCAGR: .001, Picked: 36, Eligible: 35}
 	if got := presetOverviewStats(&b); !got.Available || got.Verdict != btTie {
 		t.Fatal(got)
 	}

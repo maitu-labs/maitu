@@ -57,6 +57,7 @@ test('v6-W7：旧书签 workbench=thermo（edit?key=home）落到首页在用的
 test('v6-W7：编辑页体检卡挂在页底；有未保存改动时“重新体检”不可点，写“先保存再体检”', async () => {
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./StrategyEditor.tsx', import.meta.url), 'utf8')
+  assert.ok(src.includes("item.kind === 'multifactor' && !check"))
   assert.match(src, /<StrategyCheckCard\b/)
   assert.match(src, /dirty\s*\?\s*<button[^>]*data-action="recheck"[^>]*disabled[^>]*>先保存再体检<\/button>/)
   assert.match(src, /onRetry=\{checkable && !dirty \?/)

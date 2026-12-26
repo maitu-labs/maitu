@@ -120,7 +120,7 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 }
 
 // v7-W5b：这次体检没算出来（这里是没有行情、回测直接失败）时，保留同一版本上一次的体检结论，不用空值覆盖——
-// 自动模拟按它拦，多因子又没有“重新体检”按钮。
+// 自动模拟只能参考当前版本的有效结论。
 func TestStrategyStatKeepsPreviousCheckWhenCheckFails(t *testing.T) {
 	h, cookies, st, srv := newChatServer(t, "", nil)
 	ctx := t.Context()
@@ -269,5 +269,61 @@ func TestMultiFactorSameDayCorrection(t *testing.T) {
 	}
 	if rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local"); rec.Code != http.StatusAccepted {
 		t.Errorf("同日更正后应排队，得到 %d", rec.Code)
+	}
+}
+
+func TestMultiFactorExplicitCheckQueuesWithoutBinding(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	spec := backtest.MultiFactorSpec{From: seedStatCheckMarket(t, st), Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "再体检", Spec: spec}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := job.MultiFactorKey(saved.ID)
+	it, _, _, err := srv.findStrategy(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := it.env.SpecVersion
+	srv.computeStrategyStat(ctx, strategyStatJob{key: key, specVersion: v, dataDate: date, kind: "multifactor"})
+	stats, err := st.CurrentStrategyStats(ctx, map[string]string{key: v})
+	if err != nil || stats[key].Stale {
+		t.Fatal(err)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(stats[key].Backtest, &summary); err != nil {
+		t.Fatal(err)
+	}
+	summary["checkError"] = "上次成本加倍回测失败"
+	raw, _ := json.Marshal(summary)
+	if err := st.SaveStrategyStat(ctx, key, v, date, raw, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	q := srv.strategyStatQueue()
+	q.mu.Lock()
+	q.running = true // 固定后台队列，检查两次请求是否只排一次。
+	q.mu.Unlock()
+	for range 2 {
+		rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "上次成本加倍回测失败") {
+			t.Fatalf("缺体检应排队 %d %s", rec.Code, rec.Body)
+		}
+	}
+	q.mu.Lock()
+	pending := q.pending
+	clear(q.queued)
+	q.pending = make([]strategyStatJob, strategyStatQueueMax)
+	q.mu.Unlock()
+	if len(pending) != 1 || pending[0].key != key {
+		t.Fatalf("排队任务 %+v", pending)
+	}
+	rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "队列已满") {
+		t.Fatalf("队满应说明原因 %d %s", rec.Code, rec.Body)
 	}
 }

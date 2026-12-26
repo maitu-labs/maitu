@@ -377,6 +377,7 @@ export type StrategyCheckBacktest = {
   maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
 }
 export type StrategyCheckResult = {
+  pending?: boolean
   status: StrategyCheckStatus | 'unsupported' | 'none'
   /** status=unsupported 时：为什么不做体检。 */
   reason?: string

@@ -1056,12 +1056,20 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, ok, err := s.savedMultiFactorCheck(ctx, saved)
+		if unavailable, blocked := err.(checkUnavailable); blocked {
+			writeErr(w, http.StatusConflict, unavailable.Error())
+			return
+		}
 		if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if !ok {
-			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "reason": errMultiFactorCheckSync.Error()})
+			reason := "多因子体检已排队，约需几分钟"
+			if bt := saved.env.Backtest; bt != nil && !saved.env.Pending && bt.CheckError != "" {
+				reason = bt.CheckError + "，已重新排队"
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "reason": reason})
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {

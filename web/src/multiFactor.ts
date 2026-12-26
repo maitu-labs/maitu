@@ -11,8 +11,9 @@ export const MF_FACTORS: [string, string][] = [
 ]
 
 /** 旧年份还在补齐时，已覆盖的回测区间仍可运行。 */
-export function benchmarkMessage(progress: { from?: string; to?: string; message?: string } | undefined, spec: Pick<MultiFactorSpec, 'from' | 'to'>) {
+export function benchmarkMessage(progress: { from?: string; to?: string; gaps?: [string, string][]; message?: string } | undefined, spec: Pick<MultiFactorSpec, 'from' | 'to'>) {
   if (!progress?.message || !progress.to || progress.to < spec.from || (spec.to && progress.from && progress.from > spec.to)) return ''
+  if (progress.gaps?.length && !progress.gaps.some(([from, to]) => to >= spec.from && (!spec.to || from <= spec.to))) return ''
   return progress.message
 }
 

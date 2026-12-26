@@ -1302,17 +1302,20 @@ func (s *Server) strategyStatQueue() *strategyStatQueue {
 	return q.(*strategyStatQueue)
 }
 
-func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) {
+// 返回每个任务是否已在队列中，显式请求体检时只有确实排上队才回 202。
+func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) bool {
 	if len(jobs) == 0 {
-		return
+		return false
 	}
 	q := s.strategyStatQueue()
 	q.mu.Lock()
+	accepted := true
 	for _, j := range jobs {
 		if !q.queued[j.id()] && len(q.pending) < strategyStatQueueMax {
 			q.queued[j.id()] = true
 			q.pending = append(q.pending, j)
 		}
+		accepted = accepted && q.queued[j.id()]
 	}
 	orderStrategyStatJobs(q.pending)
 	start := !q.running && len(q.pending) > 0
@@ -1323,8 +1326,14 @@ func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) {
 	if start && !s.goBackground(s.runStrategyStats) {
 		q.mu.Lock()
 		q.running = false
+		for _, j := range q.pending {
+			delete(q.queued, j.id())
+		}
+		q.pending = nil
 		q.mu.Unlock()
+		return false
 	}
+	return accepted
 }
 
 // runStrategyStats 是单个后台工作者：逐条算摘要并写入 strategy_stat。算不出来的也写一条 available=false 的摘要（带原因），
@@ -1480,6 +1489,9 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	}
 	if err != nil {
 		summary = registry.BacktestSummary{DataVersion: summary.DataVersion, Available: false, Reason: "回测没有算出结果：" + err.Error()}
+		if it.mf != nil {
+			summary.CheckError = "上次原方案回测失败"
+		}
 	}
 	summary.IndexRows = indexRows
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
@@ -1496,7 +1508,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 		return false
 	}
 	// v7-W5b：这次体检没算出来（回测超时、引擎出错）时保留同一版本上一次的体检结论，不用空值覆盖：
-	// 自动模拟按体检结论拦，多因子又没有“重新体检”按钮，一次偶发超时不该把通过的结论抹成“未体检”。
+	// 自动模拟按体检结论拦，一次偶发超时不该把通过的结论抹成“未体检”。
 	// 保留的那份里带着它自己的数据日期（dataTo），卡片和体检接口能看出它是旧的。
 	missing := len(check) == 0
 	if missing {

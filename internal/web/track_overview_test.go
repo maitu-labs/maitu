@@ -245,7 +245,7 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 	ck := testAdminCookies(t, h)
 	p, _ := screen.FindPreset("big-value")
 	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
-	ok, _ := json.Marshal(job.PresetBacktest{DataVersion: testScreenerVersion(t, st), Preset: p.ID, Factor: p.Factor, From: "2023-12-12", To: "2026-12-10", CAGR: 0.08,
+	ok, _ := json.Marshal(job.PresetBacktest{Days: 750, DataVersion: testScreenerVersion(t, st), Preset: p.ID, Factor: p.Factor, From: "2023-12-12", To: "2026-12-10", CAGR: 0.08,
 		BenchCAGR: 0.055, ExcessCAGR: 0.025, MaxDD: -0.21, Rebalances: 37, Picked: 35, Eligible: 35, Universe: 5000, Spec: &spec,
 		Version: job.PresetBacktestVersion, ComputedAt: "2026-12-10T10:00:00Z"})
 	if err := st.SetSetting(t.Context(), "track.backtest.screener.big-value", string(ok)); err != nil {

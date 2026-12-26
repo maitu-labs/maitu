@@ -110,3 +110,31 @@ func TestTotalReturnBackfillAndRetry(t *testing.T) {
 		t.Fatalf("repeated request %v %d", err, calls.Load())
 	}
 }
+
+func TestSeparateBenchmarkGaps(t *testing.T) {
+	_, st, _, spec := presetResumeFixture(t)
+	ctx := t.Context()
+	now := time.Now()
+	hub, err := ds.NewHub(ds.Env{}, []string{"csindex"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, hub, market.CN, now)
+	old := PresetBacktest{From: spec.From, To: spec.To, Eligible: 12}
+	if err := old.fillDays(ctx, st, map[[2]string]int{}); err != nil || old.Days < 250 {
+		t.Fatalf("从交易日历补回旧摘要的天数 %d, %v", old.Days, err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2022-12-30", Value: 100}, {Date: "2025-01-02", Value: 110}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveJSON(ctx, trRetryKey, trRetry{Next: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.fillTotalReturn(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := r.TotalReturnProgress()
+	if p.For(spec.From, spec.To) != "" || p.For("2022-12-30", "2022-12-30") == "" || p.For("2025-01-02", "") == "" {
+		t.Fatalf("两端缺口之间的完整区间不应等待：%+v", p)
+	}
+}
