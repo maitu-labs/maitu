@@ -1009,10 +1009,12 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		return phaseResult{state: PhaseSkipped, detail: fmt.Sprintf("全市场日线只覆盖 %d / %d 只（不足 %.0f%%），暂不计算广度；每日同步补齐后自动计算", stats.WithBars, stats.Stocks, initDerivedMinCoverage*100)}
 	}
 	state, detail := "done", "市场广度、温度与因子快照已更新"
+	dirty := r.checkBeforeBreadth(ctx)
 	if err := r.computeDerived(ctx, true); err != nil {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	r.score(ctx, &state, &detail)
+	r.finishMultiplierRebuild(ctx, dirty, state)
 	r.followAfterRescore(ctx)
 	stats, err := r.store.StockStats(ctx)
 	if err == nil && stats.Last != "" && ctx.Err() == nil {

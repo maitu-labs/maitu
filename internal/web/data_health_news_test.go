@@ -57,9 +57,35 @@ func TestNewsHealthNamesFailedSource(t *testing.T) {
 	if !strings.HasPrefix(d.Detail, "2 / 3 个资讯源最近一次拉取失败") {
 		t.Fatalf("半数以上失败仍是部分可用：%q", d.Detail)
 	}
+	if !strings.Contains(d.Detail, "重试") || !strings.Contains(d.Detail, "90 分钟") {
+		t.Fatalf("缺少上次更新距今多久与重试时间：%s", d.Detail)
+	}
 	// 不是今天收到的：写上月-日（第二天看同一份数据）
 	next := srv.newsSourceLastSeen(ctx, "cls_telegraph", now.AddDate(0, 0, 1))
-	if want := "财联社，上次收到 " + earlier.In(ds.Shanghai).Format("01-02 15:04"); next != want {
+	if want := "财联社，上次收到 " + earlier.In(ds.Shanghai).Format("01-02 15:04"); !strings.HasPrefix(next, want) {
 		t.Fatalf("不是今天收到的要带日期：%q（想要 %q）", next, want)
+	}
+}
+
+func TestNewsHealthSingleFailureVisibleWithoutBanner(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	now := time.Now()
+	fresh := ds.NewsItem{ID: "sina_724:1", Source: "sina_724", TS: now.UnixMilli(), FirstSeen: now.UnixMilli(), Title: "快讯", Market: "cn"}
+	news := job.NewNewsHub(st, []ds.NewsSource{countsCacheNewsSource{fresh}, failingNewsSource{"coindesk_rss"}})
+	_, _ = news.FetchOnce(ctx)
+	srv := &Server{store: st, opt: Options{News: news}}
+	d := srv.newsHealth(ctx, now)
+	if d.Status != job.HealthPartial || !d.Minor || d.Fix != nil || !strings.Contains(d.Detail, "CoinDesk，还没收到过") {
+		t.Fatalf("单个失败来源应列在数据健康异常表且不触发全局提醒：%+v", d)
+	}
+	news.Reconfigure([]ds.NewsSource{failingNewsSource{"coindesk_rss"}})
+	d = srv.newsHealth(ctx, now.Add(24*time.Hour))
+	if d.Status != job.HealthStale || d.Fix != nil || !strings.Contains(d.Detail, "CoinDesk") {
+		t.Fatalf("资讯过期仍应保留失败源名称：%+v", d)
 	}
 }

@@ -164,6 +164,9 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 			return err
 		}
 		n = len(inserted)
+		if n > 0 && source == "tencent" {
+			return queueTencent(ctx, tx, map[string]int{code: n})
+		}
 		if n == 0 {
 			return sql.ErrNoRows // 没有改动，保留现有版本。
 		}

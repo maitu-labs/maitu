@@ -206,8 +206,18 @@ func (u *USMarket) Day(ctx context.Context, date string) market.Day {
 // usSpecialDaysAhead 是找下一个休市日或提前收盘日最多往后看几天（一年里最长的间隔约 80 天：劳动节到感恩节）。
 const usSpecialDaysAhead = 120
 
-// NextSpecialDay 返回美东日期 after 之后第一个休市日或提前收盘日（普通周末不算），日历口径与 Day 相同：表里有的以表为准，其余按 NYSE 规则。
+// NextSpecialDay 返回美东日期 after 之后第一个休市日或提前收盘日（普通周末不算）。
 func (u *USMarket) NextSpecialDay(ctx context.Context, after string) (market.Day, bool) {
+	return u.nextDay(ctx, after, func(d market.Day) bool { return !d.Open || d.EarlyClose != "" })
+}
+
+// NextOpenDay 返回美东日期 after 之后第一个开市日。
+func (u *USMarket) NextOpenDay(ctx context.Context, after string) (market.Day, bool) {
+	return u.nextDay(ctx, after, func(d market.Day) bool { return d.Open })
+}
+
+// nextDay 返回 after 之后第一个符合 match 的工作日，日历口径与 Day 相同：表里有的以表为准，其余按 NYSE 规则。
+func (u *USMarket) nextDay(ctx context.Context, after string, match func(market.Day) bool) (market.Day, bool) {
 	d, err := time.Parse(time.DateOnly, after)
 	if err != nil {
 		return market.Day{}, false
@@ -231,7 +241,7 @@ func (u *USMarket) NextSpecialDay(ctx context.Context, after string) (market.Day
 		if t, err := time.Parse(time.DateOnly, day.Date); err != nil || t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
 			continue
 		}
-		if !day.Open || day.EarlyClose != "" {
+		if match(day) {
 			return day, true
 		}
 	}

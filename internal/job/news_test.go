@@ -592,3 +592,55 @@ func TestNewsHubClustersAcrossCodeSpellings(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsPollBackoffRecovery(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	src := &failingNewsSource{name: "bad"}
+	h := NewNewsHub(st, []ds.NewsSource{src})
+	now := time.Now()
+	h.now = func() time.Time { return now }
+	for range 15 {
+		_, _ = h.FetchOnce(t.Context())
+		now = now.Add(6 * time.Hour)
+	}
+	now = now.Add(-6*time.Hour + 11*time.Minute)
+	_, _ = h.FetchOnce(t.Context())
+	if src.calls.Load() != 15 {
+		t.Fatal("long outage still polling after 11 minutes")
+	}
+	now = now.Add(6 * time.Hour)
+	h.Reconfigure([]ds.NewsSource{fakeNewsSource{name: "bad"}})
+	if _, err := h.FetchOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.Reconfigure([]ds.NewsSource{src})
+	for range 2 {
+		_, _ = h.FetchOnce(t.Context())
+		now = now.Add(time.Minute)
+	}
+	if src.calls.Load() != 17 {
+		t.Fatal("success did not reset backoff")
+	}
+}
+
+func TestNewsRetryDelay(t *testing.T) {
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{"86400", 24 * time.Hour},
+		{"Sat, 26 Dec 2026 08:00:00 GMT", 8 * time.Hour},
+		{"Fri, 25 Dec 2026 23:59:00 GMT", 10 * time.Minute},
+		{"1", 10 * time.Minute},
+		{"invalid", 10 * time.Minute},
+	} {
+		if got := newsRetryDelay(now, time.Minute, 1, &ds.HTTPError{Status: 429, RetryAfter: tc.header}); got != tc.want {
+			t.Errorf("Retry-After %q: %s, want %s", tc.header, got, tc.want)
+		}
+	}
+}

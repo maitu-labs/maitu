@@ -112,11 +112,12 @@ type Scheduler struct {
 	// initCorePending 返回 true 时本轮不做每日同步（首次初始化的核心阶段还没做完一轮，见 Initializer.CorePending）。
 	initCorePending func(ctx context.Context) bool
 
-	tryMu         sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
-	nextTry       time.Time
-	weekMu        sync.Mutex
-	nextWeekTry   time.Time
-	nextValuation time.Time // 只由 runStocks 串行读写，片间让出任务槽
+	tryMu           sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
+	nextTry         time.Time
+	weekMu          sync.Mutex
+	nextWeekTry     time.Time
+	nextValuation   time.Time // 只由 runStocks 串行读写，片间让出任务槽
+	nextMultipliers time.Time
 }
 
 // SetInitGate 让每日同步在首次初始化的核心阶段做完一轮之前让路。
@@ -278,26 +279,34 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	s.tickFirstBackfill(ctx, today)
 	if taskDate == today && !stale && mode != FullStocksManual {
 		s.tickValuationHistory(ctx, today)
+		s.tickMultipliers(ctx, today)
 	}
 }
 
 const valuationHistoryJob = "valuation-history"
 
 // 每日同步、当日全市场任务和核心重试全部收尾后才订正。每片重新检查，其他任务先占用时让路。
-func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
+func (s *Scheduler) canCorrectHistory(ctx context.Context, today string, next time.Time) bool {
 	now := s.now().In(ds.Shanghai)
-	if now.Before(s.nextValuation) || now.Format(time.DateOnly) != today || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-time.Minute)) {
-		return
+	if now.Before(next) || now.Format(time.DateOnly) != today || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-time.Minute)) {
+		return false
 	}
 	r := s.runner
 	for _, key := range []string{SettingScheduleDone, settingStocksSuccess} {
 		if got, err := r.store.Setting(ctx, key); err != nil || got != today {
-			return
+			return false
 		}
 	}
-	if due, err := r.store.Setting(ctx, settingCoreRetryDue); err != nil || due != "" || InitInProgress(ctx, r.store) {
+	due, err := r.store.Setting(ctx, settingCoreRetryDue)
+	return err == nil && due == "" && !InitInProgress(ctx, r.store)
+}
+
+func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
+	if !s.canCorrectHistory(ctx, today, s.nextValuation) {
 		return
 	}
+	now := s.now().In(ds.Shanghai)
+	r := s.runner
 	targets, err := r.store.ValuationHistoryTargets(ctx)
 	if err != nil {
 		s.logf("读取估值订正任务失败：%v", err)

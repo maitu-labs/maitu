@@ -185,3 +185,24 @@ func TestPartialDayUnchangedWhileFilling(t *testing.T) {
 		t.Errorf("还没补齐：%q %v", d, err)
 	}
 }
+
+// 用户自己导入的北交所日线不会每天更新：不能拖住全市场的截止日，也不能让数据健康一直报日线不全。
+func TestImportedBeijingSharesDoNotHoldBackMarketDay(t *testing.T) {
+	const prev, today = 20261223, 20261224
+	s, ctx := openTemp(t), context.Background()
+	codes := marketCodes(4100)
+	bse := []string{"430047", "830799", "870199"}
+	for i := range 357 {
+		bse = append(bse, fmt.Sprintf("920%03d", i))
+	}
+	seedMarketList(t, s, append(append([]string{}, codes...), bse...))
+	if _, err := s.db.ExecContext(ctx, `UPDATE stock_list SET last_date=CASE WHEN substr(code,1,2) IN ('92','43','83','87') THEN ? ELSE ? END`, prev, today); err != nil {
+		t.Fatal(err)
+	}
+	if day, err := s.fullMarketDay(ctx); err != nil || day != today {
+		t.Fatalf("截止日 %d %v，应为 %d", day, err, today)
+	}
+	if c, err := s.FreshStockCoverage(ctx, "2026-12-24"); err != nil || c.Total != 4100 || c.Current != 4100 {
+		t.Fatalf("覆盖率 %+v %v", c, err)
+	}
+}

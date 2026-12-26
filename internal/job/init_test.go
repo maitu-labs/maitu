@@ -744,6 +744,48 @@ func TestWatchlistSyncOnlyCatchesUpShallowCodes(t *testing.T) {
 	}
 }
 
+type builtinHistSource struct{ *histStockSource }
+
+func (builtinHistSource) Name() string { return "tdx" }
+
+// 内置源没有北交所日线：自选里有北交所股票时，极速同步不去问，也不因为它一直没有日线而每次都当成“要补历史”。
+func TestWatchlistSyncSkipsBeijingSharesOnBuiltinSources(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &histStockSource{froms: map[string][]string{}}
+	r.SetStocks([]ds.StockSource{builtinHistSource{src}}, 1)
+	bars := map[string][]ds.StockBar{}
+	var codes []string
+	for _, etf := range store.CoreThemeETFs() {
+		bars[etf.Code] = []ds.StockBar{{Date: "2026-12-10", Close: 1, Mult: 1}}
+		codes = append(codes, etf.Code)
+	}
+	if err := st.EnsureStocks(t.Context(), codes, clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(t.Context(), "test", bars); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(t.Context(), store.SecStock, "920121", clock); err != nil {
+		t.Fatal(err)
+	}
+	ctx := r.withRuntime(t.Context())
+	if r.watchlistNeedsHistory(ctx) {
+		t.Fatal("内置源给不出北交所日线，不该当成要补历史")
+	}
+	if err := r.syncWatchlist(ctx, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := src.froms["920121"]; len(got) != 0 {
+		t.Fatalf("不该问内置源：%v", got)
+	}
+	// 换成外部个股插件就照旧去取
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if ctx = r.withRuntime(t.Context()); !r.watchlistNeedsHistory(ctx) {
+		t.Fatal("外部插件可能有北交所日线")
+	}
+}
+
 // R2-07 复审：取到日线的证券要等这一批写成功才记“这一轮问过”。暂停（任务被取消）时这一批没落库，
 // 继续之后要重新取，不能跳过它们、缺着数报完成。
 func TestInitStocksRefetchesBarsLostToPause(t *testing.T) {

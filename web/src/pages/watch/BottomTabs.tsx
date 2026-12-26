@@ -21,6 +21,8 @@ import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
 import { MissingBlock } from '../../ui/StateViews'
 import { hashHref } from '../../ui/stateViewsModel'
+import { NoBeijingDaily } from '../../ui/NoBeijingDaily'
+import { isBeijingShare } from '../../dailySource'
 import { Term } from '../../ui/Term'
 import type { GlossaryKey } from '../../glossary'
 import { liveText } from '../../ui/trackRecordModel'
@@ -53,6 +55,7 @@ function retOver(close: number[], n: number): number | null {
 function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; valuation: ValuationModel | null }) {
   const snap = useQuoteSnap(sec.kind === 'ofund' ? null : quoteKey(sec.kind, engineCode(sec.kind, sec.code)))
   if (!data || !data.dates.length) {
+    if (sec.kind === 'stock' && isBeijingShare(sec.code)) return <MissingBlock className="m-3" reason={<NoBeijingDaily />} action={null} />
     return <MissingBlock className="m-3" reason={sec.kind === 'ofund' ? '本地还没有这只基金的净值' : '本地还没有这只证券的日线，正在向行情源补齐'} action={{ label: '去数据健康', href: dataHref }} />
   }
   // v7-W7（v5 盘中补测 P2-4）：涨跌幅、52 周最高最低、区间位置都用前复权收盘（按最后一天折算到今天的价位），同一块里不混口径。
