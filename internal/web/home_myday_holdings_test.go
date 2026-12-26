@@ -32,6 +32,10 @@ type holdingsFixture struct {
 }
 
 func newHoldingsFixture(t *testing.T) *holdingsFixture {
+	return holdingsWithStock(t, 1000, 10.2)
+}
+
+func holdingsWithStock(t *testing.T, qty, closePrice float64) *holdingsFixture {
 	t.Helper()
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "holdings.db"), store.Open)
 	if err != nil {
@@ -69,7 +73,7 @@ func newHoldingsFixture(t *testing.T) *holdingsFixture {
 		t.Fatal(err)
 	}
 	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{
-		"600000": {{Date: days[0], Close: 10, Mult: 1}, {Date: days[1], Close: 10, Mult: 1}, {Date: days[2], Close: 10.2, Mult: 1}},
+		"600000": {{Date: days[0], Close: 10, Mult: 1}, {Date: days[1], Close: 10, Mult: 1}, {Date: days[2], Close: closePrice, Mult: 1}},
 		"510300": {{Date: days[0], Close: 4, Mult: 1}, {Date: days[1], Close: 4, Mult: 1}, {Date: days[2], Close: 4.05, Mult: 1}},
 	}); err != nil {
 		t.Fatal(err)
@@ -82,7 +86,7 @@ func newHoldingsFixture(t *testing.T) *holdingsFixture {
 		t.Fatal(err)
 	}
 	if _, err := st.InsertSimOrders(ctx, f.account, []sim.Order{
-		{Code: "600000", Kind: ds.KindStock, Side: sim.Buy, Qty: 1000, PlacedDate: days[0], Source: "manual"},
+		{Code: "600000", Kind: ds.KindStock, Side: sim.Buy, Qty: qty, PlacedDate: days[0], Source: "manual"},
 		{Code: "510300", Kind: ds.KindFund, Side: sim.Buy, Qty: 10000, PlacedDate: days[0], Source: "manual"},
 	}, now); err != nil {
 		t.Fatal(err)
@@ -139,11 +143,18 @@ func wantNum(t *testing.T, label string, got any, want float64) {
 	}
 }
 
+func (f *holdingsFixture) marketOpen() time.Time {
+	now := liveClock(recentWeekdays(time.Now(), 3), 10, 0)
+	f.srv.now = func() time.Time { return now }
+	return now
+}
+
 func TestMyDayHoldingsAllQuoted(t *testing.T) {
 	f := newHoldingsFixture(t)
+	now := f.marketOpen()
 	cash := f.cash(t)
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
-	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	resp := f.myDay(t)
 	h := resp["holdings"].(map[string]any)
 	if h["available"] != true || h["count"] != float64(2) || h["accounts"] != float64(1) || h["note"] != nil {
@@ -169,23 +180,24 @@ func TestMyDayHoldingsAllQuoted(t *testing.T) {
 	etf := rows["510300"]
 	wantNum(t, "510300 value", etf["value"], 41000)
 	wantNum(t, "510300 dayPnL", etf["dayPnL"], 10000*(4.1-4.05))
-	if etf["quoteTime"] != "2026-12-21 10:00:00" {
+	if etf["quoteTime"] != now.Format(time.DateTime) {
 		t.Fatalf("510300 quoteTime = %v", etf["quoteTime"])
 	}
 }
 
-// 报价待核：这一行不显示现价与涨跌，市值按本地收盘估、今日盈亏记 0，合计照常出数。
+// 报价待核：这一行不显示现价与涨跌，市值按本地收盘估，日盈亏和涨跌幅只算有报价的持仓。
 func TestMyDayHoldingsSuspectCountsAtClose(t *testing.T) {
 	f := newHoldingsFixture(t)
+	now := f.marketOpen()
 	cash := f.cash(t)
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
-	f.quotes["510300"] = LiveQuote{PreClose: 4.05, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true, Suspect: true}
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{PreClose: 4.05, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true, Suspect: true}
 	resp := f.myDay(t)
 	h := resp["holdings"].(map[string]any)
 	if h["available"] != true {
 		t.Fatalf("holdings = %v", h)
 	}
-	value, pnl, prev := 1000*10.5+10000*4.05, 1000*(10.5-10.2), 1000*10.2+10000*4.05
+	value, pnl, prev := 1000*10.5+10000*4.05, 1000*(10.5-10.2), 1000*10.2
 	wantNum(t, "value", h["value"], value)
 	wantNum(t, "dayPnL", h["dayPnL"], pnl)
 	wantNum(t, "dayPnLPct", h["dayPnLPct"], pnl/prev)
@@ -195,13 +207,16 @@ func TestMyDayHoldingsSuspectCountsAtClose(t *testing.T) {
 		t.Fatalf("suspect row = %v", etf)
 	}
 	wantNum(t, "510300 value", etf["value"], 40500)
-	wantNum(t, "510300 dayPnL", etf["dayPnL"], 0)
+	if etf["dayPnL"] != nil {
+		t.Fatalf("待核不计日盈亏：%v", etf)
+	}
 }
 
 // 有一只持仓取不到报价：今日页整组不出数（与持仓页的“只含取到的部分”不同，今日页保持原样）。
 func TestMyDayHoldingsMissingQuoteHidesTotals(t *testing.T) {
 	f := newHoldingsFixture(t)
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	now := f.marketOpen()
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	resp := f.myDay(t)
 	h := resp["holdings"].(map[string]any)
 	if h["available"] != false || h["value"] != nil || h["dayPnL"] != nil || h["equity"] != nil || h["count"] != float64(2) ||
@@ -215,12 +230,13 @@ func TestMyDayHoldingsMissingQuoteHidesTotals(t *testing.T) {
 	wantNum(t, "600000 value", rows["600000"]["value"], 10500)
 }
 
-// v7 W6 护栏：行情源给出 10 倍的价（昨收也是 10 倍）时，估值按报价待核处理——和引擎标出的待核一样按本地收盘估，今日盈亏 0。
+// v7 W6 护栏：行情源给出 10 倍的价（昨收也是 10 倍）时，估值按报价待核处理——和引擎标出的待核一样按本地收盘估，不计今日盈亏。
 func TestMyDayHoldingsTenfoldPriceIsSuspect(t *testing.T) {
 	f := newHoldingsFixture(t)
+	now := f.marketOpen()
 	cash := f.cash(t)
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
-	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	resp := f.myDay(t)
 	h := resp["holdings"].(map[string]any)
 	value := 1000*10.5 + 10000*4.05
@@ -232,4 +248,78 @@ func TestMyDayHoldingsTenfoldPriceIsSuspect(t *testing.T) {
 		t.Fatalf("tenfold row = %v", etf)
 	}
 	wantNum(t, "510300 value", etf["value"], 40500)
+}
+
+func (f *holdingsFixture) stockPush(t *testing.T) map[string]any {
+	t.Helper()
+	for _, item := range f.srv.mydayQuotes(t.Context()) {
+		if item["code"] == "600000" {
+			return item
+		}
+	}
+	t.Fatal("缺少持仓推送")
+	return nil
+}
+
+func TestMyDayHoldsPreviousDate(t *testing.T) {
+	f := newHoldingsFixture(t)
+	now := f.marketOpen().Add(-2 * time.Hour)
+	f.srv.now = func() time.Time { return now }
+	day, err := f.st.PrevTradingDay(t.Context(), now.Format(time.DateOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := day + " 15:00:00"
+	f.quotes["600000"] = LiveQuote{Price: 10.2, PreClose: 10, Time: stamp}
+	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4, Date: day, Time: stamp}
+	before := f.myDay(t)
+	wantNum(t, "上一交易日", before["holdings"].(map[string]any)["dayPnL"], 700)
+	now = now.Add(2 * time.Hour)
+	open := f.myDay(t)
+	if h := open["holdings"].(map[string]any); h["dayPnL"] != nil || h["waiting"] != float64(2) || mydayRowsByCode(open)["600000"]["quoteTime"] != stamp {
+		t.Fatalf("开盘后保留原日期并等待本日报价：%v", open)
+	}
+}
+
+func TestMyDaySameValuation(t *testing.T) {
+	f := holdingsWithStock(t, 100, 10)
+	days := recentWeekdays(time.Now(), 3)
+	now := liveClock(days, 10, 0)
+	f.srv.now = func() time.Time { return now }
+	day := now.Format(time.DateOnly)
+	q := LiveQuote{Price: 10.1, PreClose: 9.8, Time: now.Format(time.DateTime), Date: day}
+	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Time: q.Time, Date: day}
+	for _, tc := range []struct {
+		note, reason string
+		quote        LiveQuote
+	}{
+		{"今日除权", "exrights", q},
+		{"停牌", "halted", LiveQuote{Price: 10, PreClose: 9.9, Time: q.Time, Date: day, Halted: true}},
+		{"待报价", "stale", LiveQuote{Price: 10, PreClose: 9.5, Time: days[2] + " 15:00:00", Date: days[2]}},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			f.quotes["600000"] = tc.quote
+			resp, live := f.myDay(t), f.live(t)
+			row, lr := mydayRowsByCode(resp)["600000"], liveRowsByCode(live)["600000"]
+			if row["quoteNote"] != tc.note || lr["reason"] != tc.reason || row["price"] != nil || row["dayPnL"] != nil {
+				t.Errorf("today=%v live=%v", row, lr)
+			}
+			wantNum(t, "value", row["value"], 1000)
+			h := resp["holdings"].(map[string]any)
+			for _, total := range []map[string]any{h, live} {
+				if tc.reason == "stale" {
+					if total["waiting"] != float64(1) || total["dayPnL"] != nil || total["dayPnLPct"] != nil {
+						t.Errorf("mixed dates: %v", total)
+					}
+				} else {
+					wantNum(t, "pnl", total["dayPnL"], 500)
+					wantNum(t, "pct", total["dayPnLPct"], 500.0/40500)
+				}
+			}
+			item := f.stockPush(t)
+			if item["quoteNote"] != tc.note || item["close"] != 10.0 {
+				t.Errorf("push: %v", item)
+			}
+		})
+	}
 }

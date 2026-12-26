@@ -44,7 +44,7 @@ export type MyDayRow = {
   flagged?: boolean
 }
 export type MyDayHoldings = {
-  available: boolean; count: number; accounts: number
+  available: boolean; count: number; accounts: number; waiting?: number; cash?: number | null
   value: number | null; dayPnL: number | null; dayPnLPct: number | null; equity: number | null; stockWeight: number | null; note?: string
 }
 /** 等主人处理的调仓提案（全部模拟账户，最新的在前）；清单点开预览时再取。 */
@@ -55,7 +55,7 @@ export type MyDay = {
   sources: Partial<Record<'unusual' | 'quotes' | 'proposals', { available: boolean; reason?: string }>>
   proposals?: MyDayProposal[]
 }
-export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean }
+export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean; quoteNote?: string; close?: number }
 export type WatchworthyItem = {
   code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; rebalances: number; liveN: number; liveExcess: number | null }

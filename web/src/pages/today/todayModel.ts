@@ -223,27 +223,44 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   let changed = false
   const rows = d.rows.map((r) => {
     const q = by.get(`${r.kind}:${r.code}`)
-    if (!q || !(q.price > 0) || r.quoteNote || (r.group === 'hold' && !(q.preClose > 0))) return r
+    if (!q || (q.time && r.quoteTime && q.time < r.quoteTime && !q.quoteNote)) return r
+    // 只有服务端按模拟回放核对过的持仓推送才带 quoteNote（空串表示恢复正常）。
+    if (r.group === 'hold' && q.quoteNote) {
+      const value = q.close && r.qty ? r.qty * q.close : null
+      if (q.quoteNote === r.quoteNote && value === r.value && q.time === r.quoteTime) return r
+      changed = true
+      return { ...r, price: null, preClose: null, pct: null, quoteNote: q.quoteNote, quoteTime: q.time, noTrade: false, value, dayPnL: null }
+    }
+    if (!(q.price > 0) || (r.quoteNote && r.quoteNote !== '待报价' && q.quoteNote === undefined) || (r.group === 'hold' && !(q.preClose > 0))) return r
     if (q.price === r.price && q.preClose === r.preClose && !!q.noTrade === !!r.noTrade &&
         (!q.time || (q.time.slice(0, 10) === r.quoteTime?.slice(0, 10) && isPreOpenQuote(q.time) === isPreOpenQuote(r.quoteTime ?? '')))) return r
     changed = true
     const pct = q.preClose > 0 ? q.price / q.preClose - 1 : r.pct
     const dayPnL = r.group === 'hold' && r.qty && q.preClose > 0 ? r.qty * (q.price - q.preClose) : r.dayPnL
     const value = r.group === 'hold' && r.qty ? r.qty * q.price : r.value
-    return { ...r, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, noTrade: q.noTrade, dayPnL, value }
+    return { ...r, quoteNote: undefined, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, noTrade: q.noTrade, dayPnL, value }
   })
   if (!changed) return d
-  // 持仓三项跟着报价一起动：每只持仓都有报价时重算市值与今日盈亏，现金不变。
-  const held = rows.filter((r) => r.group === 'hold')
   const h = d.holdings
-  if (!h?.available || !held.length || held.some((r) => r.value == null || r.dayPnL == null || !r.qty)) return { ...d, rows }
-  const value = held.reduce((s, r) => s + (r.value ?? 0), 0)
-  const dayPnL = held.reduce((s, r) => s + (r.dayPnL ?? 0), 0)
-  // 停牌和报价待核时，后端仍按收盘估值，行上不返回昨收。用市值减今日盈亏还原昨收市值。
-  const prev = value - dayPnL
-  const cash = h.equity != null && h.value != null ? h.equity - h.value : null
-  const equity = cash != null ? cash + value : null
-  return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
+  if (!h?.count) return { ...d, rows }
+  // 跨日推送可能分批到。旧报价不进新一天的合计，等对应证券的推送补齐后再恢复。
+  const latest = rows.reduce((day, r) => r.group === 'hold' && !r.quoteNote && r.quoteTime && r.quoteTime > day ? r.quoteTime.slice(0, 10) : day, '')
+  for (const [i, r] of rows.entries()) {
+    if (r.group !== 'hold' || r.quoteNote || !latest || (r.quoteTime && r.quoteTime >= latest)) continue
+    rows[i] = { ...r, price: null, pct: null, preClose: null, dayPnL: null, value: null, quoteNote: '待报价' }
+  }
+  const held = rows.filter(r => r.group === 'hold')
+  const waiting = held.filter(r => r.quoteNote === '待报价' || r.value == null).length
+  const cash = h.cash ?? (h.equity != null && h.value != null ? h.equity - h.value : null)
+  const available = held.length === h.count && held.every(r => r.value != null)
+  const value = available ? held.reduce((sum, r) => sum + (r.value ?? 0), 0) : null
+  const eligible = held.filter(r => !r.quoteNote && r.dayPnL != null)
+  const dayPnL = !waiting && available && eligible.length ? eligible.reduce((sum, r) => sum + (r.dayPnL ?? 0), 0) : null
+  const prev = eligible.reduce((sum, r) => sum + (r.value ?? 0) - (r.dayPnL ?? 0), 0)
+  const equity = cash != null && value != null ? cash + value : null
+  return { ...d, rows, holdings: { ...h, available, value, dayPnL, waiting, cash, equity,
+    note: waiting ? h.note : undefined, dayPnLPct: dayPnL != null && prev > 0 ? dayPnL / prev : null,
+    stockWeight: equity && equity > 0 && value != null ? value / equity : null } }
 }
 
 /**

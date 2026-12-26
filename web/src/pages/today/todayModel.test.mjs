@@ -289,3 +289,33 @@ test('cold init request failure schedules a retry even if health is not initiali
   cache.set('init-status', { state: 'done' })
   assert.equal(initPollMs(cache.get('init-status'), false), null)
 })
+
+test('隔日只到一条报价时不能把昨天的五十元计入今天，补齐后恢复', () => {
+  const a = { group: 'hold', kind: 'stock', code: '600000', qty: 100, price: 10, preClose: 9.5, value: 1000, dayPnL: 50, quoteTime: '2026-12-24 15:00:00' }
+  const b = { ...a, code: '600001' }
+  const d = { rows: [a, b], holdings: { count: 2, available: true, equity: 5000, value: 2000, dayPnL: 100 } }
+  const q = { kind: 'stock', code: b.code, price: 10.1, preClose: 10, time: '2026-12-25 10:00:00' }
+  const partial = applyQuotes(d, [q])
+  assert.equal(partial.holdings.dayPnL, null)
+  assert.equal(partial.holdings.dayPnLPct, null)
+  assert.equal(partial.holdings.waiting, 1)
+  assert.equal(holdingImpact(partial.rows[0], ''), null)
+  const full = applyQuotes(partial, [{ ...q, code: a.code }])
+  assert.ok(Math.abs(full.holdings.dayPnL - 20) < 1e-8)
+  assert.equal(full.holdings.equity, 5020)
+  assert.equal(applyQuotes(full, [{ ...q, price: 10, time: a.quoteTime }]), full)
+})
+
+test('推送改为除权或停牌只按收盘估值，恢复时重新计算', () => {
+  const a = { group: 'hold', kind: 'stock', code: '600000', qty: 100, price: 10.1, preClose: 10, value: 1010, dayPnL: 10, quoteTime: '2026-12-25 10:00:00' }
+  const d = { rows: [a], holdings: { count: 1, available: true, equity: 4010, value: 1010, dayPnL: 10 } }
+  for (const quoteNote of ['今日除权', '停牌', '报价待核']) {
+    const q = { kind: a.kind, code: a.code, price: 0, preClose: 0, time: a.quoteTime, close: 10, quoteNote }
+    const blocked = applyQuotes(d, [q])
+    assert.equal(blocked.holdings.value, 1000)
+    assert.equal(blocked.holdings.dayPnL, null)
+    assert.equal(blocked.rows[0].quoteNote, quoteNote)
+    const next = applyQuotes(blocked, [{ ...q, quoteNote: '', price: 10.1, preClose: 10 }])
+    assert.ok(Math.abs(next.holdings.dayPnL - 10) < 1e-8)
+  }
+})

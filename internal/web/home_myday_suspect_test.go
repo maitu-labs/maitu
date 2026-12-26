@@ -146,8 +146,8 @@ func TestMyDaySuspectHoldingValuedAtLocalClose(t *testing.T) {
 		t.Fatalf("held suspect row: %v", etf)
 	}
 	value := 30000 * localClose
-	if v, _ := etf["value"].(float64); math.Abs(v-value) > 1e-6 || etf["dayPnL"] != float64(0) {
-		t.Fatalf("row valued at local close with zero day pnl: %v", etf)
+	if v, _ := etf["value"].(float64); math.Abs(v-value) > 1e-6 || etf["dayPnL"] != nil {
+		t.Fatalf("row valued at local close without day pnl: %v", etf)
 	}
 	hold, _ := resp["holdings"].(map[string]any)
 	if hold["available"] != true {
@@ -156,7 +156,7 @@ func TestMyDaySuspectHoldingValuedAtLocalClose(t *testing.T) {
 	hv, _ := hold["value"].(float64)
 	eq, _ := hold["equity"].(float64)
 	w, _ := hold["stockWeight"].(float64)
-	if math.Abs(hv-value) > 1e-6 || hold["dayPnL"] != float64(0) || !(eq > hv) || math.Abs(w-hv/eq) > 1e-9 || w > 0.5 {
+	if math.Abs(hv-value) > 1e-6 || hold["dayPnL"] != nil || !(eq > hv) || math.Abs(w-hv/eq) > 1e-9 || w > 0.5 {
 		t.Fatalf("holdings at local close: %v", hold)
 	}
 }
@@ -225,8 +225,9 @@ func TestMyDayNoTrade(t *testing.T) {
 		}
 	}
 	f := newHoldingsFixture(t)
-	f.quotes["600000"] = LiveQuote{Price: 10.2, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
-	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4.05, Open: 4.05, Volume: 100, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	now := f.marketOpen()
+	f.quotes["600000"] = LiveQuote{Price: 10.2, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4.05, Open: 4.05, Volume: 100, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	rows := mydayRowsByCode(f.myDay(t))
 	if rows["600000"]["noTrade"] != true || rows["600000"]["price"] != 10.2 || rows["510300"]["noTrade"] != nil {
 		t.Fatalf("rows = %v", rows)
@@ -240,8 +241,8 @@ func TestMyDayNoTrade(t *testing.T) {
 	halted := f.quotes["600000"]
 	halted.Halted = true
 	f.quotes["600000"] = halted
-	if items := f.srv.mydayQuotes(t.Context()); len(items) != 1 || items[0]["code"] != "510300" {
-		t.Fatalf("停牌的不推：%v", items)
+	if item := f.stockPush(t); item["quoteNote"] != "停牌" || item["price"] != 0.0 {
+		t.Fatalf("停牌的不推价格：%v", item)
 	}
 	md := &mydayResponse{AsOf: "2026-12-23T10:00:00+08:00", Counts: map[string]int{"mine": 1, "flagged": 1}, Rows: []mydayRow{{Group: mydayGroupWatch, Code: "160105", Pct: fp(0), NoTrade: true, Flagged: true, QuoteTime: "2026-12-23 09:59:00"}}}
 	if m, _ := briefMineFrom(md); m.Top[0].Pct != nil {

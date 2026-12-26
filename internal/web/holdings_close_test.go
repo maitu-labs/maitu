@@ -90,9 +90,9 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	at15 := today + " 15:00:03"
 	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Date: today, Time: at15}
 	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Date: today, Time: at15}
-	f.quotes["600001"] = LiveQuote{Price: 20, PreClose: 19.5, Date: days[2], Time: days[2] + " 15:00:03"} // 停牌
-	f.quotes["600002"] = LiveQuote{Price: 10.2, PreClose: 10, Date: today, Time: at15}                    // 10 送 3
-	f.quotes["600003"] = LiveQuote{Price: 10.1, PreClose: 9.97, Date: today, Time: at15}                  // 派息 0.3%
+	f.quotes["600001"] = LiveQuote{Price: 20, PreClose: 19.5, Date: days[2], Time: days[2] + " 15:00:03", Halted: true} // 停牌
+	f.quotes["600002"] = LiveQuote{Price: 10.2, PreClose: 10, Date: today, Time: at15}                                  // 10 送 3
+	f.quotes["600003"] = LiveQuote{Price: 10.1, PreClose: 9.97, Date: today, Time: at15}                                // 派息 0.3%
 
 	before := f.live(t)
 	if before["basis"] != "close" || before["day"] != today || before["atClose"] != float64(2) {

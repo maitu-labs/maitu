@@ -86,7 +86,7 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
         {est ? <>
           <div className="ph-asset-v mono" data-estimated={tagged}>{money(live.equity)}</div>
           <div className="ph-asset-sub mono" data-estimated={tagged} title={`可用现金 ${money(live.cash)}`}>
-            今日 <span className={dir(live.dayPnLPct)}>{signedMoney(live.dayPnL)}{live.dayPnLPct != null && `（${signedPct(live.dayPnLPct, 2)}）`}</span>
+            今日 {live.waiting ? `${live.waiting} 只待报价` : <span className={dir(live.dayPnLPct)}>{signedMoney(live.dayPnL)}{live.dayPnLPct != null && `（${signedPct(live.dayPnLPct, 2)}）`}</span>}
           </div>
         </> : <>
           <div className="ph-asset-v mono">{money(s.equity)}</div>

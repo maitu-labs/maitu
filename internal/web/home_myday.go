@@ -72,6 +72,8 @@ type mydayRow struct {
 }
 
 type mydayHoldings struct {
+	Waiting     int      `json:"waiting,omitempty"`
+	Cash        *float64 `json:"cash,omitempty"` // 暂无合计时供随后推送恢复总资产
 	Available   bool     `json:"available"`
 	Count       int      `json:"count"`
 	Accounts    int      `json:"accounts"`
@@ -105,10 +107,12 @@ type mydayProposal struct {
 
 // mydaySec 是一只“我的”证券。
 type mydaySec struct {
-	Kind  string
-	Code  string
-	Group string
-	Qty   float64
+	Kind      string
+	Code      string
+	Group     string
+	Qty       float64
+	Close     float64
+	CloseDate string
 }
 
 type mydayBase struct {
@@ -211,6 +215,9 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 			for _, p := range v.State.Positions {
 				if p.Qty > 0 {
 					add(p.Kind, p.Code, mydayGroupHold, p.Qty)
+					if m := byKey[p.Kind+":"+p.Code]; m != nil {
+						m.Close, m.CloseDate = p.Price, p.PriceDate
+					}
 				}
 			}
 		}
@@ -443,40 +450,57 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 	})
 	closedRatios := map[string]float64{}
 	var value, pnl, prevValue float64
-	held := 0
+	held, waiting := 0, 0
 	quotedHold := true
+	session := s.mydaySession(ctx, now, snap)
 	for _, m := range mine {
 		row := mydayRow{Kind: m.Kind, Code: m.Code, Name: names[m.Kind+":"+m.Code], Group: m.Group, Qty: m.Qty, Reasons: []mydayReason{}}
 		// v7 W6：估值价与持仓页盘中共用一份（holdings_live.go）。
 		q, quoted := quotes[m.Kind+":"+m.Code]
-		mark := markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now))
-		price, pre, suspect := mark.Price, mark.PreClose, mark.Suspect
-		if suspect {
-			// 报价待核：行情源价格不可信，不显示现价与涨跌；持仓市值按本地收盘估（今日盈亏记 0），仓位不被错价带偏
-			row.QuoteNote = "报价待核"
-		} else if quoted && q.Halted {
-			// 停牌：不显示昨收当现价、也不写 0.00%；持仓市值按昨收估，今日盈亏 0
-			row.QuoteNote = "停牌"
+		var mark holdingMark
+		if m.Group == mydayGroupHold {
+			held++
+			var reason string
+			var daily bool
+			mark, reason, daily = s.holdingPrice(ctx, session, m, q, quoted)
+			row.QuoteNote = holdingNotes[reason]
+			row.NoTrade = reason == "" && !daily && quoted && noTradeQuote(q)
+			switch reason {
+			case "":
+				v, d, pv, _ := mark.amounts(m.Qty)
+				row.Value, row.DayPnL = floatPtr(v), floatPtr(d)
+				value, pnl, prevValue = value+v, pnl+d, prevValue+pv
+			case "missing":
+				quotedHold = false
+				waiting++
+			default:
+				if reason == "stale" {
+					waiting++
+				}
+				if m.Close > 0 {
+					row.Value = floatPtr(m.Close * m.Qty)
+					value += *row.Value
+				} else {
+					quotedHold = false
+				}
+			}
 		} else {
-			row.QuoteTime = mark.Time
-			row.NoTrade = quoted && noTradeQuote(q)
+			mark = markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now))
+			if mark.Suspect {
+				row.QuoteNote = "报价待核"
+			} else if quoted && q.Halted {
+				row.QuoteNote = "停牌"
+			} else {
+				row.NoTrade = quoted && noTradeQuote(q)
+			}
 		}
+		row.QuoteTime = mark.Time
+		price, pre := mark.Price, mark.PreClose
 		if price > 0 && row.QuoteNote == "" {
 			row.Price = floatPtr(price)
 			if pre > 0 {
 				row.PreClose = floatPtr(pre)
 				row.Pct = floatPtr(price/pre - 1)
-			}
-		}
-		if m.Group == mydayGroupHold {
-			held++
-			if v, d, pv, ok := mark.amounts(m.Qty); ok {
-				row.Value, row.DayPnL = floatPtr(v), floatPtr(d)
-				value += v
-				pnl += d
-				prevValue += pv
-			} else {
-				quotedHold = false
 			}
 		}
 		if row.QuoteNote != "" {
@@ -513,7 +537,7 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 		s.recordVolumePrint(vmode.Closed, closedRatios, local, gen)
 	}
 	sortMyDayRows(resp.Rows)
-	h := mydayHoldings{Accounts: accounts, Count: held}
+	h := mydayHoldings{Accounts: accounts, Count: held, Waiting: waiting}
 	switch {
 	case accounts == 0:
 		h.Note = "还没有模拟盘账户；持仓盈亏和仓位按模拟盘持仓计算"
@@ -526,11 +550,13 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 		}
 		h.Note = "模拟盘目前空仓"
 	case !quotedHold:
+		h.Cash = floatPtr(cash)
 		h.Note = "部分持仓暂时取不到报价，持仓盈亏稍后再算"
 	default:
 		h.Available = true
-		h.Value, h.DayPnL = floatPtr(value), floatPtr(pnl)
-		if prevValue > 0 {
+		h.Value = floatPtr(value)
+		if prevValue > 0 && waiting == 0 {
+			h.DayPnL = floatPtr(pnl)
 			h.DayPnLPct = floatPtr(pnl / prevValue)
 		}
 		if eq := cash + value; eq > 0 {
@@ -1082,6 +1108,15 @@ func noTradeQuote(q LiveQuote) bool {
 	return !q.Halted && q.Kind != quote.KindIndex && q.Price > 0 && q.Open == 0 && q.Volume == 0 && len(q.Time) >= 16 && q.Time[11:16] >= "09:30"
 }
 
+var holdingNotes = map[string]string{
+	"exrights": "今日除权", "halted": "停牌", "stale": "待报价", "suspect": "报价待核", "missing": "暂无报价",
+}
+
+func (s *Server) mydaySession(ctx context.Context, now time.Time, snap *job.HomeMarketSnapshot) holdingSession {
+	phase := marketPhase(now, s.cnTradingDay(ctx, now.In(ds.Shanghai).Format(time.DateOnly))).Phase
+	return s.holdingSession(ctx, now, phase, snap)
+}
+
 // mydayQuotes 返回“我的”证券的实时报价（myday 主题推送用）。取不到时返回 nil（不推空数据）。
 func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	mine, _, _ := s.loadMine(ctx)
@@ -1096,17 +1131,31 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	if err != nil || len(quotes) == 0 {
 		return nil
 	}
+	session := s.mydaySession(ctx, s.now(), s.home.market.Status().Snapshot)
 	out := make([]map[string]any, 0, len(quotes))
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
-		if !ok || q.Price <= 0 || q.Halted {
-			continue // 停牌的行写“停牌”，推昨收价会把它盖成 0.00%
+		item := map[string]any{"kind": m.Kind, "code": m.Code}
+		noTrade := ok && noTradeQuote(q)
+		if m.Group == mydayGroupHold {
+			mark, reason, daily := s.holdingPrice(ctx, session, m, q, ok)
+			item["quoteNote"] = holdingNotes[reason]
+			q.Price, q.PreClose, q.Time = mark.Price, mark.PreClose, mark.Time
+			if reason != "" {
+				q.Price, q.PreClose = 0, 0
+				if reason != "missing" {
+					item["close"] = m.Close
+				}
+			}
+			noTrade = noTrade && reason == "" && !daily
+		} else if !ok || q.Price <= 0 || q.Halted {
+			continue
 		}
-		item := map[string]any{"kind": m.Kind, "code": m.Code, "price": q.Price, "preClose": q.PreClose, "time": q.Time}
+		item["price"], item["preClose"], item["time"] = q.Price, q.PreClose, q.Time
 		if q.PreClose > 0 {
 			item["pct"] = q.Price/q.PreClose - 1
 		}
-		if noTradeQuote(q) {
+		if noTrade {
 			item["noTrade"] = true
 		}
 		out = append(out, item)

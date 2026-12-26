@@ -351,9 +351,10 @@ export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasi
 }
 
 /** 没有可用实时价、按收盘价计的原因（GET /live 的 rows[].reason）。 */
-export type AtCloseReason = 'missing' | 'suspect' | 'halted' | 'exrights'
-export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
+export type AtCloseReason = 'stale' | 'missing' | 'suspect' | 'halted' | 'exrights'
+export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { stale: '待报价', missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
 const AT_CLOSE_WHY: Record<AtCloseReason, string> = {
+  stale: '这只证券的报价还没更新到本交易日',
   missing: '这一刻取不到实时报价（行情源失败）',
   suspect: '行情源的价格偏离本地收盘过大，暂不采用',
   halted: '停牌，今天没有成交',
