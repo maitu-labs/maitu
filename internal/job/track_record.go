@@ -49,17 +49,23 @@ func appendSignal(ctx context.Context, st *store.Store, rec store.SignalRecord, 
 	if st == nil {
 		return false
 	}
+	inserted, _ := appendSignalResult(ctx, st, rec, payload)
+	return inserted
+}
+
+// appendSignalResult 让需要在内存去重的调用方区分“库里已有”和“写入失败”。
+func appendSignalResult(ctx context.Context, st *store.Store, rec store.SignalRecord, payload any) (bool, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		log.Printf("信号表现：编码 %s 失败：%v", rec.Kind, err)
-		return false
+		return false, err
 	}
 	rec.Payload = raw
 	_, inserted, err := st.AppendSignal(ctx, rec)
 	if err != nil {
 		log.Printf("信号表现：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
 	}
-	return inserted
+	return inserted, err
 }
 
 // PositionAdvice 是收盘后的仓位建议（与首页 /api/overview 的 position 同一规则，见 engine.CurrentAdvice）。
@@ -812,8 +818,9 @@ type TrackLive struct {
 	N         int      `json:"n"`     // 该期限已到期、已评估的次数
 	Since     string   `json:"since,omitempty"`
 	Horizon   int      `json:"horizon"`
-	HitN      int      `json:"hitN"` // 有方向的到期样本
-	Hits      int      `json:"hits"` // 其中命中的次数
+	ExcessN   *int     `json:"excessN,omitempty"` // 我的策略单独统计可比次数，0 也要返回
+	HitN      int      `json:"hitN"`              // 有方向的到期样本
+	Hits      int      `json:"hits"`              // 其中命中的次数
 	HitRate   *float64 `json:"hitRate"`
 	AvgRet    *float64 `json:"avgRet"`
 	AvgExcess *float64 `json:"avgExcess"`
@@ -841,6 +848,14 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		return TrackLive{}, false, err
 	}
 	live, sufficient := LiveFromStats(stats, horizon)
+	if kind == store.SignalStrategy {
+		// 转满仓只参与方向判断。超额和命中率各用自己的分母过门槛。
+		live.ExcessN = &stats.ExcessN
+		sufficient = sufficient && stats.ExcessN >= TrackMinSamples
+		if !sufficient {
+			live.AvgExcess = nil
+		}
+	}
 	if stats.Count > 0 {
 		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
 			return TrackLive{}, false, err
@@ -894,18 +909,21 @@ const (
 	TrackLiveCollecting = "collecting" // 到期样本不足 TrackMinSamples
 	TrackLiveWin        = "win"
 	TrackLiveLose       = "lose"
+	TrackLiveTie        = "tie"     // 我的策略可比次数已满，平均超额恰好为零
 	TrackLiveUnknown    = "unknown" // 样本够了，但没有和基准可比的超额
 )
 
-// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（unknown）；没有超额为 unknown
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（我的策略为持平，其余沿用 unknown）；没有超额为 unknown
 // （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
 func TrackLiveVerdict(live TrackLive) string {
 	if live.Note != "" {
 		return TrackLiveUnknown
 	}
 	switch {
-	case live.N < TrackMinSamples:
+	case live.N < TrackMinSamples || live.ExcessN != nil && *live.ExcessN < TrackMinSamples:
 		return TrackLiveCollecting
+	case live.ExcessN != nil && live.AvgExcess != nil && *live.AvgExcess == 0:
+		return TrackLiveTie
 	case live.AvgExcess == nil, *live.AvgExcess == 0:
 		return TrackLiveUnknown
 	case *live.AvgExcess > 0:

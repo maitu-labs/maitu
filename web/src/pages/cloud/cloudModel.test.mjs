@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudFixOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
+  cloudReturnTarget, readCloudReturn, rememberCloud,
   indexPctOf, layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
   sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
@@ -468,6 +469,39 @@ test('compact cloud has its own cache key and the page uses it only as a placeho
   assert.match(compact, /cloudCompactKey\(\)/)
   const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /queryCache\.get<MarketCloud>\(cloudCompactKey\(\)\)/)
+})
+
+const saved = { scope: 'all', size: 'amount', zoom: '881318', band: 0, sort: 'amount', pin: '688981', opened: '300661' }
+
+test('离开云图只改当前历史项，保留原字段，不保存报价；新入口与显式深链照旧', () => {
+  const h = { state: { previous: 1 }, replaceState(next) { this.state = next } }
+  rememberCloud(h, { ...saved, price: 123, x: 450 })
+  assert.deepEqual(h.state, { previous: 1, cloudReturn: saved })
+  assert.deepEqual(readCloudReturn(h.state, ''), saved)
+  assert.equal(readCloudReturn(null, ''), null)
+  assert.equal(readCloudReturn(h.state, 'code=601939'), null)
+  assert.equal(readCloudReturn({ cloudReturn: { ...saved, sort: 'wrong' } }, ''), null)
+  for (const invalid of [{ band: -1 }, { band: 7 }, { pin: '123' }, { opened: '' }, { scope: 'invalid' }, { size: 'volume' }]) {
+    assert.equal(readCloudReturn({ cloudReturn: { ...saved, ...invalid } }, ''), null)
+  }
+  rememberCloud(h, null)
+  assert.deepEqual(h.state, { previous: 1 })
+  assert.doesNotThrow(() => rememberCloud({ replaceState() { throw new Error() } }, saved))
+})
+
+test('等待完整且匹配的快照，跨日按新数据找固定股和刚点的同行，普通图块只闪烁', () => {
+  const full = { ...sample('amount'), available: true, scope: 'all', quoteDay: '2026-12-28' }
+  const map = decodeCloud(full)
+  assert.equal(cloudReturnTarget(saved, undefined, map), null, '只有首页前十二只占位')
+  assert.equal(cloudReturnTarget(saved, { ...full, available: false, scanning: true }, null), null)
+  assert.equal(cloudReturnTarget(saved, { ...full, scope: 'mine' }, map), null)
+  assert.equal(cloudReturnTarget(saved, { ...full, size: 'mv' }, map), null)
+  assert.deepEqual(cloudReturnTarget(saved, full, map), { zoom: '881318', pin: '688981', row: '300661', flash: null })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: null }, full, map), { zoom: '881318', pin: null, row: null, flash: '300661' })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: '600000' }, full, map), { zoom: '881318', pin: null, row: null, flash: null })
+  assert.deepEqual(cloudReturnTarget({ ...saved, pin: null, opened: '600000' }, full, map), { zoom: '881318', pin: null, row: null, flash: null })
+  const changed = decodeCloud({ ...full, groups: full.groups.slice(1) })
+  assert.deepEqual(cloudReturnTarget(saved, full, changed), { zoom: null, pin: null, row: null, flash: null })
 })
 
 test('cloud deep links wait for the full map instead of the top-12 placeholder', async () => {

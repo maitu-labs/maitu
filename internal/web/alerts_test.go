@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/store"
 )
@@ -55,6 +56,69 @@ func TestPriceAlertsCRUDAndValidation(t *testing.T) {
 		if w := do(h, tc.method, tc.path, tc.body, cookies, origin); w.Code != tc.status {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestPriceAlertLogsForSecurity(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx := t.Context()
+	now := time.Now()
+	trigger := func(kind, code string, count int) store.PriceAlertLog {
+		a, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: kind, Code: code, Metric: "price", Op: "gte", Threshold: 10, Enabled: true, CooldownMin: 1}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result store.PriceAlertLog
+		for range count {
+			for _, price := range []float64{9, 11} {
+				now = now.Add(time.Minute)
+				entry, err := st.ObservePriceAlert(ctx, a, price, now, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if entry != nil {
+					result = *entry
+				}
+			}
+		}
+		return result
+	}
+	first := trigger("stock", "600519", 1)
+	last := trigger("fund", "510300", 51)
+	if first.ID == 0 || last.ID-first.ID != 51 {
+		t.Fatal("unexpected log fixture")
+	}
+	read := func(query string) []store.PriceAlertLog {
+		t.Helper()
+		w := do(h, "GET", "/api/alerts/logs?"+query, "", cookies, "")
+		var logs []store.PriceAlertLog
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &logs) != nil || logs == nil {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body)
+		}
+		return logs
+	}
+	const stock, fund = "kind=stock&code=600519", "kind=fund&code=510300"
+	id := fmt.Sprintf("&id=%d", first.ID)
+	for _, query := range []string{stock + "&limit=1", stock + id} {
+		if logs := read(query); len(logs) != 1 || logs[0].ID != first.ID {
+			t.Errorf("lost earlier stock alert: %s", query)
+		}
+	}
+	if len(read(fund+id)) != 0 || len(read(stock+"&id=999999")) != 0 {
+		t.Error("missing or mismatched ID must not fall back to another log")
+	}
+	if logs := read("limit=50"); len(logs) != 50 || logs[0].ID != last.ID {
+		t.Error("global log order changed")
+	}
+	for _, query := range []string{"kind=stock", "code=510300", "id=1", stock + "&id=0", fund + "&id=x", "kind=stock&code=510300", "kind=us&code=ABC"} {
+		if w := do(h, "GET", "/api/alerts/logs?"+query, "", cookies, ""); w.Code != http.StatusBadRequest {
+			t.Errorf("accepted %s", query)
+		}
+	}
+	reasons := alertReasons([]store.PriceAlertLog{first}, map[string]bool{first.Code: true}, 0)
+	if got := reasons[first.Code][0].Href; got != fmt.Sprintf("#/watch?kind=stock&code=600519&alertLog=%d", first.ID) {
+		t.Errorf("unexpected alert destination %q", got)
 	}
 }
 

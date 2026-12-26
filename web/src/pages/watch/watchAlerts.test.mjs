@@ -7,9 +7,9 @@ import { alertPollMs, alertsForSecurity, createWatchAlerts } from './watchAlerts
 
 const logs = Array.from({ length: 50 }, (_, i) => ({ id: 50 - i, kind: i % 4 ? 'stock' : 'fund', code: String(i % 3) }))
 
-test('资讯事件切股沿用按类别、代码过滤最近 50 条后截取 10 条的口径', () => {
+test('资讯事件只留同证券的记录，第 11 条用来判断是否截断', () => {
   for (const kind of ['stock', 'fund']) for (const code of ['0', '1', '2', '3']) {
-    assert.deepEqual(alertsForSecurity(logs, kind, code), logs.filter((it) => it.kind === kind && it.code === code).slice(0, 10))
+    assert.deepEqual(alertsForSecurity(logs, kind, code), logs.filter((it) => it.kind === kind && it.code === code).slice(0, 11))
   }
 })
 
@@ -38,7 +38,7 @@ test('收起时不请求，打开后共用一份，新告警使旧响应失效�
     assert.ok(alertsForSecurity(state().logs, 'stock', code).length)
   }
   assert.equal(requests.length, 1)
-  assert.equal(requests[0].limit, 50)
+  assert.equal(requests[0].limit, 11)
   close()
   const invalidate = feed.open(true)
   invalidate()
@@ -102,4 +102,7 @@ test('告警未读完或读取失败时不显示没有告警，失败时有重�
   assert.match(old, /告警更新失败，显示上次结果.*重试/)
   assert.match(old, /价格达到阈值/)
   assert.match(render('ready', []), /今天没有公司事件或价格告警/)
+  const many = render('ready', Array.from({ length: 11 }, (_, id) => ({ id, triggeredAt: Date.now(), message: '触发记录' + id })))
+  assert.match(many, /仅列最近 10 条/)
+  assert.doesNotMatch(many, /触发记录10|触发 11 次/)
 })

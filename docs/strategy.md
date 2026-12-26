@@ -79,7 +79,7 @@ Strategy {
 - **存储里的 spec 版本**（`custom_strategy.spec_version`、`strategy_version.spec_version`）是“对 spec 重新编码后”的 sha256 前 12 位；温度计策略就是 `engine.Params.Version()`。库里的 `spec_json` 不因此改写（`sim_follow` 按 `spec_json` 逐字节比对提案）。
 - **信封里的 `specVersion`** = 存储版本；`uses` 含 `thermo` 的非温度计策略再拼上首页在用参数的版本：`<spec 哈希>-<首页参数版本>`。换了首页在用的参数，这类策略的回测会跟着变，卡片摘要缓存（按信封 `specVersion` 存）随之失效；但不会多出一条“版本”，因为没人保存。
 - `uses=["thermo"]`：温度计策略本身，以及买入或卖出条件里有 `thermo`（大盘温度）或 `valuation`（大盘估值分位）的条件择时。`activate` 影响清单里的“N 条策略用到大盘温度”用的是同一个函数（内置策略也算）。
-- 上线记录（W1b / W3）按存储里的 spec 版本统计；需要区分首页参数时用信封 `specVersion`。
+- “我的策略”的上线记录按策略和当前 `specVersion` 分组，各观察期分别统计。到期次数 `matured`、命中次数 `hits`、参与命中判断的次数 `hitN` 和可比次数 `excessN` 各自计数。命中判断满 30 次才显示命中率。超额非空的记录满 30 次才给平均超额和结论，真实零值计入，平均值恰好为零写持平。单标的转满仓只计方向。轮动对照标的池等权，多因子对照沪深300 全收益。观察期可能重叠，信号收益与模拟成交损益分开看。
 
 ## 4. 存储与迁移
 

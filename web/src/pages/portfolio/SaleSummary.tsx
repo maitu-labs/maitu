@@ -8,8 +8,8 @@ export function SaleSummary({ order, name, sale, loading }: { order: SimOrder; n
   const money = Math.abs(pnl).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   const points = move?.stock != null && move.bench != null ? (move.stock - move.bench) * 100 : null
   return (
-    <div aria-label="本笔卖出复盘" className="grid gap-1 rounded-md border border-[var(--line)] p-2 text-xs whitespace-normal">
-      <div className="muted">{name} {order.code} · {order.fillDate} 卖出 {order.qty.toLocaleString('zh-CN')} {order.kind === 'fund' ? '份' : '股'}</div>
+    <div aria-label="本笔卖出复盘" className="grid gap-2 rounded-md border border-[var(--line)] p-3 whitespace-normal">
+      <div className="muted">{name} {order.code} · <span className="inline-block">{order.fillDate} 卖出 {order.qty.toLocaleString('zh-CN')} {order.kind === 'fund' ? '份' : '股'}</span></div>
       <div title="净盈亏按平均成本分摊，含买卖费用。持有天数按股数加权。">
         <strong className={pnl > 0 ? 'up' : pnl < 0 ? 'down' : ''}>{pnl > 0 ? '本笔净赚' : pnl < 0 ? '本笔净亏' : '本笔净盈亏'} {money} 元</strong>
         {' · '}平均持有 {holdDays.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 个交易日

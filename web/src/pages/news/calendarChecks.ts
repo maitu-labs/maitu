@@ -9,7 +9,7 @@ export function calendarChecks(items: CalendarEvent[], checks: EventChecks, toda
     if (day < today || day >= end || isPredictionEvent(item)) continue
     counts[item.kind === 'us' ? 'us' : 'cn']++
   }
-  return (['cn', 'us'] as const).map(market => {
+  return (['cn', 'us'] as const).filter(market => checks[market]).map(market => {
     const check = checks[market], n = counts[market]
     const ms = Date.parse(check?.checkedAt ?? '')
     const checked = Number.isFinite(ms)

@@ -64,7 +64,7 @@ function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
   return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
-    volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
+    isIndex={sec.kind === 'index'} volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
 // ---------------- 五日 ----------------
@@ -330,6 +330,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
 // ---------------- 周期栏 + 图表 ----------------
 
 export function ChartPanel(props: {
+  overlay?: React.ReactNode
   sec: Sec
   realtime: boolean
   period: WatchPeriod
@@ -438,6 +439,7 @@ export function ChartPanel(props: {
       {props.tradeFocus && period === '1d' && (
         <div className="qnote">策略交易区间 <span className="mono">{props.tradeFocus.from} 至 {props.tradeFocus.to}</span>（{props.tradeFocus.open ? '回测期末仍持有' : '首次买入至清仓'}）</div>
       )}
+      {props.overlay}
       {body}
       {dayCard && data && period === '1d' && (
         <DayMinuteCard key={`${sec.kind}:${sec.code}`} title={`${sec.name || sec.code} ${sec.code}`} date={dayCard.date} at={dayCard.at} dates={data.dates}

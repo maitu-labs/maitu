@@ -18,14 +18,22 @@ test('按北京时间含今天 7 天统计，分市场、跨年、排除范围�
 })
 
 test('只在确实检查过时显示命中 0，未知或局部检查不能用零冒充', () => {
-  const [cn, us] = calendarChecks([], { us: complete }, today)
+  const [cn, us] = calendarChecks([], { cn: { verified: false }, us: complete }, today)
   assert.match(cn.text, /还没核实/)
   assert.doesNotMatch(cn.text, /0 条|没有/)
   assert.match(us.text, /命中 0 条/)
   const [partial] = calendarChecks([{ date: today, kind: 'stock' }], { cn: { ...complete, verified: false } }, today)
   assert.match(partial.text, /还没核实/)
   assert.match(partial.text, /1 条/)
-  const [, imported] = calendarChecks([{ date: today, kind: 'us' }], {}, today)
+  const [imported] = calendarChecks([{ date: today, kind: 'us' }], { us: { verified: false } }, today)
   assert.match(imported.text, /还没核实.*未来 7 天 1 条/)
   assert.doesNotMatch(imported.text, /检查时间|命中 0 条/)
+})
+
+test('没有检查范围的市场不占一行，只有适用但未检查的才显示还没核实', () => {
+  assert.deepEqual(calendarChecks([], {}, today), [])
+  const [cn] = calendarChecks([], { cn: { verified: false } }, today)
+  assert.equal(cn.market, 'cn')
+  assert.match(cn.text, /还没核实/)
+  assert.deepEqual(calendarChecks([], { us: complete }, today).map(row => row.market), ['us'])
 })

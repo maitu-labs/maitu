@@ -54,13 +54,22 @@ func TestEmptyWatchCalendarDoesNotShowMarketEvents(t *testing.T) {
 	if err := st.ImportCorporateEvents(t.Context(), []store.CorporateEvent{event}, now); err != nil {
 		t.Fatal(err)
 	}
-	w := do(h, http.MethodGet, "/api/calendar/events", "", testAdminCookies(t, h), "")
+	cookies := testAdminCookies(t, h)
+	w := do(h, http.MethodGet, "/api/calendar/events", "", cookies, "")
 	var res struct {
 		Items  []map[string]any                  `json:"items"`
 		Checks map[string]job.EventCalendarCheck `json:"checks"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Items) != 0 || res.Checks["cn"].CheckedAt != "" {
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Items) != 0 || len(res.Checks) != 0 {
 		t.Fatalf("空自选误用全市场或 CSV 更新时间：%v %v", res, err)
+	}
+	// 只持有、没有加入自选时仍应列出持仓事件，但不展示自选检查提示。
+	if _, err := st.SavePortfolio(t.Context(), store.Portfolio{Items: []store.PortfolioItem{{Kind: store.SecStock, Code: event.Code}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	w = do(h, http.MethodGet, "/api/calendar/events", "", cookies, "")
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Items) != 1 || len(res.Checks) != 0 {
+		t.Fatalf("仅持仓应保留事件，不显示自选检查：%v %v", res, err)
 	}
 }
 
@@ -101,7 +110,7 @@ func TestEventsSyncEndpointP10(t *testing.T) {
 	var checks struct {
 		Checks map[string]job.EventCalendarCheck `json:"checks"`
 	}
-	if err := json.Unmarshal(cal.Body.Bytes(), &checks); err != nil || len(checks.Checks) != 2 || checks.Checks["cn"].CheckedAt == "" || checks.Checks["cn"].Verified || checks.Checks["us"].Verified {
+	if err := json.Unmarshal(cal.Body.Bytes(), &checks); err != nil || len(checks.Checks) != 1 || checks.Checks["cn"].CheckedAt == "" || checks.Checks["cn"].Verified {
 		t.Fatalf("一类失败和美股未启用都不能算核实：%+v %v", checks, err)
 	}
 }

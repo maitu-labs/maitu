@@ -15,6 +15,22 @@ const columns = [
 ]
 const table = (props = {}) => html(h(DataTable, { rows, columns, rowKey: (r) => r.code, storageKey: 'test-table', ...props }))
 
+test('详情紧跟原记录并跨过当前可见列，换序不串行，移除记录后收起', () => {
+  const expanded = { key: '600519', render: (row) => '复盘 ' + row.name }
+  assert.match(table({ expanded }), /贵州茅台<\/td><\/tr><tr[^>]*><td colSpan="2">复盘 贵州茅台<\/td><\/tr><tr><td>000001/i)
+  const moved = table({ expanded, rows: [...rows].reverse(), columns: columns.slice(0, 1) })
+  assert.match(moved, /000001.*600519<\/td><\/tr><tr[^>]*><td colSpan="1">复盘 贵州茅台/i)
+  assert.doesNotMatch(table({ expanded, rows: rows.slice(1) }), /复盘/)
+})
+
+test('长表展开一笔仍只渲染当前窗口，滚出窗口保留编辑器', () => {
+  const many = Array.from({ length: 600 }, (_, i) => ({ code: String(i), name: '证券' + i }))
+  const view = (key) => table({ rows: many, expanded: { key, render: () => '未保存的复盘' } })
+  assert.match(view('2'), /证券2<\/td><\/tr><tr><td colSpan="2">未保存的复盘/i)
+  assert.doesNotMatch(view('2'), /证券599/)
+  assert.match(view('599'), /<tr hidden=""><td colSpan="2">未保存的复盘/i)
+})
+
 test('aria-sort lives on the column header, not on the sort button', () => {
   const markup = table({ sortKey: 'code', sortDir: 'desc', onSortChange() {} })
   assert.match(markup, /<th[^>]*aria-sort="descending"[^>]*><button type="button" class="btn btn-ghost">代码<\/button><\/th>/)

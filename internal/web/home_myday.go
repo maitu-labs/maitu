@@ -750,8 +750,12 @@ func alertReasons(logs []store.PriceAlertLog, mine map[string]bool, sinceMS int6
 		if msg == "" {
 			msg = "告警已触发"
 		}
+		var href string
+		if l.ID > 0 && l.Kind != "" && ds.TradingKind(l.Code) == l.Kind {
+			href = fmt.Sprintf("#/watch?kind=%s&code=%s&alertLog=%d", l.Kind, l.Code, l.ID)
+		}
 		out[l.Code] = append(out[l.Code], mydayReason{Kind: "alert", Tone: "bad", Text: "告警：" + clipRunes(msg, 20), Sev: 3,
-			Time: time.UnixMilli(l.TriggeredAt).In(ds.Shanghai).Format("15:04")})
+			Time: time.UnixMilli(l.TriggeredAt).In(ds.Shanghai).Format("15:04"), Href: href})
 	}
 	return out
 }

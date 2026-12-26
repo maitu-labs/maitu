@@ -280,6 +280,7 @@ type SignalStats struct {
 	Since                           string   // 最早一条的交易日；没有记录时为空
 	N                               int      // 该前瞻期已到期、已评估的次数
 	AvgRet                          *float64 // 平均收益
+	ExcessN                         int      // 参与平均超额的次数（含真实零值）
 	AvgExcess                       *float64 // 平均超额（只统计有超额的信号）
 	HitRate                         *float64 // 方向命中率（只统计有方向的信号）
 	HitN                            int      // 参与命中率统计的次数
