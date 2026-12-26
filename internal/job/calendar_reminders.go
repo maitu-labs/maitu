@@ -109,12 +109,21 @@ func (e *EventSyncer) recheckLocked(ctx context.Context) error {
 		return err
 	}
 	now := e.now().In(ds.Shanghai)
-	rows, err := e.st.ReminderLockups(ctx, now.Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
+	rows, err := e.st.ReminderEvents(ctx, now.Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly))
 	if err != nil {
 		return err
 	}
 	var items []events.Event
 	for _, r := range rows {
+		if r.ReportPeriod != "" {
+			a := &events.Appointment{Period: r.ReportPeriod, Type: r.ReportType, Current: r.Date}
+			name, _, ok := strings.Cut(r.Title, " 财报")
+			if !ok {
+				name = ""
+			}
+			items = append(items, events.Event{Kind: events.KindAppointment, Code: r.Code, Name: name, Date: r.Date, Appointment: a, Group: a.Period + ":" + a.Type})
+			continue
+		}
 		name, group := r.ReminderName, r.ReminderGroup
 		if name == "" {
 			// 升级前尚无结构化字段，只取旧联网标题中的名称与末尾解禁类型。

@@ -320,3 +320,9 @@ test('持仓动态的文章链接带原始资讯 id 和实际命中的持仓，�
   const [item] = holdingFeed([], [{ id: 'cls:1/2', ts: NOW.getTime(), title: '两只股票', codes: ['300695', 'sz002594'], importance: 1, url: 'https://example.com/' }], ['002594'], {}, 5, NOW)
   assert.equal(item.newsHref, '#/news/cls%3A1%2F2?fromCode=002594')
 })
+
+test('周末预约保留原日排序，同时显示前一可交易日', () => {
+  const e = { id: 1, date: '2026-10-31', dateLabel: '2026-10-31 · 前一交易日 10-30', code: '600519', tag: '财报预约', title: '贵州茅台 三季报', past: false }
+  const feed = holdingFeed([e], [], ['600519'], {}, 5, new Date('2026-10-30T10:00:00+08:00'))
+  assert.equal(feed[0].date, '10-31 · 前一交易日 10-30')
+})

@@ -16,6 +16,7 @@ type EventCalendarCheck struct {
 }
 
 type cnEventCheck struct {
+	Appointments bool `json:"appointments"`
 	EventCalendarCheck
 	Codes map[string]string `json:"codes,omitempty"`
 }
@@ -27,7 +28,7 @@ func (e *EventSyncer) recordCheck(ctx context.Context, rep EventSyncReport, code
 	for _, r := range rep.Kinds {
 		done[r.Kind] = r.Error == "" && r.Fetched < windows[r.Kind].Limit
 	}
-	check := cnEventCheck{Codes: codes}
+	check := cnEventCheck{Codes: codes, Appointments: done[events.KindAppointment]}
 	check.CheckedAt = rep.Finished.UTC().Format(time.RFC3339)
 	check.Verified = true
 	for _, kind := range events.AllKinds {
@@ -66,6 +67,7 @@ func CheckCNEvents(ctx context.Context, st *store.Store, codes map[string]string
 			}
 			c.Verified = c.Verified && covered == len(codes)
 		}
+		c.Verified = c.Verified && c.Appointments
 		result = c.EventCalendarCheck
 	}
 	return result

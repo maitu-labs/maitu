@@ -806,7 +806,7 @@ func (s *Server) gatherStockDiag(ctx context.Context, code string) stockDiagInpu
 				continue
 			}
 			ev := stockDiagEvent{Date: e.Date, Type: e.Type, Title: e.Title}
-			if e.Date > today {
+			if e.Date > today && e.Type != "report_published" {
 				in.Upcoming = append(in.Upcoming, ev)
 			} else {
 				in.Past = append(in.Past, ev)

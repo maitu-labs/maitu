@@ -99,3 +99,33 @@ func TestAppointmentTimeline(t *testing.T) {
 	run(early, early, "report_published", early, 2, early)
 	run(first, "", "report_published", early, 2)
 }
+
+func TestAppointmentOldCheck(t *testing.T) {
+	env, _, _ := calendarFixture(t)
+	ctx := t.Context()
+	if err := env.st.SetMeta(ctx, eventCheckKey+EventScopeWatch, `{"verified":true,"checkedAt":"2026-12-25T10:00:00Z","codes":{"301295":"stock"}}`); err != nil {
+		t.Fatal(err)
+	}
+	got := CheckCNEvents(ctx, env.st, map[string]string{"301295": "stock"})
+	if got.Verified || got.CheckedAt == "" {
+		t.Fatalf("只查五类的旧记录应只展示时间：%+v", got)
+	}
+}
+
+func TestAppointmentEnableFromCache(t *testing.T) {
+	env, _, e := calendarFixture(t)
+	ctx := t.Context()
+	if _, _, err := env.st.SaveAppointments(ctx, []store.ReportAppointment{
+		{Code: "301295", Period: "2026-12-31", Type: "4", Current: "2026-12-28", Title: "美硕科技 财报：2026 年报"},
+		{Code: "301295", Period: "2026-09-30", Type: "3", Current: "2026-12-28", Actual: "2026-12-28", Published: true, Title: "美硕科技 财报：2026 三季报已披露"},
+	}, env.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetReminders(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	_, recent, err := e.Reminders(ctx)
+	if err != nil || len(recent) != 1 || len(recent[0].Lines) != 1 || !strings.Contains(recent[0].Lines[0], "年报") {
+		t.Fatalf("%+v %v", recent, err)
+	}
+}

@@ -169,9 +169,11 @@ func (s *Server) marketCalendar(w http.ResponseWriter, r *http.Request, to int64
 		secs = append(secs, store.Security{Kind: event.Kind, Code: event.Code})
 	}
 	names := s.secNames(r.Context(), secs)
+	now := s.now()
+	cal, _ := s.store.TradingCalendar(r.Context(), calendarDate(now.AddDate(0, 0, -30).Unix()), toDate)
 	items := make([]map[string]any, 0, len(corporate))
 	for _, event := range corporate {
-		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": names[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
+		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": names[event.Kind+":"+event.Code], "dateLabel": eventTradingLabel(cal, now, event), "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "scope": "market", "truncated": truncated, "limit": marketCalendarLimit, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "", "items": items})
 }

@@ -90,7 +90,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
     // 只取今天及以后的事件（holdingFeed 里再按日期筛一次）；新闻只放最近 3 个交易日的。
     const rows = holdingEventsView(events?.items ?? [], new Date(), 50).upcoming
     return holdingFeed(
-      rows.map((e) => ({ id: e.id, date: String(e.date), code: String(e.code), name: e.name, kind: e.kind, tag: eventTypeLabel(e), title: e.title, past: e.past })),
+      rows.map((e) => ({ id: e.id, date: String(e.date), dateLabel: e.type === 'appointment' ? e.dateLabel : undefined, code: String(e.code), name: e.name, kind: e.kind, tag: eventTypeLabel(e), title: e.title, past: e.past })),
       news.map((n) => ({ id: n.id, ts: n.ts, title: n.title, codes: n.codes, importance: n.importance, url: n.url, names: n.names })),
       held, view.names, FEED_LIMIT, new Date(), 3, funds, accountId,
     )
@@ -149,7 +149,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
             {feed.map((item) => {
               return (
                 <li key={item.id}>
-                  <span className="mono shrink-0 whitespace-nowrap tabular-nums text-[var(--ink-3)]">{item.date}</span>
+                  <span className="mono shrink-0 whitespace-nowrap tabular-nums text-[var(--ink-3)]">{item.date.split(' · ').map(part => <span key={part} className="block">{part}</span>)}</span>
                   <span className={`tag tag-${item.tone} shrink-0`}>{item.tag}</span>
                   <span className="min-w-0 flex-1">
                     <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={simQuoteHash({ kind: item.kind || (funds.includes(item.code) ? 'fund' : 'stock'), code: item.code }, accountId)} />
