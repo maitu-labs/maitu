@@ -178,7 +178,7 @@ flowchart TB
 | 目录 | 内容 |
 | --- | --- |
 | `App.tsx`、`main.tsx` | 外壳和路由；页面都用 `lazy()` 按需加载 |
-| 根目录其余文件 | 多处共用的部分：导航和路由（`navigationModel.ts`、`routePreload.ts`）、命令面板（`CommandPalette.tsx`、`palette*.ts`）、告警（`PriceAlerts.tsx`、`alert*.ts`）、资讯状态（`newsStore.tsx`、`notify*.ts`）、报价和数字写法（`quoteChange.ts`、`fmt.ts`）、主题和图表底座（`theme.tsx`、`EChart.tsx`）等 |
+| 根目录其余文件 | 多处共用的部分：导航和路由（`navigationModel.ts`、`routePreload.ts`）、构建分块和首屏早取的地址（`chunkGroups.ts`、`earlyRequests.ts`）、命令面板（`CommandPalette.tsx`、`palette*.ts`）、告警（`PriceAlerts.tsx`、`alert*.ts`）、资讯状态（`newsStore.tsx`、`notify*.ts`）、报价和数字写法（`quoteChange.ts`、`fmt.ts`）、主题和图表底座（`theme.tsx`、`EChart.tsx`）等 |
 | `pages/<区>/` | 页面，以及只有这个区用的组件、模型、样式和测试，见下表 |
 | `ui/` | 各页共用的组件 |
 | `hooks/` | 共用 hook 和它们背后的缓存、推流连接 |
@@ -280,7 +280,7 @@ flowchart TB
 | 模拟盘规则 | `internal/sim`；任何下单入口都要经过 `sim.Checkers` |
 | 新的推送渠道 | `internal/notify/<渠道>/` |
 | 新的命令行子命令 | `cmd/mt/<名字>_cmd.go` |
-| 新页面 | `web/src/pages/<区>/`，在 `App.tsx` 用 `lazy()` 挂上，在 `routePreload.ts` 加一行预加载；不要往 `web/src` 根目录加页面 |
+| 新页面 | `web/src/pages/<区>/`，在 `App.tsx` 用 `lazy()` 挂上，在 `routePreload.ts` 加一行预加载；首个数据请求地址固定的，写进 `earlyRequests.ts` 就会在页面代码到达前先发；不要往 `web/src` 根目录加页面 |
 | 两个页面都要用的东西 | 组件放 `ui/`，取数和状态放 `hooks/`，纯计算放 `src` 下的公共 `.ts` 文件 |
 
 新建 Go 包时要在 `internal/archtest/rules_test.go` 里给它选一层，否则测试会失败。拿不准时先按业务包写：它限制最严，以后放宽容易。

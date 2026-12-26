@@ -8,6 +8,6 @@ export const DIRECT_REQUEST_SITES = [
   { file: 'src/api/rawRequest.ts', api: 'fetch', count: 1, why: 'api/ 以外的直接请求入口：AI 流式提问、推流连接内改订阅' },
   { file: 'src/api/bootstrap.ts', api: 'fetch', count: 1, why: '首屏聚合。登录前就会发，失败和 401 都要静默；request() 会先等它的结果，走 request() 就成了自己等自己' },
   { file: 'src/api/prefetch.ts', api: 'fetch', count: 1, why: '悬停预取。失败和 401 都要静默，超时更短；request() 会先取它的结果，不能反过来走 request()' },
-  { file: 'index.html', api: 'fetch', count: 1, why: '入口脚本下载之前就发首屏聚合请求，那时还没有任何模块可用' },
+  { file: 'index.html', api: 'fetch', count: 2, why: '入口脚本下载之前就发首屏聚合请求和本页的首个数据请求，那时还没有任何模块可用' },
   { file: 'src/hooks/streamHub.ts', api: 'EventSource', count: 1, why: '全站唯一的推流连接，所有实时订阅合并到这一条' },
 ]

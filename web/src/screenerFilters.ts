@@ -74,6 +74,38 @@ export const SCREENER_INIT: ScreenerFilter = {
   limit: 200,
 }
 
+/** 选股请求的查询参数：只带填了的条件。选股页与首屏早取（earlyRequests.ts）共用。 */
+export function screenerQuery(st: ScreenerFilter): Record<string, string> {
+  const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
+  if (st.factorWeights) params.factorWeights = JSON.stringify(st.factorWeights)
+  if (st.q.trim()) params.q = st.q.trim()
+  if (st.asOf) params.asOf = st.asOf
+  for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
+    if (st[key]) params[key] = st[key]
+  }
+  if (st.peMin) params.peMin = st.peMin
+  if (st.peMax) params.peMax = st.peMax
+  if (st.pbMin) params.pbMin = st.pbMin
+  if (st.pbMax) params.pbMax = st.pbMax
+  if (st.pePctMax) params.pePctMax = st.pePctMax
+  if (st.pbPctMax) params.pbPctMax = st.pbPctMax
+  if (st.mvMin) params.mvMin = st.mvMin
+  if (st.mvMax) params.mvMax = st.mvMax
+  if (st.amtMin) params.amtMin = st.amtMin
+  for (const key of ['amtMax', 'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'prefix', 'market'] as const) {
+    if (st[key].trim()) params[key] = st[key].trim()
+  }
+  if (st.aboveMa200) params.aboveMa200 = st.aboveMa200
+  if (st.watched) params.watched = '1'
+  if (st.ret20Min) params.ret20Min = st.ret20Min
+  if (st.ret20Max) params.ret20Max = st.ret20Max
+  if (st.industry) params.industry = st.industry
+  if (st.board) params.board = st.board
+  if (st.exclude) params.exclude = st.exclude
+  if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
+  return params
+}
+
 export const SCREENER_DEFAULT_TOP_N = 20
 
 export type ScreenerSession = { filter: ScreenerFilter; preset: string; topN: number }
