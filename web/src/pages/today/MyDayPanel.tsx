@@ -26,7 +26,7 @@ export function holdingNote(h: MyDay['holdings'] | undefined, short = false, mis
 /**
  * v5 今日页左栏“我的”（方案 6.1）：持仓今日盈亏 · 持仓市值 · 实仓与沪深300 建议并排（v7 W1：不相减、不标颜色）；[异动 N ｜ 持仓 ｜ 全部] 标签；
  * 每行“名称 代码 · 价 · 涨跌 · 原因徽章”。徽章只用接口给的原因（row.reasons），持仓 / 自选只用接口的 group；
- * 后端合成的一句原因（summary）和完整原因放在悬停里，不常驻。异动标签下没变化的只计数（“其余 N 只无变化”），点开再列。
+ * 后端合成的一句原因（summary）和完整原因放在悬停里，不常驻。异动标签下未触发重点提醒的只计数，点开再列。
  */
 export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   data: MyDay | null
@@ -119,7 +119,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
             : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} blankDay={blankDay} showImpact={tab === 'hold'} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
-              {showQuiet ? '收起没有变化的' : `其余 ${view.quiet} 只无变化`}
+              {showQuiet ? '收起其余证券' : `其余 ${view.quiet} 只未触发重点提醒`}
             </button>
           )}
           {/* v8-G6：美股、加密有情况才出现。A 股没有异动时默认落在“全部”，所以“全部”里也放；“持仓”是人民币持仓，不放。 */}

@@ -22,6 +22,17 @@ test('我的：异动标签只列有情况的，其余只计数，展开后接�
   assert.deepEqual(myDayTabRows(rows, 'flagged', true).rows.map((r) => r.code), ['600001', '600002', '600003', '600004'])
 })
 
+test('异动折叠组可能仍有涨跌和零星大单，按钮只说明没有触发重点提醒', async () => {
+  const other = row('000333', 'hold', { pct: 0.0146, reasons: [{ kind: 'unusual', text: '大单卖出' }] })
+  const list = [rows[0], other]
+  assert.equal(myDayTabRows(list, 'flagged').quiet, 1)
+  assert.equal(myDayTabRows(list, 'flagged', true).rows[1], other)
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8')
+  assert.ok(src.includes('其余 ${view.quiet} 只未触发重点提醒'))
+  assert.doesNotMatch(src, /只无变化|收起没有变化的/)
+})
+
 test('我的：持仓与全部标签显示全部行，有情况的排前面；标签上的数字来自同一份行', () => {
   assert.deepEqual(myDayTabRows(rows, 'hold').rows.map((r) => r.code), ['600002', '600003'])
   assert.deepEqual(myDayTabRows(rows, 'all').rows.map((r) => r.code), ['600001', '600002', '600003', '600004'])
