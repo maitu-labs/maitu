@@ -366,6 +366,24 @@ export function securityMarket(kind: string): Exclude<PaletteMarket, 'all'> {
   return kind === 'us' ? 'us' : kind === 'crypto' ? 'crypto' : 'cn'
 }
 
+/** 同一代码先看持仓、自选，再看当前品种。不同代码之间保持原来的匹配顺序。 */
+export function rankPaletteSecurities<T extends { kind: string; code: string; held?: boolean; watched?: boolean }>(
+  items: T[], query: string, preferredKind?: string,
+): T[] {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const code = normalizeQuery(item.code)
+    const group = groups.get(code)
+    if (group) group.push(item)
+    else groups.set(code, [item])
+  }
+  const priority = (s: T) => s.held ? 0 : s.watched ? 1 : 2
+  const market = (s: T) => s.kind === preferredKind ? 0 : s.kind === 'ofund' ? 2 : 1
+  return [...groups.entries()]
+    .sort(([a], [b]) => Number(b === query) - Number(a === query))
+    .flatMap(([, group]) => group.sort((a, b) => priority(a) - priority(b) || market(a) - market(b)))
+}
+
 /** 可以切换的市场：美股插件可用时有美股，加密模块打开时有加密；只有 A 股时不显示过滤（返回只有“全部”）。 */
 export function paletteMarkets(available: { us: boolean; crypto: boolean }): PaletteMarket[] {
   const markets: PaletteMarket[] = ['cn']

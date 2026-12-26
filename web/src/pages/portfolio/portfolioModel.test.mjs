@@ -308,3 +308,8 @@ test('manual order requires a confirmed symbol and a positive quantity', async (
   assert.equal(orderReady('600000', '', 0), false)
   assert.equal(orderReady('600000', '', 100), true)
 })
+
+test('持仓动态的文章链接带原始资讯 id 和实际命中的持仓，标题不直跳站外', () => {
+  const [item] = holdingFeed([], [{ id: 'cls:1/2', ts: NOW.getTime(), title: '两只股票', codes: ['300695', 'sz002594'], importance: 1, url: 'https://example.com/' }], ['002594'], {}, 5, NOW)
+  assert.equal(item.newsHref, '#/news/cls%3A1%2F2?fromCode=002594')
+})

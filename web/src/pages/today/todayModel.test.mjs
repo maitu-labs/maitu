@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  amountCompare, amountCompareShort, applyQuotes, briefPhaseTitle, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
+  amountCompare, amountCompareShort, applyQuotes, briefPhaseTitle, brokenRate, clockText, heatConclusion, holdingImpact, impactOrder, myDayTabRows, limitConclusion, marketConclusion, moneyText,
   myDayConclusion, openingWarmup, pctText, positionPair, rowSummary, signedMoney, temperatureDimsNote, temperatureMissingDims, todayPhase, watchTrackText, bundleData,
 } from './todayModel.ts'
 
@@ -116,6 +116,38 @@ test('holding totals follow live quotes (cash unchanged)', () => {
   assert.equal(next.holdings.dayPnL, 3000)
   assert.equal(next.holdings.equity, 1003000)
   assert.ok(Math.abs(next.holdings.stockWeight - 243000 / 1003000) < 1e-12)
+})
+
+test('金额排序只在点按时取绝对值，刷新换数据不换位置，失效报价排在有效的零后面', () => {
+  const item = (code, dayPnL, more) => ({ group: 'hold', kind: 'stock', code, dayPnL, pct: 0.01, reasons: [], ...more })
+  const a = item('000333', -960), b = item('510300', 320, { kind: 'fund' }), c = item('000651', -80, { flagged: true })
+  const rows = [c, b, a, item('600000', -3000, { group: 'watch' }), item('600001', null), item('600002', 0)]
+  const order = impactOrder(rows, '')
+  const by = (rs, rank) => myDayTabRows(rs, 'hold', false, rank).rows.map((r) => [r.code, r.dayPnL])
+  assert.deepEqual(by(rows, order), [['000333', -960], ['510300', 320], ['000651', -80], ['600002', 0], ['600001', null]])
+  const changed = [{ ...b, dayPnL: 2300 }, c, a, item('600003', -5000)]
+  assert.deepEqual(by(changed, order), [['000333', -960], ['510300', 2300], ['000651', -80], ['600003', -5000]])
+  assert.equal(by(changed, impactOrder(changed, ''))[0][0], '600003')
+  assert.equal(by(changed)[0][0], c.code)
+  for (const over of [{ quoteNote: '停牌' }, { quoteNote: '报价待核' }, { noTrade: true }, { quoteTime: '2026-12-21 09:10:01' }]) {
+    assert.equal(holdingImpact({ ...a, ...over }, ''), null)
+  }
+})
+
+test('报价与昨收跨日同价也要换日，待核行的收盘估值不妨碍其他持仓更新合计', () => {
+  const stock = { kind: 'stock', code: '000333', group: 'hold', qty: 100, price: 65, preClose: 64, value: 6500, dayPnL: 100, quoteTime: '2026-12-24 15:00:00' }
+  const suspect = { ...stock, code: '000651', price: null, preClose: null, quoteNote: '报价待核', dayPnL: 0, value: 3000 }
+  const d = { rows: [stock, suspect], holdings: { count: 2, available: true, value: 9500, equity: 10000 } }
+  const q = { kind: 'stock', code: stock.code, price: 65, preClose: 65, time: '2026-12-25 10:00:00' }
+  const next = applyQuotes(d, [q, { ...q, code: suspect.code }])
+  assert.equal(next.rows[0].quoteTime, q.time)
+  assert.equal(next.rows[1], suspect)
+  assert.equal(next.holdings.dayPnL, 0)
+  assert.equal(next.holdings.value, 9500)
+  assert.equal(next.holdings.dayPnLPct, 0)
+  const early = { ...next, rows: [{ ...next.rows[0], quoteTime: '2026-12-25 09:10:01' }, suspect] }
+  assert.equal(applyQuotes(early, [q]).rows[0].quoteTime, q.time)
+  assert.equal(applyQuotes(next, [{ ...q, price: 66, preClose: 0 }]), next)
 })
 
 test('blocked position card says why it failed and when it retries, without vague wording', async () => {
