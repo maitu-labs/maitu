@@ -296,6 +296,77 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 	}
 }
 
+func TestMultiFactorAutoPendingWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, pending      string
+		selection, history bool
+	}{
+		{"当日", time.Now().Format("20060102"), false, false},
+		{"当日带名单", time.Now().Format("20060102"), true, false},
+		{"历史", "20200101", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, now, _ := simFollowFixture(t)
+			s, ctx := r.store, t.Context()
+			spec := backtest.MultiFactorSpec{From: "2026-01-01", Weights: map[string]float64{"momentum": 100}, TopN: 5}
+			if tc.selection {
+				spec.ExcludeST, spec.MaxPerIndustry = true, 1
+			}
+			item, err := s.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "动量", Spec: spec}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := MultiFactorKey(item.ID)
+			seedCheck(t, r, key, now, CheckPass)
+			account := newAccount(t, r, now, "自动", 100000)
+			bindings, err := r.SetSimBindings(ctx, account, []SimBindingInput{{StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			def, err := r.ResolveStrategy(ctx, key, now)
+			if err != nil || def.Check != CheckPass {
+				t.Fatalf("登记前体检 %s: %v", def.Check, err)
+			}
+			// 取完目标、提交前，另一笔行情写入刚登记。
+			target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
+			if err := s.SetSetting(ctx, "screener.pending.test", tc.pending); err != nil {
+				t.Fatal(err)
+			}
+			base, err := s.MultiFactorDataVersion(ctx)
+			if !errors.Is(err, store.ErrMarketChanging) || (base == "") != tc.history {
+				t.Fatalf("基础版本 %q: %v", base, err)
+			}
+			wantVersion, wantCheck := base, CheckPass
+			if tc.history {
+				wantCheck = CheckUpdating
+			} else if tc.selection {
+				wantVersion = strings.TrimSuffix(base, "/") + "~" + def.selectionVersion + "/"
+			}
+			versions, err := s.MultiFactorCheckVersions(ctx, key)
+			if !errors.Is(err, store.ErrMarketChanging) || versions[key] != wantVersion {
+				t.Errorf("体检版本 %q，期望 %q 和行情更新错误: %v", versions[key], wantVersion, err)
+			}
+			if current, err := r.ResolveStrategy(ctx, key, now); err != nil || current.Check != wantCheck {
+				t.Errorf("登记中体检 %s，期望 %s: %v", current.Check, wantCheck, err)
+			}
+			if err := r.followBinding(ctx, bindings[0], def, target, target.Date, false, false, now); err != nil {
+				t.Fatal(err)
+			}
+			p, err := s.DailySimProposal(ctx, account, key, target.Date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.history {
+				if p.Mode != store.SimFollowProposal || p.Status != "pending" {
+					t.Fatalf("历史写入未完成不能自动提交: %+v", p)
+				}
+			} else if p.Mode != store.SimFollowAuto || p.Status != "submitted" {
+				t.Fatalf("当日写入不应打断自动提交: %s/%s %s", p.Mode, p.Status, p.Reason)
+			}
+		})
+	}
+}
+
 // 固定“取完目标、尚未写提案”的交错，不靠 sleep 碰运气。
 func TestFollowBindingChangedWhileComputing(t *testing.T) {
 	for _, change := range []string{"budget", "strategy", "check", "approval", "unbind"} {

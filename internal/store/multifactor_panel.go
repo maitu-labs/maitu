@@ -566,9 +566,10 @@ func (s *Store) MultiFactorCheckVersions(ctx context.Context, keys ...string) (m
 	if len(versions) == 0 {
 		return versions, nil
 	}
-	base, err := s.MultiFactorDataVersion(ctx)
-	if err != nil {
-		return nil, err
+	// 近期写入期间仍可按历史前缀和名单复核旧体检。把更新错误一并返回，禁止用半截版本发布新结果。
+	base, versionErr := s.MultiFactorDataVersion(ctx)
+	if versionErr != nil && (base == "" || !errors.Is(versionErr, ErrMarketChanging)) {
+		return nil, versionErr
 	}
 	history, latest, _ := strings.Cut(base, "/")
 	for key := range versions {
@@ -607,7 +608,7 @@ func (s *Store) MultiFactorCheckVersions(ctx context.Context, keys ...string) (m
 			versions[key] = history + "~" + v + "/" + latest
 		}
 	}
-	return versions, nil
+	return versions, versionErr
 }
 
 func (s *Store) stVersion(ctx context.Context) (string, error) {
