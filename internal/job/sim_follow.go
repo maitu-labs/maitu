@@ -319,6 +319,11 @@ type SimBindingInput struct {
 
 // SetSimBindings 整体替换账户的绑定：每条都要能上模拟盘；请求“自动模拟”的策略必须通过 AutoSimBlock（新加或改成自动模拟时检查）。
 func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBindingInput, now time.Time) ([]store.SimBinding, error) {
+	return r.SetSimBindingsIfCurrent(ctx, accountID, in, now, nil)
+}
+
+// SetSimBindingsIfCurrent 仍做完整校验，最终写入时再比对页面快照。
+func (r *Runner) SetSimBindingsIfCurrent(ctx context.Context, accountID int64, in []SimBindingInput, now time.Time, expected []store.SimBinding) ([]store.SimBinding, error) {
 	old, err := r.store.SimBindings(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -327,7 +332,10 @@ func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBi
 	if err != nil {
 		return nil, err
 	}
-	return r.store.ReplaceSimBindings(ctx, accountID, list, now)
+	if expected == nil {
+		expected = old
+	}
+	return r.store.ReplaceSimBindingsIfCurrent(ctx, accountID, list, now, expected)
 }
 
 // 试算和确认共用完整校验。返回已校验的定义，避免试算时又读到另一个版本。
@@ -523,10 +531,29 @@ func (r *Runner) previewBinding(ctx context.Context, accountID int64, b store.Si
 		return nil, err
 	}
 	dataTo := max(t.Date, t.DataTo)
-	if latest := latestFinalTradingDay(ctx, r.store, now); gap.Text == "" && dataTo < latest {
+	latest := max(dataTo, latestFinalTradingDay(ctx, r.store, now))
+	if gap.Text == "" && dataTo < latest {
 		gap.Text = fmt.Sprintf("行情只到 %s，尚缺 %s 的数据，请等收盘同步后重算", dataTo, latest)
 	}
+	if missing := plan.missingQuotes(latest); missing != "" {
+		gap.Text = strings.TrimPrefix(gap.Text+"；"+missing, "；")
+	}
 	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: b.Mode, Gap: gap.Text}, nil
+}
+
+// 指数或策略已更新，不代表每只下单标的也有当日收盘价。
+func (p *RebalancePlan) missingQuotes(latest string) string {
+	var gaps []string
+	for _, o := range p.Orders {
+		if d := p.PriceDates[o.Code]; len(latest) == len(time.DateOnly) && d < latest {
+			text := fmt.Sprintf("%s 缺 %s 的行情", o.Code, latest[5:])
+			if d != "" {
+				text += "（取价 " + d + "）"
+			}
+			gaps = append(gaps, text)
+		}
+	}
+	return strings.Join(gaps, "；")
 }
 
 // ---------- 收盘跟随 ----------

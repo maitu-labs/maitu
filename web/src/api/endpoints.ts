@@ -697,8 +697,11 @@ export const api = {
     request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
   simBindingBudget: (id: number, signal?: AbortSignal) =>
     request<import('./types').SimBindingBudget>('GET', `/api/sim/accounts/${id}/bindings?forBinding=1`, undefined, signal),
-  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
-    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[], expected: import('./types').SimBindingSnapshot[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, {
+      bindings, expected: expected.map(({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated }) =>
+        ({ id, accountId, strategyKey, allocPct, mode, createdAt, updatedAt, migrated })),
+    }),
   previewSimBinding: (id: number, key: string) =>
     request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
   previewBindingDraft: (id: number, input: import('./types').SimBindingInput, signal: AbortSignal) =>

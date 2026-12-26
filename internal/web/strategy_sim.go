@@ -166,6 +166,7 @@ func (s *Server) putSimBindings(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Bindings []job.SimBindingInput `json:"bindings"`
+		Expected []store.SimBinding    `json:"expected"`
 	}
 	// 请求体是 {bindings:[…]}；也接受直接给数组（评审脚本与旧调用方的写法）。
 	var raw json.RawMessage
@@ -187,7 +188,7 @@ func (s *Server) putSimBindings(w http.ResponseWriter, r *http.Request) {
 	for i := range req.Bindings {
 		req.Bindings[i].StrategyKey = strings.TrimSpace(req.Bindings[i].StrategyKey)
 	}
-	list, err := s.runner.SetSimBindings(r.Context(), id, req.Bindings, s.now())
+	list, err := s.runner.SetSimBindingsIfCurrent(r.Context(), id, req.Bindings, s.now(), req.Expected)
 	if s.simErr(w, err) {
 		return
 	}
@@ -228,14 +229,8 @@ func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
 	if s.simErr(w, err) {
 		return
 	}
-	checks := []string{}
-	if len(p.Plan.Orders) > 0 {
-		if checks, err = job.PreviewSimOrderChecks(ctx, s.store, s.hub, market.CN, id, p.Plan.Orders, "strategy", now); s.simErr(w, err) {
-			return
-		}
-	}
 	resp := planResponse(p.Plan)
-	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, checks, s.lookupPlanNames(ctx, p.Plan, false)
+	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, p.Plan.PreviewChecks, s.lookupPlanNames(ctx, p.Plan, false)
 	resp["checkStatus"], resp["autoBlocked"], resp["mode"], resp["gap"] = p.CheckStatus, p.AutoBlocked, p.Mode, p.Gap
 	writeJSON(w, http.StatusOK, resp)
 }

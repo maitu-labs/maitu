@@ -169,7 +169,7 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
     try {
       const list = current.bindings.filter((b) => b.strategyKey !== key).map((b) => ({ strategyKey: b.strategyKey, allocPct: b.allocPct, mode: b.mode }))
       list.push(draft)
-      const resp = await api.putSimBindings(account, list)
+      const resp = await api.putSimBindings(account, list, current.bindings)
       setSaved(resp)
       setPreview(null)
       onSaved?.(resp)

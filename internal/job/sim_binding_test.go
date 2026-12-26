@@ -64,6 +64,9 @@ func TestBindingPreviewDoesNotCommit(t *testing.T) {
 		return c
 	}
 	checks := check(p.Plan)
+	if !reflect.DeepEqual(p.Plan.PreviewChecks, checks) {
+		t.Fatalf("试算计划没有按同一账户预检：%v / %v", p.Plan.PreviewChecks, checks)
+	}
 	smaller := in
 	smaller.AllocPct = .1
 	q, err := r.PreviewSimBindingDraft(ctx, account, smaller, now)
@@ -96,6 +99,51 @@ func TestBindingPreviewDoesNotCommit(t *testing.T) {
 	orders, err := r.store.SimOrders(ctx, account)
 	if err != nil || len(orders) != 2 || orders[0].Status != sim.StatusPending || orders[1].Status != sim.StatusPending {
 		t.Fatalf("试算把旧挂单成交写回了：%v %v", orders, err)
+	}
+}
+
+func TestBindingPreviewWithoutOrderLock(t *testing.T) {
+	r, now, id := simFollowFixture(t)
+	ctx := t.Context()
+	account := newAccount(t, r, now, "锁外试算", 100000)
+	unlock := r.store.LockSimOrders()
+	defer unlock()
+	done := make(chan error, 1)
+	go func() {
+		p, err := r.PreviewSimBindingDraft(ctx, account, SimBindingInput{StrategyKey: CustomStrategyKey(id), AllocPct: .3, Mode: store.SimFollowProposal}, now)
+		if err == nil {
+			_, err = PreviewSimOrderChecks(ctx, r.store, r.runtime(ctx).hub, r.mkt, account, p.Plan.Orders, "strategy", now)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("试算不应等待全局委托锁")
+	}
+}
+
+func TestBindingPreviewMissingETFQuote(t *testing.T) {
+	r, now, _ := simFollowFixture(t)
+	ctx := t.Context()
+	account := newAccount(t, r, now, "指数已更新", 100000)
+	if err := r.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{
+		"510300": {{Date: "2026-11-30", Close: 4, Mult: 1}, {Date: "2026-12-02", Close: 5, Mult: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	target := strategyTarget{Date: "2026-12-01", Scope: []string{"510300", "600000"},
+		Targets: []sim.Target{{Code: "510300", Weight: .5}, {Code: "600000", Weight: .5}}}
+	p, err := r.planTarget(ctx, account, target, StrategyRef{Key: "builtin:ma200", AllocPct: .3, previewOnly: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gap := p.missingQuotes(target.Date)
+	if len(p.Orders) != 2 || p.Prices["510300"] != 4 || !strings.Contains(gap, "510300 缺 12-01 的行情") || strings.Contains(gap, "600000") {
+		t.Fatalf("应仅提示取旧价的 ETF：%s %+v", gap, p)
 	}
 }
 
@@ -172,6 +220,16 @@ func TestMultipleBindingsEachGetTheirOwnProposal(t *testing.T) {
 	proposals, err := r.store.SimProposals(ctx, account)
 	if err != nil || len(proposals) != 2 || proposals[0].StrategyKey == proposals[1].StrategyKey {
 		t.Fatalf("两条绑定应各有一份提案：%+v %v", proposals, err)
+	}
+	snapshot, err := r.store.SimBindings(ctx, account)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ReplaceSimBindingsIfCurrent(ctx, account, snapshot[:1], now, snapshot[:1]); !errors.Is(err, store.ErrSimBindingInvalid) {
+		t.Fatalf("过期快照删除了新绑定：%v", err)
+	}
+	if after, err := r.store.SimProposals(ctx, account); err != nil || !reflect.DeepEqual(after, proposals) {
+		t.Fatalf("冲突不应作废待批提案：%+v %v", after, err)
 	}
 	for _, p := range proposals {
 		var plan RebalancePlan

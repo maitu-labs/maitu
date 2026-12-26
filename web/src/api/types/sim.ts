@@ -126,7 +126,8 @@ export type SimBindingInfo = {
 }
 export type SimBindingsResp = { bindings: SimBindingInfo[]; max: number; allocUsed: number; nextEvalAt: string }
 export type SimBindingInput = { strategyKey: string; allocPct: number; mode: SimBindingMode; specVersion?: string }
-export type SimBindingBudget = { bindings: SimBindingInput[]; max: number; equity: number }
+export type SimBindingSnapshot = Pick<SimBindingInfo, 'id' | 'accountId' | 'strategyKey' | 'allocPct' | 'mode' | 'createdAt' | 'updatedAt' | 'migrated'>
+export type SimBindingBudget = { bindings: SimBindingSnapshot[]; max: number; equity: number }
 /** 立即试算：按最近一个收盘算一次调仓清单，只预览，不生成提案、不下单。 */
 export type SimBindingPreview = RebalanceScopeInfo & {
   plan: SimPlan['plan'] & { prices?: Record<string, number>; reservedCash?: number; emptyReason?: string } & RebalanceScopeInfo

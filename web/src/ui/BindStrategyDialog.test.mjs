@@ -3,7 +3,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const { autoSimBlockReason, bindBlockReason, bindTargetNote, bindingOrderSummary, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
-const { bindingLiveText, bindingCheckTag } = await import('../pages/portfolio/SimFollow.tsx')
+const { bindingLiveText, bindingCheckTag, bindingPreviewKey, finishPreview } = await import('../pages/portfolio/SimFollow.tsx')
+
+test('跟踪设置改变就撤下旧试算，迟到的成功或错误不能写回新清单', () => {
+  const row = { accountId: 1, id: 7, strategyKey: 'cs:9', specVersion: 'v1', allocPct: .3, mode: 'track' }
+  const key = bindingPreviewKey(row)
+  for (const change of [{ accountId: 2 }, { id: 8 }, { strategyKey: 'cs:8' }, { specVersion: 'v2' }, { allocPct: .1 }, { mode: 'proposal' }]) {
+    assert.notEqual(bindingPreviewKey({ ...row, ...change }), key)
+  }
+  const pending = { [key]: { seq: 2, value: '' } }
+  assert.deepEqual(finishPreview({}, key, 1, '已移除'), {})
+  assert.equal(finishPreview(pending, key, 1, '旧请求失败'), pending)
+  assert.equal(finishPreview(pending, key, 2, '新结果')[key].value, '新结果')
+})
 
 test('跟踪试算只列有委托的方向，空清单只显示能核实的原因', () => {
   const summary = (sides, emptyReason) => bindingOrderSummary({ plan: { orders: sides.map(side => ({ side })), emptyReason } })
@@ -69,6 +81,7 @@ test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释
   assert.match(src, /\{b\.hold && <p[^>]*data-field="hold" title=\{b\.hold\.tip\}>\{b\.hold\.text\}<\/p>\}/)
   assert.match(src, /b\.hold\?\.long && <span className="tag tag-bad"[^>]*title="[^"]*数据健康/, '连续多天取不到时单独醒目提示')
   assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')
+  assert.match(src, /emptyReason=\{pv\.plan\.emptyReason /, '立即试算沿用计划的不下单原因')
 })
 
 test('规则更新时自动模拟保持拦截并说明原因', () => {

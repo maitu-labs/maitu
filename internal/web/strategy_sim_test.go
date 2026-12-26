@@ -169,10 +169,15 @@ func TestSimBindingEndpointsAndResolverParity(t *testing.T) {
 		AllocUsed  float64           `json:"allocUsed"`
 		NextEvalAt string            `json:"nextEvalAt"`
 	}
-	raw := req(http.MethodPut, path, `{"bindings":[{"strategyKey":"`+csKey+`","allocPct":0.3,"mode":"proposal"}]}`, http.StatusOK)
+	raw := req(http.MethodPut, path, `{"expected":[],"bindings":[`+draft+`]}`, http.StatusOK)
 	if err := json.Unmarshal(raw, &view); err != nil || len(view.Bindings) != 1 || view.Max != 4 || view.AllocUsed != 0.3 || view.NextEvalAt == "" ||
 		view.Bindings[0].StrategyName != "茅台动量" || view.Bindings[0].CheckStatus != job.CheckNone || view.Bindings[0].AutoBlocked == "" {
 		t.Fatalf("绑定列表：%s (%v)", raw, err)
+	}
+	// 弹窗打开时没有绑定，期间另一个页面新增了一条。旧快照不能覆盖新绑定。
+	stale := req(http.MethodPut, path, `{"expected":[],"bindings":[]}`, http.StatusBadRequest)
+	if !strings.Contains(string(stale), "刷新") {
+		t.Fatalf("跟踪设置已变化，须提示刷新：%s", stale)
 	}
 	req(http.MethodGet, path, "", http.StatusOK)
 	// 也接受直接给数组；两条合计超过 100% 被拒并写明
