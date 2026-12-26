@@ -280,9 +280,11 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 		t.Fatalf("只读试算也要识别历史更正: %v", err)
 	}
 	b := store.SimBinding{AccountID: account, StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}
-	if _, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now); err != nil {
+	list, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now)
+	if err != nil {
 		t.Fatal(err)
 	}
+	b = list[0]
 	target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
 	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
 		t.Fatal(err)
@@ -290,5 +292,76 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 	p, err := r.store.DailySimProposal(ctx, account, key, target.Date)
 	if err != nil || p.Mode != store.SimFollowProposal || p.Status != "pending" || !strings.Contains(p.Reason, "更正") {
 		t.Fatalf("历史更正必须保留待审批提案 %+v %v", p, err)
+	}
+}
+
+// 固定“取完目标、尚未写提案”的交错，不靠 sleep 碰运气。
+func TestFollowBindingChangedWhileComputing(t *testing.T) {
+	for _, change := range []string{"budget", "strategy", "check", "approval", "unbind"} {
+		t.Run(change, func(t *testing.T) {
+			r, now, id := simFollowFixture(t)
+			ctx := t.Context()
+			account := createFollowAccount(t, r, now, id, store.SimFollowAuto, 0)
+			list, err := r.store.SimBindings(ctx, account)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("绑定 %v %v", list, err)
+			}
+			b := list[0]
+			def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := r.strategyTargetOf(ctx, def, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			later := now.Add(time.Second)
+			switch change {
+			case "budget", "approval":
+				in := SimBindingInput{StrategyKey: b.StrategyKey, AllocPct: .01, Mode: b.Mode}
+				if change == "approval" {
+					in.Mode, in.AllocPct = store.SimFollowProposal, 1
+				}
+				_, err = r.SetSimBindingsIfCurrent(ctx, account, []SimBindingInput{in}, later, list)
+			case "strategy":
+				item := store.CustomStrategyItem{ID: id, Name: def.Name, Spec: *def.Custom}
+				item.Spec.PositionPct = .01
+				_, err = r.store.SaveCustomStrategy(ctx, item, later)
+			case "check":
+				seedCheck(t, r, def.Key, later, CheckFail)
+			case "unbind":
+				_, err = r.SetSimBindingsIfCurrent(ctx, account, nil, later, list)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+				t.Fatal(err)
+			}
+			if orders, err := r.store.SimOrders(ctx, account); err != nil || len(orders) != 0 {
+				t.Fatalf("旧计划不应下单 %+v %v", orders, err)
+			}
+			proposals, err := r.store.SimProposals(ctx, account)
+			if change == "unbind" {
+				if err != nil || len(proposals) != 0 {
+					t.Fatalf("解绑仍有提案 %+v %v", proposals, err)
+				}
+				return
+			}
+			if err != nil || len(proposals) != 1 {
+				t.Fatalf("未按最新设置重算 %+v %v", proposals, err)
+			}
+			p := proposals[0]
+			current, err := r.ResolveStrategy(ctx, b.StrategyKey, later)
+			if err != nil || p.SpecVersion != current.SpecVersion || p.CheckStatus != current.Check {
+				t.Fatalf("版本或体检不符 %+v %v", p, err)
+			}
+			if change != "budget" && p.Mode != store.SimFollowProposal {
+				t.Errorf("应降为审批，得到 %s", p.Mode)
+			}
+			if (change == "budget" || change == "strategy") && p.Status != "no_orders" {
+				t.Errorf("新额度不足一手，得到 %s", p.Status)
+			}
+		})
 	}
 }
