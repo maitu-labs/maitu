@@ -56,5 +56,5 @@
 
 .screener-preset-detail { min-width: 0; font-size: 12px; line-height: 1.6; }
 .screener-preset-detail summary { cursor: pointer; }
-.screener-preset-detail > div { max-width: 28em; overflow-wrap: anywhere; }
-.screener-presets:has(.screener-preset-detail[open]) { align-items: start; }
+.screener-preset:has(details[open]) .screener-preset-period { display: none; }
+.screener-presets:has(.screener-preset-detail details[open]) { align-items: start; }

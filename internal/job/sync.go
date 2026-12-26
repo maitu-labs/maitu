@@ -50,7 +50,7 @@ type Status struct {
 	// planned、processed 是本次要处理和已处理的数量，只用来估算剩余时间；为 0 时按 Total、Done 估。
 	// 首次回填分片执行，Total、Done 是整体进度（不随分片重新计数），不能直接当本次的速度用。
 	planned, processed int
-	yield              bool // 有其他任务尝试启动，后台估值订正在本批提交后让路
+	yield              bool // 有其他任务尝试启动，后台订正在本批提交后让路
 }
 
 // Runner 串行执行后台任务：同一时刻只允许一个。
@@ -315,7 +315,7 @@ func (r *Runner) begin(parent context.Context, kind string) (context.Context, in
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil && r.cur.State == "running" {
-		if r.cur.Kind == valuationHistoryJob {
+		if r.cur.Kind == valuationHistoryJob || r.cur.Kind == multiplierJob {
 			r.cur.yield = true
 		}
 		return nil, 0, ErrBusy
@@ -357,6 +357,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 
 	// 完整模式保留原 CLI 与回填行为。
 	breadthUpdated := false
+	var dirty bool
 	if !skipStocks {
 		r.update(func(s *Status) { s.Phase = "stocks" })
 		if ctx.Err() == nil && r.hasLocalStocks(ctx) {
@@ -367,6 +368,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 				r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
 			}
 			if err == nil {
+				dirty = r.checkBeforeBreadth(ctx)
 				err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算
 			}
 			if err == nil && len(r.runtime(ctx).stocks) > 0 {
@@ -401,6 +403,7 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 	}
 	if breadthUpdated {
 		r.score(ctx, &state, &detail)
+		r.finishMultiplierRebuild(ctx, dirty, state)
 	}
 	return r.finishDailySync(ctx, id, state, detail, breadthUpdated)
 }

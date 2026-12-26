@@ -148,6 +148,7 @@ export type StrategyDiagnosticsResult = {
 
 /** 多因子回测的选股条件（与选股页查询参数同名），后端在每个决策日按当日截面逐期过滤股票池。 */
 export type MultiFactorScreen = {
+  kind?: 'stock'
   q?: string; industry?: string; board?: string; exclude?: string; prefix?: string; market?: string
   priceMin?: number; priceMax?: number; chgMin?: number; chgMax?: number; turnoverMin?: number; turnoverMax?: number; amtMax?: number
   peMin?: number; peMax?: number; pbMin?: number; pbMax?: number; pePctMax?: number; pbPctMax?: number

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { rankPresets } from './presetRanking.ts'
+import { presetVersion, rankPresets } from './presetRanking.ts'
 import { PRESETS } from '../../screenerPresets.ts'
+import { backtestConclusion } from '../../backtestConclusion.ts'
 
 const record = (id, excess, n = 0) => ({
   status: 'matched', subject: id, live: { count: 24, n }, minSamples: 30,
@@ -55,6 +56,24 @@ test('正负 0.1 个百分点及以内都持平，警告随回测展示', () => 
   }
 })
 
+test('复算沿用卡片的年化差舍入和正负 0.1 个百分点的含边界判断', () => {
+  for (const delta of [-0.0011, -0.0010000001, -0.001, 0, 0.001, 0.0010000001, 0.0011]) {
+    const row = record('garp', delta)
+    const { winners, more } = rankPresets({ garp: row })
+    const card = [...winners, ...more].find(v => v.p.id === 'garp')
+    const conclusion = backtestConclusion({ cagr: row.backtest.strategy.cagr, base: row.backtest.baseline, inclusiveTie: true })
+    assert.equal(conclusion.tone, card.result.includes('持平') ? 'neutral' : delta > 0 ? 'beat' : 'lag', String(delta))
+  }
+})
+
+test('同一天行情补数或日历订正都让旧方案失效，筛选条件变化不重复取卡片', () => {
+  const result = { asOf: '2026-12-25', backtestVersion: 'a', calendarRevision: 4 }
+  const key = presetVersion(result)
+  assert.equal(presetVersion({ ...result, filters: { industry: '880301' } }), key)
+  assert.notEqual(presetVersion({ ...result, backtestVersion: 'b' }), key)
+  assert.notEqual(presetVersion({ ...result, calendarRevision: 5 }), key)
+})
+
 test('对照补齐和回测重算期间只刷新批量结果，完成后停止', () => {
   const message = '对照数据正在补，约 2 分钟'
   const active = rankPresets({ garp: { status: 'error', benchmark: message } })
@@ -66,10 +85,14 @@ test('对照补齐和回测重算期间只刷新批量结果，完成后停止',
 
 test('触屏展开回测摘要可核对持股范围、调仓时间、年化、回撤和基准，口径不符不带旧成绩', () => {
   const item = record('big-value', 0.12)
+  Object.assign(item.backtest.spec, { topN: 10, weighting: 'equal', rebalance: 'monthly' })
   item.backtest.note = '按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。'
   const { winners, more } = rankPresets({ 'big-value': item, garp: item })
-  assert.match(winners[0].detail, /年化 \+17.0%，最大回撤 −10.0%/)
-  assert.match(winners[0].detail, /沪深300.*年化 \+5.0%/)
-  assert.match(winners[0].detail, /前 10 只等权.*月末/)
+  assert.deepEqual(winners[0].detail.split('\n'), [
+    '年化 17.0% · 最大回撤 10.0%',
+    '沪深300 年化 5.0%（含分红）',
+    '每月选前 10 只等权，2023-12 至 2026-12',
+  ])
+  assert.match(winners[0].tip, /前 10 只等权.*月末/)
   assert.equal(more.find((v) => v.p.id === 'garp').detail, undefined)
 })
