@@ -34,7 +34,9 @@ const watchContent = {
 }
 
 async function selectRange(page) {
-  await page.getByRole('button', { name: '量区间', exact: true }).click()
+  const tools = page.locator('.wtools')
+  await tools.getByRole('button', { name: '量区间', exact: true, pressed: false }).click()
+  await tools.getByRole('button', { name: '量区间', exact: true, pressed: true }).waitFor()
   const plot = page.locator('.w-range-plot')
   await plot.press('Enter')
   await plot.press('Enter')

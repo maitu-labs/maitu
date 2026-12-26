@@ -9,6 +9,7 @@ import type { TsDay, TsVolume } from './TimeShareChart'
 export type RangeOptions = {
   synthetic?: boolean
   compare?: (range: MeasuredRange | null) => ReactNode
+  close: () => void
 }
 
 type Props = RangeOptions & {
@@ -18,7 +19,6 @@ type Props = RangeOptions & {
   digits: number
   volume: TsVolume
   slotLabel?: (t: number) => string | null
-  close: () => void
 }
 
 const signed = (x: number, digits: number) => (x > 0 ? '+' : '') + x.toFixed(digits)

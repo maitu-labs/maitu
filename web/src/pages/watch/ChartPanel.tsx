@@ -53,19 +53,29 @@ function useIdleDay(sec: Sec): string {
   return snap && noTrade(snap) ? snap.date : ''
 }
 
-function TimeSharePanel({ sec, levels, sources }: { sec: Sec; levels: PriceLevel[]; sources: SecRef[] }) {
+function useRangeDate(date: string, close?: () => void) {
+  const previous = useRef(date)
+  useEffect(() => {
+    if (previous.current && date && previous.current !== date) close?.()
+    if (date) previous.current = date
+  }, [date, close])
+}
+
+function TimeSharePanel({ sec, levels, sources, closeRange }: { sec: Sec; levels: PriceLevel[]; sources: SecRef[]; closeRange?: () => void }) {
   const { state, error, loading } = useMinuteFeed(sec.kind, sec.ecode, true)
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
   const date = state?.date || snap?.date || ''
   const pre = state?.preClose || (snap?.date === date ? snap.preClose : 0)
   const days = useMemo<TsDay[]>(() => (date ? [{ date, preClose: pre, points: state?.points ?? [] }] : []), [date, pre, state])
   const slotLabel = useSlotLabel(sec, date)
+  useRangeDate(date, closeRange)
   if (snap && noTrade(snap)) return <Message>{noTradeNote(snap, beijingDate(Date.now())).chart}</Message>
   if (!days.length) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
-  return <TimeShareChart key={date} allowRange={{
+  return <TimeShareChart key={date} range={closeRange && {
+    close: closeRange,
     synthetic: state?.synthetic,
     compare: range => <MinuteCompare sec={sec} sources={sources} day={days[0]} range={range} snapTime={snap?.time ?? ''} synthetic={!!state?.synthetic} />,
   }} days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
@@ -74,7 +84,7 @@ function TimeSharePanel({ sec, levels, sources }: { sec: Sec; levels: PriceLevel
 
 // ---------------- 五日 ----------------
 
-function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries | null; levels: PriceLevel[] }) {
+function FiveDayPanel({ sec, daily, levels, closeRange }: { sec: Sec; daily: SecuritySeries | null; levels: PriceLevel[]; closeRange?: () => void }) {
   const [pages, setPages] = useState<(LiveBar[] | null)[] | null>(null)
   const [retry, setRetry] = useState(0)
   const { state } = useMinuteFeed(sec.kind, sec.ecode, true)
@@ -119,10 +129,11 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
     const saved = withLiveToday(history, previous, index)
     return withLiveToday(saved, idleDay ? null : state, index)
   }, [bars, daily, state, previous, sec.kind, idleDay])
+  useRangeDate(days.at(-1)?.date ?? '', closeRange)
   if (!bars) return <Message>正在取五日分时…</Message>
   if (missing.length) return <Message>五日分时第 {missing.join('、')} 页缺失 <button className="btn" onClick={() => setRetry(n => n + 1)}>重试缺失页</button></Message>
   if (!days.length) return <Message>没有最近 5 个交易日的分钟数据</Message>
-  return <TimeShareChart key={days.at(-1)?.date} allowRange={{ synthetic: state?.synthetic }} days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
+  return <TimeShareChart key={days.at(-1)?.date} range={closeRange && { close: closeRange, synthetic: state?.synthetic }} days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
 }
 
 // ---------------- 分钟 K ----------------
@@ -396,7 +407,9 @@ export function ChartPanel(props: {
   const showAdjust = isDailyPeriod(period) && data && data.kind !== 'index'
   // 日 K 双击某一根：弹出这一天的分时卡片；当天直接切到“分时”页（实时分时）。换标的、换周期时关掉。
   const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
-  useEffect(() => { setDayCard(null) }, [sec.kind, sec.code, period])
+  const [rangeOn, setRangeOn] = useState(false)
+  const closeRange = useCallback(() => setRangeOn(false), [])
+  useEffect(() => { setDayCard(null); setRangeOn(false) }, [sec.kind, sec.code, period])
   const { onPeriod } = props
   const hasTs = periods.includes('ts')
   const openDay = useCallback((date: string, at: { x: number; y: number }) => {
@@ -405,8 +418,8 @@ export function ChartPanel(props: {
   }, [hasTs, onPeriod])
   const loadDay = useCallback((date: string, signal: AbortSignal) => api.securityMinuteDay(sec.kind, sec.ecode, date, signal), [sec.kind, sec.ecode])
   let body: React.ReactNode
-  if (period === 'ts') body = <TimeSharePanel key={sec.ecode} sec={sec} levels={decision} sources={props.compareSources} />
-  else if (period === '5d') body = <FiveDayPanel key={sec.ecode} sec={sec} daily={data} levels={decision} />
+  if (period === 'ts') body = <TimeSharePanel key={sec.ecode} sec={sec} levels={decision} sources={props.compareSources} closeRange={rangeOn ? closeRange : undefined} />
+  else if (period === '5d') body = <FiveDayPanel key={sec.ecode} sec={sec} daily={data} levels={decision} closeRange={rangeOn ? closeRange : undefined} />
   else if (isMinutePeriod(period)) body = <MinuteKlinePanel key={`${sec.ecode}:${period}`} sec={sec} period={period} technical={technical} levels={decision} />
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
   else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news} situations={props.situations}
@@ -432,6 +445,10 @@ export function ChartPanel(props: {
         {period === '1d' && (sec.kind === 'stock' || sec.kind === 'fund') && (
           <button type="button" className={`wtool-btn ${riskLines && riskEligible ? 'on' : ''}`} aria-pressed={riskLines} disabled={props.mode === 'hfq'}
             title={props.mode === 'hfq' ? '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画风险线' : '在日 K 上画风险地图的入场、止损与两个目标价位'} onClick={toggleRiskLines}>风险线</button>
+        )}
+        {(period === 'ts' || period === '5d') && (
+          <button type="button" className={`wtool-btn ${rangeOn ? 'on' : ''}`} aria-pressed={rangeOn}
+            title="点图选起点和终点，左右键微调，Esc 退出" onClick={() => setRangeOn(on => !on)}>量区间</button>
         )}
         {costLv && (
           <button type="button" className={`wtool-btn ${costOn && decisionEligible ? 'on' : ''}`} aria-pressed={costOn} disabled={!decisionEligible} data-line-toggle="cost"
