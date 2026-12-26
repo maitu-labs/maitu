@@ -129,7 +129,8 @@ func TestScreenerBacktestSummaryGates(t *testing.T) {
 		}
 		return out
 	}
-	res := backtest.MultiFactorResult{Spec: spec, Dates: []string{"2023-12-11", "2026-12-11"}, Rebalances: reb(36, 50, true)}
+	res := backtest.MultiFactorResult{Spec: spec, Dates: make([]string, 750), Rebalances: reb(36, 50, true)}
+	res.Dates[0], res.Dates[749] = "2023-12-11", "2026-12-11"
 	res.Summary.CAGR = 0.08
 	if s := sbtSummarize(res, spec, "按「股息率」因子"); !s.Usable || s.Eligible != 36 || !strings.Contains(s.Note, "股息率") {
 		t.Fatalf("%+v", s)

@@ -85,12 +85,15 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 		// 领头的那个取消或失败时没有结果可取，下一轮由等着的接手自己算。
 		done, leader := r.mfResults.join(key)
 		if !leader {
+			if w, ok := ctx.Value(computeWaitKey{}).(*ComputeWait); ok {
+				w.watchShared(done)
+			}
 			select {
 			case <-done:
 				fresh = false
 				continue
 			case <-ctx.Done():
-				return backtest.MultiFactorResult{}, ctx.Err()
+				return backtest.MultiFactorResult{}, computeStopped(ctx)
 			}
 		}
 		defer r.mfResults.leave(key) // 计算中途 panic 也要放行等着的请求

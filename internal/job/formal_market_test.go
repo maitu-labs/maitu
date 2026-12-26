@@ -243,6 +243,19 @@ func TestFormalMarketOneDenominatorAndSameDayValuation(t *testing.T) {
 	value := backtest.MultiFactorSpec{Weights: map[string]float64{"value": 100}}
 	gap(value, "估值")
 	cutoff(value, prev)
+	// 当天有价格指数却缺全收益。动量会用到这天，估值只跑到昨天。
+	_, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: today, Value: 10}}, time.Now())
+	must(err)
+	progress, err := r.BacktestBenchmark(ctx)
+	must(err)
+	for _, spec := range []backtest.MultiFactorSpec{value, momentum} {
+		window, err := progress.ForMarket(ctx, st, spec)
+		must(err)
+		wantGap := spec.Weights["momentum"] > 0
+		if (window.Screener != "") != wantGap || (window.For(prev, today) != "") != wantGap {
+			t.Fatalf("未按估值齐全日裁剪缺口 %v %+v", spec.Weights, window)
+		}
+	}
 	if day, err := st.FormalMarketDay(ctx, store.MarketNeeds{PB: true}, ""); err == nil || day != "" {
 		t.Fatalf("不能逐日追到很久以前的估值：%q %v", day, err)
 	}
