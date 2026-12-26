@@ -426,14 +426,17 @@ func bjDay(rfc string) string {
 
 // usCalendarItems 是事件日历（自选 + 持仓范围）里并进的自选美股财报：日期按北京日期（见 usCalendarDay），
 // dateLabel 写美东日期；fromDate / toDate 是北京日期。插件没装或没有自选美股时返回空。
-func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) ([]map[string]any, job.EventCalendarCheck) {
+func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) ([]map[string]any, *job.EventCalendarCheck) {
 	out := []map[string]any{}
 	if s.us == nil || s.store == nil || !s.usInstalled() { // 插件卸载或停用后不显示库里的旧行（链接进不去美股页）
-		return out, job.EventCalendarCheck{}
+		return out, nil
 	}
 	watched, err := s.store.IntlWatched(ctx, store.SecUS)
-	if err != nil || len(watched) == 0 {
-		return out, job.EventCalendarCheck{}
+	if err != nil {
+		return out, &job.EventCalendarCheck{}
+	}
+	if len(watched) == 0 {
+		return out, nil
 	}
 	codes := make([]string, 0, len(watched))
 	for _, w := range watched {
@@ -446,13 +449,13 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) (
 	}
 	rows, err := s.store.IntlEarningsBetween(ctx, job.USMarketID, codes, etFrom, toDate)
 	if err != nil {
-		return out, job.EventCalendarCheck{}
+		return out, &job.EventCalendarCheck{}
 	}
 	check := job.CheckUSEvents(ctx, s.store, codes)
 	current := s.usProvides(ds.MarketCapEvents)
 	check.Verified = check.Verified && current
 	if len(rows) == 0 {
-		return out, check
+		return out, &check
 	}
 	infos := s.usInfos(ctx, codes)
 	todayBJ := calendarDate(s.now().Unix())
@@ -483,5 +486,5 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) (
 		out = append(out, map[string]any{"id": "us:" + e.Symbol + ":" + e.Date, "kind": store.SecUS, "code": e.Symbol, "name": infos[e.Symbol].Name,
 			"type": usEarningsTypeCal, "title": title, "date": day, "dateLabel": label, "source": usSourceName(e.Source)})
 	}
-	return out, check
+	return out, &check
 }
