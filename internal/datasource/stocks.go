@@ -59,6 +59,8 @@ type StockFactory func(env Env) (StockSource, error)
 var (
 	stockMu  sync.RWMutex
 	stockReg = map[string]StockFactory{}
+	// stockBuiltin 只记 init() 里登记的内置源；外部插件走 UpsertStock。
+	stockBuiltin = map[string]bool{}
 )
 
 // RegisterStock 由个股插件在 init() 中调用。
@@ -68,7 +70,14 @@ func RegisterStock(name string, f StockFactory) {
 	if _, dup := stockReg[name]; dup {
 		panic("datasource: duplicate stock plugin " + name)
 	}
-	stockReg[name] = f
+	stockReg[name], stockBuiltin[name] = f, true
+}
+
+// BuiltinStock 判断个股数据源是不是程序自带的。自带的几个都没有北交所的历史日线。
+func BuiltinStock(name string) bool {
+	stockMu.RLock()
+	defer stockMu.RUnlock()
+	return stockBuiltin[name]
 }
 
 // UpsertStock 动态登记或更新个股数据源插件。
@@ -76,6 +85,7 @@ func UpsertStock(name string, f StockFactory) {
 	stockMu.Lock()
 	defer stockMu.Unlock()
 	stockReg[name] = f
+	delete(stockBuiltin, name)
 }
 
 // UnregisterStock 动态卸载个股数据源插件。

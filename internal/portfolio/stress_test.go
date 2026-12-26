@@ -31,6 +31,11 @@ func TestStressUsesObservedWindowsAndMeasuresRecoveryBeyondTheTrough(t *testing.
 	if latest.From != "2024-01-02" || latest.To != "2024-01-15" || latest.Portfolio.RecoveryDays == nil || *latest.Portfolio.RecoveryDays != 2 {
 		t.Fatalf("recent maximum drawdown: %+v", latest)
 	}
+	delete(in.Bench, dates[6])
+	gap, err := AnalyzeAdvanced(in, 1)
+	if err != nil || gap.Allocation.Samples != out.Allocation.Samples || gap.Stress[4].Benchmark != nil || gap.Stress[4].Portfolio == nil || gap.Stress[0].Benchmark == nil {
+		t.Fatalf("benchmark gap should only affect its own window: %+v (%v)", gap, err)
+	}
 	empty, err := AnalyzeAdvanced(Input{}, 1)
 	if err != nil || empty.Allocation.Note == "" || len(empty.Stress) != 6 {
 		t.Fatalf("empty data should yield available-state feedback: %+v (%v)", empty, err)

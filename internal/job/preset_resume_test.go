@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
@@ -18,15 +19,16 @@ import (
 	"market-thermometer/internal/store/storetest"
 )
 
-// 预设回测算到一半被打断，再接着算完：入选明细与一次跑完完全相同，净值只允许累加次序造成的末位误差；已经存下的期数不重算。
-func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
+// presetResumeFixture 建一份 60 只股票两年的库，返回预设“大盘股走强”约一年的回测方案。
+func presetResumeFixture(t *testing.T) (r *Runner, st *store.Store, path string, spec backtest.MultiFactorSpec) {
+	t.Helper()
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "resume.db")
+	path = filepath.Join(t.TempDir(), "resume.db")
 	st, err := storetest.Open(t, path, store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { st.Close() })
 	var days []string
 	for d := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC); d.Year() < 2025; d = d.AddDate(0, 0, 1) {
 		if w := d.Weekday(); w != time.Saturday && w != time.Sunday {
@@ -42,7 +44,7 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 		list = append(list, ds.Stock{Code: code, Kind: store.SecStock})
 		for k, day := range days {
 			c := math.Round((10+float64(i)/7+3*math.Sin(float64(k+i*11)/25))*100) / 100
-			pe, pb, mv := c, 0.4+0.6*math.Abs(math.Sin(float64(k+i*17)/60)), c*1e9
+			pe, pb, mv := c, 0.4+0.6*math.Abs(math.Sin(float64(k+i*17)/60)), c*2e9
 			bars[code] = append(bars[code], ds.StockBar{Date: day, Close: c, Mult: 1})
 			ext[code] = append(ext[code], ds.StockExt{Date: day, Open: c, High: c, Low: c, Volume: 1e6, Amount: 1e8, PETTM: &pe, PB: &pb, TotalMV: &mv})
 		}
@@ -56,17 +58,43 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", points, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
-	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
-	preset, ok := screen.FindPreset("deep-pb") // 股价低于净资产：每期入选的股票都在变
+	r = NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	preset, ok := screen.FindPreset("ma200-up") // 大盘股走强：每期入选的股票都在变
 	if !ok {
 		t.Fatal("没有这个预设")
 	}
-	spec, _ := PresetBacktestSpec(preset, "2023-06-01", "2024-11-29")
+	spec, _ = PresetBacktestSpec(preset, "2023-11-01", "2024-11-29")
+	return r, st, path, spec
+}
 
-	full, err := r.RunMultiFactorBacktest(ctx, spec) // 对照：不存逐期结果，一次跑完
+// 预设回测算到一半被打断，再接着算完：入选明细与一次跑完完全相同，净值只允许累加次序造成的末位误差；已经存下的期数不重算。
+func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
+	ctx := context.Background()
+	r, st, path, spec := presetResumeFixture(t)
+	preset, _ := screen.FindPreset(spec.PresetID)
+	full, err := r.runMultiFactor(ctx, spec, nil) // 对照：不存逐期结果，一次跑完
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 以页面历史截面排序为对照，逐期核对候选和前十名，避免把同一套错误排序跑两遍。
+	for _, reb := range full.Rebalances {
+		rows, _, err := st.BuildScreenerSnapshotAt(ctx, reb.Decision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched, err := PresetTop(ctx, st, preset, rows, len(rows))
+		if err != nil || len(matched) != reb.Universe || min(len(matched), spec.TopN) != len(reb.Picks) {
+			t.Fatalf("%s 页面 %d / 回测 %d，%v", reb.Decision, len(matched), reb.Universe, err)
+		}
+		for i, pick := range reb.Picks {
+			if pick.Code != matched[i].Code {
+				t.Fatalf("%s 第 %d 名：页面 %s / 回测 %s", reb.Decision, i+1, matched[i].Code, pick.Code)
+			}
+		}
 	}
 	picked := map[string]bool{}
 	for _, reb := range full.Rebalances {
@@ -115,7 +143,7 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	if done, _, err := r.preparePresetScreens(ctx, spec); err != nil || done != total || saved() != total {
 		t.Fatalf("接着算：%d / %d 期，存了 %d 期，err=%v", done, total, saved(), err)
 	}
-	resumed, err := r.runMultiFactor(ctx, spec, presetScreenFilters())
+	resumed, err := r.runMultiFactor(WithFreshMultiFactor(ctx), spec, presetScreenFilters()) // 不拿内存里对照那次的结果
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,5 +160,58 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 		if math.Abs(full.Equity[i]-resumed.Equity[i]) > 1e-12*full.Equity[i] {
 			t.Fatalf("%s 净值不同：%v / %v", full.Dates[i], full.Equity[i], resumed.Equity[i])
 		}
+	}
+}
+
+// 后台准备逐期结果时正在读数据就被用户的计算打断：让完路从新的数据源重来，不能带着上次的“已取消”失败。
+func TestPresetScreensRestartAfterYield(t *testing.T) {
+	r, st, _, spec := presetResumeFixture(t)
+	prev := heavyGate
+	heavyGate = &computeGate{}
+	t.Cleanup(func() { heavyGate = prev })
+	in, finish, _ := hold(t, testTask(heavyGate, "用户甲", false))
+	recv(t, in, "甲开始")
+	type result struct {
+		done, total int
+		err         error
+	}
+	out := make(chan result, 1)
+	go func() {
+		done, total, err := r.preparePresetScreens(BackgroundCompute(context.Background()), spec)
+		out <- result{done, total, err}
+	}()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 1000 {
+			heavyGate.mu.Lock()
+			yes := ok()
+			heavyGate.mu.Unlock()
+			if yes {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等不到：%s", what)
+	}
+	until("后台排队", func() bool { return len(heavyGate.waiting) == 1 })
+	release, err := st.HoldWriteConn(context.Background()) // 占住元数据库的连接：后台轮到后卡在读清单这一步
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	until("后台开始", func() bool {
+		return heavyGate.running != nil && heavyGate.running.background && heavyGate.running.cancel != nil
+	})
+	in2, finish2, _ := hold(t, testTask(heavyGate, "用户乙", false))
+	recv(t, in2, "后台让路、乙开始")
+	release()
+	finish2()
+	select {
+	case got := <-out:
+		if got.err != nil || got.total < 12 || got.done != got.total {
+			t.Fatalf("让路后应接着算完：%d / %d，%v", got.done, got.total, got.err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("让路后没有算完")
 	}
 }

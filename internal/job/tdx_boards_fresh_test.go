@@ -50,7 +50,7 @@ func TestTDXBoardFreshInstallPersistsIndustriesFirst(t *testing.T) {
 	row := func() InitPhase {
 		t.Helper()
 		phases := in.Status(ctx).Phases
-		if len(phases) != len(initPhaseDefs)+1 || phases[4].Key != InitPhaseBoards || phases[5].Key != "stocks" {
+		if len(phases) != len(initPhaseDefs)+1 || phases[4].Key != InitPhaseBoards || phases[5].Key != "prep" || phases[6].Key != "stocks" {
 			t.Fatalf("行业分类排在全市场日线之前：%+v", phases)
 		}
 		return phases[4]

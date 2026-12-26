@@ -48,6 +48,7 @@ test('pages reload after every non-failed finish', () => {
 
 test('full-market backfill slices finish quietly; other init phases still toast', () => {
   assert.equal(jobFinishQuiet(job(1, 'done', 'init-stocks')), true)
+  assert.equal(jobFinishQuiet(job(1, 'done', 'init-prep')), true, 'the screener prep runs in slices too')
   assert.equal(jobFinishQuiet(job(1, 'partial', 'init-stocks')), false, 'problems are still reported')
   assert.equal(jobFinishQuiet(job(1, 'done', 'init-core')), false)
   assert.equal(jobFinishQuiet(job(1, 'done')), false)

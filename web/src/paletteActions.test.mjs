@@ -2,9 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
-  PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, strategyDraftEntry, strategyEntries, tryChips,
+  PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, palettePageEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, strategyDraftEntry, strategyEntries, tryChips,
 } from './paletteActions.ts'
-import { MERGED_ROUTES, PAGE_META, resolveHash } from './navigationModel.ts'
+import { MERGED_ROUTES, PAGE_META, breadcrumbGroup, isPageEnabled, resolveHash } from './navigationModel.ts'
+import { defaultModules } from './moduleCatalog.ts'
+import { SETTING_ITEMS } from './settings/settingsIndex.ts'
 
 const allPages = new Set(PAGE_META.map((p) => p.path))
 const env = (extra = {}) => ({ pages: allPages, ...extra })
@@ -366,4 +368,27 @@ test('v6-W7：⌘K 能搜到策略库里的策略名，结果打开策略编辑�
   assert.equal(top('120 日均线', items).key, 'strategy:cs:7')
   assert.deepEqual(strategyEntries('', items), [])
   assert.deepEqual(strategyEntries('不存在', items), [])
+})
+
+// ---- v11 P5：每个页面、每个设置项都搜得到 ----
+
+test('v11 P5：⌘K 按名称能搜到每个页面；没启用的页面也列出来并写明，空输入时不列', () => {
+  const allOn = { ...Object.fromEntries(Object.keys(defaultModules()).map((key) => [key, true])), usMarket: true }
+  for (const modules of [defaultModules(), allOn]) {
+    const items = PAGE_META.filter((p) => !p.standalone).map((p) => ({ path: p.path, label: p.label, group: breadcrumbGroup(p.path), off: !isPageEnabled(p.path, modules) }))
+    const enabled = new Set(items.filter((item) => !item.off).map((item) => item.path))
+    for (const page of PAGE_META) {
+      const found = [...palettePageEntries(page.label, items), ...pageShortcutEntries(page.label, enabled), ...actionEntries(page.label, { pages: enabled })]
+        .some((entry) => entry.effect.type === 'href' && resolveHash(entry.effect.href).page === (page.path === 'strategy-edit' ? 'library' : page.path))
+      assert.ok(found, `${page.label} 搜不到`)
+    }
+    assert.deepEqual(palettePageEntries('', items).map((entry) => entry.key), [...enabled].map((path) => `page:${path}`))
+  }
+  const [holdings] = palettePageEntries('持仓', [{ path: 'sim', label: '持仓与模拟盘', group: '持仓', off: true }])
+  assert.equal(holdings.detail, '持仓 · 未启用')
+  assert.equal(holdings.score, -1)
+})
+
+test('v11 P5：⌘K 按标题能搜到每个设置项', () => {
+  for (const item of SETTING_ITEMS) assert.ok(settingEntries(item.title).some((entry) => entry.key === `setting:${item.key}`), `${item.title}（${item.key}）搜不到`)
 })

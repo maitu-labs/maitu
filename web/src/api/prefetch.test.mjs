@@ -69,3 +69,35 @@ test('预取卡住时页面最多等 PREFETCH_WAIT_MS，之后照常自己请求
   timers[0].fn()
   assert.equal(await waiting, undefined)
 })
+
+test('首屏早取：页面取走同一个请求，有效期从接管时算起', async () => {
+  const e = env()
+  const store = createPrefetchStore(e.env)
+  let resolve
+  const early = { '/api/securities/stock/600519/series?local=1': new Promise((r) => { resolve = r }), '/api/x?b=2&a=1': Promise.resolve({ data: 1 }) }
+  e.tick(60_000) // 慢网：请求发出一分钟后页面代码才到
+  store.adopt(early)
+  const waiting = store.take('/api/securities/stock/600519/series?local=1')
+  assert.ok(waiting, '页面接手在途的请求')
+  resolve({ data: { dates: ['2026-01-05'] } })
+  assert.deepEqual(await waiting, { data: { dates: ['2026-01-05'] } })
+  assert.equal(store.take('/api/securities/stock/600519/series?local=1'), undefined, '只用一次，之后的刷新照常请求')
+  assert.deepEqual(await store.take('/api/x?a=1&b=2'), { data: 1 }, '参数顺序不同也算同一个')
+  assert.deepEqual(e.calls, [])
+
+  early['/api/late'] = Promise.resolve({ data: 2 }) // 资讯列表要等启动包回来才发
+  assert.deepEqual(await store.take('/api/late'), { data: 2 })
+  early['/api/old'] = Promise.resolve({ data: 3 })
+  e.tick(PREFETCH_TTL_MS + 1)
+  assert.equal(store.take('/api/old'), undefined, '没人用的结果过期作废')
+})
+
+test('首屏早取：失败和写操作之后退回页面自己请求', async () => {
+  const store = createPrefetchStore(env().env)
+  store.adopt({ '/api/a': Promise.resolve(undefined), '/api/b': Promise.resolve({ data: 1 }), '/api/c': Promise.resolve({ data: 1 }) })
+  assert.equal(await store.take('/api/a'), undefined)
+  const b = store.take('/api/b')
+  store.clear()
+  assert.equal(await b, undefined)
+  assert.equal(store.take('/api/c'), undefined)
+})

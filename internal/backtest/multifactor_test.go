@@ -2,6 +2,8 @@ package backtest
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -313,5 +315,72 @@ func TestMultiFactorDropsDeferredDecisionWhenNextDecisionArrives(t *testing.T) {
 	}
 	if slices.Contains(f.calls, days[2]) {
 		t.Fatalf("the dropped deferred decision ran on %s: calls %v", days[2], f.calls)
+	}
+}
+
+// 同一份数据回测两次，结果逐字节相同：持仓市值按代码顺序相加，不跟着 map 的遍历顺序变。
+func TestMultiFactorResultIsReproducible(t *testing.T) {
+	days := mfDays(60)
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}, delisted: map[string]string{"C03": days[20], "C07": days[20]}}
+	var cross []MFStock
+	for i := range 12 {
+		code := fmt.Sprintf("C%02d", i)
+		cross = append(cross, stock(code, float64(i)/100))
+		prices := map[int]float64{}
+		for d := range days {
+			prices[d] = 10 * (1 + 0.37*math.Sin(float64(d*(i+3))/7.3)) // 各不相同、除不尽的价格
+		}
+		f.bars[code] = flatBars(days, prices, 10)
+	}
+	for _, d := range days {
+		f.cross[d] = cross
+	}
+	spec := mfSpec()
+	spec.Rebalance, spec.TopN, spec.CostBps = "weekly", 10, 7
+	first := ""
+	for i := range 8 {
+		res, err := RunMultiFactor(t.Context(), f, spec, days, benchOf(days))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res)
+		if i == 0 {
+			first = string(raw)
+			if len(res.Liquidations) < 2 || len(res.Rebalances) < 5 {
+				t.Fatalf("夹具没有走到清算和多次调仓：%d / %d", len(res.Liquidations), len(res.Rebalances))
+			}
+		} else if string(raw) != first {
+			t.Fatalf("第 %d 次回测的结果与第一次不同", i+1)
+		}
+	}
+}
+
+// 多个权重归一化的结果每次都一样（按固定顺序求和），已经归一化过的再校验一遍也不变。
+func TestMultiFactorWeightsNormalizeStably(t *testing.T) {
+	raw := map[string]float64{"value": 0.1, "quality": 0.2, "momentum": 0.3, "lowVol": 0.7, "growth": 0.11, "dividend": 0.13, "pb": 0.17}
+	normalize := func(in map[string]float64) string {
+		spec := mfSpec()
+		spec.Weights = map[string]float64{}
+		for k, v := range in {
+			spec.Weights[k] = v
+		}
+		if err := spec.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		js, _ := json.Marshal(spec.Weights)
+		return string(js)
+	}
+	first := normalize(raw)
+	for i := range 300 {
+		if got := normalize(raw); got != first {
+			t.Fatalf("第 %d 次归一化的权重不同：\n%s\n%s", i+2, got, first)
+		}
+	}
+	var once map[string]float64
+	if err := json.Unmarshal([]byte(first), &once); err != nil {
+		t.Fatal(err)
+	}
+	if again := normalize(once); again != first {
+		t.Fatalf("归一化过的权重再校验一遍变了：\n%s\n%s", again, first)
 	}
 }
