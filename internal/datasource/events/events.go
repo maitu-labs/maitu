@@ -310,16 +310,10 @@ func normalize(kind Kind, rows []map[string]any, q Query) ([]Event, error) {
 	case KindLockup:
 		for _, r := range rows {
 			code, d := str(r["SECURITY_CODE"]), day(r["FREE_DATE"])
-			if !codeRe.MatchString(code) || d == "" {
-				continue
+			if _, err := time.Parse(time.DateOnly, d); !codeRe.MatchString(code) || err != nil {
+				return nil, errors.New("东财解禁记录的代码或日期无效，未更新")
 			}
-			title := "限售解禁：" + plain(str(r["FREE_SHARES_TYPE"]))
-			if able := num(r["ABLE_FREE_SHARES"]); able != nil {
-				title += fmt.Sprintf("，实际可流通 %s 万股", fmtNum(*able))
-			}
-			if mv := num(r["ALIFT_MARKET_CAP"]); mv != nil && *mv > 0 {
-				title += fmt.Sprintf("（约 %s 亿元）", fmtNum(*mv/1e4))
-			}
+			title := lockupTitle(r)
 			out = append(out, Event{Kind: kind, Code: code, Name: plain(str(r["SECURITY_NAME_ABBR"])), Date: d, Title: title})
 		}
 	case KindHolder:
@@ -383,6 +377,35 @@ func normalize(kind Kind, rows []map[string]any, q Query) ([]Event, error) {
 		}
 	}
 	return out, nil
+}
+
+// RPT_LIFT_STAGE 的数量单位为万股。解除限售后仍可能有高管锁定等限制，
+// 只有 CURRENT_FREE_SHARES 是新增流通量，FREE_SHARES 为本批变动后的流通量。
+func lockupTitle(r map[string]any) string {
+	title := "限售解禁"
+	var parts []string
+	if added := num(r["CURRENT_FREE_SHARES"]); added != nil && *added >= 0 {
+		text := "预计新增流通 " + str(*added) + " 万股"
+		if after := num(r["FREE_SHARES"]); after != nil && *after > *added {
+			pct := *added / (*after - *added) * 100
+			if *added > 0 && pct < 0.005 {
+				text += "（占原流通不足 0.01%）"
+			} else if !math.IsInf(pct, 0) && pct <= math.MaxFloat64/100 {
+				text += "（占原流通 " + fmtNum(pct) + "%）"
+			}
+		}
+		parts = append(parts, text)
+	}
+	if total := num(r["ABLE_FREE_SHARES"]); total != nil && *total >= 0 {
+		parts = append(parts, "解除限售 "+str(*total)+" 万股")
+	}
+	if len(parts) > 0 {
+		title += "：" + strings.Join(parts, "，")
+	}
+	if typ := plain(str(r["FREE_SHARES_TYPE"])); typ != "" {
+		title += "（" + typ + "）"
+	}
+	return title
 }
 
 func str(v any) string {

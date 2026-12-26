@@ -25,7 +25,7 @@ func (f webFakeEvents) Fetch(_ context.Context, kind events.Kind, _ events.Query
 	if f.fail || kind == events.KindSurvey {
 		return nil, errors.New("http 403")
 	}
-	return []events.Event{{Kind: kind, Code: "600519", Name: "贵州茅台", Date: "2026-12-04", Title: kind.Label() + "：示例"}}, nil
+	return []events.Event{{Kind: kind, Code: "600519", Name: "贵州茅台", Date: time.Now().In(ds.Shanghai).Format(time.DateOnly), Title: kind.Label() + "：示例"}}, nil
 }
 
 func newEventsServer(t *testing.T, fetch job.EventFetcher) (http.Handler, *store.Store) {
@@ -99,7 +99,7 @@ func TestEventsSyncEndpointP10(t *testing.T) {
 	if w := do(h, http.MethodPost, "/api/events/sync", ``, cookies, "http://mt.local"); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("冷却期应 429: %d", w.Code)
 	}
-	cal := do(h, http.MethodGet, "/api/calendar/events?from=1764000000&to=1830000000", "", cookies, "")
+	cal := do(h, http.MethodGet, "/api/calendar/events", "", cookies, "")
 	var body struct {
 		SyncAvailable bool             `json:"syncAvailable"`
 		Items         []map[string]any `json:"items"`
