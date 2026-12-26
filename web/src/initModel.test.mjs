@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
+import { formatDuration, initHasProgress, initHeadline, initNow, initPhaseNote, initScreenerReady, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -65,4 +65,21 @@ test('durations', () => {
   assert.equal(formatDuration(45), '约 45 秒')
   assert.equal(formatDuration(61), '约 2 分钟')
   assert.equal(formatDuration(7260), '约 2 小时 1 分')
+})
+
+test('the screener prep phase shows how many stocks it has fetched', () => {
+  const prep = phase('prep', 'running', { done: 1200, total: 5200 })
+  const first = status('running', [prep, phase('stocks', 'pending', { done: 14, total: 7800 })], { etaSec: 600 })
+  assert.equal(initHasProgress(prep), true)
+  assert.equal(initPhaseNote(prep, first), '已取最近日线 1200 / 5200 只 · 预计还需约 10 分钟')
+  assert.equal(initPhaseNote(phase('prep', 'done', { detail: '选股可以先用' }), first), '选股可以先用')
+})
+
+test('the progress says the screener is usable once the prep is published, and stops when init ends', () => {
+  assert.equal(initScreenerReady(status('running', [phase('prep', 'running'), phase('stocks', 'pending')])), false)
+  assert.equal(initScreenerReady(status('running', [phase('prep', 'done'), phase('stocks', 'running')])), true)
+  assert.equal(initScreenerReady(status('paused', [phase('prep', 'done'), phase('stocks', 'running')])), true)
+  assert.equal(initScreenerReady(status('running', [phase('prep', 'skipped'), phase('stocks', 'running')])), false, 'given up: nothing was published')
+  assert.equal(initScreenerReady(status('done', [phase('prep', 'done'), phase('stocks', 'done')])), false)
+  assert.equal(initScreenerReady(status('running', [phase('stocks', 'running')])), false, 'upgraded instance without the phase')
 })

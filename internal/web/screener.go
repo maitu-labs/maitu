@@ -88,7 +88,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.runScreen(ctx, filter, asOfReq, refresh)
+	res, err := s.runScreen(ctx, filter, asOfReq, refresh, &screenPage{sort: q.Get("sort"), ranked: weights != nil})
 	if err != nil {
 		var notFound *store.BoardNotFoundError
 		var unknown *store.ExcludeNotFoundError
@@ -98,6 +98,9 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		}
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
+	}
+	if res.HistoryLacking != "" {
+		res.Matched = nil // 不出名单：没有名次可排，也没有东西可以批量加自选
 	}
 	rows, matched, asOf, elapsedMs := res.Rows, res.Matched, res.AsOf, res.ElapsedMs
 
@@ -176,6 +179,13 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	if weights != nil {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
+	}
+	// 预备截面：股票行是新装时先用最近一年多的日线算的。页面据此写“历史还在补”，近 5 年分位、股息率不出数。
+	if res.Prep {
+		response["prep"] = true
+	}
+	if res.HistoryLacking != "" {
+		response["historyLacking"] = res.HistoryLacking
 	}
 	response["industryCoverage"] = res.IndustryCount
 	if len(res.Excluded) > 0 {

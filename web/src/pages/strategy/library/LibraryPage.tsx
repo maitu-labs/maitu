@@ -140,19 +140,13 @@ export default function LibraryPage() {
 
   return (
     <div className="page" data-ux-block="strategy-library">
-      <PageHeader title="策略库" page="library" actions={<div className="flex items-center gap-2">
-        <Menu label={<>高级工具<ChevronDown className="h-3.5 w-3.5" /></>} className="btn h-8 px-2.5"
-          items={[
-            { key: 'lab', label: '参数网格', title: '批量试多组温度计参数，按样本外成绩排序', href: pageHref('strategy-tools', { tool: 'lab' }) },
-            { key: 'combo', label: '母组合', title: '把几个策略按权重拼成一个组合一起回测', href: pageHref('strategy-tools', { tool: 'combo' }) },
-          ]} />
+      <PageHeader title="策略库" page="library" actions={
         <Menu label={<><Plus className="h-4 w-4" />新建<ChevronDown className="h-3.5 w-3.5" /></>} className="btn btn-primary h-8 px-2.5"
           items={[
             { key: 'rule', label: '条件择时', title: '单只指数、股票或 ETF 的买卖条件', href: pageHref('strategy-new', { kind: 'rule' }) },
             { key: 'rotation', label: '轮动', title: '在几只 ETF 或指数之间按动量轮换', href: pageHref('strategy-new', { kind: 'rotation' }) },
             { key: 'multifactor', label: '多因子', title: '全市场多因子打分选股、定期调仓', href: pageHref('strategy-edit', { kind: 'multifactor' }) },
-          ]} />
-      </div>} />
+          ]} />} />
       <NlBox />
       <div className="strat-filters" data-ux-block="strategy-filters">
         <div className="seg" role="group" aria-label="按来源筛选">

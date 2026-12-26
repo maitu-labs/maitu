@@ -84,6 +84,20 @@ func (s *Server) usToday(ctx context.Context) usSessionView {
 	return usSessionToday(s.now(), func(date string) market.Day { return s.usMarketDay(ctx, date) })
 }
 
+// writeUSSessions 写入时段条和规则抽屉要的日子：今天、下一个休市或提前收盘日，今天不开市时再加下一个开市日。
+func (s *Server) writeUSSessions(ctx context.Context, out map[string]any) {
+	today := s.usToday(ctx)
+	out["today"] = today
+	if next, ok := s.us.NextSpecialDay(ctx, today.Date); ok {
+		out["nextSpecialDay"] = usSessionOn(next)
+	}
+	if !today.Open {
+		if next, ok := s.us.NextOpenDay(ctx, today.Date); ok {
+			out["nextOpenDay"] = usSessionOn(next)
+		}
+	}
+}
+
 func usRules() map[string]any {
 	m := &market.USMeta
 	return map[string]any{
@@ -118,10 +132,7 @@ func (s *Server) usStatus(w http.ResponseWriter, r *http.Request) {
 		if st.SyncError != "" {
 			out["syncError"] = st.SyncError
 		}
-		out["today"] = s.usToday(r.Context())
-		if next, ok := s.us.NextSpecialDay(r.Context(), market.USMeta.LocalDate(s.now())); ok {
-			out["nextSpecialDay"] = usSessionOn(next) // 一直开着的美股页靠这个接口更新时段说明（不调用插件）
-		}
+		s.writeUSSessions(r.Context(), out) // 一直开着的美股页靠这个接口更新时段说明（不调用插件）
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -188,11 +199,8 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		"code":   code,
 		"market": m.ID,
 		"rules":  usRules(),
-		"today":  s.usToday(ctx),
 	}
-	if next, ok := s.us.NextSpecialDay(ctx, m.LocalDate(s.now())); ok {
-		out["nextSpecialDay"] = usSessionOn(next) // 下一个休市日或提前收盘日：时段条与规则抽屉提前写出来
-	}
+	s.writeUSSessions(ctx, out)
 	st := s.us.Status(ctx)
 	if !st.Installed {
 		out["state"], out["available"] = usStatePluginMissing, false

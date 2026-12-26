@@ -47,7 +47,7 @@
 2. **提交信息格式（Conventional Commits）**：`<type>(<scope>): <concise summary>`（常用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`ci`）。
 3. **门禁分两层**：
    - **本地门禁（提交前必跑，只做编译检查）**：`gofmt -l ./cmd ./internal` 输出为空、`go build ./...`、`go vet ./...`；改动前端时再跑 `pnpm --dir web typecheck`。本地不跑 `go test`、`pnpm test`、`pnpm lint`，但新增或修改功能时必须同时新增或更新对应测试。
-   - **完整门禁（CI）**：由 `.github/workflows/ci.yml` 在 PR 上执行，包括 `CGO_ENABLED=0` 与 `CGO_ENABLED=1` 两种引擎下的 `go test -count=1 ./...`（CGO=1 加 `-race`）、前端 `pnpm --dir web test` / `lint` / `build`（0 error / 0 warning；保持 ECharts 单分块，禁止拆散内部 chunk）、gitleaks 密钥扫描（全历史 + 工作树，测试夹具的例外写在 `.gitleaks.toml`，按“规则 + 文件 + 值”精确放行）以及镜像冒烟。**合并前必须全绿。**
+   - **完整门禁（CI）**：由 `.github/workflows/ci.yml` 在 PR 上执行，包括 `CGO_ENABLED=0` 与 `CGO_ENABLED=1` 两种引擎下的 `go test -count=1 ./...`（CGO=1 加 `-race`）、前端 `pnpm --dir web test` / `lint` / `build`（0 error / 0 warning；ECharts 必须整个留在一个分块里，禁止拆散；其余分块规则在 `web/src/chunkGroups.ts`，任一页首屏脚本超过 20 个会构建失败）、gitleaks 密钥扫描（全历史 + 工作树，测试夹具的例外写在 `.gitleaks.toml`，按“规则 + 文件 + 值”精确放行）以及镜像冒烟。**合并前必须全绿。**
 4. **远端操作纪律**：
    - Agent 可以 `git push` 自己的功能分支并开 PR；禁止 push `main`，禁止 force push 或改写已有历史，禁止合并 PR，合并由负责人决定；
    - 用户能感受到的变化写进 `CHANGELOG.md` 的“未发布”一段；新增、删除或改名配置项时同步 `config.example.yaml` 和 `docs/configuration.md`；进入发布产物的依赖有变动时重新运行 `node tools/third-party-notices/generate.mjs`；

@@ -13,8 +13,8 @@ import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProps } from '../../ui/StateViews'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
-import { currentResult, priceDigits, screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
-import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
+import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
+import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
@@ -66,8 +66,8 @@ const inputCls =
 const fmtPct = (v: number | null | undefined) =>
   v == null ? '—' : <span className={v > 0 ? 'up' : v < 0 ? 'down' : ''}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`}</span>
 
-function ValPctCell({ value, factor = false }: { value: number | null; factor?: boolean }) {
-  if (value === null) return <span className="muted">—</span>
+function ValPctCell({ value, factor = false, lacking }: { value: number | null; factor?: boolean; lacking?: string }) {
+  if (value === null) return lacking ? <span className="muted text-xs" title={lacking}>历史还在补</span> : <span className="muted">—</span>
   const color = factor ? 'var(--accent)' : value <= 25 ? 'var(--t-cold-2)' : value >= 75 ? 'var(--t-hot-2)' : 'var(--ink-2)'
   return (
     <div className="ml-auto flex w-14 flex-col items-end gap-0.5">
@@ -176,41 +176,13 @@ export default function Screener() {
     const { signal } = (inFlight.current = new AbortController())
     setBusy(true)
     setError('')
-    const params: Record<string, string> = { kind: st.kind, sort: st.sort, desc: st.desc, limit: String(st.limit) }
-    if (st.factorWeights) {
-      if (!FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
-        setError('至少一个因子权重须大于 0。')
-        setData(null)
-        setBusy(false)
-        return
-      }
-      params.factorWeights = JSON.stringify(st.factorWeights)
+    if (st.factorWeights && !FACTORS.some(({ key }) => st.factorWeights![key] > 0)) {
+      setError('至少一个因子权重须大于 0。')
+      setData(null)
+      setBusy(false)
+      return
     }
-    if (st.q.trim()) params.q = st.q.trim()
-    if (st.asOf) params.asOf = st.asOf
-    for (const key of ['roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max'] as const) {
-      if (st[key]) params[key] = st[key]
-    }
-    if (st.peMin) params.peMin = st.peMin
-    if (st.peMax) params.peMax = st.peMax
-    if (st.pbMin) params.pbMin = st.pbMin
-    if (st.pbMax) params.pbMax = st.pbMax
-    if (st.pePctMax) params.pePctMax = st.pePctMax
-    if (st.pbPctMax) params.pbPctMax = st.pbPctMax
-    if (st.mvMin) params.mvMin = st.mvMin
-    if (st.mvMax) params.mvMax = st.mvMax
-    if (st.amtMin) params.amtMin = st.amtMin
-    for (const key of ['amtMax', 'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'prefix', 'market'] as const) {
-      if (st[key].trim()) params[key] = st[key].trim()
-    }
-    if (st.aboveMa200) params.aboveMa200 = st.aboveMa200
-    if (st.watched) params.watched = '1'
-    if (st.ret20Min) params.ret20Min = st.ret20Min
-    if (st.ret20Max) params.ret20Max = st.ret20Max
-    if (st.industry) params.industry = st.industry
-    if (st.board) params.board = st.board
-    if (st.exclude) params.exclude = st.exclude
-    if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
+    const params = screenerQuery(st)
     if (refresh) params.refresh = '1'
     api
       .screener(params, signal)
@@ -411,6 +383,8 @@ export default function Screener() {
   const asOfLabel = useMemo(() => (isBacktest ? data?.asOf : sectionDay(allItems, data?.asOf)), [allItems, data?.asOf, isBacktest])
   // 收盘后当天日线还没同步齐：多数行还是上一个交易日。逐行取价：有当天日线的用入库的收盘价，没有的用今天的收盘报价。
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
+  // 选股预备期间（新装时全市场日线还没取完）：结果用的是最近一年多的日线，近 5 年分位这类列写“历史还在补”。
+  const prepNote = data?.prep ? `新装预备截面（${data.asOf}）：股票用的是每只最近一年多的日线，完整历史取完后才有近 5 年分位、股息率和综合排名` : undefined
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
@@ -452,14 +426,14 @@ export default function Screener() {
         columns.push(
           { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
           { key: 'pe', label: 'PE(TTM)', title: glossary('peTTM'), render: (r) => r.peTtm == null ? '—' : fmtNumber(r.peTtm, 1), sortValue: (r) => r.peTtm, className: 'num mono' },
-          { key: 'pePct', label: '5年PE分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pePct5Y} />, sortValue: (r) => r.pePct5Y, className: 'num' },
+          { key: 'pePct', label: '5年PE分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pePct5Y} lacking={prepNote} />, sortValue: (r) => r.pePct5Y, className: 'num' },
           { key: 'pb', label: 'PB', title: glossary('pb'), render: (r) => r.pb == null ? '—' : fmtNumber(r.pb, 2), sortValue: (r) => r.pb, className: 'num mono' },
-          { key: 'pbPct', label: '5年PB分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pbPct5Y} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
+          { key: 'pbPct', label: '5年PB分位', title: glossary('pct5y'), render: (r) => <ValPctCell value={r.pbPct5Y} lacking={prepNote} />, sortValue: (r) => r.pbPct5Y, className: 'num' },
           { key: 'industry', label: '行业', render: (r) => r.industry ? <button type="button" className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-left text-[var(--ink-2)] hover:text-[var(--accent)]" title="只看该行业" onClick={(e) => { e.stopPropagation(); applyIndustry(r.industryCode ?? '') }}>{r.industry}</button> : '—', sortValue: (r) => r.industry, sortable: false, className: 'whitespace-nowrap' },
           { key: 'industryPePct', label: '行内PE分位', render: (r) => <ValPctCell value={r.industryPePct ?? null} />, sortValue: (r) => r.industryPePct, className: 'num', title: '同一通达信主行业内 PE(TTM) 的分位，越低越便宜；行业有效样本少于 5 只时为空' },
         )
         if (showFundamentalColumns) {
-          columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
+          columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? (key === 'divYieldTtm' && prepNote ? <span className="muted text-xs" title={prepNote}>历史还在补</span> : '—') : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
         }
       }
       columns.push({ key: 'ret20', label: '近20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
@@ -482,7 +456,7 @@ export default function Screener() {
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, prepNote, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -908,7 +882,7 @@ export default function Screener() {
       )}
       <section className="panel overflow-hidden" aria-label="选股结果" data-ux-block="screener-results" data-help-key="screener-results">
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
-          <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
+          <strong>{resultTitle}{data ? screenerHitText(data.total, data.historyLacking) : ''}</strong>
           <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
@@ -950,6 +924,15 @@ export default function Screener() {
               secondary={{ label: '查看同步进度', href: '#/data' }} />
             {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           </div>
+        ) : data?.historyLacking ? (
+          // 预备期间条件、排序或综合排名用到了要完整历史的列（近 5 年分位、股息率）：不出名单，和“缺估值”分开显示。
+          <div className="grid gap-1.5 p-3">
+            <InsufficientState title={`历史还在补，${activeDef || activeCustom ? '这个方案' : '这样筛或这样排'}暂时给不出结果`}
+              missing={data.historyLacking}
+              impact="没有名单不代表没有符合条件的股票；不用完整历史的条件和排序（涨跌幅、均线、成交额、市值、市盈率等）现在就能用"
+              remedy="不用操作，完整历史取完后自动可用"
+              secondary={{ label: '查看进度', href: '#/today' }} />
+          </div>
         ) : missingGap ? (
           <div className="grid gap-1.5 p-3">
             <InsufficientState {...gapState(missingGap)} />
@@ -961,7 +944,8 @@ export default function Screener() {
             {DATA_NEED_TEXT[g.need].label}只覆盖 {g.covered.toLocaleString()} / {g.total.toLocaleString()} 只{g.need === 'fundamentals' ? '（市值前 300 与自选、持仓）' : ''}，用到{DATA_NEED_TEXT[g.need].fields}的条件只在这些股票里筛。
           </p>
         ))}
-        {((noMarketData || thinPool) && !isBacktest && allItems.length === 0) || missingGap ? null : noMarketData ? (
+        {data?.prep && !data.historyLacking && <p className="muted m-0 px-3 pt-2 text-xs" role="status">{prepNote}</p>}
+        {((noMarketData || thinPool) && !isBacktest && allItems.length === 0) || missingGap || data?.historyLacking ? null : noMarketData ? (
           <EmptyState
             title={isBacktest ? `${f.asOf} 没有本地行情截面` : '尚未同步行情'}
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}

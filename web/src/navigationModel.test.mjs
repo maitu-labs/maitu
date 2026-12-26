@@ -385,7 +385,33 @@ test('v4 P5: Polymarket without a configured data source is hidden from navigati
   assert.equal(resolveHash('#/predict/some-event-slug').page, 'predict')
 })
 
-test('v5 W2: nothing folds into "more" any more; research stays its own menu', () => {
+test('v11 P5：研究只剩两页时顶栏直接点进去、页头两个分段；开着研究笔记的实例下拉三项不变', () => {
+  const research = (modules) => topNavItems(modules).find((item) => item.key === 'research')
+  for (const modules of [defaultModules(), allOff]) {
+    assert.equal(research(modules).display, 'primary')
+    assert.equal(research(modules).href, '#/research/valuation')
+    assert.deepEqual(subnavPages('valuation', modules).map((page) => page.label), ['估值与温度计', '因子研究'])
+    assert.equal(clicksToReach('valuation', modules), 1)
+    assert.equal(clicksToReach('factors', modules), 2)
+  }
+  assert.equal(research({ ...defaultModules(), notes: true }).display, 'menu')
+  assert.deepEqual(research({ ...defaultModules(), notes: true }).items.map((page) => page.path), ['valuation', 'factors', 'notes'])
+})
+
+test('v11 P5：出厂默认的顶栏不超过 9 项、没有下拉；目标组合本来就默认关，存过的开关一律不动', () => {
+  const bar = topNavItems(defaultModules()).filter((item) => item.display !== 'icon')
+  assert.ok(bar.length <= 9)
+  assert.ok(bar.every((item) => item.display === 'primary'))
+  for (const label of ['云图', '资讯', '选股', '持仓']) assert.ok(bar.some((item) => item.label === label), label)
+  assert.equal(defaultModules().portfolio, false)
+  // 老用户升级：库里存过的开关原样生效，入口一个不少。
+  const upgraded = withModuleDefaults({ portfolio: true, notes: true, sim: true, crypto: true, predict: true })
+  assert.deepEqual(visibleSubpages('portfolio', upgraded).map((page) => page.path), ['sim', 'portfolio'])
+  assert.deepEqual(visibleSubpages('research', upgraded).map((page) => page.path), ['valuation', 'factors', 'notes'])
+  assert.deepEqual(visibleSubpages('markets', upgraded).map((page) => page.path), ['crypto', 'predict'])
+})
+
+test('v5 W2: nothing folds into "more" any more; research with notes on stays its own menu', () => {
   assert.ok(WORKSPACES.every((ws) => !('foldable' in ws)))
   assert.equal(topNavItems(allOn).find((item) => item.key === 'research').display, 'menu')
 })

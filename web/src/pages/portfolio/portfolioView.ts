@@ -1,5 +1,11 @@
 // 组合分析与母组合的展示文案（纯函数，node --test 见 portfolioView.test.mjs）。
 
+export const portfolioBenchmark = '沪深300 全收益（含分红）'
+
+export function benchmarkGapNote(date?: string): string {
+  return date ? `${portfolioBenchmark}缺少 ${date} 的中证数据，暂不显示对照和超额。` : ''
+}
+
 const pct = (x: number) => `${(x * 100).toFixed(2)}%`
 
 // 持仓贡献口径说明：买入持有为初始权重 × 区间收益；再平衡为逐日持仓 × 当日涨跌累计，并扣除交易成本后与总收益守恒。

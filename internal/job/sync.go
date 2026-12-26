@@ -99,6 +99,9 @@ type Runner struct {
 	finBlockUntil time.Time
 	finBlockWhy   string
 
+	// prep：选股预备这一轮在内存里的进度（见 screener_prep.go）；只有初始化的预备阶段读写。
+	prep *screenerPrepRun
+
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex
 	stockRoundDay   string

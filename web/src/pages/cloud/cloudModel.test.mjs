@@ -568,3 +568,36 @@ test('待核股本与缺估值分别计数，旧数据仍可用', () => {
   assert.match(sizeNote(d), /1 只股本待核/)
   assert.match(sizeNote(d), /1 只缺总市值/)
 })
+
+test('重启后第一轮扫描没完：扫完的推送一到就重取，不等 10 秒轮询', async () => {
+  const { cloudWaitsForScan, onScanDone } = await import('./cloudModel.ts')
+  const { createStreamHub } = await import('../../hooks/streamHubCore.ts')
+  assert.equal(cloudWaitsForScan({ available: false, fix: '', scanning: true }), true)
+  assert.equal(cloudWaitsForScan({ available: false, fix: 'sync.boards' }), false, '缺行业分类，扫完也画不出')
+  assert.equal(cloudWaitsForScan({ available: false, fix: '', asOf: 'x' }), false, '有快照但这个范围没有数据')
+  assert.equal(cloudWaitsForScan({ available: true, fix: '', asOf: 'x' }), false)
+  assert.equal(cloudWaitsForScan(null), false)
+
+  const sources = []
+  const timers = []
+  const hub = createStreamHub({
+    createEventSource: (url) => {
+      const listeners = {}
+      const source = { url, listeners, addEventListener: (type, fn) => { listeners[type] = fn }, close() { source.closed = true } }
+      sources.push(source)
+      return source
+    },
+    setTimeout: (fn) => { timers.push(fn); return timers.length }, clearTimeout: (id) => { timers[id - 1] = () => {} },
+  })
+  let refreshed = 0
+  const stop = onScanDone(hub, () => { refreshed += 1 })
+  for (const fn of timers.splice(0)) fn() // 订阅合并的短延时
+  assert.match(sources[0].url, /topics=home/)
+  sources[0].onopen()
+  assert.equal(refreshed, 1, '订阅生效前就扫完的那一轮不会补推，连上时取一次')
+  sources[0].listeners.home_breadth({ data: JSON.stringify({ topic: 'home', data: {} }) })
+  assert.equal(refreshed, 2)
+  stop()
+  sources[0].listeners.home_breadth({ data: JSON.stringify({ topic: 'home', data: {} }) })
+  assert.equal(refreshed, 2, '画出来之后不再跟着每轮扫描重取')
+})
