@@ -1,14 +1,18 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 )
@@ -55,7 +59,7 @@ type modelHealthCache struct {
 	at         time.Time
 	key        string
 	generation uint64
-	computing  bool
+	group      singleflight.Group
 }
 
 func (s *Server) invalidateModelHealth() {
@@ -86,33 +90,27 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, cached)
 		return
 	}
-	if s.modelHealthCache.computing {
-		cached, hasCache := s.modelHealthCache.value, !s.modelHealthCache.at.IsZero()
-		s.modelHealthCache.mu.Unlock()
-		if hasCache {
-			writeJSON(w, http.StatusOK, cached)
-		} else {
-			writeErr(w, http.StatusServiceUnavailable, "模型体检正在计算，请稍后重试")
-		}
-		return
-	}
-	s.modelHealthCache.computing = true
 	generation := s.modelHealthCache.generation
 	s.modelHealthCache.mu.Unlock()
-	defer func() {
-		s.modelHealthCache.mu.Lock()
-		s.modelHealthCache.computing = false
-		s.modelHealthCache.mu.Unlock()
-	}()
-	history, _, err := job.Run(r.Context(), s.store, s.hub, market.CN, p)
+	// 多个窗口同时首开时共享计算。切页不会取消其他窗口的请求，参数失效后不再共用旧结果。
+	result, err, _ := s.modelHealthCache.group.Do(fmt.Sprintf("%d|%s", generation, cacheKey), func() (any, error) {
+		return s.computeModelHealth(context.WithoutCancel(r.Context()), now, p, cacheKey, generation)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取模型回测数据失败")
 		return
 	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) computeModelHealth(ctx context.Context, now time.Time, p engine.Params, cacheKey string, generation uint64) (modelHealthResponse, error) {
+	history, _, err := job.Run(ctx, s.store, s.hub, market.CN, p)
+	if err != nil {
+		return modelHealthResponse{}, err
+	}
 	days := history.Days
 	if len(days) < modelHealthMinDays {
-		writeJSON(w, http.StatusOK, insufficientModelHealth(now, fmt.Sprintf("本地只有 %d 个交易日的打分数据，模型体检至少需要 %d 个（约 1 年）", len(days), modelHealthMinDays)))
-		return
+		return insufficientModelHealth(now, fmt.Sprintf("本地只有 %d 个交易日的打分数据，模型体检至少需要 %d 个（约 1 年）", len(days), modelHealthMinDays)), nil
 	}
 	end := days[len(days)-1].Date
 	cfg := backtest.DefaultConfig()
@@ -146,7 +144,7 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		s.modelHealthCache.value, s.modelHealthCache.at, s.modelHealthCache.key = result, now, cacheKey
 	}
 	s.modelHealthCache.mu.Unlock()
-	writeJSON(w, http.StatusOK, result)
+	return result, nil
 }
 
 func cutoffDate(end string, years int) string {
