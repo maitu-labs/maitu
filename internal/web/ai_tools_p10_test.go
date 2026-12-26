@@ -105,6 +105,9 @@ func TestSimToolPreviewsWithoutSettlingOrders(t *testing.T) {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", bench, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", bench, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SaveStockBars(ctx, "x", map[string][]ds.StockBar{"600000": bars}); err != nil {
 		t.Fatal(err)
 	}

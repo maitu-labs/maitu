@@ -78,7 +78,8 @@ func (c *PerfCache) fetchCached(ctx context.Context, code string, from, to time.
 		if len(backoff) == 0 {
 			backoff = perfRetryBackoff
 		}
-		if once {
+		// 全收益按段落库，失败交给核心指标同步退避，不在请求内重试。
+		if once || code == "H00300" {
 			backoff = backoff[:1]
 		}
 		rows, err := c.fetchWithRetry(context.WithoutCancel(ctx), backoff, fetch)

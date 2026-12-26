@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { PAGE_META, resolveHash } from './navigationModel.ts'
-import { ROUTE_MODULES, buildRoutePreloadManifest, injectRoutePreload, lookupRoute, routePrefixes, routePreloadScript } from './routePreload.ts'
+import { MAX_PAGE_SCRIPTS, ROUTE_MODULES, buildRoutePreloadManifest, injectRoutePreload, lookupRoute, manifestProblems, routePrefixes, routePreloadScript } from './routePreload.ts'
 
 const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
@@ -43,8 +43,27 @@ test('the manifest lists each page chunk with its static deps but not what the e
   assert.deepEqual(files('sim'), ['/assets/Sim-f.js', '/assets/fmt-e.js'], 'Sim must not match SimFollow')
   assert.equal(manifest.p.settings, undefined, 'pages without a chunk are skipped')
   assert.equal(new Set(manifest.f).size, manifest.f.length, 'files are listed once')
-  assert.ok(!manifest.f.some((file) => file.includes('react-b') || file.includes('index-a')), 'entry deps are not preloaded again')
+  assert.ok(!files('overview').some((file) => file.includes('react-b')), 'entry deps are not listed again for each page')
+  assert.deepEqual(manifest.e.map((i) => manifest.f[i]), ['/assets/react-b.js'], '入口的依赖单列；入口自己和它的样式已经写在 HTML 里')
   assert.ok(!routePreloadScript({ f: ['</script>'], p: {}, r: {} }).includes('</script>'), 'script body cannot close the tag')
+})
+
+test('the build fails when a page is missing from the table or needs too many scripts', () => {
+  const page = { overview: 'pages/today/TodayPage' }
+  assert.deepEqual(manifestProblems({ f: ['/a.js'], p: { overview: [0] }, r: {}, e: [] }, page), [])
+  assert.match(manifestProblems({ f: [], p: {}, r: {}, e: [] }, page)[0], /overview 页没有预加载清单/)
+  const f = Array.from({ length: MAX_PAGE_SCRIPTS }, (_, i) => `/${i}.js`)
+  assert.match(manifestProblems({ f, p: { overview: f.map((_, i) => i) }, r: {}, e: [] }, page)[0], /首屏要下载 21 个脚本/)
+  assert.match(manifestProblems({ f: ['/assets/echarts-B_x1.js'], p: { overview: [0] }, r: {}, e: [] }, page)[0], /静态引用了图表库/)
+})
+
+test('chart pages preload the chart library last and at low priority', () => {
+  const bundle = {
+    'assets/StrategyHome-a.js': { type: 'chunk', fileName: 'assets/StrategyHome-a.js', isDynamicEntry: true, facadeModuleId: '/repo/web/src/pages/strategy/StrategyHome.tsx', imports: [] },
+    'assets/echarts-b.js': { type: 'chunk', name: 'echarts', fileName: 'assets/echarts-b.js', imports: [] },
+  }
+  const boot = runBoot({ hash: '#/strategy/signals', manifest: buildRoutePreloadManifest(bundle) })
+  assert.deepEqual(boot.head.map((el) => [el.href, el.fetchPriority]), [['/assets/StrategyHome-a.js', undefined], ['/assets/echarts-b.js', 'low']])
 })
 
 function runBoot({ hash = '', stored = null, manifest, search = '' } = {}) {
@@ -120,10 +139,12 @@ test('the cache-busting query is removed from the address bar after reload', () 
 })
 
 test('the preload table is injected right before the boot script (ahead of every stylesheet)', () => {
-  const built = injectRoutePreload(html.replace('</head>', '<link rel="stylesheet" href="/assets/index.css"></head>'), { f: [], p: {}, r: { '': 'overview' } })
+  const vite = '    <link rel="modulepreload" crossorigin href="/assets/react.js">\n    <link rel="stylesheet" href="/assets/index.css">\n  </head>'
+  const built = injectRoutePreload(html.replace('</head>', vite), { f: [], p: {}, r: { '': 'overview' } })
   const table = built.indexOf('<script id="mt-route-preload">')
   assert.ok(table > 0 && table < built.indexOf('<script id="mt-boot">'))
   assert.ok(table < built.indexOf('rel="stylesheet"'))
+  assert.ok(!built.includes('<link rel="modulepreload"'), '写在 HTML 里的预加载会抢在首屏数据请求前面，改由 boot 脚本插入')
   const context = { window: {} }
   vm.runInNewContext(/<script id="mt-route-preload">([\s\S]*?)<\/script>/.exec(built)[1], context)
   assert.equal(JSON.stringify(context.window.__MT_PRELOAD_TABLE__.r), JSON.stringify({ '': 'overview' })) // vm 里的对象原型不同，按 JSON 比

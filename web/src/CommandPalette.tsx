@@ -4,12 +4,12 @@ import { api, type AlertTarget, type CryptoSymbolItem, type SecurityHit, type St
 import { paletteStrategyCache } from './paletteStrategyCache'
 import { quoteHash, readRecentSecurities } from './quoteTargets'
 import { cryptoHash, readPaletteVisits, rememberPaletteVisit, type PaletteVisit } from './paletteRoutes'
-import { pageHref, resolveHash } from './navigationModel'
+import { resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, palettePageEntries,
   pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, securityTag, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
-  type PaletteStrategy, type PaletteTarget,
+  type PalettePage, type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
 import { useConfigPatch } from './hooks/useConfigPatch'
@@ -24,7 +24,6 @@ import { quoteKey, useQuoteFeed, useQuoteSnap } from './hooks/quoteStore'
 import { engineCode, hasRealtime } from './pages/watch/liveModel'
 import { secAttr } from './ui/secNameModel'
 
-export type NavItem = { path: string; label: string; group: string; keywords?: string }
 /** App 提供的快捷指令（同步、简报、主题等），归入“动作”组。 */
 export type PaletteAction = { key: string; title: string; search: string; run: () => void }
 
@@ -73,7 +72,7 @@ function pageTarget(): PaletteTarget | undefined {
  */
 export default function CommandPalette({ onClose, items, actions, seed, onAlert }: {
   onClose: () => void
-  items: NavItem[]
+  items: PalettePage[]
   actions: PaletteAction[]
   seed?: RefObject<string | null>
   onAlert: (target?: AlertTarget) => void
@@ -126,8 +125,8 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return () => { el?.close(); before?.focus({ preventScroll: true }) }
   }, [seed])
 
-  const cryptoEnabled = items.some(item => item.path === 'crypto')
-  const libraryEnabled = items.some(item => item.path === 'library')
+  const cryptoEnabled = items.some(item => item.path === 'crypto' && !item.off)
+  const libraryEnabled = items.some(item => item.path === 'library' && !item.off)
   useEffect(() => {
     const request = new AbortController()
     api.customStrategies(request.signal).then(({ indices }) => {
@@ -187,7 +186,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return () => { request.abort(); window.clearTimeout(timer) }
   }, [securityQuery, usInstalled])
 
-  const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)) }), [items])
+  const env = useMemo(() => ({ pages: new Set(items.filter((item) => !item.off).map((item) => item.path)) }), [items])
   // v5 W2：证券的市场过滤（只有 A 股时不显示）。
   const markets = useMemo(() => paletteMarkets({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
   const [market, setMarket] = useState<PaletteMarket>('all')
@@ -196,10 +195,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
 
   const commands = useMemo((): PaletteEntry[] => {
     const belongsToEnabledPage = (href: string) => env.pages.has(resolveHash(href).page)
-    const pages: PaletteEntry[] = items.flatMap((item) => {
-      const score = pageEntryScore(query, { path: item.path, label: item.label, keywords: `${item.group} ${item.keywords ?? ''}` })
-      return score === null ? [] : [{ key: `page:${item.path}`, section: '页面' as const, title: item.label, detail: item.group, effect: { type: 'href' as const, href: pageHref(item.path) }, score }]
-    })
+    const pages = palettePageEntries(query, items)
     const commandItems: PaletteEntry[] = actions.flatMap((action) => {
       const score = matchScore(query, action.title, action.search)
       return score === null ? [] : [{ key: `cmd:${action.key}`, section: '动作' as const, title: action.title, detail: '', effect: { type: 'command' as const, key: action.key }, score }]

@@ -82,7 +82,17 @@ func fillStressWindow(w *StressWindow, p pricePanel, current, equal []float64, f
 	w.DataFrom, w.DataTo = p.dates[first], p.dates[end-1]
 	w.Portfolio = stressStats(holdNAV(p.prices, current, first), end-first)
 	w.Equal = stressStats(holdNAV(p.prices, equal, first), end-first)
-	w.Benchmark = stressStats(p.bench[first:], end-first)
+	// 缺失全收益时保留组合的压力测试。窗口之后遇到缺口也不跨过去推算修复日。
+	bench := p.bench[first:]
+	for i, value := range bench {
+		if !validPrice(value) {
+			bench = bench[:i]
+			break
+		}
+	}
+	if len(bench) >= end-first {
+		w.Benchmark = stressStats(bench, end-first)
+	}
 }
 
 func holdNAV(prices [][]float64, weights []float64, first int) []float64 {

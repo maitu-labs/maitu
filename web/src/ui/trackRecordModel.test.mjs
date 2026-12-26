@@ -58,7 +58,7 @@ test('择时与选股方案的回测文案', () => {
   const timing = position({ kind: 'timing', backtest: { kind: 'timing', from: '2014-01-02', to: '2026-12-09', excess: -0.004, signals: 18, hitRate: 0.61, horizon: 20 } })
   assert.equal(backtestText(timing), '回测 2014–2026 共 18 次信号 · 20 日方向命中 61% · 比任意一天买入少 0.4 个百分点')
   const screener = position({ kind: 'screener', backtest: { kind: 'screener', from: '2023-12-01', to: '2026-12-09', excess: 0.031, strategy: { name: 'garp', label: 'GARP', cagr: 0.08, totalRet: 0.3, maxDD: -0.2 } } })
-  assert.equal(backtestText(screener), '回测 2023–2026 年化 +8.0% · 跑赢沪深300 3.1 个百分点')
+  assert.equal(backtestText(screener), '回测 2023–2026 年化 +8.0% · 跑赢沪深300 全收益（含分红） 3.1 个百分点')
 })
 
 test('liveDays：含当天、非法日期返回 null', () => {
@@ -119,10 +119,10 @@ test('选股方案战绩带“复算”链接：原样方案带进多因子回�
 test('v6 紧凑战绩徽章：回测超额 + 上线进度；样本够了写上线超额；悬停是完整战绩', () => {
   // v5 W11：进度是到期样本 n（这里记录了 5 次、一次都没到期），不是记录次数 count。
   const short = compactTrackView(position(), NOW)
-  assert.equal(short.text, '回测超额 −2.5% · 上线 0/30')
-  assert.deepEqual(short.progress, { count: 0, min: 30 })
+  assert.equal(short.text, '回测超额 −2.5%')
+  assert.equal(short.progress, null)
   assert.equal(short.tone, 'warn')
-  assert.match(short.title, /^回测 2014–2026 年化 \+3\.6% · 跑输估值基线 2\.5 个百分点\n上线 7 天 · 到期样本 0\/30/)
+  assert.match(short.title, /^回测 2014–2026 年化 \+3\.6% · 跑输估值基线 2\.5 个百分点/)
   const half = compactTrackView(position({ live: { ...position().live, count: 563, n: 12 } }), NOW)
   assert.equal(half.text, '回测超额 −2.5% · 上线 12/30', 'recorded 563, matured 12')
   assert.deepEqual(half.progress, { count: 12, min: 30 })
@@ -133,16 +133,16 @@ test('v6 紧凑战绩徽章：回测超额 + 上线进度；样本够了写上�
   for (const text of [short.text, half.text, ok.text]) {
     assert.ok(text.startsWith('回测超额 '), text)
     assert.equal((text.match(/回测/g) ?? []).length, 1, text)
-    assert.equal((text.match(/上线/g) ?? []).length, 1, text)
+    assert.equal((text.match(/上线/g) ?? []).length, text === short.text ? 0 : 1, text)
     assert.doesNotMatch(text, /年化|样本/, text)
   }
   assert.equal(ok.progress, null)
   const noBt = compactTrackView(position({ backtest: null, live: { ...position().live, count: 0 } }), NOW)
-  assert.equal(noBt.text, '上线 0/30')
+  assert.equal(noBt.text, '暂无结论')
   const html = ReactDOMServer.renderToStaticMarkup(React.createElement(TrackRecordChipView, { data: position(), now: NOW, compact: true }))
   assert.match(html, /data-ux-block="track-record"/)
   assert.match(html, /data-compact=""/)
-  assert.match(html, />回测超额 −2\.5% · 上线 0\/30</)
-  assert.match(html, /role="progressbar" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0"/)
+  assert.match(html, />回测超额 −2\.5%</)
+  assert.doesNotMatch(html, /role="progressbar"|0\/30/)
   assert.doesNotMatch(html, /复算/, 'the compact chip has no inline links')
 })

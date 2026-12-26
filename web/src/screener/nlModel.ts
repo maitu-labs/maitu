@@ -228,23 +228,23 @@ export function editChipValue(f: ScreenerFilter, key: ConditionKey, raw: string)
   return { ...f, [key]: v }
 }
 
-/** 选股条件 → 条件回测请求（后端按同一白名单解析）。排序列决定按哪个因子挑前 10 只，综合打分模式带权重。 */
+/** 选股条件 → 条件回测请求（后端按同一白名单解析）。带上排序列和方向以识别内置方案，综合打分模式带权重。 */
 export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
   const filters: Record<string, string> = { kind: f.kind }
   for (const key of NUMBER_KEYS) if (filled(f[key])) filters[key] = f[key].trim()
   for (const key of ['q', 'industry', 'board', 'exclude', 'prefix', 'market'] as const) if (filled(f[key])) filters[key] = f[key].trim()
   if (f.aboveMa200) filters.aboveMa200 = f.aboveMa200
   if (f.watched) filters.watched = '1'
-  const req: ScreenerBacktestRequest = { filters, sort: f.sort }
+  const req: ScreenerBacktestRequest = { filters, sort: f.sort, desc: f.desc }
   if (f.factorWeights) req.factorWeights = { ...f.factorWeights }
   return req
 }
 
 /** 历史日历被修订后，同一组条件也要重新计算。 */
-export function backtestKey(req: ScreenerBacktestRequest, calendarRevision: number): string {
+export function backtestKey(req: ScreenerBacktestRequest, calendarRevision: number, dataVersion = ''): string {
   const filters = Object.keys(req.filters).sort().map((k) => `${k}=${req.filters[k]}`).join('&')
   const weights = req.factorWeights ? Object.keys(req.factorWeights).sort().map((k) => `${k}:${req.factorWeights![k]}`).join(',') : ''
-  return `${calendarRevision}|${filters}|${req.sort}|${weights}`
+  return `${calendarRevision}|${dataVersion}|${filters}|${req.sort}|${req.desc}|${weights}`
 }
 
 /** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */

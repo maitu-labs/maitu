@@ -41,6 +41,9 @@ func multiFactorFixture(t *testing.T) (*Runner, []string, time.Time) {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", bench, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", bench, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	growth := map[string]float64{"600001": 0.004, "600002": 0.003, "600003": 0.002, "600004": 0.001, "600005": -0.001, "600009": 0.005}
 	bars := map[string][]ds.StockBar{}
 	ext := map[string][]ds.StockExt{}
@@ -283,5 +286,27 @@ func TestMultiFactorWaitsForFullMarketDay(t *testing.T) {
 	}
 	if g := gap(); g != "" {
 		t.Fatalf("同步做完后不再等：%s", g)
+	}
+}
+
+func TestMultiFactorRealTotalReturnOnly(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	spec := backtest.MultiFactorSpec{From: days[0], To: days[2], Weights: map[string]float64{"momentum": 100}}
+	prices := []ds.Point{{Date: days[0], Value: 100}, {Date: days[2], Value: 110}}
+	if err := r.store.ReplacePoints(ctx, ds.CNHS300TRClose, "csindex", prices, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.UpsertPoints(ctx, ds.CNHS300TRClose, ds.HS300TREstimatedSource, []ds.Point{{Date: days[1], Value: 105}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RunMultiFactorBacktest(ctx, spec); err == nil || !strings.Contains(err.Error(), days[1]) {
+		t.Fatalf("不应拿估计值或跳过缺失交易日 %v", err)
+	}
+	if _, err := r.store.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: days[1], Value: 104}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := r.RunMultiFactorBacktest(ctx, spec); err != nil || res.Bench[1] != 1.04 || res.Bench[2] != 1.1 {
+		t.Fatalf("应使用全收益 %v %v", res.Bench, err)
 	}
 }

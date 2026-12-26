@@ -15,7 +15,7 @@ import { ErrorState, LoadingState } from '../ui/StateViews'
 
 // v5 W10（D2c）：分组标题下不写说明，原说明进标题旁 ⓘ。
 const KIND_GROUPS: { kind: ModuleDef['kind']; title: string; info: string }[] = [
-  { kind: 'sidebar', title: '页面', info: '关掉后顶部导航与研究菜单里不再出现，后台对应的任务也停下；数据保留，随时可以再打开。' },
+  { kind: 'sidebar', title: '页面', info: '关掉后导航里不再出现，后台对应的任务也停下；数据保留，随时可以再打开。' },
   { kind: 'card', title: '首页卡片', info: '只影响“今日”页上是否显示这张卡片。' },
 ]
 

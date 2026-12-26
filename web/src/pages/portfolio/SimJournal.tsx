@@ -1,7 +1,8 @@
 import { fmtNumber, signedPct } from '../../fmt'
 import { useEffect, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from '../../api'
-import EChart, { cssVar } from '../../EChart'
+import EChart from '../../EChart'
+import { cssVar } from '../../cssVar'
 import { useTheme } from '../../theme'
 import { ErrorState } from '../../ui/StateViews'
 

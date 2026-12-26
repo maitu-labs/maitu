@@ -1,9 +1,11 @@
 // v4 P1：压平首屏分块层级。原来冷加载要串行四层：index.html → 入口分块 → 入口执行、登录确认后才请求页面分块 → 接口。
 // 构建时为每个一级页算出它的页面分块与静态依赖（去掉入口已带的），写成一张小表注入 index.html；
 // index.html 的 boot 脚本按当前 hash 立即插入 <link rel="modulepreload">，页面分块与入口分块同一层并行下载。
-// 只加预加载提示，不改分块切分（ECharts 仍是单分块，见 viteConfig.test.mjs）。
+// 分块怎么切见 chunkGroups.ts。Vite 自己写进 index.html 的入口依赖预加载也挪进这张表：写在 HTML 里的会被浏览器
+// 提前扫到，抢在 boot 脚本发的首屏数据请求前面。
 // 本文件同时被 vite.config.ts（构建期）与 node --test（routePreload.test.mjs）加载：不依赖 DOM，只用可擦除的类型语法。
 
+import { STATIC_REQUESTS } from './earlyRequests.ts'
 import { LEGACY_ROUTES, MERGED_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, resolveHash } from './navigationModel.ts'
 
 /**
@@ -33,8 +35,21 @@ export const ROUTE_MODULES: Record<string, string> = {
   settings: 'settings/Settings',
 }
 
-/** 注入页面的预加载表：f 为去重后的文件列表（站点绝对路径），p 为页面 → 文件下标，r 为 hash 前缀 → 页面。 */
-export type RoutePreloadManifest = { f: string[]; p: Record<string, number[]>; r: Record<string, string> }
+/** 首屏就有图表的页面：图表库（EChart.tsx 按需加载）用低优先级预加载，页面代码不等它。 */
+export const CHART_PAGES = ['signals', 'valuation', 'portfolio']
+
+/**
+ * 注入页面的预加载表：f 为去重后的文件列表（站点绝对路径），p 为页面 → 文件下标，r 为 hash 前缀 → 页面，
+ * e 为入口依赖的文件下标，l 为页面 → 最后才下载的文件下标，a 为页面 → 首个数据请求（earlyRequests.ts）。
+ */
+export type RoutePreloadManifest = {
+  f: string[]
+  p: Record<string, number[]>
+  r: Record<string, string>
+  e?: number[]
+  l?: Record<string, number[]>
+  a?: Record<string, string[]>
+}
 
 /**
  * hash 前缀（不含 #/，最多两段）→ 页面键。每个前缀都用 navigationModel.resolveHash 解析，
@@ -68,6 +83,7 @@ export function lookupRoute(routes: Record<string, string>, hash: string): strin
 export type BundleChunk = {
   type: 'chunk' | 'asset'
   fileName: string
+  name?: string
   isEntry?: boolean
   isDynamicEntry?: boolean
   facadeModuleId?: string | null
@@ -93,27 +109,31 @@ export function buildRoutePreloadManifest(bundle: Record<string, BundleChunk>, m
   for (const chunk of chunks) if (chunk.isEntry) staticClosure(bundle, chunk.fileName, entryFiles)
   const files: string[] = []
   const index = new Map<string, number>()
+  const add = (file: string) => {
+    let at = index.get(file)
+    if (at === undefined) {
+      at = files.length
+      index.set(file, at)
+      files.push(base + file)
+    }
+    return at
+  }
+  const chunkOf = (module: string) => chunks.find((c) => c.isDynamicEntry && c.facadeModuleId && normalizeId(c.facadeModuleId).includes(`/src/${module}.`))
   const pages: Record<string, number[]> = {}
   for (const [page, module] of Object.entries(modules)) {
-    const suffix = `/src/${module}.`
-    const chunk = chunks.find((c) => c.isDynamicEntry && c.facadeModuleId && normalizeId(c.facadeModuleId).includes(suffix))
+    const chunk = chunkOf(module)
     if (!chunk) continue
     const deps = new Set<string>()
     staticClosure(bundle, chunk.fileName, deps)
-    const list: number[] = []
-    for (const file of deps) {
-      if (entryFiles.has(file)) continue
-      let at = index.get(file)
-      if (at === undefined) {
-        at = files.length
-        index.set(file, at)
-        files.push(base + file)
-      }
-      list.push(at)
-    }
+    const list = [...deps].filter((file) => !entryFiles.has(file)).map(add)
     if (list.length) pages[page] = list
   }
-  return { f: files, p: pages, r: routePrefixes() }
+  const manifest: RoutePreloadManifest = { f: files, p: pages, r: routePrefixes(), a: STATIC_REQUESTS }
+  // 入口自己和入口的样式已经写在 HTML 里，只补它的依赖脚本。
+  manifest.e = [...entryFiles].filter((file) => file.endsWith('.js') && !bundle[file]?.isEntry).map(add)
+  const charts = chunks.find((c) => c.name === 'echarts')
+  if (charts) manifest.l = Object.fromEntries(CHART_PAGES.filter((page) => pages[page] && !pages[page].includes(index.get(charts.fileName) ?? -1)).map((page) => [page, [add(charts.fileName)]]))
+  return manifest
 }
 
 /** 注入 index.html 的脚本正文：把表挂到 window.__MT_PRELOAD_TABLE__，紧随其后的 boot 脚本（mt-boot）据此插入预加载。 */
@@ -130,7 +150,23 @@ const BOOT_MARKER = '<script id="mt-boot">'
  */
 export function injectRoutePreload(html: string, manifest: RoutePreloadManifest): string {
   const tag = `<script id="mt-route-preload">${routePreloadScript(manifest)}</script>\n    `
-  return html.includes(BOOT_MARKER) ? html.replace(BOOT_MARKER, () => tag + BOOT_MARKER) : html
+  if (!html.includes(BOOT_MARKER)) return html
+  return html.replace(/^[ \t]*<link rel="modulepreload"[^>]*>\r?\n?/gm, '').replace(BOOT_MARKER, () => tag + BOOT_MARKER)
+}
+
+/** 首屏脚本数上限。超过说明分块规则没覆盖到新代码（chunkGroups.ts），HTTP/1.1 下会明显变慢。 */
+export const MAX_PAGE_SCRIPTS = 20
+
+/** 构建时检查：每一页都要能在表里找到，脚本数不能超。返回问题列表。 */
+export function manifestProblems(manifest: RoutePreloadManifest, modules: Record<string, string> = ROUTE_MODULES): string[] {
+  const problems: string[] = []
+  const scripts = (list: number[] = []) => list.filter((i) => manifest.f[i].endsWith('.js')).length
+  for (const page of Object.keys(modules)) {
+    if (!manifest.p[page]) problems.push(`${page} 页没有预加载清单：分块规则把页面入口并进了别的块`)
+    else if (manifest.p[page].some((i) => /\/echarts-[^/]*\.js$/.test(manifest.f[i]))) problems.push(`${page} 页首屏静态引用了图表库（约 220 kB）：画图用 EChart 组件，不要直接 import './echarts' 的值`)
+    else if (1 + scripts(manifest.e) + scripts(manifest.p[page]) > MAX_PAGE_SCRIPTS) problems.push(`${page} 页首屏要下载 ${1 + scripts(manifest.e) + scripts(manifest.p[page])} 个脚本，上限 ${MAX_PAGE_SCRIPTS} 个`)
+  }
+  return problems
 }
 
 /** Vite 插件：只在构建时生效（开发服务器按需编译，没有固定分块）。 */
@@ -142,7 +178,10 @@ export function routePreloadPlugin() {
       order: 'post' as const,
       handler(html: string, ctx: { bundle?: Record<string, unknown> }) {
         if (!ctx.bundle) return html
-        return injectRoutePreload(html, buildRoutePreloadManifest(ctx.bundle as Record<string, BundleChunk>))
+        const manifest = buildRoutePreloadManifest(ctx.bundle as Record<string, BundleChunk>)
+        const problems = manifestProblems(manifest)
+        if (problems.length) throw new Error(problems.join('\n'))
+        return injectRoutePreload(html, manifest)
       },
     },
   }

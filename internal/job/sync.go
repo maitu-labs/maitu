@@ -67,6 +67,8 @@ type Runner struct {
 	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
+	tr                  totalReturnSync
+	mfResults           mfResultCache // 多因子回测结果（multifactor_cache.go）
 
 	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
 	// 零值 Runner（测试）为 nil，退化为不跟踪。
@@ -96,6 +98,9 @@ type Runner struct {
 	finBlockMu    sync.Mutex
 	finBlockUntil time.Time
 	finBlockWhy   string
+
+	// prep：选股预备这一轮在内存里的进度（见 screener_prep.go）；只有初始化的预备阶段读写。
+	prep *screenerPrepRun
 
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex
@@ -169,6 +174,8 @@ func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart ti
 		store: st, mkt: mkt, now: time.Now, life: NewLifecycle(),
 		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
 	}
+	r.tr.wake = make(chan struct{}, 1)
+	r.tr.changed = make(chan struct{}, 1)
 	r.ConfigureRuntime(hub, backfillStart, nil, nil, 1, false, nil)
 	r.globalIndexFallback = r.fetchGlobalStrategyIndex
 	return r
@@ -442,6 +449,12 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 	}
 	fetch := func(m ds.Metric) error {
 		r.update(func(s *Status) { s.Current = m.Name })
+		if m.ID == ds.CNHS300TRClose && r.hasTotalReturnSource(ctx) {
+			// 历史补齐不能抢占极速打分预算。调度开启时交给同一个后台任务。
+			err := r.syncCoreTotalReturn(ctx, mode)
+			r.update(func(s *Status) { s.Done++ })
+			return err
+		}
 		from, err := hs300From, hs300FromErr
 		if from.IsZero() || (m.ID != ds.CNHS300Close && m.ID != ds.CNHS300PE) {
 			from, err = r.metricFrom(ctx, m.ID, full)

@@ -1,8 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
+import { benchmarkMessage, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
 import { SCREENER_INIT } from './screenerFilters.ts'
 import { requestTimeoutMs, LONG_TIMEOUT_MS, QUEUED_TIMEOUT_MS } from './api/timeouts.ts'
+
+test('全收益缺口只让与它重叠的回测等待，补齐后解除', () => {
+  const p = { message: '对照数据正在补，约 2 分钟', from: '2005-01-04', to: '2023-12-25' }
+  assert.equal(benchmarkMessage(p, { from: '2023-12-26', to: '' }), '')
+  assert.equal(benchmarkMessage(p, { from: '2023-12-25', to: '' }), p.message)
+  assert.equal(benchmarkMessage({}, { from: '2023-12-25', to: '' }), '')
+})
 
 test('多因子回测按北京日历减三年，闰日回退到二月末', () => {
   assert.equal(defaultMultiFactorSpec(new Date('2026-12-23T17:00:00Z')).from, '2023-12-24')

@@ -1,4 +1,5 @@
 import { signedPct } from './fmt'
+import { benchmarkGapNote, portfolioBenchmark } from './pages/portfolio/portfolioView'
 import type { BtResult, ComboMetrics, ComboResult, CustomMetrics, MultiFactorResult, PortfolioAnalysis, ResearchBrief, YearlyStat } from './api'
 import type { ReportSection, ResearchDocument } from './ResearchReport'
 
@@ -66,18 +67,19 @@ export function portfolioReport(analysis: PortfolioAnalysis, trialName?: string)
   const rebalance = { none: '买入持有', monthly: '按月', quarterly: '按季', yearly: '按年', threshold: '阈值再平衡' }[result.rebalance ?? 'none'] ?? '买入持有'
   const sections: ReportSection[] = [{ title: '组合与基准', table: {
     columns: ['对象', '累计收益', '年化收益', '年化波动', '最大回撤', '夏普'],
-    rows: [{ label: '组合', data: result.stats }, { label: '沪深300', data: result.bench }].map(({ label, data }) => [label, signedPct(data.totalRet), signedPct(data.cagr), signedPct(data.vol), signedPct(data.maxDD), fmt(data.sharpe)]),
+    rows: [{ label: '组合', data: result.stats }, { label: portfolioBenchmark, data: result.bench }].map(({ label, data }) => [label, signedPct(data?.totalRet), signedPct(data?.cagr), signedPct(data?.vol), signedPct(data?.maxDD), fmt(data?.sharpe)]),
   } }, { title: '持仓与贡献', table: {
     columns: ['标的', '目标权重', '期末权重', '收益贡献', '本地行情区间'],
     rows: result.assets.map(asset => [asset.label, signedPct(asset.weight), signedPct(asset.endWeight), signedPct(asset.contribution), range(asset.first, asset.last)]),
   } }]
   if (result.years?.length) sections.push({ title: '分年度收益', table: {
-    columns: ['年度', '组合', '沪深300', '超额'], rows: result.years.map(y => [y.year, signedPct(y.ret), signedPct(y.bench), signedPct(y.excess)]),
+    columns: ['年度', '组合', portfolioBenchmark, '超额'], rows: result.years.map(y => [y.year, signedPct(y.ret), signedPct(y.bench), signedPct(y.excess)]),
   } })
   if (result.dca) sections.push({ title: '定投分析', table: {
-    columns: ['月投入（元）', '期数', '累计本金（元）', '期末价值（元）', '定投收益', '基准收益'],
+    columns: ['月投入（元）', '期数', '累计本金（元）', '期末价值（元）', '定投收益', portfolioBenchmark],
     rows: [[fmt(result.dca.monthly), String(result.dca.months), fmt(result.dca.invested), fmt(result.dca.finalValue), signedPct(result.dca.totalRet), signedPct(result.dca.benchRet)]],
   } })
+  if (result.benchGap) sections.push({ title: '对照数据', bullets: [benchmarkGapNote(result.benchGap)] })
   if (result.missing?.length || result.note) sections.push({ title: '数据说明', bullets: [...(result.missing?.length ? [`缺少行情 ${result.missing.join('、')}`] : []), ...(result.note ? [result.note] : [])] })
   return {
     title: '组合分析报告', filename: `组合分析-${result.to}`,
@@ -96,8 +98,8 @@ export function multiFactorReport(result: MultiFactorResult): ResearchDocument {
     meta: [`回测区间 ${range(spec.from, spec.to)} · ${spec.rebalance} 调仓 ${result.rebalances.length} 次 · Top${spec.topN} ${spec.weighting === 'inv_vol' ? '逆波动加权' : '等权'}`,
       `因子权重 ${weights || '—'} · 剔除 ST ${spec.excludeST ? '是' : '否'} · 行业上限 ${spec.maxPerIndustry || '不限'} · 成本 ${spec.costBps}bp + 印花税 ${spec.stampDutyBps}bp`],
     sections: [{ title: '组合表现', table: {
-      columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '基准年化', '超额年化'],
+      columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '沪深300 全收益（含分红）年化', '超额年化'],
       rows: [[signedPct(s.totalRet), signedPct(s.cagr), signedPct(s.vol), signedPct(s.maxDD), fmt(s.sharpe), fmt(s.infoRatio), fmt(s.annualTurnover), signedPct(s.totalCost), signedPct(s.benchCAGR), signedPct(s.excessCAGR)]],
-    } }, ...yearlySection(result.yearly, '沪深300')],
+    } }, ...yearlySection(result.yearly, '沪深300 全收益（含分红）')],
   }
 }
