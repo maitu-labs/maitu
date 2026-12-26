@@ -59,8 +59,9 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 		_, e := s.db.ExecContext(cleanup, "DELETE FROM meta WHERE key=?", key)
 		if e != nil {
 			s.versionLost.Store(true)
+			return errors.Join(cause, e)
 		}
-		return errors.Join(cause, e)
+		return cause // 补日线用 sql.ErrNoRows 表示没有新增。
 	}
 	if err := fn(tx); err != nil {
 		return abort(err)
