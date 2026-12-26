@@ -185,3 +185,49 @@ func TestStockSourceOnlyPreservesVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiplierCheckOnlyRegistersCorrections(t *testing.T) {
+	ctx, s := t.Context(), openTemp(t)
+	const code = "600000"
+	bars := []ds.StockBar{{Date: "2024-01-02", Close: 8, Mult: 1}, {Date: "2024-01-03", Close: 4, Mult: 1}}
+	if err := s.SaveStockBars(ctx, "tencent", map[string][]ds.StockBar{code: bars}); err != nil {
+		t.Fatal(err)
+	}
+	todo, _, err := s.PendingMultipliers(ctx)
+	if err != nil || len(todo) != 1 {
+		t.Fatalf("待核对：%v %v", todo, err)
+	}
+	before := must(s.ScreenerBacktestVersion(ctx))(t)
+	// 登记一旦写入，选股就拿不到版本。让登记失败，区分从未登记和先登记再清掉。
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_registration BEFORE INSERT ON meta
+ WHEN new.key GLOB 'screener.pending.*' BEGIN SELECT RAISE(ABORT,'registration'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := s.ApplyMultipliers(ctx, todo[0], bars); err != nil || n != 0 {
+		t.Fatalf("无更正时不应登记：%d %v", n, err)
+	}
+	if todo, _, err := s.PendingMultipliers(ctx); err != nil || len(todo) != 0 {
+		t.Fatalf("核对后仍有待办：%v %v", todo, err)
+	}
+	if got := must(s.ScreenerBacktestVersion(ctx))(t); got != before {
+		t.Fatal("无更正时不应改变版本")
+	}
+
+	// 真正的更正必须先登记再提交。登记失败时，行情和待办一起回滚，重试仍可修正。
+	if _, err := s.duck.Exec("INSERT INTO market_meta(key,value) VALUES (?,?)", multPending+code, todo[0].stamp); err != nil {
+		t.Fatal(err)
+	}
+	bars[1].Mult = 2
+	if _, _, err := s.ApplyMultipliers(ctx, todo[0], bars); err == nil {
+		t.Fatal("登记失败，不能提交更正")
+	}
+	if _, err := s.db.Exec("DROP TRIGGER reject_registration"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := s.ApplyMultipliers(ctx, todo[0], bars); err != nil || n != 1 {
+		t.Fatalf("更正重试：%d %v", n, err)
+	}
+	if got := must(s.ScreenerBacktestVersion(ctx))(t); got == before {
+		t.Fatal("更正后必须推进版本")
+	}
+}

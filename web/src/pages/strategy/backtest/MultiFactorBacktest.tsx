@@ -21,6 +21,7 @@ import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
 import { multiFactorReport } from '../../../researchReports'
 import { ErrorState } from '../../../ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
+import { fitNavLegend, navGrid } from './navLegend'
 import { ResultTabs } from '../../../ui/ResultTabs'
 import { DateField } from '../../../ui/TimeDateField'
 import type { WorkbenchEdit } from '../edit/editModel'
@@ -127,7 +128,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       animation: false,
       tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => Number(v).toFixed(4) },
       legend: { top: 0, textStyle: { color: chart.ink2 } },
-      grid: [{ left: 52, right: 18, top: 30, height: '58%' }, { left: 52, right: 18, top: '76%', bottom: 24 }],
+      grid: [{ left: 52, right: 18, ...navGrid(0, 380) }, { left: 52, right: 18, top: '76%', bottom: 24 }],
       xAxis: [
         { type: 'category', data: result.dates, boundaryGap: false, axisLabel: { show: false }, axisLine: { lineStyle: { color: chart.line } } },
         { type: 'category', data: result.dates, boundaryGap: false, gridIndex: 1, axisLabel: { color: chart.ink3 }, axisLine: { lineStyle: { color: chart.line } } },
@@ -277,7 +278,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
                 <div key={label} className="rounded-lg border border-[var(--line)] p-2"><div className="muted text-[11px]"><TermLabel label={label} /></div><div className="mono text-sm font-semibold">{value}</div></div>
               ))}
             </div>}
-            {navOption && <EChart option={navOption} height={380} />}
+            {navOption && <EChart option={navOption} height={380} onReady={fitNavLegend} />}
             {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
           </section>
           </>}

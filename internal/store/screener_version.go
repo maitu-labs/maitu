@@ -33,7 +33,8 @@ func (s *Store) recoverScreenerWrite(ctx context.Context) error {
 	return s.publishScreenerVersion(ctx, -1, pendingScreenerWrite)
 }
 
-// 登记按可能受影响的最早日期，提交后按实际变化日期推进。负数表示不影响选股。
+// 登记按可能受影响的最早日期，提交后按实际变化日期推进。初值为负表示先不登记，
+// 若 fn 在事务内发现更正，仍要在行情对读者可见之前登记，才能在进程中断后恢复版本。
 func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.Tx) error, after func() error, changes ...outcomeChanges) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
@@ -44,7 +45,8 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 	defer tx.Rollback()
 	first := *day
 	key := pendingScreenerWrite + s.pendingPrefix + rand.Text()
-	if first >= 0 {
+	registered := first >= 0
+	if registered {
 		if err := s.SetSetting(ctx, key, strconv.Itoa(first)); err != nil {
 			return err
 		}
@@ -52,7 +54,7 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 	// 回滚后只清本批登记。请求可能已取消，不能用原上下文清理。
 	abort := func(cause error) error {
 		_ = tx.Rollback()
-		if first < 0 {
+		if !registered {
 			return cause
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -81,11 +83,12 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 		if err := s.SetSetting(ctx, key, value); err != nil {
 			return abort(err)
 		}
+		registered = true
 	}
 	if err := ctx.Err(); err != nil {
 		return abort(err)
 	}
-	if first < 0 {
+	if !registered {
 		return tx.Commit()
 	}
 	if err := tx.Commit(); err != nil {
