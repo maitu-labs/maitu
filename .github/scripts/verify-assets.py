@@ -13,7 +13,7 @@ def verify(folder, version):
     for name in sorted(names):
         with (folder / name).open("rb") as f:
             expected.append(file_digest(f, "sha256").hexdigest() + "  " + name)
-    if sorted((folder / "SHA256SUMS.txt").read_text().splitlines()) != expected:
+    if sorted((folder / "SHA256SUMS.txt").read_text().splitlines()) != sorted(expected):
         raise ValueError("附件与校验清单不一致")
 
 
