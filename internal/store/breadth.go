@@ -290,7 +290,19 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 		for i, r := range b.flat {
 			rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
 		}
-		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict, 5, rows, 600); err != nil {
+		onConflict := conflict
+		if b.source == "tencent" {
+			if err := queueTencent(ctx, dtx, b.last); err != nil {
+				dtx.Rollback()
+				s.duckWriteMu.Unlock()
+				return err
+			}
+			// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
+			if conflict == stockBarUpsert {
+				onConflict += ` WHERE NOT (excluded.mult=1 AND stock_bar.mult<>1 AND stock_bar.close=excluded.close)`
+			}
+		}
+		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, onConflict, 5, rows, 600); err != nil {
 			dtx.Rollback()
 			s.duckWriteMu.Unlock()
 			return err

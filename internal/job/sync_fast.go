@@ -178,7 +178,7 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 	var newCodes []string
 	for _, code := range slices.Sorted(maps.Keys(targets)) {
 		kind := targets[code]
-		if len(cfg.chain(kind)) == 0 || (kind == ds.KindFund && cfg.skipFunds) {
+		if !cfg.canFetchBars(code, kind) || (kind == ds.KindFund && cfg.skipFunds) {
 			continue
 		}
 		info, exists := byCode[code]
@@ -215,7 +215,8 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 
 // watchlistNeedsHistory 表示自选、持仓或核心 ETF 中是否有本地还没有任何日线的标的（需要拉完整历史）。
 func (r *Runner) watchlistNeedsHistory(ctx context.Context) bool {
-	if !r.runtime(ctx).hasStocks() {
+	cfg := r.runtime(ctx)
+	if !cfg.hasStocks() {
 		return false
 	}
 	targets, err := r.priorityStockTargets(ctx)
@@ -230,8 +231,8 @@ func (r *Runner) watchlistNeedsHistory(ctx context.Context) bool {
 	for _, item := range local {
 		have[item.Code] = item.LastDate != "" || item.Delisted
 	}
-	for code := range targets {
-		if !have[code] {
+	for code, kind := range targets {
+		if !have[code] && cfg.canFetchBars(code, kind) {
 			return true
 		}
 	}

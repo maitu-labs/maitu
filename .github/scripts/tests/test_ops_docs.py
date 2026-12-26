@@ -149,10 +149,13 @@ class OpsDocs(unittest.TestCase):
         script = self.commands(DEPLOY, "mt.db.before-v1", "docker compose stop", "mv -T data data-old", "install")
 
         def restored(root, calls):
+            self.assertEqual(calls[-2:], ["docker compose run --rm --no-deps mt rebuild-market -yes", "docker compose up -d"])
             self.assertEqual([f.name for f in (root / "data").iterdir()], ["mt.db"])
             self.assertEqual((root / "data" / "mt.db").read_text(), "before")
 
-        self.replay(script, 0, restored, prepare)
+        calls = self.replay(script, 0, restored, prepare)
+        failed = self.replay(script, len(calls) - 1, self.original_kept, prepare)
+        self.assertNotIn("docker compose up -d", failed)
         self.each_step_fails(script, self.original_kept, prepare)
 
     def test_engine_and_downgrade_notes(self):

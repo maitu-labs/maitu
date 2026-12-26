@@ -22,3 +22,10 @@ test('a new snapshot time refreshes the canvas crosshair label together with the
   const src = readFileSync(new URL('./TimeShareChart.tsx', import.meta.url), 'utf8')
   assert.match(src, /setLegend\(legendRef\.current\(hoverRef\.current\)\)\s+priceRef\.current\?\.applyOptions\(\{\}\)\s+\}, \[slotLabel\]\)/)
 })
+
+// 图表库默认每个槽至少 0.5 像素，五日 1200 个槽（加密单日 1440 个）在手机上放不下，会被截成最近两天。
+test('五日和加密单日在手机宽度也放得下全部分钟槽', () => {
+  const src = readFileSync(new URL('./TimeShareChart.tsx', import.meta.url), 'utf8')
+  const spacing = Number(src.match(/minBarSpacing: ([\d.]+)/)?.[1] ?? 0.5)
+  assert.ok(spacing * 1440 <= 200, `每槽至少 ${spacing} 像素，1440 个槽要 ${spacing * 1440} 像素`)
+})

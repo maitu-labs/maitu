@@ -474,9 +474,24 @@ export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix
   if (!data) return null
   if (data.phase === 'trading') return 60_000
   if (!data.available && data.fix && data.boards?.enabled) return data.boards.running ? 10_000 : 30_000
-  if (!data.available && !data.fix && !data.asOf) return 10_000
+  if (cloudWaitsForScan(data)) return 10_000
   if (data.available && data.capsFilling) return 60_000
   return data.available ? resumeDelay(now) : null
+}
+
+/** 还没有任何快照（服务刚启动，第一轮全市场扫描没完），扫完就能画。缺行业分类（fix）不算：扫完也画不出。 */
+export function cloudWaitsForScan(data: Pick<MarketCloud, 'available' | 'fix' | 'asOf'> | null | undefined): boolean {
+  return !!data && !data.available && !data.fix && !data.asOf
+}
+
+type ScanHub = { subscribe(sub: { topics: string; handlers: Record<string, () => void>; onReconnect: () => void }): () => void }
+
+/**
+ * 每扫完一轮全市场，服务端向 home 主题推一次 home_breadth。没有订阅者时它不推、也不补发，
+ * 所以订阅刚生效时也取一次：扫描可能正好在上一次请求和订阅之间完成。
+ */
+export function onScanDone(hub: ScanHub, refresh: () => void): () => void {
+  return hub.subscribe({ topics: 'home', handlers: { home_breadth: refresh }, onReconnect: refresh })
 }
 
 const RESUME_MAX_MS = 600_000

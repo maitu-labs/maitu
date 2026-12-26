@@ -2,6 +2,7 @@ package news
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -105,5 +106,44 @@ func TestBuiltinSourcesCoverElevenHosts(t *testing.T) {
 	// P10-A2：新增财联社（www.cls.cn）与巨潮（www.cninfo.com.cn）
 	if len(hosts) != 11 {
 		t.Fatalf("builtin news hosts = %d (%v), want 11 distinct source-health rows", len(hosts), hosts)
+	}
+}
+
+func TestTHSPublicFeedHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != ds.UserAgent || r.Referer() != "https://news.10jqka.com.cn/" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":200,"data":{"list":[{"id":"12","title":"快讯","ctime":"1798245518"}]}}`))
+	}))
+	defer srv.Close()
+	for _, source := range NewBuiltin(srv.Client()) {
+		if source.Name() == "ths_724" {
+			source.(*Source).endpoint = srv.URL
+			items, _, err := source.Fetch(t.Context(), "")
+			if err != nil || len(items) != 1 || items[0].TS != 1798245518000 {
+				t.Fatalf("items=%+v err=%v", items, err)
+			}
+			return
+		}
+	}
+	t.Fatal("missing ths_724")
+}
+
+func TestNewsRetryAfterHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "86400")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	cls := newCLS(srv.Client())
+	cls.endpoint = srv.URL
+	for _, src := range []ds.NewsSource{cls, &Source{name: "coindesk_rss", endpoint: srv.URL, client: srv.Client()}} {
+		_, _, err := src.Fetch(t.Context(), "")
+		var he *ds.HTTPError
+		if !errors.As(err, &he) || he.Status != 429 || he.RetryAfter != "86400" {
+			t.Fatalf("%s lost Retry-After: %v", src.Name(), err)
+		}
 	}
 }

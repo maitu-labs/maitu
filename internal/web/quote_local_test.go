@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -17,9 +18,12 @@ import (
 	"market-thermometer/internal/store/storetest"
 )
 
-type quoteLocalSource struct{ calls int }
+type quoteLocalSource struct {
+	calls int
+	name  string
+}
 
-func (*quoteLocalSource) Name() string { return "quote-test" }
+func (s *quoteLocalSource) Name() string { return cmp.Or(s.name, "quote-test") }
 func (*quoteLocalSource) ListStocks(context.Context) ([]ds.Stock, error) {
 	return nil, ds.ErrNotSupported
 }
@@ -66,6 +70,44 @@ func TestQuoteLocalHistoryDoesNotWaitForProvider(t *testing.T) {
 	}
 	if dates, needed := read(""); len(dates) != 2 || dates[1] != "2026-12-01" || needed || source.calls != 1 {
 		t.Fatalf("online response: dates=%v needsRefresh=%t providerCalls=%d", dates, needed, source.calls)
+	}
+}
+
+// 内置数据源没有北交所日线：接口不能再说“要刷新”，也不去问数据源；装了外部个股插件时照旧去取。
+func TestBeijingShareDailyDoesNotAskBuiltinSources(t *testing.T) {
+	h, cookies, _, s := newChatServer(t, "", nil)
+	now := time.Date(2026, 12, 25, 19, 0, 0, 0, ds.Shanghai)
+	s.now = func() time.Time { return now }
+	source := &quoteLocalSource{name: "tdx"}
+	if !ds.BuiltinStock("tdx") {
+		t.Fatal("tdx 应是内置源")
+	}
+	s.runner.SetStocks([]ds.StockSource{source}, 1)
+	read := func(path string) map[string]any {
+		t.Helper()
+		w := do(h, http.MethodGet, path, "", cookies, "")
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s (%v)", path, w.Code, w.Body, err)
+		}
+		return out
+	}
+	const bse = "/api/securities/stock/920121/series"
+	if out := read(bse + "?local=1"); out["needsRefresh"] == true {
+		t.Fatalf("北交所不该再要求刷新：%v", out)
+	}
+	if out := read(bse); len(out["dates"].([]any)) != 0 || source.calls != 0 {
+		t.Fatalf("不该去问内置源（%d 次）：%v", source.calls, out)
+	}
+	if out := read("/api/securities/stock/600519/series?local=1"); out["needsRefresh"] != true {
+		t.Fatalf("沪深股票照旧：%v", out)
+	}
+	source.name = "some-plugin"
+	if out := read(bse + "?local=1"); out["needsRefresh"] != true {
+		t.Fatalf("外部插件可能有北交所日线，要照旧去取：%v", out)
+	}
+	if read(bse); source.calls != 1 {
+		t.Fatalf("外部插件应被问一次：%d", source.calls)
 	}
 }
 

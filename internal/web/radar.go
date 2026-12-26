@@ -76,6 +76,7 @@ type radarRow struct {
 
 type radarResp struct {
 	AsOf      time.Time  `json:"asOf"`
+	Expected  string     `json:"expected,omitempty"` // 点位应到的交易日；早于它的行，页面在点位旁写日期
 	Stale     bool       `json:"stale"`
 	BondY10   *float64   `json:"bondY10"`
 	BondDate  string     `json:"bondDate,omitempty"`
@@ -185,6 +186,11 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	}
 	force := r.URL.Query().Get("refresh") == "1"
 	now := s.now()
+	expected := s.latestCNSession(r.Context(), now)
+	write := func(resp radarResp) {
+		resp.Expected = expected // 按请求时刻算：缓存的快照可能是前一天的
+		writeRadar(w, resp, etfName)
+	}
 	cache := &s.radarState
 	cache.mu.Lock()
 	previous := cache.snapshot
@@ -195,12 +201,12 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 			resp = *previous
 			resp.Stale = true
 		}
-		writeRadar(w, resp, etfName)
+		write(resp)
 		return
 	}
 	if !force && previous != nil && now.Before(cache.expires) {
 		cache.mu.Unlock()
-		writeRadar(w, *previous, etfName)
+		write(*previous)
 		return
 	}
 	refresh := cache.refresh
@@ -230,14 +236,27 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	if previous != nil && (!force || !started) {
 		resp := *previous
 		resp.Stale = true
-		writeRadar(w, resp, etfName)
+		write(resp)
 		return
 	}
 	select {
 	case <-r.Context().Done():
 	case <-refresh.done:
-		writeRadar(w, refresh.resp, etfName)
+		write(refresh.resp)
 	}
+}
+
+// latestCNSession 是 now 时已经收盘定稿的最近一个 A 股交易日；日历查不到时为空，不猜。
+func (s *Server) latestCNSession(ctx context.Context, now time.Time) string {
+	day, err := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
+	if err != nil {
+		return ""
+	}
+	last, err := s.store.PrevTradingDay(ctx, day.AddDate(0, 0, 1).Format(time.DateOnly))
+	if err != nil {
+		return ""
+	}
+	return last
 }
 
 // writeRadar 输出估值雷达，并按当前条目给出 sufficient 标志与对应 ETF。
