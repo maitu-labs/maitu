@@ -820,6 +820,44 @@ export function cloudCodeParam(query: string | null | undefined): string | null 
   return /^\d{6}$/.test(code) ? code : null
 }
 
+type CloudReturn = {
+  scope: CloudScopeKey; size: CloudSizeKey; zoom: string | null; band: number | null
+  sort: SortKey; pin: string | null; opened: string
+}
+
+/** 只在当前云图历史项记下选择。浏览器后退读过即清，不影响从顶栏新进来的云图。 */
+export function rememberCloud(history: Pick<History, 'state' | 'replaceState'>, selection: CloudReturn | null) {
+  try {
+    const state = { ...history.state }
+    if (selection) {
+      const { scope, size, zoom, band, sort, pin, opened } = selection
+      state.cloudReturn = { scope, size, zoom, band, sort, pin, opened }
+    } else {
+      if (!state.cloudReturn) return
+      delete state.cloudReturn
+    }
+    history.replaceState(state, '')
+  } catch { /* 嵌入环境禁用历史改写时仍可正常进看盘。 */ }
+}
+
+export function readCloudReturn(state: { cloudReturn?: CloudReturn } | null, query: string): CloudReturn | null {
+  const s = state?.cloudReturn
+  if (!s || cloudCodeParam(query) || !SCOPE_ORDER.includes(s.scope) || !SIZE_ORDER.includes(s.size) || !SORT_ORDER.includes(s.sort)) return null
+  if (s.zoom !== null && typeof s.zoom !== 'string') return null
+  if (s.band !== null && (!Number.isInteger(s.band) || !BAND_LABELS[s.band])) return null
+  const valid = (code: string) => typeof code === 'string' && /^\d{6}$/.test(code)
+  return valid(s.opened) && (s.pin === null || valid(s.pin)) ? s : null
+}
+
+/** full 只传全图接口的结果。首页前 12 只占位可能已画出来，仍不能据此判定股票消失。 */
+export function cloudReturnTarget(s: CloudReturn, full: MarketCloud | undefined, map: CloudData | null) {
+  if (!full?.available || full.scope !== s.scope || full.size !== s.size || !map) return null
+  const zoom = map.groups.some((g) => g.code === s.zoom) ? s.zoom : null
+  const pin = s.pin && map.stocks.has(s.pin) ? s.pin : null
+  // 行业成分榜可能包含范围外的同行，是否还在前 40 由最终渲染的榜单判断。
+  return { zoom, pin, row: pin ? s.opened : null, flash: !s.pin && map.stocks.has(s.opened) ? s.opened : null }
+}
+
 /**
  * 定位一只股票：在当前范围里找到就返回它所在的一级行业（放大到别的一级行业时要先退出放大）；
  * 找不到返回给人看的原因（不在当前范围、缺行业分类时它在“其他”里也算找到）。
