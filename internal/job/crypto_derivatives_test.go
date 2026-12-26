@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -171,6 +172,20 @@ func TestLoadCryptoDerivatives(t *testing.T) {
 	}
 	if len(d.Signals) != 1 || d.Signals[0].Kind != "overheat" || d.Signals[0].Status != "triggered" {
 		t.Fatalf("应触发过热 signals=%+v", d.Signals)
+	}
+	// 日视图仍需 24 小时前的相邻点。显示曲线不扩窗，当前判断和告警不随天数变。
+	for _, days := range []int{1, 7, 30} {
+		got, err := LoadCryptoDerivatives(ctx, st, "okx", "BTCUSDT", "1H", days, now.Add(time.Minute))
+		if err != nil || !reflect.DeepEqual(got.Signals, d.Signals) || got.Settled == nil || got.Settled.T != n {
+			t.Fatalf("%d 天状态不一致: %v %+v", days, err, got.Signals)
+		}
+		if days == 1 && (len(got.OI) != 1 || len(got.Basis) != 1) {
+			t.Fatal("一天视图不应夹带昨天的对照点")
+		}
+	}
+	stale, err := LoadCryptoDerivatives(ctx, st, "okx", "BTCUSDT", "1H", 7, now.Add(4*time.Hour))
+	if err != nil || len(stale.Basis) != 2 || len(stale.Signals) != 1 || stale.Signals[0].Status != signalInsufficient {
+		t.Fatalf("过期时保留曲线但不亮灯: %v %+v", err, stale.Signals)
 	}
 	// 无数据：空数组不报错。
 	empty, err := LoadCryptoDerivatives(ctx, st, "binance", "ETHUSDT", "1H", 7, now)

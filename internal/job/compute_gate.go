@@ -164,9 +164,10 @@ func NewFactorResearchTask(background bool) *ComputeTask {
 
 // ComputeWait 供页面查询一次计算是不是在排队。
 type ComputeWait struct {
-	mu    sync.Mutex
-	task  *ComputeTask
-	since time.Time
+	mu     sync.Mutex
+	task   *ComputeTask
+	shared <-chan struct{}
+	since  time.Time
 }
 
 type computeWaitKey struct{}
@@ -181,14 +182,28 @@ func WatchCompute(ctx context.Context) (context.Context, *ComputeWait) {
 func (w *ComputeWait) Watch(t *ComputeTask) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.task = t
+	w.task, w.shared = t, nil
+}
+
+func (w *ComputeWait) watchShared(done <-chan struct{}) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.task, w.shared = nil, done
 }
 
 // Queued 在还没轮到时返回前面在算什么、已经等了多久；没有在排队时 behind 为空。
 func (w *ComputeWait) Queued() (behind string, waited time.Duration) {
 	w.mu.Lock()
-	t := w.task
+	t, shared := w.task, w.shared
 	w.mu.Unlock()
+	if shared != nil {
+		select {
+		case <-shared:
+			return "", 0
+		default:
+			return "相同参数的多因子回测", time.Since(w.since)
+		}
+	}
 	if t == nil {
 		return "", 0
 	}

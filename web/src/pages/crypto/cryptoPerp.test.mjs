@@ -3,8 +3,20 @@ import test from 'node:test'
 import {
   LIQ_WINDOW_MS, basisIncomplete, chartTimeLabel, cryptoPriceDigits, fmtAnnualPct, fmtLiqPrice, fmtLiqQty,
   fmtRatePct, fmtUsdAbbr, insufficientSignals, liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue,
-  signalBadgeLabel, triggeredSignals,
+  historyOnly, signalBadgeLabel, signalTimes, triggeredSignals,
 } from './cryptoPerp.ts'
+
+test('刷新失败保留曲线，撤掉触发状态和当前结算，提示分项北京时间', () => {
+  const prev = { settled: { rate: 0.01 }, funding: [1], signals: [{ status: 'triggered' }] }
+  const data = historyOnly(prev)
+  assert.equal(data.settled, null)
+  assert.equal(data.funding, prev.funding)
+  assert.deepEqual(data.signals, [])
+  assert.equal(prev.signals.length, 1)
+  assert.equal(historyOnly(null), null)
+  assert.equal(signalTimes({ funding: Date.UTC(2025, 11, 1, 0), oi: 0, basis: Date.UTC(2025, 11, 1, 5) }),
+    '北京时间 · 费率 12-01 08:00，持仓量 暂无，基差 12-01 13:00')
+})
 
 test('panelVenue：页面 venue 与 perp.venues 组合的默认选择', () => {
   // 页面选了 okx/binance 且在列表里 → 用页面选择

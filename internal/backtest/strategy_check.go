@@ -101,13 +101,15 @@ type CheckBacktest struct {
 
 // CheckResult 是体检结果。Status 为 unsupported 时 Reason 写明原因，Items 为空。
 type CheckResult struct {
-	Status   string         `json:"status"`
-	Reason   string         `json:"reason,omitempty"`
-	Headline string         `json:"headline,omitempty"` // 总评的一句话原因，如“交易次数：只有 3 轮买卖，样本太少”；全部通过为空
-	Items    []CheckItem    `json:"items"`
-	Hints    []CheckHint    `json:"hints"`
-	Backtest *CheckBacktest `json:"backtest"`
-	Runs     int            `json:"runs"` // 本次体检跑的回测次数
+	Status          string         `json:"status"`
+	SampleDays      int            `json:"sampleDays,omitempty"`
+	EligiblePeriods int            `json:"eligiblePeriods,omitempty"`
+	Reason          string         `json:"reason,omitempty"`
+	Headline        string         `json:"headline,omitempty"` // 总评的一句话原因，如“交易次数：只有 3 轮买卖，样本太少”；全部通过为空
+	Items           []CheckItem    `json:"items"`
+	Hints           []CheckHint    `json:"hints"`
+	Backtest        *CheckBacktest `json:"backtest"`
+	Runs            int            `json:"runs"` // 本次体检跑的回测次数
 }
 
 // CheckOptions 是不影响总评的上下文：第几版、是否 AI 生成（生成时看到的数据截止日）。
@@ -781,17 +783,19 @@ func CheckMultiFactor(base, doubled MultiFactorResult, capped bool, split string
 	if n < 2 || len(base.Equity) != n || len(base.Bench) != n {
 		return CheckResult{}, fmt.Errorf("回测区间内有效行情不足两日")
 	}
+	total, largest := EligiblePeriods(base)
+	if reason := MultiFactorSampleReason(base.Spec.TopN, total, largest, n); reason != "" {
+		res := CheckUnsupported("样本不足，不评。" + reason)
+		res.SampleDays, res.EligiblePeriods, res.Runs = n, total, 1
+		return res, nil
+	}
 	if len(doubled.Dates) < 2 {
 		return CheckResult{}, fmt.Errorf("成本加倍的回测没有结果")
 	}
 	need := max(1, base.Spec.TopN) * MFUniverseMultiple
-	total, oos := 0, 0
+	oos := 0
 	for _, rb := range base.Rebalances {
-		if rb.Universe < need {
-			continue
-		}
-		total++
-		if rb.Exec >= split {
+		if rb.Universe >= need && rb.Exec >= split {
 			oos++
 		}
 	}
@@ -819,5 +823,5 @@ func CheckMultiFactor(base, doubled MultiFactorResult, capped bool, split string
 	dm := multiFactorMetrics("all", doubled, 0, dn)
 	items = append(items, costItem(all, dm, capped))
 
-	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: 2}, nil
+	return CheckResult{SampleDays: n, EligiblePeriods: total, Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: 2}, nil
 }

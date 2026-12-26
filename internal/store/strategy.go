@@ -796,11 +796,24 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		if strings.HasPrefix(st.Key, StrategyKeyMF) {
 			history, _, _ := strings.Cut(dataVersion, "/")
-			var bt, check struct{ DataVersion string }
+			var bt struct {
+				DataVersion     string
+				Available       bool
+				EligiblePeriods *int
+			}
+			var check struct {
+				Status, DataVersion         string
+				EligiblePeriods, SampleDays int
+			}
 			_ = json.Unmarshal(st.Backtest, &bt)
 			_ = json.Unmarshal(st.Check, &check)
+			if bt.Available && bt.EligiblePeriods == nil {
+				st.Backtest = json.RawMessage("null") // 旧摘要只检查了天数，不能判断胜负。
+				bt.DataVersion = ""
+			}
 			st.Stale = history == "" || !strings.HasPrefix(bt.DataVersion, history+"/")
-			st.CheckStale = ck != "null" && (history == "" || !strings.HasPrefix(check.DataVersion, history+"/"))
+			insufficient := check.Status != backtest.CheckStatusUnsupported && backtest.MultiFactorSampleReason(1, check.EligiblePeriods, -1, check.SampleDays) != ""
+			st.CheckStale = ck != "null" && (insufficient || history == "" || !strings.HasPrefix(check.DataVersion, history+"/"))
 			st.Refresh = bt.DataVersion != dataVersion
 		}
 		// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让

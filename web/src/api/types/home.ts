@@ -69,6 +69,13 @@ export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean;
 /** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
 export type MyDayRowV4 = MyDayRow & { summary?: string }
 type OvernightMove = { change: number; source: string; last: number }
+export type OvernightRow = {
+  kind: 'stock' | 'fund'; code: string; name: string; count: number; test: number; start?: string; end?: string
+  status: 'stable' | 'unstable' | 'few'; gap: number; normal: number; day: number; baseMae: number; groupMae: number
+  missingBar: number; missingOpen: number
+  recent?: { date: string; prev: number; open: number; mult: number; gap: number; day: number }[]
+}
+export type OvernightComparison = { group: 'hold' | 'watch'; hold: number; watch: number; page: number; rows?: OvernightRow[] }
 export type OvernightContext = {
   from: string; cutoff: string; open: string; base?: string; sessions?: string[]
   ndx?: OvernightMove; mismatch?: string; vix?: OvernightMove; us10y?: OvernightMove

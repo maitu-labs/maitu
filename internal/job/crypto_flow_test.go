@@ -225,7 +225,7 @@ func TestFlowReasonsReplay30DaysNoTriggerDiff(t *testing.T) {
 		taker = append(taker, DerivativesTaker{T: t0, Ratio: 0.8 + 0.02*float64(hod)})
 		top = append(top, DerivativesLSR{T: t0, Ratio: 1.5 + 0.01*float64(hod)})
 	}
-	upTo := func(now int64) ([]DerivativesFunding, []DerivativesOI, []DerivativesBasis, []DerivativesTaker, []DerivativesLSR) {
+	upTo := func(now int64) ([]store.FundingRatePoint, []DerivativesOI, []DerivativesBasis, []DerivativesTaker, []DerivativesLSR) {
 		from := now - 7*day
 		var r []store.FundingRatePoint
 		for _, p := range rates {
@@ -258,19 +258,20 @@ func TestFlowReasonsReplay30DaysNoTriggerDiff(t *testing.T) {
 				tp = append(tp, p)
 			}
 		}
-		return buildDerivativesFunding(r), o, b, tk, tp
+		return r, o, b, tk, tp
 	}
 	var beforeFired, afterFired []string
 	for h := int64(7 * 24); h < days*24; h++ {
 		now := start + h*hour
 		f, o, b, tk, tp := upTo(now)
-		before := derivativeSignals(f, o, b, "okx", hour)
-		after := withFlowReasons(derivativeSignals(f, o, b, "okx", hour), tk, tp)
-		if len(before) != len(after) {
-			t.Fatalf("h=%d 信号条数变了：%+v vs %+v", h, before, after)
+		_, baseline, _ := evaluatePerp(f, o, b, "okx", "1H", time.UnixMilli(now))
+		_, signals, _ := evaluatePerp(f, o, b, "okx", "1H", time.UnixMilli(now))
+		after := withFlowReasons(signals, tk, tp)
+		if len(baseline) != len(after) {
+			t.Fatalf("h=%d 信号条数变了：%+v vs %+v", h, baseline, after)
 		}
-		for i := range before {
-			x, y := before[i], after[i]
+		for i := range baseline {
+			x, y := baseline[i], after[i]
 			if x.Kind != y.Kind || x.Status != y.Status || x.Venue != y.Venue || x.AsOf != y.AsOf || !slices.Equal(x.Reasons, y.Reasons[:len(x.Reasons)]) {
 				t.Fatalf("h=%d 信号变了：%+v vs %+v", h, x, y)
 			}

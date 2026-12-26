@@ -84,7 +84,7 @@ function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string;
   )
 }
 
-export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, watched, onToggleWatch, onQuickOrder, fills, situations, onAlertSaved }: {
+export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, watched, onToggleWatch, onQuickOrder, fills, accountName, situations, onAlertSaved }: {
   sec: { kind: string; code: string; name: string }
   snap: QuoteSnap | undefined
   realtime: boolean
@@ -95,6 +95,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
   onToggleWatch: () => void
   onQuickOrder?: () => void
   fills: number
+  accountName?: string
   /** T2：近 30 天的涨跌停与异动原因（专题数据插件）；不可用时不显示。 */
   situations?: StockSituations | null
   /** v7-W7：在这里设了告警后回调（K 线上的告警线立即重画）。 */
@@ -136,7 +137,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
             <span className="cd">{sec.code}</span>
             <span className="tag tag-muted">{MARKET_TAG(sec.kind, sec.code)}</span>
             {sec.kind === 'stock' && <StockBoardTags code={sec.code} />}
-            {fills > 0 && <span className="tag tag-cold" title="图上已标出模拟盘买卖点">模拟成交 {fills} 笔</span>}
+            {fills > 0 && <span className="tag tag-cold max-w-full truncate" title={`${accountName ?? '模拟盘'}的买卖点已标在日 K 上`}>模拟成交 {fills} 笔{accountName && ` · ${accountName}`}</span>}
           </div>
           <div className="qhead-px">
             <span ref={priceRef} className={`qprice ${tone}`} data-ux-block="last-price" aria-label="现价">{price > 0 ? price.toFixed(d) : '取价中'}</span>
