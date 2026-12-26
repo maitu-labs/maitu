@@ -569,6 +569,25 @@ test('待核股本与缺估值分别计数，旧数据仍可用', () => {
   assert.match(sizeNote(d), /1 只缺总市值/)
 })
 
+test('重启时有快照先画，标明时间并等推送；没快照且失败不转圈', async () => {
+  const { cloudWaitsForScan, cloudPollMs } = await import('./cloudModel.ts')
+  const snapshot = { available: true, fix: '', asOf: '2026-12-25T10:02:00+08:00', quoteDay: '2026-12-25', phase: 'trading',
+    restored: true, stale: true, snapshotLabel: '快照 12-25 10:02', staleReason: '历史快照 · 12-25 10:02，非实时行情', groups: [{}] }
+  assert.equal(cloudStatus(snapshot).kind, 'ok')
+  assert.equal(cloudWaitsForScan(snapshot), true)
+  assert.equal(cloudPollMs(snapshot), 10_000)
+  assert.equal(compactAsOf(snapshot), snapshot.snapshotLabel)
+  assert.deepEqual(sideStatus(snapshot), { text: snapshot.snapshotLabel, warn: true })
+  assert.equal(refreshText(snapshot), snapshot.staleReason)
+  const close = { ...snapshot, phase: 'offhours', stale: false, asOf: '2026-12-25T15:06:00+08:00' }
+  assert.deepEqual(sideStatus(close), { text: '12-25 收盘', warn: false })
+  assert.equal(cloudWaitsForScan(close), true)
+  assert.equal(cloudWaitsForScan({ ...close, restored: false }), false)
+  const failed = { available: false, fix: '', scanFailed: true, reason: '行情读取失败，上次尝试 12-25 10:08:15' }
+  assert.deepEqual(cloudStatus(failed), { kind: 'failed', text: failed.reason })
+  assert.equal(cloudWaitsForScan(failed), true)
+})
+
 test('重启后第一轮扫描没完：扫完的推送一到就重取，不等 10 秒轮询', async () => {
   const { cloudWaitsForScan, onScanDone } = await import('./cloudModel.ts')
   const { createStreamHub } = await import('../../hooks/streamHubCore.ts')

@@ -84,7 +84,7 @@ export default function CloudPage() {
   const trading = data?.phase === 'trading'
   // 左栏指数涨跌：与首页同一个接口、同一个缓存 key（指数取不到时左栏用成分加权，不报错）。
   const homeQ = useQuery<HomeMarket>(HOME_MARKET_KEY, () => api.homeMarket(), { staleMs: 30_000, intervalMs: trading ? 60_000 : null })
-  const indices = homeQ.data?.indices ?? EMPTY_INDICES
+  const indices = data?.stale ? EMPTY_INDICES : homeQ.data?.indices ?? EMPTY_INDICES
 
   useEffect(() => { writeStorage(SCOPE_KEY, scope) }, [scope])
   useEffect(() => { writeStorage(SIZE_KEY, size) }, [size])
@@ -302,12 +302,14 @@ export default function CloudPage() {
           </div>
         </header>
         {data?.note && <p className="cloud-banner" role="status">{data.note}</p>}
-        {data?.stale && <p className="cloud-banner" role="status">{data.staleReason}</p>}
+        {data?.stale && <p className="cloud-banner text-[var(--warn)]" role="status">{data.staleReason}</p>}
         {partial && <p className="cloud-banner" role="status" data-cloud-partial="true">先画出每个行业市值最大的 12 只，其余个股几秒内补上</p>}
 
         <div className="cloud-stage">
           {error && !data ? (
             <ErrorState error={error} title="云图加载失败" onRetry={() => void cloudQ.refetch()} />
+          ) : status?.kind === 'failed' ? (
+            <p className="cloud-state" role="status">{status.text}</p>
           ) : status?.kind === 'scanning' ? (
             <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}{waited && `，${waited}`}</span></div>
           ) : status?.kind === 'fix' ? (
