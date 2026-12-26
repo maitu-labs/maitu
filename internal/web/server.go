@@ -270,25 +270,12 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if opt.Static != nil {
 		srv.intradayProbe = srv.probeIntradayCounts
 	}
-	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
 	if opt.Static != nil {
 		// v5 F2（复评 P2-8）：先算一次数据健康放进缓存。部署后第一次打开页面时，bootstrap 的“数据健康”一项直接给缓存，
 		// 不再因为现算超过每项 600ms 的限时而让外壳回落单独请求（复评在部署 3 分钟后测到外壳 5–13 个）。
 		if runner != nil {
 			srv.goBackground(srv.refreshAutoStrategyStats)
 			srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
-		}
-		if store.AnalyticalEngine == "duckdb" { // 普通版由 RunAnalyticsWarmup 做：同步后也重算，并给用户让路
-			srv.goBackground(func(ctx context.Context) {
-				ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-				defer cancel()
-				if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
-					log.Printf("选股快照预热失败：%v", err)
-				}
-				if _, err := srv.loadMarketBreadth(ctx); err != nil {
-					log.Printf("市场广度预热失败：%v", err)
-				}
-			})
 		}
 	}
 	return srv

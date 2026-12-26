@@ -298,7 +298,7 @@ func (s *Store) StockPrimaryIndustries(ctx context.Context, codes []string) (map
 func (s *Store) BoardStamp(ctx context.Context) (string, error) {
 	var updated sql.NullInt64
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT max(updated_at), count(*) FROM board`).Scan(&updated, &n); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, `SELECT max(updated_at), count(*) FROM board`).Scan(&updated, &n); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d/%d", updated.Int64, n), nil
@@ -306,7 +306,7 @@ func (s *Store) BoardStamp(ctx context.Context) (string, error) {
 
 // AllPrimaryIndustries 一次性返回全部个股的主行业（规则同 StockPrimaryIndustry），供选股器全市场富集。
 func (s *Store) AllPrimaryIndustries(ctx context.Context) (map[string]Board, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT m.stock_code, b.code, b.name, b.updated_at, c.cnt
+	rows, err := s.readDB.QueryContext(ctx, `SELECT m.stock_code, b.code, b.name, b.updated_at, c.cnt
 		FROM board_member m JOIN board b ON b.code=m.board_code AND b.kind=? AND b.level=2
 		JOIN (SELECT board_code, COUNT(*) AS cnt FROM board_member GROUP BY board_code) c ON c.board_code=b.code`, BoardIndustry)
 	if err != nil {

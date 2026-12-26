@@ -45,7 +45,7 @@ export default function EChart({
 }: {
   option: EChartsOption
   height: number
-  onReady?: (chart: echarts.ECharts) => (() => void) | void
+  onReady?: (chart: echarts.ECharts, lib: ECharts) => (() => void) | void
   replaceMerge?: string[]
 }) {
   const el = useRef<HTMLDivElement>(null)
@@ -76,7 +76,7 @@ export default function EChart({
     if (!node || !lib) return
     const c = lib.init(node)
     chart.current = c
-    const cleanup = onReadyRef.current?.(c)
+    const cleanup = onReadyRef.current?.(c, lib)
     const doResize = () => {
       if (!el.current || !chart.current) return
       const w = el.current.clientWidth

@@ -54,6 +54,17 @@ func TestAnalyticsWarmup(t *testing.T) {
 	if asOf() != "2026-12-02" || w.done == first {
 		t.Errorf("写完后应重算：asOf=%q", asOf())
 	}
+	// 又补了历史数据。用户先打开了选股，下一轮预热不能把这次前台计算丢掉。
+	save("2026-11-30")
+	w.tick(ctx, s)
+	if _, _, _, err := s.loadScreener(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	built := s.screenerCache.builtAt
+	w.tick(ctx, s)
+	if !s.screenerCache.builtAt.Equal(built) {
+		t.Error("预热重复计算了前台已更新的截面")
+	}
 	if s.warmupScan.Load() != nil {
 		t.Error("算完后不应留着后台标记")
 	}
