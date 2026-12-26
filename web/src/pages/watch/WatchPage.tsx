@@ -685,7 +685,7 @@ function CNWatchPage() {
           onPickPrice={tradable ? (p) => setAlertAt({ price: p, op: p >= (snap?.price || price) ? 'gte' : 'lte' }) : undefined} />
         <TickList kind={sec.kind} feed={ticks} preClose={snap?.preClose ?? 0} halted={snap?.halted} />
         {tradable && <QuickOrder pending={pending} sec={{ kind: sec.kind, code: sec.code, name }} price={price} live={!!snap?.price} stalled={snap?.price ? stalledNote(stream, snap.time) : ''}
-          sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
+          snap={snap} daily={data} sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
         {tradable && alertAt && (
           <PriceAlertDialog target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} threshold={alertAt.price} op={alertAt.op}
             onClose={() => setAlertAt(null)} onSaved={() => { void alertsQ.refetch() }} />

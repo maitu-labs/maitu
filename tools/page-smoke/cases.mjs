@@ -69,6 +69,25 @@ cases.push(
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
   { key: 'watch-minute-range', hash: '#/watch/stock/600519', selector: '.w-range-result:has-text("+1.00%"):has-text("2 手")', action: selectRange },
+  { key: 'watch-order-estimate', hash: '#/watch/stock/600519',
+    selector: '.qo:has-text("预计 20,000 元 · 占20日均额 0.10%"):has-text("若本单成交 0 → 20.00%")',
+    async action(page) {
+      // 使用真实模拟账户及回放版本，把空仓估值时点对齐到浏览器和报价夹具的收盘日。
+      await page.route('**/api/sim/accounts/*/live', async route => {
+        const response = await route.fetch()
+        const live = await response.json()
+        await route.fulfill({ response, json: { ...live, phase: 'closed', day: '2026-12-18', basis: 'close', equity: live.cash } })
+      })
+      const panel = page.locator('[data-ux-block="quick-order"]')
+      await panel.locator('.qo-toggle').click()
+      await panel.locator('[data-match-date]').waitFor()
+      const requests = []
+      page.on('request', req => {
+        if (new URL(req.url()).pathname.startsWith('/api/sim/')) requests.push(req.url())
+      })
+      for (let i = 1; i <= 10; i++) await panel.getByRole('textbox').fill(String(i * 100))
+      if (requests.length) throw new Error('连续输入数量时额外请求模拟盘')
+    } },
   { key: 'watch-minute-compare', hash: '#/watch/stock/600519', selector: '.w-compare:has-text("科创50"):has-text("+0.50 个百分点")',
     async action(page) {
       await selectRange(page)

@@ -1,7 +1,9 @@
 // V10 右栏：快捷下单——只下模拟单。提交走 /api/sim/accounts/{id}/orders，由核心 sim.Checkers 强制风控校验（不可绕过）；
 // 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type SimAccount, type SimLive, type SimView } from '../../api'
+import { api, type SecuritySeries, type SimAccount, type SimLive, type SimView } from '../../api'
+import type { QuoteSnap } from '../../hooks/quoteStoreCore'
+import { orderEstimate } from './orderEstimate'
 import { openOrderPanel, quickOrderInput } from './orderPanel'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { beijingDate } from '../../tdxView'
@@ -61,22 +63,25 @@ export function useSimAccount(enabled: boolean | null, pinned?: number): SimStat
   return { ...state, reload, choose }
 }
 
-function Usage({ label, used, cap, unit }: { label: string; used: number; cap: number; unit: 'pct' | 'yuan' }) {
-  if (!(cap > 0)) return <div className="muted">{label}：不限</div>
+function Usage({ label, used, cap, unit, projection }: { label: string; used: number; cap: number; unit: 'pct' | 'yuan'; projection?: string }) {
+  const change = projection && <span className="inline-block text-[var(--ink-2)]" title="按当前参考价和已成交持仓估算，不含待成交委托、滑点和费用">{projection}</span>
+  if (!(cap > 0)) return <div className="muted">{label}：不限 {change}</div>
   const ratio = Math.min(1, used / cap)
   const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.8 ? 'var(--warn)' : 'var(--ok)'
   const fmt = (v: number) => (unit === 'pct' ? `${v.toFixed(1)}%` : yuanText(v))
   return (
     <div title={`${label}：已用 ${fmt(used)}，上限 ${fmt(cap)}（核心风控按同一口径拦截）`}>
-      <div className="muted">{label} {fmt(used)} / 上限 {fmt(cap)}</div>
+      <div className="muted">{label} {fmt(used)} / 上限 {fmt(cap)} {change}</div>
       <div className="use" aria-hidden><span style={{ width: `${ratio * 100}%`, background: color }} /></div>
     </div>
   )
 }
 
-export function QuickOrder({ sec, price, live = false, stalled = '', sim, pending, anchorRef, open, onToggle }: {
+export function QuickOrder({ sec, price, snap, daily, live = false, stalled = '', sim, pending, anchorRef, open, onToggle }: {
   sec: { kind: string; code: string; name: string }
   price: number
+  snap?: QuoteSnap
+  daily: SecuritySeries | null
   /** price 是实时价（否则是最近收盘价）；带 data-live-price 供全站价格一致性检查。 */
   live?: boolean
   /** 推流中断时的说明（“推送中断，价格停在 10:41:07”），参考价变灰。 */
@@ -91,6 +96,9 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, pendin
   const toast = useToast()
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [qty, setQty] = useState('')
+  // 行情停更后也要让过期的推算消失。只刷新本地时钟，不触发取数。
+  const [, setClock] = useState(0)
+  useVisibilityPoll(() => setClock(Date.now()), open && qty && snap?.trading ? 1000 : null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { setQty(''); setError('') }, [sec.code, side, sim.view?.account.id, open])
@@ -130,7 +138,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, pendin
   )
   if (!tradable) return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">指数与场外基金不能在模拟盘下单。</div></section>
   if (sim.status === 'off') {
-    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo"><span className="muted">模拟盘模块未启用。启用后可在这里一键模拟买卖，并看到风控额度占用。</span><a className="btn" href="#/portfolio">去启用模拟盘</a></div></section>
+    return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">模拟盘模块未启用。</div></section>
   }
   if (sim.status === 'loading') return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">正在读取模拟盘账户…</div></section>
   if (sim.status === 'missing') return (
@@ -163,7 +171,6 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, pendin
   const costText = pos ? costLine(pos.avg, price, digits) : ''
   const order = quickOrderInput(sec.code, side, qty)
   const n = order.qty
-  const est = n * price
   if (!open) {
     return (
       <section ref={anchorRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
@@ -175,6 +182,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, pendin
       </section>
     )
   }
+  const preview = orderEstimate({ order, kind: sec.kind, price, snap, daily, stalled: !!stalled, view, valuation, now: Date.now() })
   const submit = () => {
     if (!(n > 0) || busy) return
     const requested = simAccountFromHash(location.hash)
@@ -229,8 +237,11 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, pendin
             </div>
           )
         })()}
-        <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} {unit} · 可卖 {sellable == null ? '待确认' : sellable.toLocaleString('zh-CN') + ' ' + unit}{n > 0 && price > 0 ? ` · 预计 ${yuanText(est)}` : ''}</div>
-        {usage && <Usage label="单标的占比" used={posPct} cap={usage.maxPositionPct} unit="pct" />}
+        <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} {unit} · 可卖 {sellable == null ? '待确认' : sellable.toLocaleString('zh-CN') + ' ' + unit}
+          {preview && <span className="block text-[var(--ink-2)]" title="按参考价估算，不含滑点和费用。均额取最近 20 个完整交易日的成交额">{preview.estimate}</span>}
+        </div>
+        {usage ? <Usage label="单标的占比" used={posPct} cap={usage.maxPositionPct} unit="pct" projection={preview?.position} />
+          : preview?.position && <div className="muted">{preview.position}</div>}
         {usage && side === 'buy' && <Usage label="今日买入" used={usage.dailyBuy} cap={usage.maxDailyBuy} unit="yuan" />}
         {usage?.halted && <div className="text-[var(--bad)]">模拟盘已熔断：{usage.haltReason || '暂停下单'}</div>}
         {error && <div className="text-[var(--bad)]" role="alert">未通过：{error}</div>}

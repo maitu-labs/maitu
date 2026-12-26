@@ -54,7 +54,7 @@ export function seed(dir) {
 const date = '2026-12-18'
 const stock = { kind: 'stock', code: '600519', date, preClose: 19.98, trading: false, seq: 1 }
 const index = { kind: 'index', code: 'sh000001', date, preClose: 3999, trading: false, seq: 1 }
-const quote = { ...stock, price: 20, name: '示例股份0', change: 0.02, changePct: 0.1, time: '15:00:00',
+const quote = { ...stock, price: 20, name: '示例股份0', change: 0.02, changePct: 0.1, time: date + ' 15:00:00',
   open: 20, high: 21, low: 19, volume: 1000000, amount: 20000000, source: 'demo' }
 const sector = { count: 1, up: 1, down: 0, halted: 0, flat: 0, amount: quote.amount, pct: 0.001, size: 8e9, est: false }
 const us = '/api/securities/us/QQQ'
