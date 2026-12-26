@@ -5,8 +5,11 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +20,12 @@ import (
 )
 
 type NewsSourceReport struct {
-	Source  string `json:"source"`
-	Fetched int    `json:"fetched"`
-	Saved   int    `json:"saved"`
-	Error   string `json:"error,omitempty"`
+	Source   string    `json:"source"`
+	Fetched  int       `json:"fetched"`
+	Saved    int       `json:"saved"`
+	Error    string    `json:"error,omitempty"`
+	RetryAt  time.Time `json:"-"`
+	failures int
 }
 
 type NewsHub struct {
@@ -30,6 +35,7 @@ type NewsHub struct {
 	keywords     []string
 	mu           sync.RWMutex
 	reports      []NewsSourceReport
+	fetchLocks   sync.Map // 源名 → *sync.Mutex，手动与定时拉取共享。
 	configured   []string
 	publish      func(ds.NewsItem)
 	push         *NewsPusher
@@ -153,10 +159,8 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	reports := make([]NewsSourceReport, 0, len(sources))
 	var firstErr error
 	for _, source := range sources {
-		items, _, err := source.Fetch(ctx, "")
-		report := NewsSourceReport{Source: source.Name(), Fetched: len(items)}
+		items, report, err := h.fetchSource(ctx, source)
 		if err != nil {
-			report.Error = err.Error()
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -183,9 +187,6 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 		}
 		h.fanoutChanged(changed)
 	}
-	h.mu.Lock()
-	h.reports = reports
-	h.mu.Unlock()
 	return reports, firstErr
 }
 
@@ -298,34 +299,15 @@ func (h *NewsHub) startRunLocked(root context.Context) {
 				return
 			case <-timer.C:
 			}
-			backoff := time.Duration(0)
 			for runCtx.Err() == nil {
-				items, _, err := source.Fetch(runCtx, "")
+				items, report, err := h.fetchSource(runCtx, source)
 				if runCtx.Err() != nil {
-					return // 关停或热替换：这一轮不记结果
+					return
 				}
-				report := NewsSourceReport{Source: source.Name(), Fetched: len(items)}
-				if err != nil {
-					report.Error = err.Error()
-				}
-				h.recordReport(report)
+				wait := report.RetryAt.Sub(h.now())
 				if err == nil {
-					backoff = 0
 					h.saveFetched(runCtx, source.Name(), items)
-				} else {
-					if backoff == 0 {
-						backoff = 5 * time.Second
-					} else {
-						backoff *= 2
-						if backoff > 10*time.Minute {
-							backoff = 10 * time.Minute
-						}
-					}
-					log.Printf("新闻源 %s 失败，%s 后重试：%v", source.Name(), backoff, err)
-				}
-				wait := h.sourceInterval(runCtx, source.Name())
-				if backoff > wait {
-					wait = backoff
+					wait = h.sourceInterval(runCtx, source.Name())
 				}
 				timer := time.NewTimer(wait)
 				select {
@@ -381,6 +363,62 @@ func isNewsTradingSession(now time.Time) bool {
 
 func shanghaiLocation() *time.Location {
 	return newsShanghaiLocation
+}
+
+// fetchSource 按源串行检查与请求。手动修复和配置热更新也要遵守上游给出的重试时间。
+func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource) ([]ds.NewsItem, NewsSourceReport, error) {
+	name := source.Name()
+	lock, _ := h.fetchLocks.LoadOrStore(name, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	var last NewsSourceReport
+	h.mu.RLock()
+	for _, r := range h.reports {
+		if r.Source == name {
+			last = r
+			break
+		}
+	}
+	h.mu.RUnlock()
+	if h.now().Before(last.RetryAt) {
+		return nil, last, errors.New(last.Error)
+	}
+	items, _, err := source.Fetch(ctx, "")
+	report := NewsSourceReport{Source: name, Fetched: len(items)}
+	if ctx.Err() != nil {
+		report.Error = ctx.Err().Error()
+		return nil, report, ctx.Err() // 调用方取消或关停不计为源失败。
+	}
+	if err != nil {
+		report.Error = err.Error()
+		report.failures = last.failures + 1
+		now := h.now()
+		wait := newsRetryDelay(now, h.sourceInterval(ctx, name), report.failures, err)
+		report.RetryAt = now.Add(wait)
+		log.Printf("新闻源 %s 失败，%s 后重试：%v", name, wait, err)
+	}
+	h.recordReport(report)
+	return items, report, err
+}
+
+// 普通失败从正常周期开始，拒绝访问或限流从 10 分钟开始，连续失败最多退到 6 小时。
+// Retry-After 是上游的下限，即使超过本地上限也不能提前请求。
+func newsRetryDelay(now time.Time, base time.Duration, failures int, err error) time.Duration {
+	if ds.IsBlocked(err) {
+		base = max(base, 10*time.Minute)
+	}
+	wait := min(6*time.Hour, base<<min(failures-1, 12))
+	var he *ds.HTTPError
+	if errors.As(err, &he) {
+		value := strings.TrimSpace(he.RetryAfter)
+		if seconds, e := strconv.ParseUint(value, 10, 32); e == nil {
+			wait = max(wait, time.Duration(seconds)*time.Second)
+		} else if at, e := http.ParseTime(value); e == nil {
+			wait = max(wait, at.Sub(now))
+		}
+	}
+	return wait
 }
 
 // recordReport 记下某个源最近一次轮询的结果（按源覆盖），数据健康据此判断资讯源是否在失败。

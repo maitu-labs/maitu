@@ -47,7 +47,7 @@ export function watchHref(code: string): string {
 /** 二级行业 → 选股预填（不改选股页：写入它恢复会话用的 sessionStorage，再跳过去）。 */
 function openScreenerWithIndustry(code: string) {
   const session = readScreenerSession()
-  writeScreenerSession({ ...session, filter: { ...session.filter, kind: 'stock', industry: code } })
+  writeScreenerSession({ ...session, preset: '', filter: { ...session.filter, kind: 'stock', industry: code } })
   location.hash = pageHref('screener')
 }
 

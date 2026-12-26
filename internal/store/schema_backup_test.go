@@ -178,11 +178,21 @@ func TestSchemaBackupRedoneAfterSourceChanged(t *testing.T) {
 	if has(backup+retiredSuffix, "later-1") || checkBackupReceiptAs(backup+retiredSuffix, backup) != nil {
 		t.Fatal("原来那份应改名留着")
 	}
-	// 断在“旧副本已挪走、登记文件还在”时，下次接着做，不能卡住。
+	// 只剩登记且和留底对不上，必须保留原件，不能给上一份留底换登记。
 	if err := os.Remove(backup); err != nil {
 		t.Fatal(err)
 	}
 	editMeta(t, path, `INSERT INTO meta(key,value) VALUES('later-2','x')`)
+	if st, err := Open(path); err == nil {
+		st.Close()
+		t.Fatal("登记找不到对应的副本，不能继续")
+	}
+	if err := checkBackupReceiptAs(backup+retiredSuffix, backup); err != nil {
+		t.Fatalf("不能破坏留底的原登记：%v", err)
+	}
+	if err := os.Rename(backup+receiptSuffix, backup+".saved"); err != nil {
+		t.Fatal(err)
+	}
 	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +201,84 @@ func TestSchemaBackupRedoneAfterSourceChanged(t *testing.T) {
 	assertFixtureData(t, st)
 	if !has(backup, "later-2") || checkBackupReceipt(backup) != nil {
 		t.Fatal("登记文件过时也应重做备份")
+	}
+}
+
+func TestSchemaBackupRetireConflict(t *testing.T) {
+	for _, suffix := range []string{retiredSuffix, retiredSuffix + receiptSuffix, receiptSuffix} {
+		t.Run(suffix, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mt.db")
+			editMeta(t, path, "CREATE TABLE x(a)")
+			check := func() error {
+				_, err := checkSchemaBeforeOpen(t.Context(), path)
+				return err
+			}
+			if err := check(); err != nil {
+				t.Fatal(err)
+			}
+			backup := path + ".before-v0"
+			if suffix == receiptSuffix {
+				// 只有陌生的登记文件也不能把它当作断点。
+				if err := os.Remove(backup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(backup+suffix, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			editMeta(t, path, "INSERT INTO x VALUES(1)")
+			if err := check(); err == nil || !strings.Contains(err.Error(), "移到别处") {
+				t.Errorf("同名文件无法核实时应停止并说明如何保留原件：%v", err)
+			}
+			if raw, err := os.ReadFile(backup + suffix); err != nil || string(raw) != "keep" {
+				t.Fatalf("未登记文件被覆盖：%v", err)
+			}
+			if suffix != receiptSuffix {
+				if err := checkBackupReceipt(backup); err != nil {
+					t.Fatalf("正式副本也不能挪走：%v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSchemaBackupRetireInterrupted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	editMeta(t, path, "CREATE TABLE x(a)")
+	check := func() {
+		t.Helper()
+		if _, err := checkSchemaBeforeOpen(t.Context(), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+	backup := path + ".before-v0"
+	old := backup + retiredSuffix
+	if err := os.Rename(backup, old); err != nil {
+		t.Fatal(err)
+	}
+	editMeta(t, path, "INSERT INTO x VALUES(1)")
+	check()
+	if err := checkBackupReceiptAs(old, backup); err != nil {
+		t.Fatalf("断在挪走副本后，应补上 .old 的登记：%v", err)
+	}
+	editMeta(t, path, "INSERT INTO x VALUES(2)")
+	check()
+	if err := checkBackupReceiptAs(old, backup); err != nil {
+		t.Fatalf("已核实的留底应能继续轮换：%v", err)
+	}
+	if err := checkBackupReceipt(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	editMeta(t, path, "INSERT INTO x VALUES(3)")
+	if _, err := checkSchemaBeforeOpen(t.Context(), path); err == nil {
+		t.Fatal("登记存在但 .old 已被替换，不应继续")
+	}
+	if raw, err := os.ReadFile(old); err != nil || string(raw) != "keep" {
+		t.Fatalf("被替换的留底丢失：%v", err)
 	}
 }
 

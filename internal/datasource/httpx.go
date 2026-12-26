@@ -77,7 +77,8 @@ func getOnce(ctx context.Context, c *http.Client, url string, header map[string]
 
 // HTTPError 是非 200 响应。501（腾讯 WAF 拦截页）不重试。
 type HTTPError struct {
-	Status int
+	Status     int
+	RetryAfter string // 原始 Retry-After（秒数或 HTTP 日期），只用于调度。
 	// Body 是响应正文的前 512 字节（只用于识别交易所业务错误码，如币安 -1121；不进日志、不回给前端）。
 	Body string
 }

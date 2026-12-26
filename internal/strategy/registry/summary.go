@@ -9,6 +9,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/screen"
 )
 
 // 白话 summary 全部由服务端从 spec 确定性生成，不用模型写（方案 D6、原则 19）。
@@ -74,6 +75,9 @@ func MultiFactorSummary(s backtest.MultiFactorSpec) string {
 	topN := s.TopN
 	if topN <= 0 {
 		topN = 10
+	}
+	if p, ok := screen.FindPreset(s.PresetID); ok {
+		return fmt.Sprintf("按「%s」原排序，%s调仓持有前 %d 只（%s）", p.Label, freq, topN, weighting)
 	}
 	text := fmt.Sprintf("全市场按 %s 打分，%s调仓持有前 %d 只（%s）", strings.Join(factors, "、"), freq, topN, weighting)
 	var extra []string

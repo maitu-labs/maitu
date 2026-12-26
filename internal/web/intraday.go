@@ -182,11 +182,9 @@ func (p *tdxIntradayPool) close() {
 	p.http.CloseIdleConnections()
 }
 
+// 个股和场内基金与当日分时共用市场判断，避免把北交所代码当作深市请求。
 func tdxMarket(code string) uint8 {
-	if ds.MarketPrefix(code) == "sh" {
-		return types.MarketSH.Uint8()
-	}
-	return types.MarketSZ.Uint8()
+	return (quote.Key{Kind: quote.KindStock, Code: code}).Market()
 }
 
 func isCNTradingSession(now time.Time) bool { return ds.InCNTradingSession(now) }
