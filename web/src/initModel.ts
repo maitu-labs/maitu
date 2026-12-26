@@ -18,7 +18,7 @@ export function initVisible(status: InitStatus | null | undefined): boolean {
 /** 冷开时健康检查不能区分暂停与已完成，状态读取失败后降频重取。 */
 export function initPollMs(query: { data?: InitStatus; error?: unknown }, initializing: boolean) {
   if (query.error) return 15_000
-  return initializing || initVisible(query.data) ? 5_000 : null
+  return initializing || query.data?.autoStarting || initVisible(query.data) ? 5_000 : null
 }
 
 /**

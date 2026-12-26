@@ -8,7 +8,7 @@ import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayProposal, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, StrategyItem, Watchworthy } from '../../api/types'
 
 export function showInitProgress(initializing: boolean, init?: InitStatus) {
-  return initializing || initVisible(init)
+  return initializing || initVisible(init) || (init?.state === 'idle' && init.needed)
 }
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
@@ -247,7 +247,7 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   })
   if (!changed) return d
   const h = d.holdings
-  if (!h?.count) return { ...d, rows }
+  if (!h?.count || h.pending) return { ...d, rows }
   // 跨日推送可能分批到。旧报价不进新一天的合计，等对应证券的推送补齐后再恢复。
   const latest = rows.reduce((day, r) => r.group === 'hold' && !r.quoteNote && r.quoteTime && r.quoteTime > day ? r.quoteTime.slice(0, 10) : day, '')
   for (const [i, r] of rows.entries()) {

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -74,6 +75,7 @@ type mydayRow struct {
 }
 
 type mydayHoldings struct {
+	Pending     bool     `json:"pending,omitempty"` // 账户回放不全，不展示部分账户的合计
 	Waiting     int      `json:"waiting,omitempty"`
 	Cash        *float64 `json:"cash,omitempty"` // 暂无合计时供随后推送恢复总资产
 	Available   bool     `json:"available"`
@@ -134,7 +136,7 @@ type mydayCache struct {
 	at       time.Time
 	mine     []mydaySec
 	cash     float64
-	accounts int
+	accounts mydayHoldings
 	mineAt   time.Time
 	baseDay  string
 	base     map[string]mydayBase
@@ -164,6 +166,9 @@ func (c *mydayCache) invalidateBase(string) {
 	c.mu.Lock()
 	c.gen++
 	c.base, c.baseDay, c.resp = nil, "", nil
+	if c.accounts.Pending {
+		c.mine = nil // 核心指标补齐后立即重新回放
+	}
 	c.sims = nil // 新日线写入后持仓的收盘价变了
 	c.mu.Unlock()
 }
@@ -178,13 +183,13 @@ func (c *mydayCache) invalidate() {
 func (c *mydayCache) invalidateQuotes() { c.invalidate() }
 
 // loadMine 读取自选、组合成分与模拟盘持仓（60 秒缓存）。持仓来自模拟盘（只读回放，不写库）。
-func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
+func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, mydayHoldings) {
 	c := &s.home.myday
 	c.mu.Lock()
 	if c.mine != nil && s.now().Sub(c.mineAt) < time.Minute {
-		mine, cash, accounts := c.mine, c.cash, c.accounts
+		mine, cash, summary := c.mine, c.cash, c.accounts
 		c.mu.Unlock()
-		return mine, cash, accounts
+		return mine, cash, summary
 	}
 	gen := c.gen
 	c.mu.Unlock()
@@ -205,14 +210,19 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 		byKey[key] = &mydaySec{Kind: kind, Code: code, Group: group, Qty: qty}
 		order = append(order, key)
 	}
-	cash, accounts := 0.0, 0
+	cash, summary := 0.0, mydayHoldings{}
 	if accs, err := s.store.SimAccounts(ctx); err == nil {
+		summary.Accounts = len(accs)
 		for _, a := range accs {
 			v, err := job.PreviewSim(ctx, s.store, s.hub, market.CN, a.ID, s.now())
 			if err != nil || v == nil {
+				summary.Pending = true
+				summary.Note = "模拟账户仍在，暂时无法读取完整持仓"
+				if errors.Is(err, job.ErrNeedSync) {
+					summary.Note = "模拟账户仍在，核心指标补齐后显示持仓"
+				}
 				continue
 			}
-			accounts++
 			cash += v.State.Cash
 			for _, p := range v.State.Positions {
 				if p.Qty > 0 {
@@ -223,6 +233,9 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 				}
 			}
 		}
+	} else {
+		summary.Pending = true
+		summary.Note = "暂时无法读取模拟账户列表"
 	}
 	if watched, err := s.store.StockWatched(ctx); err == nil {
 		for _, w := range watched {
@@ -242,10 +255,10 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 	}
 	c.mu.Lock()
 	if c.gen == gen && ctx.Err() == nil {
-		c.mine, c.cash, c.accounts, c.mineAt = mine, cash, accounts, s.now()
+		c.mine, c.cash, c.accounts, c.mineAt = mine, cash, summary, s.now()
 	}
 	c.mu.Unlock()
-	return mine, cash, accounts
+	return mine, cash, summary
 }
 
 // mydayBaseFor 读取均线与成交额基准（每个交易日算一次）。
@@ -405,10 +418,13 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 	now := s.now()
 	local := now.In(ds.Shanghai)
-	mine, cash, accounts := s.loadMine(ctx)
+	mine, cash, h := s.loadMine(ctx)
 	resp := &mydayResponse{AsOf: local.Format(time.RFC3339), Counts: map[string]int{}, Rows: []mydayRow{}, Sources: map[string]any{}}
 	if len(mine) == 0 {
-		resp.Holdings = mydayHoldings{Note: "还没有模拟盘持仓"}
+		if !h.Pending {
+			h.Note = "还没有模拟盘持仓"
+		}
+		resp.Holdings = h
 		return resp
 	}
 	secs := make([]store.Security, 0, len(mine))
@@ -533,9 +549,11 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 		s.recordVolumePrint(vmode.Closed, closedRatios, local, gen)
 	}
 	sortMyDayRows(resp.Rows)
-	h := mydayHoldings{Accounts: accounts, Count: held, Waiting: waiting}
+	h.Count, h.Waiting = held, waiting
 	switch {
-	case accounts == 0:
+	case h.Pending:
+		// 不能把回放成功的部分账户当作全部持仓。
+	case h.Accounts == 0:
 		h.Note = "还没有模拟盘账户；持仓盈亏和仓位按模拟盘持仓计算"
 	case held == 0:
 		h.Available = true

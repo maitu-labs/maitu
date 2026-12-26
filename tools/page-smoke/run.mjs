@@ -77,6 +77,7 @@ async function visit(ctx, target, width) {
     if (res.status() === 404 || res.status() >= 500) errors.push(`HTTP ${res.status()} ${new URL(res.url()).pathname}`)
   })
   try {
+    if (target.setup) await target.setup(page)
     await page.goto('/' + target.hash, { waitUntil: 'domcontentloaded' })
     if (target.tab) await page.locator('.wbottom-tabs button').filter({ hasText: target.tab }).click()
     if (target.action) await target.action(page)

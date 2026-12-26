@@ -47,7 +47,7 @@ export type MyDayRow = {
   flagged?: boolean
 }
 export type MyDayHoldings = {
-  available: boolean; count: number; accounts: number; waiting?: number; cash?: number | null
+  available: boolean; count: number; accounts: number; pending?: boolean; waiting?: number; cash?: number | null
   value: number | null; dayPnL: number | null; dayPnLPct: number | null; equity: number | null; stockWeight: number | null; note?: string
 }
 /** 等主人处理的调仓提案（全部模拟账户，最新的在前）；清单点开预览时再取。 */

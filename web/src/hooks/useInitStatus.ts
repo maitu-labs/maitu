@@ -9,8 +9,12 @@ const INIT_KEY = 'init-status'
  * 进行中或暂停时每 5 秒看一次，查询失败后降频到 15 秒，完成后停止。
  */
 export function useInitStatus(initializing = false): InitStatus | undefined {
+  return useInitQuery(initializing).data
+}
+
+export function useInitQuery(initializing = false) {
   const intervalMs = initPollMs(queryCache.get<InitStatus>(INIT_KEY), initializing)
-  return useQuery<InitStatus>(INIT_KEY, () => api.initStatus(), { staleMs: 4_000, intervalMs }).data
+  return useQuery<InitStatus>(INIT_KEY, () => api.initStatus(), { staleMs: 4_000, intervalMs })
 }
 
 /** 继续暂停的初始化，并让各处马上看到新状态。 */

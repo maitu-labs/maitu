@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link2 } from 'lucide-react'
-import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
+import { api, ApiError, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
+import { pageHref } from '../../navigationModel'
 import { STRATEGY_UPDATING } from '../../strategyStatus'
 import { liveSamples, strategyComparison } from '../../strategyLive'
 import { money, pct } from '../../fmt'
@@ -84,6 +85,18 @@ export function proposalDifference(p: SimProposalV6, preview: SimBindingPreview 
   return changes.length ? `与原提案相比，刚才的试算${changes.join('，')}。确认的是原提案，提交时会重新核对。` : ''
 }
 
+export function SimReadError({ error, onRetry, className }: { error: Error | string; onRetry?: () => void; className?: string }) {
+  if (!(error instanceof ApiError && error.reason === 'missing-core')) {
+    return <ErrorState error={error} onRetry={onRetry} className={className} />
+  }
+  return (
+    <div className={`notice flex flex-wrap items-center gap-2 ${className ?? ''}`} role="status">
+      <span>{error.message}</span>
+      <a className="btn btn-primary" href={pageHref('overview')}>去今日页查看初始化</a>
+    </div>
+  )
+}
+
 export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => void }) {
   const accountId = view.account.id
   const [data, setData] = useState<SimBindingsResp | null>(null)
@@ -92,7 +105,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
   const previewSeq = useRef(0), loadSeq = useRef(0)
   const [dialog, setDialog] = useState<{ editing?: SimBindingInfo } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Error | string>('')
   const confirm = useConfirm(), toast = useToast()
 
   const updateBindings = useCallback((next: SimBindingsResp) => {
@@ -109,7 +122,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
   }, [accountId, updateBindings])
   useEffect(() => {
     const ctrl = new AbortController()
-    load(ctrl.signal).catch((e: Error) => { if (!ctrl.signal.aborted) setError(e.message) })
+    load(ctrl.signal).catch((e: Error) => { if (!ctrl.signal.aborted) setError(e) })
     return () => ctrl.abort()
   }, [load, view.orders])
 
@@ -169,7 +182,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
       <button type="button" className="btn btn-primary ml-auto" data-action="bind" disabled={busy || bindings.length >= (data?.max ?? 4)}
         onClick={() => setDialog({})}><Link2 className="h-3.5 w-3.5" />跟踪一条策略</button>
     </div>
-    {error && <ErrorState error={error} className="mx-4 my-3" />}
+    {error && <SimReadError error={error} className="mx-4 my-3" />}
     {!data ? <div className="p-4"><LoadingState rows={2} label="正在读取跟踪的策略…" /></div> : bindings.length === 0 ? (
       <p className="muted m-0 px-4 py-3 text-sm">还没有跟踪的策略。点“跟踪一条策略”，选一条策略、给它一个资金上限，它就只动自己范围内的持仓。</p>
     ) : (
