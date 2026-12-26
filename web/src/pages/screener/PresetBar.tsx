@@ -15,19 +15,20 @@ type Props = { result: ScreenerResp | null; active: string; apply: (id: string, 
 export function PresetBar({ result, active, apply }: Props) {
   // 用上一次列表响应的版本，切换条件时不重拉。同日补数也要立刻撤掉旧卡片的复算入口。
   const version = presetVersion(result)
-  const [snapshot, setSnapshot] = useState<{ version: string; records: Record<string, PresetTrack> }>()
+  const [snapshot, setSnapshot] = useState<{ version: string; records: Record<string, PresetTrack>; historyPolls: number }>()
   const records = snapshot?.version === version ? snapshot.records : undefined
   const [open, setOpen] = useState<boolean>()
-  const { winners, more, empty, refresh } = rankPresets(records ?? {})
+  const { winners, more, empty, interval } = rankPresets(records ?? {}, new Date(), snapshot?.historyPolls)
+  const historyPolls = records && interval === 30_000 ? (snapshot?.historyPolls ?? 0) + 1 : 0
   useVisibilityPoll(async ({ active: visible }) => {
     try {
       const data = await api.presetTracks()
       if (!visible()) return
-      setSnapshot({ version, records: data })
+      setSnapshot({ version, records: data, historyPolls })
     } catch {
-      if (visible()) setSnapshot(old => old?.version === version ? old : { version, records: {} })
+      if (visible()) setSnapshot({ version, records: records ?? {}, historyPolls })
     }
-  }, !records || refresh ? 10_000 : null, { immediate: true, key: version })
+  }, records ? interval : 10_000, { immediate: !records, key: version })
   const expanded = open ?? (!!records && more.some(({ p }) => p.id === active))
   const entry = ({ p, period, result, label, factors, tip, detail, excess, replay, history }: typeof winners[number]) => (
     <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={active === p.id ? '' : undefined} className="screener-preset">

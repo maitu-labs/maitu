@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store/storetest"
 )
 
@@ -16,6 +17,25 @@ func openTestStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func TestTradingYearCalendar(t *testing.T) {
+	s, ctx := openTestStore(t), t.Context()
+	if err := s.UpsertIndexBars(ctx, "000001", "fixture", []ds.IndexDailyBar{
+		{Date: "2022-12-30", Close: 100}, {Date: "2023-01-03", Close: 101},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cal, err := s.TradingYearCalendar(ctx, "2023-01-03", "2023-12-28")
+	if err != nil || cal.Open(time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)) || cal.Previous("2024-01-01") != "2023-12-29" {
+		t.Fatalf("应核对元旦连休和最后交易日 %+v %v", cal, err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO trade_calendar VALUES('2023-01-02',1,'szse','')`); err != nil {
+		t.Fatal(err)
+	}
+	if cal, err := s.TradingYearCalendar(ctx, "2023-01-03", "2023-12-31"); err != nil || !cal["2023-01-02"] {
+		t.Fatalf("官方日历优先 %+v %v", cal, err)
+	}
 }
 
 func TestIsTradingDayUsesBuiltInClosureAndPersistsResult(t *testing.T) {

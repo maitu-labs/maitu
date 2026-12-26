@@ -292,7 +292,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
             </tr></thead><tbody>
               {(history?.years ?? result.yearly).map((y) => <tr key={y.year}>
                 <td>{y.year}{'partial' in y && y.partial ? '（部分）' : ''}</td>
-                {'missing' in y && y.missing ? <td colSpan={4} className="muted">缺少因子或候选股</td> : <>
+                {'missing' in y && y.missing ? <td colSpan={4} className="muted">缺少交易日、因子或候选股</td> : <>
                   {!isInsufficient(sufficiency) && <td className={`num mono ${view?.worstYear === y.year ? 'font-semibold text-[var(--warn)]' : ''}`}>{signedPct(y.excess, 2)}</td>}
                   <td className="num mono">{signedPct(y.return, 2)}</td><td className="num mono">{signedPct(y.benchmark, 2)}</td>
                   {!isInsufficient(sufficiency) && <td className="num mono">{signedPct(y.maxDD)}</td>}

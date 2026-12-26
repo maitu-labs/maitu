@@ -57,13 +57,16 @@ export function presetVersion(result: Pick<ScreenerResp, 'backtestVersion' | 'ca
   return JSON.stringify([result?.backtestVersion, result?.calendarRevision])
 }
 
-export function rankPresets(records: Record<string, PresetTrack>, now = new Date()) {
+export function rankPresets(records: Record<string, PresetTrack>, now = new Date(), historyPolls = 0) {
   const views = PRESETS.map((p) => presetView(p, records[p.id], now))
   const winners = views.filter((v) => v.excess != null && v.excess > TIE).sort((a, b) => b.excess! - a.excess!)
   const more = views.filter((v) => v.excess == null || v.excess <= TIE)
   const rows = Object.values(records)
   const benchmark = rows.find((r) => r.benchmark)?.benchmark
-  const refresh = !!benchmark || rows.some((r) => r.status === 'pending')
+  const pending = !!benchmark || rows.some((r) => r.status === 'pending')
+  // 三年卡片可用后只等后台追加的长历史。最多等 120 次，覆盖多轮断点续算。
+  const historyPending = historyPolls < 120 && rows.some(r => r.status === 'matched' && r.historyStatus === 'pending')
+  const interval = pending ? 10_000 : historyPending ? 30_000 : null
   const empty = benchmark || (views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300 全收益（含分红）' : '暂无可与沪深300 全收益（含分红）比较的回测结果')
-  return { winners, more, empty, refresh }
+  return { winners, more, empty, refresh: interval != null, interval }
 }

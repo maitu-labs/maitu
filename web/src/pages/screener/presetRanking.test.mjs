@@ -103,6 +103,24 @@ test('对照补齐和回测重算期间只刷新批量结果，完成后停止',
   assert.equal(rankPresets({ garp: record('garp', 0.08) }).refresh, false)
 })
 
+test('三年已匹配时低频等长历史，写回后同版本自动更新，短库、失败、ETF 及超过上限时停止', () => {
+  const rows = Object.fromEntries(PRESETS.map(p => [p.id, p.noBacktest ? { status: 'unsupported' }
+    : { ...record(p.id, 0.08), historyStatus: 'pending' }]))
+  assert.equal(rankPresets(rows).refresh, true)
+  assert.equal(rankPresets(rows).interval, 30_000)
+  assert.equal(rankPresets(rows, new Date(), 120).refresh, false)
+  for (const p of PRESETS) if (!p.noBacktest) rows[p.id].historyStatus = 'unavailable'
+  rows.garp.historyStatus = 'error'
+  assert.equal(rankPresets(rows).refresh, false)
+  rows.garp.historyStatus = 'pending'
+  assert.equal(rankPresets(rows).refresh, true)
+  rows.garp.historyStatus = 'ready'
+  rows.garp.history = { from: '2015-01-05', to: '2026-12-25', years: [{ year: '2020', excess: -0.12 }] }
+  const done = rankPresets(rows)
+  assert.equal(done.refresh, false)
+  assert.match(done.winners.find(v => v.p.id === 'garp').history.line, /2020 年落后 12.00/)
+})
+
 test('触屏展开回测摘要可核对持股范围、调仓时间、年化、回撤和基准，口径不符不带旧成绩', () => {
   const item = record('big-value', 0.12)
   Object.assign(item.backtest.spec, { topN: 10, weighting: 'equal', rebalance: 'monthly' })

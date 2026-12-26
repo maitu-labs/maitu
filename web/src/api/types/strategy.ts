@@ -9,6 +9,7 @@ export type TrackRecordStrategy = { name: string; label: string; cagr: number; t
 export type PresetTrack = TrackRecord & {
   benchmark?: string
   history?: RelativeHistory
+  historyStatus?: 'pending' | 'ready' | 'unavailable' | 'error'
   status: 'matched' | 'pending' | 'insufficient' | 'unsupported' | 'mismatch' | 'error'
   from?: string
   to?: string
