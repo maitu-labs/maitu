@@ -6,9 +6,11 @@
 // v7-W2（方案 D8）键盘与 A 股看盘一致：F5 分钟图 / 日 K，↑↓ 与 PageUp / PageDown 在左栏当前分类里切换，[ ] 切周期。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, Star } from 'lucide-react'
-import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
+import { api, type PriceAlert, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
 import { publishAIContext, technicalIndicatorTags } from '../../aiChat'
 import { useLiveStream } from '../../hooks/useLiveStream'
+import { queryCache, useQuery } from '../../hooks/useQuery'
+import { alertLevels, PRICE_ALERTS_KEY } from '../../kline/alertLevels'
 import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
 import { marketPalette, useUSStockPalette } from '../../marketPalette'
 import { normalizeUSCode } from '../../quoteTargets'
@@ -180,6 +182,14 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
   const statsRow = stats.length > 0 || (!quote && !initial.quoteError)
   const price = quote?.price
   const digits = usDigits(price ?? 0)
+  // 先复用看盘页的告警。首图完成（含空态、错误）才订阅，避免冷启动抢占图表请求。
+  const [cachedAlerts] = useState(() => queryCache.get<PriceAlert[]>(PRICE_ALERTS_KEY).data)
+  const [chartReady, setChartReady] = useState(false)
+  const onChartReady = useCallback(() => setChartReady(true), [])
+  const alerts = useQuery(chartReady ? PRICE_ALERTS_KEY : null, () => api.priceAlerts(), { staleMs: 60_000, intervalMs: 120_000 })
+  const currentAlerts = chartReady ? alerts.data : cachedAlerts
+  const levels = useMemo(() => alertLevels(currentAlerts, 'us', code, usDigits), [currentAlerts, code])
+  const [showAlerts, setShowAlerts] = useState(true)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
   const srcLabel = usSourceLabel(quote?.source) || initial.source || ''
   const license = initial.badge?.kind === 'license' ? initial.badge : null
@@ -297,12 +307,15 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
           ))}
         </div>
         {/* relative（对比沪深300）是 A 股基准，美股不提供 */}
+        {levels.length > 0 && <button type="button" className="btn h-6 px-2 text-xs" aria-pressed={showAlerts} title={levels.map(l => l.title).join('\n')} onClick={() => setShowAlerts(!showAlerts)}>
+          {showAlerts ? '隐藏告警线' : '显示告警线'} {levels.length}
+        </button>}
         <TechnicalControls settings={technical} onChange={setTechnical} relative={false} />
         {period === '1d'
           ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
           : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
       </div>
-      {load && <USChart load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
+      {load && <USChart onReady={onChartReady} priceLevels={showAlerts ? levels : undefined} load={load} code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
     </div>
   )
 
@@ -328,7 +341,7 @@ export function USTerminal({ code, initial, load, onRetry }: { code: string; ini
       {bottomTab === 'overview'
         ? <OverviewPanel data={overview} unit="日" market="us" palette={palette} />
         : bottomTab === 'readbar'
-        ? <USReadbar code={code} tone={tone} digits={digits} />
+        ? <USReadbar key={code} code={code} tone={tone} digits={digits} />
         : bottomTab === 'financials' && research.financials
         ? <USFinancialsPanel data={research.financials} />
         : bottomTab === 'news' && research.news
