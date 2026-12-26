@@ -139,7 +139,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       ],
       yAxis: [
         { type: 'value', scale: true, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3 } },
-        { type: 'value', gridIndex: 1, max: 0, splitLine: { lineStyle: { color: chart.grid } }, axisLabel: { color: chart.ink3, formatter: (v: number) => `${Math.round(v * 100)}%` } },
+        { type: 'value', gridIndex: 1, max: 0, splitNumber: 2, splitLine: { lineStyle: { color: chart.grid } },
+          axisLabel: { color: chart.ink3, hideOverlap: true, showMaxLabel: true, formatter: (v: number) => `${Number((v * 100).toFixed(2))}%` } },
       ],
       series: [
         { type: 'line', name: '多因子组合', data: result.equity, showSymbol: false, lineStyle: { width: 2, color: chart.accent }, itemStyle: { color: chart.accent } },
