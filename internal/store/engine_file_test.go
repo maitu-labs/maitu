@@ -82,7 +82,7 @@ func TestOpenRejectsDuckDBFileInSQLiteFallback(t *testing.T) {
 				st.Close()
 				t.Fatal("SQLite 回退版本打开 DuckDB 文件应拒绝启动")
 			}
-			if !strings.Contains(err.Error(), "DuckDB 版写的") || !strings.Contains(err.Error(), "办法一") || !strings.Contains(err.Error(), "重新同步") {
+			if !strings.Contains(err.Error(), "DuckDB 版写的") || !strings.Contains(err.Error(), "整目录备份") || !strings.Contains(err.Error(), "继续用 DuckDB 版") || strings.Contains(err.Error(), "移出") || strings.Contains(err.Error(), "新建空库") {
 				t.Fatalf("错误信息应说明文件由 DuckDB 版创建并给出办法：%v", err)
 			}
 			got, readErr := os.ReadFile(target)
@@ -93,7 +93,8 @@ func TestOpenRejectsDuckDBFileInSQLiteFallback(t *testing.T) {
 	}
 }
 
-// 普通版拒绝启动时一次说全两个文件，并给出把 .bak 改回来的办法（L14 演练第 8 条）。
+// 普通版拒绝启动时一次说全两个文件（L14 演练第 8 条）。转换早已完成时只指向整目录备份，
+// 不再教人把 .bak 改名：三个库共用数据结构版本，单独换回分析库会和 mt.db 对不上（docs/deploy.md 第 3 节）。
 func TestFallbackRefusalListsBothFiles(t *testing.T) {
 	if AnalyticalEngine == "duckdb" {
 		t.Skip("只有普通版会拒绝")
@@ -110,8 +111,25 @@ func TestFallbackRefusalListsBothFiles(t *testing.T) {
 		st.Close()
 		t.Fatal("应拒绝启动")
 	}
-	for _, want := range []string{"market.duckdb、tick.duckdb", "可以先试",
-		"market.duckdb.sqlite-fallback.bak 改名为 market.duckdb", "tick.duckdb.sqlite-fallback.bak 改名为 tick.duckdb"} {
+	for _, want := range []string{"market.duckdb、tick.duckdb", "换回 DuckDB 版", "整目录备份", "docs/deploy.md 第 3 节", "不要只把 .bak 文件改名"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("提示里缺少 %q：\n%v", want, err)
+		}
+	}
+	for _, bad := range []string{"改名为", "新建空库"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("提示里不该有 %q：\n%v", bad, err)
+		}
+	}
+	// 一个转好了、另一个只剩备份：转换没做完，仍可以整套改回原名。
+	if err := os.Remove(DefaultTickDuckPath(mainPath)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = Open(mainPath); err == nil {
+		st.Close()
+		t.Fatal("应拒绝启动")
+	}
+	for _, want := range []string{"把 market.duckdb（连同同名的 .wal）一起移出", "market.duckdb.sqlite-fallback.bak 改名为 market.duckdb", "tick.duckdb.sqlite-fallback.bak 改名为 tick.duckdb"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("提示里缺少 %q：\n%v", want, err)
 		}

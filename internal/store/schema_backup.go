@@ -30,16 +30,14 @@ func backupBeforeUpgrade(ctx context.Context, db *sql.DB, path string, version i
 	}
 	dst := path + ".before-v" + strconv.Itoa(version)
 	if _, err := os.Lstat(dst); err == nil {
-		// 副本就绪后、写入升级标记前，分析库可能暂时被占用，也可能中断。
+		// 上次备份好了却没开始升级：分析库可能暂时被占用，也可能中断。是不是还能用，由 createSchemaBackup 判断。
 		if err := checkBackupReceipt(dst); err != nil {
 			return fmt.Errorf("%s 已存在，无法确认是本程序的完整备份，请先移到别处保存再启动：%w", dst, err)
 		}
-		if err := verifyMetaBackup(ctx, "file:"+filepath.ToSlash(dst), tables); err != nil {
-			return err
-		}
 	} else if !os.IsNotExist(err) {
 		return err
-	} else if err := createSchemaBackup(ctx, db, dst, tables); err != nil {
+	}
+	if err := createSchemaBackup(ctx, db, dst, tables); err != nil {
 		return err
 	}
 	if err := pruneSchemaBackups(path, version); err != nil {
@@ -48,6 +46,8 @@ func backupBeforeUpgrade(ctx context.Context, db *sql.DB, path string, version i
 	return nil
 }
 
+// createSchemaBackup 总是先从原库做一份新副本。dst 已有登记过的副本时拿内容比：一样就沿用，
+// 不一样说明备份之后原库又变过（例如没升级成、用旧版又跑了一阵），换成新的，旧的改名为 .old 留一份。
 func createSchemaBackup(ctx context.Context, db *sql.DB, dst string, tables int) error {
 	// 临时文件与目标同目录，创建时就是 0600。校验前不暴露正式文件名。
 	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp-*")
@@ -72,13 +72,85 @@ func createSchemaBackup(ctx context.Context, db *sql.DB, dst string, tables int)
 		return err
 	}
 	record := dst + receiptSuffix
+	switch err := matchBackupReceipt(record, receipt); {
+	case err == nil:
+		// 内容没变。副本还在就沿用；只剩登记文件（上次断在两次发布之间）时往下补上副本。
+		if _, err := os.Lstat(dst); err == nil {
+			return nil
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		if err := retireSchemaBackup(dst); err != nil {
+			return err
+		}
+	}
 	if err := writeBackupReceipt(record, receipt); err != nil {
 		return err
 	}
 	return publishBackupFile(tmp, dst)
 }
 
-const receiptSuffix = ".maitu"
+const (
+	receiptSuffix = ".maitu"
+	retiredSuffix = ".old"
+)
+
+// retireSchemaBackup 先核对整个留底，再移走过时的副本和登记。只用硬链接发布，不能覆盖同名文件。
+func retireSchemaBackup(dst string) error {
+	old, record := dst+retiredSuffix, dst+receiptSuffix
+	conflict := func(path string) error {
+		return fmt.Errorf("无法核实 %s 或对应的登记文件，请先把同名文件移到别处保存再启动", path)
+	}
+	src, err := os.Lstat(dst)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	prev, err := os.Lstat(old)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if src == nil {
+		// 上次只挪走了副本。必须用原登记核对留底，不能给陌生文件补登记。
+		if prev != nil && prev.Mode().IsRegular() {
+			receipt, err := backupReceipt(old, dst)
+			if err != nil {
+				return err
+			}
+			if matchBackupReceipt(record, receipt) == nil {
+				if err := writeBackupReceipt(old+receiptSuffix, receipt); err != nil {
+					return conflict(old)
+				}
+				return os.Remove(record)
+			}
+		}
+		// 只剩登记且对不上新副本或留底：不能凭登记格式就删掉它。
+		return conflict(record)
+	}
+	if prev != nil && !os.SameFile(src, prev) {
+		if err := checkBackupReceiptAs(old, dst); err != nil {
+			return conflict(old)
+		}
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		if err := os.Remove(old + receiptSuffix); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(old + receiptSuffix); !os.IsNotExist(err) {
+		return conflict(old)
+	}
+	if prev == nil || !os.SameFile(src, prev) {
+		if err := publishBackupFile(dst, old); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(dst); err != nil {
+		return err
+	}
+	if err := publishBackupFile(record, old+receiptSuffix); err != nil {
+		return err
+	}
+	return os.Remove(record)
+}
 
 func backupReceipt(path, dst string) (string, error) {
 	f, err := os.Open(path)
@@ -127,7 +199,10 @@ func publishBackupFile(tmp, dst string) error {
 	return nil
 }
 
-func checkBackupReceipt(path string) error {
+func checkBackupReceipt(path string) error { return checkBackupReceiptAs(path, path) }
+
+// checkBackupReceiptAs 核对 path 与它旁边的登记文件；name 是登记时的文件名（.old 仍是原来的名字）。
+func checkBackupReceiptAs(path, name string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -135,7 +210,7 @@ func checkBackupReceipt(path string) error {
 	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		return fmt.Errorf("%s 文件类型或权限不符", path)
 	}
-	receipt, err := backupReceipt(path, path)
+	receipt, err := backupReceipt(path, name)
 	if err != nil {
 		return err
 	}
@@ -232,11 +307,14 @@ func pruneSchemaBackups(path string, version int) error {
 			kept = true
 			continue
 		}
-		if err := os.Remove(old); err != nil {
-			return err
+		remove := []string{old, old + receiptSuffix}
+		if retired := old + retiredSuffix; checkBackupReceiptAs(retired, old) == nil {
+			remove = append(remove, retired, retired+receiptSuffix)
 		}
-		if err := os.Remove(old + receiptSuffix); err != nil {
-			return err
+		for _, name := range remove {
+			if err := os.Remove(name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

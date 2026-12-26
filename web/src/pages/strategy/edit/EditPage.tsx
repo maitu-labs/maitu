@@ -48,6 +48,12 @@ export default function EditPage() {
   }, [])
   const isHome = q.key === HOME_STRATEGY_KEY
   const homeKey = useHomeKey(isHome)
+  if (!q.key && q.kind === 'multifactor' && new URLSearchParams(q.search).has('mf') && !q.prefill?.mf) {
+    return <div className="page">
+      <PageHeader title="策略编辑" page="strategy-edit" />
+      <p role="alert">回测参数不完整或与当前方案不符。<a href={pageHref('screener')}>回选股重新带入</a></p>
+    </div>
+  }
   if (!q.key && !q.kind) {
     return (
       <div className="page">

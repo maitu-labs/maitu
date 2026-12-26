@@ -41,7 +41,7 @@ func NewBuiltin(client *http.Client) []ds.NewsSource {
 		&Source{name: "eastmoney_102", endpoint: "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?biz=web_724&client=web&fastColumn=102&sortEnd=0&pageSize=20&req_trace=00000000000000000000000000000001", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "sina_724", endpoint: "https://zhibo.sina.com.cn/api/zhibo/feed?zhibo_id=152", client: client, interval: 20 * time.Second, headers: common},
 		&Source{name: "wallstreetcn", endpoint: "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel", client: client, interval: 20 * time.Second, headers: common},
-		&Source{name: "ths_724", endpoint: "https://news.10jqka.com.cn/tapp/news/push/stock/", client: client, interval: 20 * time.Second, headers: common},
+		&Source{name: "ths_724", endpoint: "https://news.10jqka.com.cn/tapp/news/push/stock/", client: client, interval: 20 * time.Second, headers: http.Header{"User-Agent": []string{ds.UserAgent}, "Accept": []string{"application/json"}, "Referer": []string{"https://news.10jqka.com.cn/"}}},
 		&Source{name: "jin10", endpoint: "https://flash-api.jin10.com/get_flash_list", client: client, interval: 90 * time.Second, headers: http.Header{"User-Agent": []string{"Mozilla/5.0"}, "Accept": []string{"application/json"}, "Referer": []string{"https://www.jin10.com/"}, "x-app-id": []string{"bVBF4FyRTn5NJF5n"}, "x-version": []string{"1.0.0"}}},
 		&Source{name: "eastmoney_notice", endpoint: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=50&page_index=1&ann_type=A&client_source=web&f_node=0&s_node=0", client: client, interval: 90 * time.Second, headers: common},
 		&Source{name: "okx_announce", endpoint: "https://www.okx.com/api/v5/support/announcements?locale=zh-CN&page=1&limit=20", client: client, interval: 90 * time.Second, headers: common},
@@ -97,7 +97,7 @@ func (s *Source) Fetch(ctx context.Context, cursor string) ([]ds.NewsItem, strin
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		s.recordHealth(ctx, req.URL.String(), resp.StatusCode, started, true)
-		return nil, cursor, fmt.Errorf("news source %s: HTTP %d", s.name, resp.StatusCode)
+		return nil, cursor, fmt.Errorf("news source %s: %w", s.name, &ds.HTTPError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")})
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {

@@ -34,7 +34,9 @@ If you installed with [Docker Compose](docker-compose.yml), the container is not
 
 ## Back up, upgrade and restore
 
-Before it changes the data structure, Maitu backs up your personal data (watchlists, strategies, simulated accounts, settings) and keeps the two latest copies. To keep market data or to return to an older version, you still need to stop Maitu and back up the whole directory. Run these in the `maitu` directory:
+Before it changes the data structure, Maitu backs up your personal data (watchlists, strategies, simulated accounts, settings) and keeps the two latest copies. To [restore personal data only](docs/deploy.md#找回升级前的个人数据), copy the backup into an empty directory as `mt.db` and run `mt rebuild-market -yes` on the copy before starting the service. To keep market data or return to an older version, stop Maitu and back up the whole directory. To switch back from DuckDB, restore the full directory and the matching SQLite image from before conversion. If you lack that backup, keep using DuckDB.
+
+To upgrade the default image, run these commands in the `maitu` directory.
 
 ```bash
 docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&

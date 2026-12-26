@@ -2,6 +2,7 @@
 import type {
   CustomRule, CustomSpec, RotationSpec, StrategyCheckResult, StrategyDraftResp, StrategyDraftSaveBody,
 } from '../../../api/types'
+import type { DraftCurve } from './DraftChart'
 import { describeDrawdown } from '../drawdown.ts'
 
 /** 句式芯片（方案 4.7；W4a 的规则解析器有测试保证每一句都能完整识别）。方括号处可改。 */
@@ -31,6 +32,11 @@ export type DraftVersion = {
   id: number
   /** 本条草稿里的版本号（v1、v2…），创建时定下，丢掉最早的版本后也不变。 */
   seq: number
+  baseId?: number
+  baseSeq?: number
+  generatedAt?: string
+  dataTo?: string
+  curve?: DraftCurve
   kind: DraftKind
   spec: DraftSpec
   summary: string
@@ -67,7 +73,7 @@ export function modeText(via: DraftVia | null, model: string | undefined, config
 
 export const CHECK_STATUS_TEXT: Record<string, string> = { pass: '通过', caution: '谨慎', fail: '未通过', unsupported: '不做体检', none: '未体检' }
 
-const pct = (v: number | null | undefined, digits = 1) => (v == null || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(digits)}%`)
+export const pct = (v: number | null | undefined, digits = 1) => (v == null || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(digits)}%`)
 const signedPP = (v: number) => `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}pp`
 
 /** 版本表一行的数字（取自体检返回的回测摘要，一次计算、前端不另算）。 */
@@ -185,11 +191,20 @@ export function versionFromDraft(id: number, resp: StrategyDraftResp, base: Draf
   const viaModel = resp.via === 'model' || resp.via === 'cache'
   return {
     id, seq, kind: resp.kind, spec: resp.spec, summary: resp.summary, via: resp.via,
+    baseId: base?.id, baseSeq: base?.seq, generatedAt: resp.generatedAt, dataTo: resp.dataTo,
     ai: viaModel || !!base?.ai, model: viaModel ? resp.model : base?.model,
     change: base ? changeText(specDiff(base.spec, resp.spec)) : '生成',
     stage: resp.complete ? 'running' : 'incomplete',
     resp,
     name: resp.name || undefined,
+  }
+}
+
+export function versionFromEdit(id: number, seq: number, base: DraftVersion, spec: DraftSpec, diff = specDiff(base.spec, spec)): DraftVersion {
+  return {
+    id, seq, baseId: base.id, baseSeq: base.seq, generatedAt: base.generatedAt, dataTo: base.dataTo,
+    kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model,
+    change: changeText(diff), stage: 'running', name: defaultDraftName(base),
   }
 }
 
@@ -234,8 +249,8 @@ export function draftUnsupported(resp: StrategyDraftResp | null | undefined): Dr
 }
 
 /** 保存请求：走过模型的标 AI 来源（origin 记下原话、模型名、生成日、数据截止日）；纯规则解析的不带 type，来源是“我的”。 */
-export function saveBody(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }): StrategyDraftSaveBody {
-  const origin: StrategyDraftSaveBody['origin'] = { text: [...text].slice(0, MAX_TEXT).join(''), generatedAt: meta.generatedAt, dataTo: meta.dataTo }
+export function saveBody(v: DraftVersion, name: string, text: string): StrategyDraftSaveBody {
+  const origin: StrategyDraftSaveBody['origin'] = { text: [...text].slice(0, MAX_TEXT).join(''), generatedAt: v.generatedAt, dataTo: v.dataTo }
   if (v.ai) Object.assign(origin, { type: 'ai' as const, model: v.model })
   return { kind: v.kind, name: [...name.trim()].slice(0, MAX_NAME).join(''), spec: v.spec, origin }
 }
@@ -272,11 +287,12 @@ export function baseSaveState(key: string, item: { editable: boolean; source: st
  * v6-W7：“用一句话修改”的起点（v1）：库里这条策略的当前版本，直接回测、体检；之后“再改一句”都在它上面改。
  * 来历链沿用这条策略：AI 来源的（含它的副本）仍算 AI（方案 4.7）。只有条件择时和轮动能这样改，其余返回 null。
  */
-export function versionFromStrategy(id: number, item: { kind: string; spec?: unknown; summary: string; source: string; origin?: { model?: string } | null }): DraftVersion | null {
+export function versionFromStrategy(id: number, item: { kind: string; spec?: unknown; summary: string; source: string; origin?: { model?: string; generatedAt?: string; dataTo?: string } | null }): DraftVersion | null {
   if ((item.kind !== 'rule' && item.kind !== 'rotation') || !item.spec || typeof item.spec !== 'object') return null
   if ((item.spec as { plugin?: string }).plugin) return null
   return {
     id, seq: 1, kind: item.kind, spec: item.spec as DraftSpec, summary: item.summary, via: 'edit', ai: item.source === 'ai', model: item.origin?.model,
+    generatedAt: item.origin?.generatedAt, dataTo: item.origin?.dataTo,
     change: '已保存的版本', stage: 'running',
   }
 }
@@ -285,10 +301,10 @@ export function versionFromStrategy(id: number, item: { kind: string; spec?: unk
  * 保存请求：本条草稿第一次保存用 POST 新建，记下 key；之后再存同一条草稿用 PUT 到同一个 key，
  * 带新 spec、名称和这一版的“改了什么”作 note（W2 会在 spec 变了时留一版 strategy_version）。重新“生成”才算新草稿、清掉 key。
  */
-export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null, savedAI = false):
+export function saveRequest(v: DraftVersion, name: string, text: string, savedKey: string | null, savedAI = false):
   | { method: 'POST'; body: StrategyDraftSaveBody }
   | { method: 'PUT'; key: string; body: { name: string; spec: DraftSpec; note: string } } {
-  const body = saveBody(v, name, text, meta)
+  const body = saveBody(v, name, text)
   if (!savedKey) return { method: 'POST', body }
   // v6-W7（方案 4.7、C3）：这一版走过模型、库里那条却不是 AI 来源时（例如“用一句话修改”一条我的策略），不能 PUT 进去——
   // PUT 不改来源，模型写的规则会挂在“我的”下面、绕过“AI 来源不能自动模拟”。改为新建一条 AI 来源的策略。
