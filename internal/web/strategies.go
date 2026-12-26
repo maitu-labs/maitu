@@ -260,6 +260,7 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 		r := &resolvedStrategy{mf: &m, specHash: store.MultiFactorSpecVersion(m.Spec), since: m.CreatedAt}
 		e := registry.Strategy{
 			Key: registry.KeyPrefixMF + strconv.FormatInt(m.ID, 10), Kind: registry.KindMultiFactor, Source: meta.Source, Name: m.Name,
+			PresetID: m.Spec.PresetID,
 			Editable: true, Copyable: true, Origin: decodeOrigin(meta.Origin), CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 			Target: &registry.Target{Kind: "market", Name: "全市场"}, Summary: registry.MultiFactorSummary(m.Spec),
 			Execution: registry.Execution(1, m.Spec.CostBps), Uses: registry.Uses(registry.KindMultiFactor, nil),
