@@ -570,12 +570,14 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	cs := s.cloudState()
 	members := cs.syncer.EnsureFresh(ctx, s.goBackground)
 
-	st := s.home.market.Status()
+	now := s.now()
+	st := s.home.market.DisplayStatus(ctx, now)
 	base := map[string]any{"scope": scopeKey, "size": size, "fields": cloudFields, "groups": []any{}, "scanning": st.Scanning, "fix": ""}
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		base["available"] = false
-		base["reason"] = noSnapshotReason(st, "画出云图")
+		base["reason"] = noSnapshotReason(st.HomeMarketStatus, "画出云图")
+		base["scanFailed"] = st.LastError != ""
 		writeJSON(w, http.StatusOK, base)
 		return
 	}
@@ -598,13 +600,12 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	// 初始化暂停着也算，否则点“继续”之后，暂停时打开的页面不会再来取。
 	capsFilling := snap.LacksCaps() && (st.CapsPending || s.domainFilling(ctx, job.HealthDomainValuation, "valuation") ||
 		s.opt.Init != nil && s.opt.Init.Unfinished(ctx, "valuation"))
-	now := s.now()
 	phase := cloudPhase(now, snap) // 同一轮快照过了零点会从“已收盘”变成“非交易时段”，要进缓存键
 	cacheKey := ""
 	if scopeKey != "mine" {
 		// 第一段是快照版本：补算名称与市值后行情时间不变，也要换新键；writeCloudJSON 按这一段清掉旧结果。
 		// 缓存的整包里有左栏范围列表（含“自选与持仓”），自选变了要换新键。
-		cacheKey = strings.Join([]string{snap.Version(), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades, capsFilling), phase, strconv.Itoa(top), codeSetStamp(mine)}, "|")
+		cacheKey = strings.Join([]string{snap.Version(), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades, capsFilling, st.Restored, st.LatestClose), phase, strconv.Itoa(top), codeSetStamp(mine)}, "|")
 		if p := cs.payload(cacheKey); p != nil {
 			writeCloudPayload(w, r, p)
 			return
@@ -617,13 +618,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		"boardsLive": len(snap.Boards) > 0, "l1Live": len(snap.BoardsL1) > 0,
 		"capsDay": formatDayInt(snap.CapsDay), "capsFilling": capsFilling, "units": map[string]string{"pct": "小数", "amount": "元", "mv": "元", "amp": "小数"},
 	}
-	if st.LastError != "" {
-		payload["stale"] = true
-		payload["staleReason"] = "最近一轮扫描失败，显示的是上一轮的数据"
-	}
-	if st.NoTrades {
-		payload["note"] = "今天还没开盘，下面是上一交易日收盘的数据"
-	}
+	displayScanState(payload, st)
 	// 左栏各范围的摘要（加权涨跌、只数）。
 	scopeList := make([]cloudScopeView, 0, len(cloudScopes))
 	for _, sc := range cloudScopes {
@@ -855,7 +850,7 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "找不到这个行业（只支持一级、二级行业代码）")
 		return
 	}
-	st := s.home.market.Status()
+	st := s.home.market.DisplayStatus(ctx, s.now())
 	payload := map[string]any{"code": code, "name": name, "level": level, "fields": cloudFields, "stocks": []any{}, "spark": []any{}}
 	if level == 2 && code != cloudOther {
 		if p := parent[code]; p != "" {
@@ -865,11 +860,12 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["available"] = false
-		payload["reason"] = noSnapshotReason(st, "列出成分股")
+		payload["reason"] = noSnapshotReason(st.HomeMarketStatus, "列出成分股")
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}
 	snap := st.Snapshot
+	displayScanState(payload, st)
 	names := s.cloudNames(ctx, cs, snap)
 	keep := func(c string, _ job.HomeStock) bool {
 		ind, ok := primary[c]
@@ -914,6 +910,9 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 		rows = node.Stocks
 	}
 	minutes := s.home.market.Minutes()
+	if st.Restored {
+		minutes = job.NewMinuteBook() // 不把刚扫到的分时叠到旧行情上
+	}
 	spark := make([]any, 0, len(rows))
 	for _, row := range rows {
 		c, _ := row[0].(string)
@@ -927,7 +926,7 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 	if plain := s.cloudPlainNames(ctx, names); len(plain) > 0 {
 		payload["plainNames"] = plain
 	}
-	payload["minutes"] = map[string]any{"day": minutes.Day(), "slots": job.MinuteSlots, "unit": "每分钟一点，相对昨收的万分比", "live": isCNTradingSession(s.now())}
+	payload["minutes"] = map[string]any{"day": minutes.Day(), "slots": job.MinuteSlots, "unit": "每分钟一点，相对昨收的万分比", "live": !st.Restored && isCNTradingSession(s.now())}
 	payload["asOf"], payload["day"] = rfc3339OrEmpty(snap.AsOf), snap.Day
 	// 盘中带分时时一个大行业可达几百 KB：客户端接受 gzip 就压缩后再写（不缓存，每次按当前快照现算）。
 	raw, err := json.Marshal(payload)

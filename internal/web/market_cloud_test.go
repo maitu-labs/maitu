@@ -170,6 +170,53 @@ func (fakeCloudScan) IndustryL1Boards() ([]tdx.BoardQuote, error) {
 }
 func (fakeCloudScan) Close() error { return nil }
 
+type failedCloudScan struct{ fakeCloudScan }
+
+func (failedCloudScan) ListPage(uint16, uint16) ([]tdx.ListQuote, error) {
+	return nil, errors.New("模拟超时")
+}
+
+func TestMarketCloudFirstFailureAndRecovery(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	// 用确定的盘中时刻，不能把重启前的价格当成现价。
+	srv.now = func() time.Time { return time.Date(2026, 12, 25, 10, 0, 0, 0, ds.Shanghai) }
+	ctx := t.Context()
+	srv.home.loopOnce.Do(func() {})
+	srv.home.market.Start(func(func(context.Context)) bool { return true })
+	srv.home.quotes = func(context.Context, []keyedQuote, time.Time) (map[string]LiveQuote, error) { return nil, nil }
+	noFetch := func(context.Context, string) ([]string, error) { return nil, errors.New("测试不联网") }
+	srv.cloudState().syncer.SetFetchers(noFetch, noFetch)
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return failedCloudScan{} })
+	srv.home.market.ScanNow(ctx)
+	cookies := testAdminCookies(t, h)
+	reason := "行情读取失败，上次尝试 " + srv.home.market.Status().LastTry.In(ds.Shanghai).Format("01-02 15:04:05")
+	for _, path := range []string{"/api/home/market", "/api/market/cloud", "/api/market/cloud?top=12"} {
+		resp := getJSON(t, h, cookies, path).(map[string]any)
+		if !strings.HasPrefix(resp["reason"].(string), reason) || resp["asOf"] != nil || resp["detail"] != nil {
+			t.Fatalf("首次失败 %s：%v", path, resp)
+		}
+	}
+	seedCloudBoards(t, st, time.Now())
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeCloudScan{} })
+	srv.home.market.ScanNow(ctx)
+	fresh := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	srv.home.market = job.NewHomeMarket(st)
+	srv.home.market.Start(func(func(context.Context)) bool { return true })
+	m := getJSON(t, h, cookies, "/api/home/market").(map[string]any)
+	for _, path := range []string{"/api/market/cloud", "/api/market/cloud?top=12"} {
+		cloud := getJSON(t, h, cookies, path).(map[string]any)
+		if cloud["restored"] != true || cloud["available"] != true || cloud["asOf"] != fresh["asOf"] || m["asOf"] != cloud["asOf"] || m["snapshotLabel"] != cloud["snapshotLabel"] || m["stale"] != true || !strings.Contains(cloud["staleReason"].(string), "非实时行情") {
+			t.Fatalf("市场带、云图的快照标记不一致：%s", path)
+		}
+	}
+	if m["breadth"].(map[string]any)["up"] != fresh["summary"].(map[string]any)["up"] || m["amount"].(map[string]any)["today"] != float64(100e8) || m["ranks"].(map[string]any)["fall"].([]any)[0].(map[string]any)["code"] != "600036" {
+		t.Fatal("市场带与涨跌榜必须来自同一轮")
+	}
+	if srv.home.market.Status().Snapshot != nil {
+		t.Fatal("请求展示接口不能让旧行情进入业务读取路径")
+	}
+}
+
 func TestMarketCloudEndpoints(t *testing.T) {
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cloud.db"), store.Open)
 	if err != nil {
@@ -207,7 +254,8 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true}, "画出云图"); got != "今天还没有成交，集合竞价撮合（9:25）后画出云图" {
 		t.Fatalf("开盘前：%s", got)
 	}
-	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true, LastError: "x"}, "画出云图"); !strings.Contains(got, "暂时取不到") {
+	attempt := time.Date(2026, 12, 25, 2, 8, 15, 0, time.UTC)
+	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true, LastError: "x", LastTry: attempt}, "画出云图"); !strings.Contains(got, "行情读取失败，上次尝试 12-25 10:08:15") {
 		t.Fatalf("扫描失败优先说失败：%s", got)
 	}
 	srv.home.market.ScanNow(ctx)

@@ -470,18 +470,18 @@ export function cloudCompactKey(): string {
  * （新装当天收盘后，估值分批入库、由后端补算，补完或不再变多时 capsFilling 变回 false）；
  * 图已画出、现在不在交易时段：按 resumeDelay 等下一段开始，页面一直开着也会自己接上。其余不轮询。
  */
-export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsFilling'> | null | undefined, now: number = Date.now()): number | null {
+export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsFilling' | 'restored' | 'scanFailed'> | null | undefined, now: number = Date.now()): number | null {
   if (!data) return null
+  if (cloudWaitsForScan(data)) return data.scanFailed ? 60_000 : 10_000
   if (data.phase === 'trading') return 60_000
   if (!data.available && data.fix && data.boards?.enabled) return data.boards.running ? 10_000 : 30_000
-  if (cloudWaitsForScan(data)) return 10_000
   if (data.available && data.capsFilling) return 60_000
   return data.available ? resumeDelay(now) : null
 }
 
-/** 还没有任何快照（服务刚启动，第一轮全市场扫描没完），扫完就能画。缺行业分类（fix）不算：扫完也画不出。 */
-export function cloudWaitsForScan(data: Pick<MarketCloud, 'available' | 'fix' | 'asOf'> | null | undefined): boolean {
-  return !!data && !data.available && !data.fix && !data.asOf
+/** 暂用磁盘快照或还没有快照时都等首轮推送。缺行业分类时扫完也画不出。 */
+export function cloudWaitsForScan(data: Pick<MarketCloud, 'available' | 'fix' | 'asOf' | 'restored'> | null | undefined): boolean {
+  return !!data && !data.fix && (data.restored === true || (!data.available && !data.asOf))
 }
 
 type ScanHub = { subscribe(sub: { topics: string; handlers: Record<string, () => void>; onReconnect: () => void }): () => void }
@@ -565,7 +565,7 @@ export function amountCompareText(cmp: CloudAmountCompare | undefined, asOf?: st
 
 const hhmm = (iso: string | undefined) => (iso ? /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '' : '')
 
-type CloudWhen = Pick<MarketCloud, 'phase' | 'asOf' | 'quoteDay' | 'stale' | 'note'> | null | undefined
+type CloudWhen = Pick<MarketCloud, 'phase' | 'asOf' | 'quoteDay' | 'stale' | 'note' | 'staleReason' | 'snapshotLabel'> | null | undefined
 
 /**
  * 现在画的是哪种数据，悬停说明、左栏标签、首页小云图共用：
@@ -589,7 +589,7 @@ const closeOf = (data: NonNullable<CloudWhen>) => (data.quoteDay ? `${data.quote
 export function refreshText(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
-  if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
+  if (data.stale) return data.staleReason || `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
   const moment = cloudMoment(data)
   if (moment === 'midday') return '午间休市 · 上午收盘时的数据'
   if (moment === 'live') return data.phase === 'trading' ? `最近刷新 ${t} · 每分钟一次` : `最近刷新 ${t}`
@@ -601,7 +601,7 @@ export function refreshText(data: CloudWhen): string {
 export function compactAsOf(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
-  if (data.stale) return `${t} 未更新`
+  if (data.stale) return data.snapshotLabel || `${t} 未更新`
   const moment = cloudMoment(data)
   return moment === 'settled' ? closeOf(data) : moment === 'midday' ? '午间休市' : t
 }
@@ -610,7 +610,7 @@ export function compactAsOf(data: CloudWhen): string {
 export function sideStatus(data: CloudWhen): { text: string; warn: boolean } {
   if (!data?.asOf) return { text: '', warn: false }
   const t = hhmm(data.asOf)
-  if (data.stale) return { text: `${t} 未更新`, warn: true }
+  if (data.stale) return { text: compactAsOf(data), warn: true }
   const moment = cloudMoment(data)
   return { text: moment === 'settled' ? closeOf(data) : moment === 'midday' ? '午间休市' : `盘中 ${t}`, warn: false }
 }
@@ -633,6 +633,7 @@ export function scopeFixAction(view: Pick<CloudScopeView, 'key' | 'available'>):
 
 export type CloudStatus =
   | { kind: 'ok' }
+  | { kind: 'failed'; text: string }
   | { kind: 'scanning'; text: string }
   | { kind: 'fix'; text: string; fix: string; running: boolean; canSync: boolean }
   | { kind: 'unavailable'; text: string }
@@ -641,6 +642,7 @@ export type CloudStatus =
 export function cloudStatus(data: MarketCloud | null | undefined): CloudStatus {
   if (!data) return { kind: 'scanning', text: '正在加载云图…' }
   if (data.available && data.groups?.length) return { kind: 'ok' }
+  if (data.scanFailed) return { kind: 'failed', text: data.reason || '行情读取失败' }
   if (data.fix) return { kind: 'fix', text: data.reason || '缺行业分类', fix: data.fix, running: data.boards?.running === true, canSync: data.boards?.enabled !== false && data.boards?.running !== true }
   if (!data.asOf) return { kind: 'scanning', text: data.reason || '正在扫描全市场，约 1 分钟' }
   return { kind: 'unavailable', text: data.reason || '这个范围暂时没有数据' }
