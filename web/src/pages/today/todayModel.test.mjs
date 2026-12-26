@@ -247,6 +247,29 @@ test('paused initialization stays visible on reopening even when health.initiali
   assert.equal(showInitProgress(true, { state: 'running' }), true)
 })
 
+test('核心历史待补齐时手动启动只显示一个入口，自动启动、暂停、正常使用和已完成都不显示', async () => {
+  await import('../../test/registerTsx.mjs')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { showInitProgress } = await import('./todayModel.ts')
+  const { initPollMs } = await import('../../initModel.ts')
+  const { InitProgress } = await import('./InitProgress.tsx')
+  const idle = { state: 'idle', needed: true, phases: [] }
+  const auto = { ...idle, autoStarting: true }
+  assert.equal(showInitProgress(false, idle), true)
+  assert.equal(showInitProgress(false, { ...idle, needed: false }), false)
+  assert.equal(initPollMs({ data: auto }, false), 5000)
+  assert.equal(initPollMs({ data: idle }, false), null)
+  for (const variant of ['compact', 'full']) {
+    const render = status => renderToStaticMarkup(createElement(InitProgress, { status, variant }))
+    assert.equal(render(idle).split('开始初始化').length, 2)
+    assert.match(render(auto), /自动初始化/)
+    for (const status of [auto, { ...idle, needed: false }, ...['running', 'paused', 'done'].map(state => ({ ...idle, state }))]) {
+      assert.doesNotMatch(render(status), /开始初始化|定时任务未开启/)
+    }
+  }
+})
+
 test('a paused phase never claims to be running, in compact or full progress', async () => {
   await import('../../test/registerTsx.mjs')
   const { createElement } = await import('react')

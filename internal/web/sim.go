@@ -124,6 +124,11 @@ func (s *Server) simErr(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "账户不存在")
+	case errors.Is(err, job.ErrNeedSync):
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"code": http.StatusBadRequest, "reason": "missing-core",
+			"error": "模拟账户仍在，等待初始化补齐核心指标后才能查看持仓和策略跟踪。",
+		})
 	case errors.Is(err, store.ErrSimProposalChanged):
 		writeInternal(w, http.StatusConflict, err)
 	default:

@@ -85,10 +85,14 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 	if !in.Needed(t.Context()) {
 		t.Fatal("empty core history must need initialization")
 	}
-	if in.autoStart(t.Context()) {
+	manual := NewInitializer(in.runner)
+	if manual.Status(t.Context()).AutoStarting || manual.autoStart(t.Context()) {
 		t.Fatal("auto start must stay off unless enabled (mt serve -schedule=false)")
 	}
 	in.SetAuto(true)
+	if !in.Status(t.Context()).AutoStarting {
+		t.Fatal("empty core history with scheduling enabled must wait for automatic startup")
+	}
 	if !in.autoStart(t.Context()) || in.Status(t.Context()).State != InitRunning {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}

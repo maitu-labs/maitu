@@ -63,6 +63,33 @@ for (const p of CENSUS_PAGES) {
   }
 }
 cases.push(
+  { key: 'today-restore', hash: '#/today', selector: '[aria-label="初始化进度"] button:has-text("暂停")',
+    async setup(page) {
+      // 只模拟缺失指标和操作回执，避免在共享的巡检库中启动全量联网取数。
+      const idle = { state: 'idle', needed: true, phases: [{ key: 'core', label: '核心指标', state: 'pending', unlocks: '仓位建议' }] }
+      await page.route('**/api/init', r => r.fulfill({ json: idle }))
+      await page.route('**/api/init/start', r => r.fulfill({ json: { ...idle, state: 'running', needed: false } }))
+      await page.route('**/api/home/bundle', async route => {
+        const response = await route.fetch()
+        const bundle = await response.json()
+        bundle.items.myday.data.holdings = { pending: true, accounts: 1, count: 0, available: false }
+        Object.assign(bundle.items.health.data, { initializing: false, domains: [
+          { domain: 'close', group: '核心指标', label: '沪深300 收盘价', status: 'missing', affects: [], fix: { action: 'sync-core', label: '补齐' } },
+        ] })
+        return route.fulfill({ response, json: bundle })
+      })
+    },
+    async action(page) {
+      const kpis = page.locator('.myday-kpis')
+      await kpis.getByText('1 个模拟账户').waitFor()
+      await kpis.getByText('待补齐数据').waitFor()
+      const start = page.getByRole('button', { name: '开始初始化', exact: true })
+      await start.waitFor()
+      if (await page.getByText('修复全部', { exact: true }).count()) throw new Error('待初始化时同时出现修复全部')
+      const request = page.waitForRequest('**/api/init/start')
+      await start.click()
+      if ((await request).method() !== 'POST') throw new Error('没有提交启动初始化')
+    } },
   { key: 'watch-index', hash: '#/watch?kind=index&code=000001',
     selector: '.legend-stable-live.wchart-legend:has-text("点位"):has-text("成交额"):not(:has(span:has-text("均价") > b))' },
   { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
