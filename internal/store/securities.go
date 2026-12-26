@@ -164,21 +164,41 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 		return err
 	}
 	defer prefixed.Close()
+	lookup, err := tx.PrepareContext(ctx, `SELECT COALESCE((SELECT name FROM security_name WHERE code=?),'')`)
+	if err != nil {
+		return err
+	}
+	defer lookup.Close()
+	changed := false
 	for c, n := range names {
 		if n = CleanSecurityName(n); c == "" || n == "" {
 			continue
 		}
-		if p, base := SplitExchangeNamePrefix(n); p != "" {
-			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), utf8.RuneCountInString(base), base, p, utf8.RuneCountInString(p)); err != nil {
+		var before, after string
+		if !changed {
+			if err := lookup.QueryRowContext(ctx, c).Scan(&before); err != nil {
 				return err
 			}
-			continue
 		}
-		stmt := st
-		if LooksTruncated(n) {
-			stmt = keepLonger
+		if p, base := SplitExchangeNamePrefix(n); p != "" {
+			_, err = prefixed.ExecContext(ctx, c, n, ts(now), utf8.RuneCountInString(base), base, p, utf8.RuneCountInString(p))
+		} else if LooksTruncated(n) {
+			_, err = keepLonger.ExecContext(ctx, c, n, ts(now))
+		} else {
+			_, err = st.ExecContext(ctx, c, n, ts(now))
 		}
-		if _, err := stmt.ExecContext(ctx, c, n, ts(now)); err != nil {
+		if err != nil {
+			return err
+		}
+		if !changed && before != n {
+			if err := lookup.QueryRowContext(ctx, c).Scan(&after); err != nil {
+				return err
+			}
+			changed = before != after
+		}
+	}
+	if changed {
+		if err := advanceScreenerVersions(ctx, tx, screenerHistoryBefore(time.Now())); err != nil {
 			return err
 		}
 	}

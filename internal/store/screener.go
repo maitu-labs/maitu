@@ -419,7 +419,7 @@ func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string
 		return nil, "", false, err
 	}
 	version, err := s.screenerDataVersion(ctx)
-	if err != nil {
+	if err != nil || version == "" {
 		return nil, "", false, err
 	}
 	storedVersion, err := s.Setting(ctx, "screener.snapshot_version")
@@ -481,17 +481,13 @@ func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 		pos[row.Code] = len(values)
 		values = append(values, item)
 	}
-	if err := s.writeScreenerSnapshot(ctx, values); err != nil {
-		return err
-	}
-	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(values))})
-}
-
-func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error {
 	if !s.duckWriteMu.TryLock() {
 		return errors.New("行情库正在写入，跳过选股快照缓存")
 	}
 	defer s.duckWriteMu.Unlock()
+	if current, err := s.screenerDataVersion(ctx); err != nil || version == "" || version != current {
+		return err
+	}
 	tx, err := s.duck.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -505,7 +501,10 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 		``, 3, values, duckBulkChunk); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(values))})
 }
 
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {

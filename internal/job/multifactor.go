@@ -124,17 +124,20 @@ func (r *Runner) computeMultiFactor(ctx context.Context, spec backtest.MultiFact
 				r.mfResults.computed()
 			}
 			// 回测是逐期读库的：算的过程中行情、财报或清单变了，前几期和后几期用的就不是同一份数据。
-			// 算完再核对一次版本，变了重算一遍；又变了就把这份结果交出去，但不存
+			// 算完再核对一次版本，变了重算一遍；再次变化时拒绝发布混用两个版本的结果
 			after, still := r.multiFactorResultKey(ctx, spec)
-			if after == key {
+			if after != "" && after == key {
 				// 名额还没放手就存好：排在后面的同参请求轮到时一定看得到
 				if cacheable && still {
 					r.mfResults.put(key, out)
 				}
 				return nil
 			}
-			if attempt > 0 {
-				return nil
+			if attempt > 0 || after == "" {
+				if ctx.Err() != nil {
+					return context.Cause(ctx)
+				}
+				return store.ErrMarketChanging
 			}
 			key, cacheable = after, still
 		}
