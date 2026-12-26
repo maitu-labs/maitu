@@ -160,12 +160,12 @@ export function volText(x: number): string {
  * 分时信息框：时间、价格、涨跌与涨跌幅（相对昨收 / 五日基准）、均价、成交量（手）。
  * volume 给出时按它显示量（读数 = vol × scale，单位 unit；label 为“成交额”时这一行写成交额），用于指数（成交额）与加密（币数）。
  */
-export function timeShareRows(p: { price: number; avg?: number; vol?: number; base: number }, digits: number, volume?: { scale: number; unit: string; label: string }): HoverRow[] {
+export function timeShareRows(p: { price: number; avg?: number; vol?: number; base: number }, digits: number, volume?: { scale: number; unit: string; label: string }, priceLabel = '价格'): HoverRow[] {
   const change = p.base > 0 ? p.price - p.base : null
   const pct = p.base > 0 ? p.price / p.base - 1 : null
   const tone = direction(p.price, p.base > 0 ? p.base : null)
   const rows: HoverRow[] = [
-    { label: '价格', value: p.price.toFixed(digits), tone },
+    { label: priceLabel, value: p.price.toFixed(digits), tone },
     { label: '涨跌', value: signedPriceText(change, digits), tone },
     { label: '涨跌幅', value: signedPctText(pct), tone },
   ]

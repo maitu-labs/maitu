@@ -64,7 +64,7 @@ function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
   return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
-    volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
+    isIndex={sec.kind === 'index'} volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
 // ---------------- 五日 ----------------
