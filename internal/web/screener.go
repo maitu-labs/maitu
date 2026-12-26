@@ -189,7 +189,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 			req.Filters[k] = q.Get(k)
 		}
 		spec, _, _, _ := sbtSpec(req, asOf)
-		if _, err := s.store.FormalMarketDay(ctx, job.MarketNeeds(spec), ""); errors.Is(err, store.ErrMarketFilling) {
+		if _, err := s.store.FormalMarketDay(ctx, job.MarketNeeds(spec), asOf); errors.Is(err, store.ErrMarketFilling) {
 			response["backtestWait"] = err.Error()
 		} else if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)

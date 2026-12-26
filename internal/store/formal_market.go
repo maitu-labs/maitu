@@ -66,7 +66,7 @@ func (s *Store) FormalMarketDay(ctx context.Context, needs MarketNeeds, on strin
 	if on != "" {
 		d = dateInt(on)
 	}
-	q := "SELECT b.code FROM " + sqlByCode("stock_bar", "b") + " WHERE b.d=?"
+	from := sqlByCode("stock_bar", "b")
 	condition := ""
 	if needs.MV {
 		condition += " AND total_mv IS NOT NULL"
@@ -78,48 +78,76 @@ func (s *Store) FormalMarketDay(ctx context.Context, needs MarketNeeds, on strin
 		condition += " AND (pe_ttm IS NOT NULL OR pb IS NOT NULL)"
 	}
 	if condition != "" {
-		q = "SELECT b.code FROM " + sqlByCode("stock_bar", "b") + " JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?" + condition
+		from += " JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d"
 	}
-	for d > 0 {
-		r, err := s.duckRead.QueryContext(ctx, q, d)
+	// 先只查候选日。留档、调仓和预备页面指定了当天，绝不为它们扫描历史。
+	query := "SELECT b.code,b.d FROM " + from + " WHERE b.d BETWEEN ? AND ?" + condition
+	latest := func(lo, hi int) (int, error) {
+		r, err := s.duckRead.QueryContext(ctx, query, lo, hi)
+		if err != nil {
+			return 0, err
+		}
+		defer r.Close()
+		counts := map[int]int{}
+		best := 0
+		for r.Next() {
+			var code string
+			var day int
+			if err := r.Scan(&code, &day); err != nil {
+				return 0, err
+			}
+			if listed[code] {
+				counts[day]++
+				if counts[day] >= required {
+					best = max(day, best)
+				}
+			}
+		}
+		return best, r.Err()
+	}
+	missing := fmt.Errorf("全市场日线%w", ErrMarketFilling)
+	if condition != "" {
+		missing = fmt.Errorf("当日估值或市值%w", ErrMarketFilling)
+	}
+	if found, err := latest(d, d); err != nil {
+		return "", err
+	} else if found != 0 {
+		return intDate(found), nil
+	}
+	if on != "" {
+		return "", missing
+	}
+	// 回测最多核对最近 30 个交易日。十年估值只写到几只时，先按不同股票数排除，
+	// 其余情况只批量读一次这个区间，不按历史日期逐日查询。
+	day, _ := time.Parse(time.DateOnly, intDate(d))
+	cal, err := s.TradingCalendar(ctx, day.AddDate(0, 0, -90).Format(time.DateOnly), intDate(d))
+	if err != nil {
+		return "", err
+	}
+	lo := intDate(d)
+	for range 29 {
+		lo = cal.Previous(lo)
+	}
+	start := dateInt(lo)
+	if start == 0 {
+		return "", missing
+	}
+	if condition != "" {
+		var stocks int
+		err := s.duckRead.QueryRowContext(ctx, "SELECT COUNT(DISTINCT e.code) FROM "+sqlByCode("stock_daily_ext", "e")+" WHERE e.d BETWEEN ? AND ?"+condition, start, d-1).Scan(&stocks)
 		if err != nil {
 			return "", err
 		}
-		count := 0
-		for r.Next() {
-			var code string
-			if err := r.Scan(&code); err != nil {
-				r.Close()
-				return "", err
-			}
-			if listed[code] {
-				count++
-			}
-		}
-		r.Close()
-		if err := r.Err(); err != nil {
-			return "", err
-		}
-		if count >= required {
-			return intDate(d), nil
-		}
-		if on != "" {
-			break
-		}
-		// 日线到了、估值没到时跳过还没有估值的日期，不逐天回扫整个历史。
-		if condition != "" {
-			var prev int
-			err = s.duckRead.QueryRowContext(ctx, "SELECT COALESCE(("+sqlEdgeDay("MAX", "stock_daily_ext", "d<?"+condition)+"),0)", d).Scan(&prev)
-			if err != nil {
-				return "", err
-			}
-			d = prev
-		} else if d, err = s.maxBarDay(ctx, d-1); err != nil {
-			return "", err
+		if stocks < required {
+			return "", missing
 		}
 	}
-	if condition != "" {
-		return "", fmt.Errorf("当日估值或市值%w", ErrMarketFilling)
+	prev, err := latest(start, d-1)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("全市场日线%w", ErrMarketFilling)
+	if prev == 0 {
+		return "", missing
+	}
+	return intDate(prev), nil
 }

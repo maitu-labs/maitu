@@ -10,6 +10,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/strategy/registry"
 )
@@ -84,6 +85,13 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	db, err := sql.Open("sqlite", path)
 	must(err)
 	defer db.Close()
+	// 模拟正式估值恰好在持久快照发布时又更新，不能按旧快照封住今天。
+	_, err = db.Exec(`CREATE TRIGGER move_version AFTER UPDATE ON meta
+		WHEN NEW.key='screener.snapshot_rows' BEGIN UPDATE meta SET value=CAST(value AS INTEGER)+1 WHERE key='screener.data_version'; END`)
+	must(err)
+	wait("取快照期间行情版本变化")
+	_, err = db.Exec("DROP TRIGGER move_version")
+	must(err)
 	_, err = db.Exec(`CREATE TRIGGER fail_record BEFORE INSERT ON signal_log
 		WHEN NEW.subject='big-value' BEGIN SELECT RAISE(ABORT, 'write failed'); END`)
 	must(err)
@@ -187,8 +195,8 @@ func TestFormalMarketOneDenominatorAndSameDayValuation(t *testing.T) {
 		if i >= 4750 {
 			continue
 		}
-		bars[code] = []ds.StockBar{{Date: prev, Close: 10, Mult: 1}}
-		ext[code] = []ds.StockExt{{Date: prev, TotalMV: new(3e10), PETTM: new(10.)}}
+		bars[code] = []ds.StockBar{{Date: "2025-01-02", Close: 9, Mult: 1}, {Date: prev, Close: 10, Mult: 1}}
+		ext[code] = []ds.StockExt{{Date: "2025-01-02", PB: new(2.)}, {Date: prev, TotalMV: new(3e10), PETTM: new(10.)}}
 		if i < 4513 {
 			bars[code] = append(bars[code], ds.StockBar{Date: today, Close: 10, Mult: 1})
 		}
@@ -234,10 +242,54 @@ func TestFormalMarketOneDenominatorAndSameDayValuation(t *testing.T) {
 	value := backtest.MultiFactorSpec{Weights: map[string]float64{"value": 100}}
 	gap(value, "估值")
 	cutoff(value, prev)
+	if day, err := st.FormalMarketDay(ctx, store.MarketNeeds{PB: true}, ""); err == nil || day != "" {
+		t.Fatalf("不能逐日追到很久以前的估值：%q %v", day, err)
+	}
 	for _, x := range list[:4750] {
 		ext[x.Code] = []ds.StockExt{{Date: today, TotalMV: new(3e10), PETTM: new(10.)}}
 	}
 	must(st.SaveStockExt(ctx, ext))
 	gap(value, "")
 	cutoff(value, today)
+}
+
+func TestFormalMarketStandaloneValuationResumesHeldFollow(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	day := days[len(days)-1]
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	completeMFDay(t, r, day)
+	// 4005 只在市，已有 3804 只当日市值。独立估值只要再算出一只就能调仓。
+	ext := map[string][]ds.StockExt{}
+	for i := 1; i <= 3804; i++ {
+		ext[fmt.Sprintf("%06d", 601000+i)] = []ds.StockExt{{Date: day, TotalMV: new(1e10)}}
+	}
+	must(r.store.SaveStockExt(ctx, ext))
+	_, _, src := newValuationRunner(t)
+	src.shares["601000"] = src.shares["600519"]
+	r.SetStocks([]ds.StockSource{src}, 2)
+	item, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "大盘动量", Spec: backtest.MultiFactorSpec{From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, Screen: &screen.Filter{MVMin: new(1.)}}}, now)
+	must(err)
+	key := MultiFactorKey(item.ID)
+	account := newAccount(t, r, now, "等估值", 1e6)
+	_, err = r.SetSimBindings(ctx, account, []SimBindingInput{{StrategyKey: key, AllocPct: 0.5, Mode: store.SimFollowProposal}}, now)
+	must(err)
+	r.followSimAccounts(ctx, now)
+	if !r.hasFollowHold(ctx, day) {
+		t.Fatal("当天市值不足应先等")
+	}
+	for range 2 {
+		status, err := r.RunValuation(ctx, true)
+		must(err)
+		proposals, err := r.store.SimProposals(ctx, account)
+		must(err)
+		if r.hasFollowHold(ctx, day) || len(proposals) != 1 || proposals[0].SignalDate != day {
+			t.Fatalf("估值补齐后应只补当天一份提案，任务 %s %s，提案 %d", status.State, status.Current, len(proposals))
+		}
+	}
 }

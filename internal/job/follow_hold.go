@@ -208,9 +208,7 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 	if day == "" || ctx.Err() != nil {
 		return
 	}
-	if r.hasFollowHold(ctx, day) {
-		r.followSimAccounts(ctx, now)
-	}
+	r.resumeHeldFollows(ctx, day, now)
 	r.mu.Lock()
 	watcher := r.strategyWatcher
 	r.mu.Unlock()
@@ -226,6 +224,13 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 			watcher.enqueue(now)
 			return
 		}
+	}
+}
+
+// resumeHeldFollows 只补当天仍在等待的跟踪策略。沿用收盘跟随的截止和去重规则。
+func (r *Runner) resumeHeldFollows(ctx context.Context, day string, now time.Time) {
+	if day != "" && ctx.Err() == nil && !r.followClosed(ctx, day, now) && r.hasFollowHold(ctx, day) {
+		r.followSimAccounts(ctx, now)
 	}
 }
 

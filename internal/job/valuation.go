@@ -133,6 +133,10 @@ func (r *Runner) runValuationJob(ctx context.Context, id int64, full bool) *Stat
 	}
 	if ctx.Err() == nil {
 		r.noteDomainResult(ctx, HealthDomainValuation, err)
+		if res.rows > 0 {
+			now := r.now()
+			r.resumeHeldFollows(ctx, dailySyncDate(now), now)
+		}
 	}
 	return r.finish(id, state, detail)
 }

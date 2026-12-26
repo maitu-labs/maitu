@@ -153,31 +153,38 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
 		return 0, err
 	}
-	if _, err := st.FormalMarketDay(ctx, store.MarketNeeds{}, date); err != nil {
-		if errors.Is(err, store.ErrMarketFilling) {
-			return 0, nil
-		}
+	version, err := st.AnalyticsVersion(ctx)
+	if err != nil || version == "" {
 		return 0, err
 	}
-	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if asOf != date {
-		return 0, nil
-	}
-	complete := true
-	n := 0
+	// 先核对各方案的字段，再共用一次快照。取数期间行情变化时，下一轮从头核对。
+	ready := make(map[store.MarketNeeds]bool)
+	var presets []screen.Preset
 	for _, p := range screen.Presets {
 		needs := MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID})
-		if needs != (store.MarketNeeds{}) {
-			if _, err := st.FormalMarketDay(ctx, needs, date); errors.Is(err, store.ErrMarketFilling) {
-				complete = false
-				continue
-			} else if err != nil {
-				return n, err
+		if _, checked := ready[needs]; !checked {
+			_, err := st.FormalMarketDay(ctx, needs, date)
+			if err != nil && !errors.Is(err, store.ErrMarketFilling) {
+				return 0, err
 			}
+			ready[needs] = err == nil
 		}
+		if ready[needs] {
+			presets = append(presets, p)
+		}
+	}
+	if len(presets) == 0 {
+		return 0, nil
+	}
+	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
+	if err != nil || asOf != date {
+		return 0, err
+	}
+	if after, err := st.AnalyticsVersion(ctx); err != nil || after != version {
+		return 0, err
+	}
+	n := 0
+	for _, p := range presets {
 		top, err := PresetTop(ctx, st, p, rows, trackScreenerTopN)
 		if err != nil {
 			return n, err
@@ -211,9 +218,10 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 			n++
 		}
 	}
-	if !complete {
+	// 其他方案照常留档，缺数据的当日再试，跨日不补。
+	if len(presets) != len(screen.Presets) {
 		return n, nil
-	} // 其他方案照常留档，缺数据的当日再试；跨日不补。
+	}
 	return n, st.SetSetting(ctx, settingTrackScreenerDone, date)
 }
 
