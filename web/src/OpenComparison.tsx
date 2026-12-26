@@ -29,7 +29,7 @@ export function SampleDetails({ row, back }: { row: OvernightRow; back: () => vo
     {row.status === 'few' && <div>至少需 30 次、样本外 10 次，且前两年有样本。</div>}
     {!!row.recent?.length && <table className="w-full text-right tabular-nums" aria-label="最近五次开盘">
       <thead className="muted"><tr><th className="text-left">日期</th><th>昨收</th><th>开盘</th>{showMult && <th>除权乘数</th>}<th>缺口</th></tr></thead>
-      <tbody>{row.recent.map(x => <tr key={x.date}>
+      <tbody>{row.recent.map(x => <tr key={x.date} className="h-[calc(var(--density-row)*0.75)]">
         <td className="text-left">{x.date.slice(2)}</td><td>{x.prev}</td><td>{x.open}</td>{showMult && <td>{Number(x.mult.toFixed(5))}</td>}<td>{pct(x.gap)}</td>
       </tr>)}</tbody>
     </table>}
@@ -59,7 +59,7 @@ export function ComparisonRows({ result, switchPage }: { result: OvernightCompar
       </tr></thead>
       <tbody>{rows.map(row => <tr key={row.code}>
         <td className="truncate text-left"><SecName className="max-w-full" code={row.code} name={row.name} kind={row.kind} href={quoteHash(row)} /></td>
-        <td><button type="button" className="h-6 w-full cursor-pointer border-0 bg-transparent p-0 text-right text-[var(--accent)] underline" aria-label={`核对 ${row.code} 的 ${row.count} 次样本`} onClick={() => select(row)}>{row.count}</button></td>
+        <td><button type="button" className="h-[calc(var(--density-row)*0.75)] w-full cursor-pointer border-0 bg-transparent p-0 text-right text-[var(--accent)] underline" aria-label={`核对 ${row.code} 的 ${row.count} 次样本`} onClick={() => select(row)}>{row.count}</button></td>
         {row.status === 'stable' ? <><td>{pct(row.gap)}</td><td>{pct(row.normal)}</td><td>{pct(row.day)}</td></>
           : <td colSpan={3} className="muted">{row.status === 'few' ? '样本不足' : '未见稳定差别'}</td>}
       </tr>)}</tbody>
