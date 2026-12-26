@@ -261,7 +261,8 @@ type PresetBacktest struct {
 // v4 纳入北交所涨跌停成交限制，按清理后的沪深 300 交易日历重算，避免在休市日调仓。
 // v5 按选股页原始列排序，不再用单因子近似或额外剔除 ST。
 // v6 复牌前收判限，基准改为中证全收益实值，并校验选股数据版本。
-const PresetBacktestVersion = 6
+// v7 与看盘共用五年估值分位口径，随选股快照一起换版。
+const PresetBacktestVersion = 7
 
 // MatchesPreset 防止把近似排序、额外剔除 ST 或已改条件的摘要当作当前方案展示。
 func (b *PresetBacktest) MatchesPreset() bool {

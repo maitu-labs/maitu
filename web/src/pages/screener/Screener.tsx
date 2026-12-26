@@ -16,6 +16,7 @@ import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, restoredPreset, type DataGap } from '../../screenerPresets'
+import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { PresetBar } from './PresetBar'
@@ -30,7 +31,7 @@ import NLQuery from '../../screener/NLQuery'
 import ConditionBacktest from '../../screener/ConditionBacktest'
 import '../../screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, filterFromParams, groupCounts, marketLabel, MARKETS, MAX_EXCLUDE, removeChip, splitList, type ConditionGroup } from '../../screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from '../../screener/liveModel'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, narrowScreenerColumns, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from '../../screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from '../../screener/LiveQuote'
 
 type FilterState = ScreenerFilter
@@ -385,10 +386,11 @@ export default function Screener() {
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   // 选股预备期间（新装时全市场日线还没取完）：结果用的是最近一年多的日线，近 5 年分位这类列写“历史还在补”。
   const prepNote = data?.prep ? `新装预备截面（${data.asOf}）：股票用的是每只最近一年多的日线，完整历史取完后才有近 5 年分位、股息率和综合排名` : undefined
+  const narrow = useNarrowTable()
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
-      { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
+      { key: 'code', label: '名称 / 代码', className: 'pinned-security', render: (r) => <SecName layout={narrow ? 'stack' : 'inline'} className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
     const changeColumn: DataColumn<ScreenerRow> = { key: 'liveChg', label: '今日涨跌', title: live ? '相对昨收的今日涨跌幅（盘中实时）' : '今天收盘相对昨收的涨跌幅', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false }
     const liveColumns: DataColumn<ScreenerRow>[] = live ? [
@@ -455,8 +457,9 @@ export default function Screener() {
     }
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
-    return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, prepNote, price, showFundamentalColumns, toggleWatch])
+    const ordered = narrow ? narrowScreenerColumns(columns, isRanked ? 'compositeScore' : f.sort) : columns
+    return needed.length ? ordered.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : ordered
+  }, [narrow, applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, prepNote, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined

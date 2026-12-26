@@ -169,7 +169,7 @@ export type FeedItem = {
   tag: string
   tone: 'cold' | 'muted' | 'warn' | 'bad'
   title: string
-  url?: string
+  newsHref?: string
 }
 
 const bjDay = (ts: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts))
@@ -233,7 +233,8 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
     if (!code) continue
     push({
       id: `n:${n.id}`, type: 'news', date: bjDay(n.ts).slice(5), code, name: names[code] || n.names?.[code] || n.names?.[n.codes.find((c) => plainCode(c) === code) ?? ''] || '',
-      tag: n.importance >= 3 ? '突发' : n.importance === 2 ? '重要' : '公告新闻', tone: n.importance >= 3 ? 'bad' : n.importance === 2 ? 'warn' : 'muted', title: n.title, url: n.url,
+      tag: n.importance >= 3 ? '突发' : n.importance === 2 ? '重要' : '公告新闻', tone: n.importance >= 3 ? 'bad' : n.importance === 2 ? 'warn' : 'muted', title: n.title,
+      newsHref: `#/news/${encodeURIComponent(n.id)}?fromCode=${encodeURIComponent(code)}`,
     })
   }
   return out

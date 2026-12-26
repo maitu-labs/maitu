@@ -171,3 +171,10 @@ test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, n
   assert.match(p.detail, /可用资金不足/)
   assert.equal(rebalanceProblem('还有待成交的委托，等它们成交或撤单后再调仓').kind, 'pending')
 })
+
+test('收盘和实时持仓都固定同一证券列，买卖仍按该行代码预填', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./HoldingsTab.tsx', import.meta.url), 'utf8')
+  assert.equal(source.match(/<td className="pinned-security"><SecName layout=\{narrow \? 'stack' : 'inline'\} code=\{p.code\}/g)?.length, 2)
+  assert.equal(source.match(/onTrade\(\{ code: p.code, name: p.name, kind: p.kind, side: '(buy|sell)'/g)?.length, 2)
+})
