@@ -83,7 +83,6 @@ const (
 	settingTrackScreenerDone = "track.screener_done" // 最近一次记录选股预设的交易日
 	settingTrackBacktestPre  = "track.backtest."     // + kind + "." + subject：缓存的回测摘要（JSON）
 	trackScreenerTopN        = 10                    // 每个预设每天留档的前 N 只
-	trackScreenerMinUniverse = 1000                  // 快照中当天的股票行数下限
 	trackBacktestYears       = 3                     // 预设回测区间（年）
 	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
 	trackTickEvery           = 15 * time.Minute
@@ -154,12 +153,11 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if done, err := st.Setting(ctx, settingTrackScreenerDone); err != nil || done >= date {
 		return 0, err
 	}
-	full, err := FormalMarketDay(ctx, st)
-	if errors.Is(err, ErrMarketFilling) {
-		return 0, nil
-	}
-	if err != nil || full < date {
-		return 0, err // 全市场日线还没到当天
+	if _, err := st.FormalMarketDay(ctx, store.MarketNeeds{}, date); err != nil {
+		if errors.Is(err, store.ErrMarketFilling) {
+			return 0, nil
+		}
+		return 0, err
 	}
 	rows, asOf, err := st.BuildScreenerSnapshot(ctx)
 	if err != nil {
@@ -168,21 +166,18 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 	if asOf != date {
 		return 0, nil
 	}
-	// 所有股票预设都筛市值。日线先到、估值还在写的时候不能把空名单当作当天最终结果。
-	fresh, valued := 0, 0
-	for _, r := range rows {
-		if r.Kind == ds.KindStock && r.Date == date && !ds.IsBeijingShare(r.Code) {
-			fresh++
-			if r.TotalMV != nil {
-				valued++
-			}
-		}
-	}
-	if fresh < trackScreenerMinUniverse || float64(valued) < store.StockCoverageOK*float64(fresh) {
-		return 0, nil
-	}
+	complete := true
 	n := 0
 	for _, p := range screen.Presets {
+		needs := MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID})
+		if needs != (store.MarketNeeds{}) {
+			if _, err := st.FormalMarketDay(ctx, needs, date); errors.Is(err, store.ErrMarketFilling) {
+				complete = false
+				continue
+			} else if err != nil {
+				return n, err
+			}
+		}
 		top, err := PresetTop(ctx, st, p, rows, trackScreenerTopN)
 		if err != nil {
 			return n, err
@@ -216,6 +211,9 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 			n++
 		}
 	}
+	if !complete {
+		return n, nil
+	} // 其他方案照常留档，缺数据的当日再试；跨日不补。
 	return n, st.SetSetting(ctx, settingTrackScreenerDone, date)
 }
 
@@ -391,13 +389,6 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	ctx, _ = store.WithBackgroundScan(ctx)
 	bctx, cancel := context.WithTimeout(ctx, trackBacktestBudget)
 	defer cancel()
-	full, err := FormalMarketDay(ctx, st)
-	if errors.Is(err, ErrMarketFilling) {
-		return nil
-	}
-	if err != nil || full == "" {
-		return err
-	}
 	stats, err := st.StockStats(ctx)
 	if err != nil || stats.Last == "" {
 		return err
@@ -406,11 +397,18 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if p.Factor == "" {
 			continue
 		}
+		to, err := st.FormalMarketDay(bctx, MarketNeeds(backtest.MultiFactorSpec{PresetID: p.ID}), "")
+		if errors.Is(err, store.ErrMarketFilling) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		cached, err := CachedPresetBacktest(ctx, st, p.ID)
 		if err != nil {
 			return err
 		}
-		if presetBacktestFresh(cached, stats.Last, stats.WithBars, now) {
+		if presetBacktestFresh(cached, to, stats.WithBars, now) {
 			continue
 		}
 		// 在读取交易日历之前取版本，避免清理时正在计算的旧结果覆盖新版。
@@ -422,7 +420,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		to := stats.Last
+
 		day, _ := time.Parse(time.DateOnly, to)
 		from := day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly)
 		spec, _ := PresetBacktestSpec(p, from, to)
@@ -432,7 +430,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
 		}
 		if err != nil {
-			if errors.Is(err, ErrMarketFilling) {
+			if errors.Is(err, store.ErrMarketFilling) {
 				return nil
 			}
 			if ctx.Err() != nil {

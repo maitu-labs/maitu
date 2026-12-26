@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
 )
 
 // v4 P11：选股结果表上方的“这组条件过去 3 年回测”（方案 7.5）。
@@ -414,18 +415,22 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "全市场日线还没同步完（有日线的股票 "+strconv.Itoa(stats.WithBars)+" 只），暂时不能回测")
 		return
 	}
-	if _, err := job.FormalMarketDay(r.Context(), s.store); err != nil {
-		if errors.Is(err, job.ErrMarketFilling) {
+	spec, ranking, code, msg := sbtSpec(req, stats.Last)
+	if code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	to, err := job.BacktestMarketDay(r.Context(), s.store, spec)
+	if err != nil {
+		if errors.Is(err, store.ErrMarketFilling) {
 			writeErr(w, http.StatusConflict, err.Error())
 		} else {
 			writeInternal(w, http.StatusInternalServerError, err)
 		}
 		return
 	}
-	spec, ranking, code, msg := sbtSpec(req, stats.Last)
-	if code != 0 {
-		writeErr(w, code, msg)
-		return
+	if to != "" && to != spec.To {
+		spec, ranking, _, _ = sbtSpec(req, to)
 	}
 	v, err := s.store.ScreenerBacktestVersion(r.Context())
 	if err != nil {

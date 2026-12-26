@@ -2,39 +2,33 @@ package job
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
+	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
-// ErrMarketFilling 表示正式股票池还在回填，后台任务先不写成绩，等下一轮再算。
-var ErrMarketFilling = errors.New("全市场日线或估值还没同步完")
+// MarketNeeds 按实际筛选和排序决定是否核对同日估值。财报、分红不需要日更。
+func MarketNeeds(spec backtest.MultiFactorSpec) store.MarketNeeds {
+	var f screen.Filter
+	if spec.Screen != nil {
+		f = *spec.Screen
+	}
+	var sort string
+	if p, ok := screen.FindPreset(spec.PresetID); ok {
+		f = p.Filter()
+		sort, _ = p.Sort()
+	}
+	return store.MarketNeeds{
+		MV:        f.MVMin != nil || f.MVMax != nil || sort == "mv",
+		Valuation: spec.Weights["value"] > 0 || f.PEMin != nil || f.PEMax != nil || f.PEPctMax != nil || f.IndustryPEPctMax != nil || sort == "pe" || sort == "pePct",
+		PB:        spec.Weights["pb"] > 0 || f.PBMin != nil || f.PBMax != nil || f.PBPctMax != nil || sort == "pb" || sort == "pbPct",
+	}
+}
 
-// FormalMarketDay 是留档、回测、调仓共用的正式截面截止日。新装时预备名单不能代表正式库，
-// FullMarketDay 只在已有日线的股票中选日期，所以还要把清单里一根都没取到的股票算进覆盖率。
-// 没有全市场清单、也没在初始化的小样本库返回空日期，仍可按导入数据研究，不作全市场留档。
-func FormalMarketDay(ctx context.Context, st *store.Store) (string, error) {
-	c, err := st.FreshStockCoverage(ctx, "")
-	if err != nil {
-		return "", err
-	}
-	if c.Total >= store.StockUniverseMin && (c.Covered < store.StockUniverseMin || float64(c.Covered) < store.StockCoverageOK*float64(c.Total)) {
-		return "", fmt.Errorf("%w（沪深在市股票 %d / %d 只有日线）", ErrMarketFilling, c.Covered, c.Total)
-	}
-	var init InitStatus
-	if _, err := st.LoadJSON(ctx, SettingInitState, &init); err != nil {
-		return "", err
-	}
-	if init.State == InitRunning || init.State == InitPaused {
-		for _, p := range init.Phases {
-			if (p.Key == "stocks" || p.Key == "valuation") && (p.State == PhasePending || p.State == PhaseRunning || p.State == PhasePartial) {
-				return "", ErrMarketFilling
-			}
-		}
-	}
-	if c.Total < store.StockUniverseMin {
-		return "", nil
-	}
-	return c.Latest, nil
+// BacktestMarketDay 只给研究回测保留自行导入小样本的用法，初始化中的小清单不能当成导入。
+func BacktestMarketDay(ctx context.Context, st *store.Store, spec backtest.MultiFactorSpec) (string, error) {
+	needs := MarketNeeds(spec)
+	needs.Research = !InitInProgress(ctx, st)
+	return st.FormalMarketDay(ctx, needs, "")
 }

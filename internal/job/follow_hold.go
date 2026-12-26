@@ -151,9 +151,13 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 				last = max(last, c.Last)
 			}
 		}
-		// 广度只要求过半，调仓截面要全市场够数（见 store.FullMarketDay）；不够时同样先等，不然 mfTarget 报错后这一期就漏了。
-		full, err := FormalMarketDay(ctx, r.store)
-		if errors.Is(err, ErrMarketFilling) {
+		// 广度只要求过半，调仓截面要全市场够数（见 store.FormalMarketDay）；不够时同样先等，不然 mfTarget 报错后这一期就漏了。
+		needs := store.MarketNeeds{}
+		if def.MF != nil {
+			needs = MarketNeeds(*def.MF)
+		}
+		full, err := r.store.FormalMarketDay(ctx, needs, day)
+		if errors.Is(err, store.ErrMarketFilling) {
 			return dataGap{Text: err.Error(), Bars: true}, nil
 		}
 		if err != nil {

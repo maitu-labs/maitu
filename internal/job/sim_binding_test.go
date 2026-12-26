@@ -284,6 +284,7 @@ func TestMultiFactorDecisionDays(t *testing.T) {
 func TestMultiFactorBindingProposalLifecycle(t *testing.T) {
 	r, days, now := multiFactorFixture(t)
 	ctx := t.Context()
+	completeMFDay(t, r, days[len(days)-1])
 	mf, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "动量周调", Spec: backtest.MultiFactorSpec{
 		From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly", CostBps: 10, StampDutyBps: 5}}, now)
 	if err != nil {

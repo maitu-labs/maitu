@@ -184,6 +184,17 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	// 预备截面：股票行是新装时先用最近一年多的日线算的。页面据此写“历史还在补”，近 5 年分位、股息率不出数。
 	if res.Prep {
 		response["prep"] = true
+		req := screenerBacktestRequest{Filters: map[string]string{}, Sort: sortKey, Desc: q.Get("desc"), FactorWeights: weights}
+		for k := range q {
+			req.Filters[k] = q.Get(k)
+		}
+		spec, _, _, _ := sbtSpec(req, asOf)
+		if _, err := s.store.FormalMarketDay(ctx, job.MarketNeeds(spec), ""); errors.Is(err, store.ErrMarketFilling) {
+			response["backtestWait"] = err.Error()
+		} else if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	if res.HistoryLacking != "" {
 		response["historyLacking"] = res.HistoryLacking

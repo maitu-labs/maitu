@@ -39,7 +39,7 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 		if i < 1000 {
 			bars[code] = []ds.StockBar{{Date: day, Close: 10, Mult: 1}}
 		}
-		ext[code] = []ds.StockExt{{Date: day, TotalMV: new(3e10), PETTM: new(10.), Amount: 1e7}}
+		ext[code] = []ds.StockExt{{Date: day, TotalMV: new(3e10), PETTM: new(10.), PB: new(1.), Amount: 1e7}}
 	}
 	must(st.UpsertStockList(ctx, list, now))
 	must(st.PublishPrepScreener(ctx, day, prep))
@@ -62,16 +62,24 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	for _, stock := range list[1000:] {
 		bars[stock.Code] = []ds.StockBar{{Date: day, Close: 10, Mult: 1}}
 	}
+	must(st.UpsertStockList(ctx, []ds.Stock{{Code: "510300", Kind: ds.KindFund}}, now))
+	for i := 20; i >= 0; i-- {
+		bars["510300"] = append(bars["510300"], ds.StockBar{Date: shiftDate(day, -i), Close: 31 - float64(i), Mult: 1})
+	}
 	must(st.SaveStockBars(ctx, "fixture", bars))
-	wait("日线齐但没有正式估值")
+	if n, err := tr.recordScreener(ctx); err != nil || n != 1 {
+		t.Fatalf("正式估值未到，ETF 应能先留档：%d %v", n, err)
+	}
+	if _, found, err := st.ActiveSignal(ctx, store.SignalScreener, "etf-mom", day, ""); err != nil || !found {
+		t.Fatalf("缺 ETF 动量留档：%v", err)
+	}
 	setMarketInit(t, ctx, st, InitPaused, PhasePartial)
-	must(st.SaveStockExt(ctx, ext))
 	wait("初始化在估值写入中暂停")
 	must(tr.refreshPresetBacktests(ctx))
 	if raw, err := st.SettingsByPrefix(ctx, settingTrackBacktestPre); err != nil || len(raw) != 0 {
 		t.Fatalf("估值阶段未完成就发布了预设战绩 %v %v", raw, err)
 	}
-	setMarketInit(t, ctx, st, InitRunning, PhaseDone)
+	must(st.SaveStockExt(ctx, ext)) // 实际数据已齐，不再等初始化状态变化
 	path, _ := st.Paths()
 	db, err := sql.Open("sqlite", path)
 	must(err)
@@ -112,6 +120,12 @@ func TestFormalMarketRejectsPartialListButAllowsSmallResearch(t *testing.T) {
 	for i := range 5000 {
 		list = append(list, ds.Stock{Code: fmt.Sprintf("%06d", 600000+i), Kind: ds.KindStock})
 	}
+	if err := r.store.UpsertStockList(ctx, list[:3000], now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := r.mfTarget(ctx, spec, now); err == nil || !strings.Contains(err.Error(), "全市场日线") {
+		t.Errorf("清单截断到 3000 只时不能出调仓目标：%v", err)
+	}
 	if err := r.store.UpsertStockList(ctx, list, now); err != nil {
 		t.Fatal(err)
 	}
@@ -139,4 +153,91 @@ func setMarketInit(t *testing.T, ctx context.Context, st *store.Store, state, va
 	}}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// 补足正式调仓所需的当日日线，不改变原研究样本之前各期的截面。
+func completeMFDay(t *testing.T, r *Runner, day string) {
+	t.Helper()
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	for i := range store.StockUniverseMin {
+		code := fmt.Sprintf("%06d", 601000+i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		bars[code] = []ds.StockBar{{Date: day, Close: 10, Mult: 1}}
+	}
+	if err := r.store.UpsertStockList(t.Context(), list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStockBars(t.Context(), "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFormalMarketOneDenominatorAndSameDayValuation(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := t.Context()
+	const today = "2026-12-25"
+	const prev = "2026-12-24"
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	ext := map[string][]ds.StockExt{}
+	for i := range 5000 {
+		code := fmt.Sprintf("%06d", 600000+i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		if i >= 4750 {
+			continue
+		}
+		bars[code] = []ds.StockBar{{Date: prev, Close: 10, Mult: 1}}
+		ext[code] = []ds.StockExt{{Date: prev, TotalMV: new(3e10), PETTM: new(10.)}}
+		if i < 4513 {
+			bars[code] = append(bars[code], ds.StockBar{Date: today, Close: 10, Mult: 1})
+		}
+	}
+	for i := range 300 {
+		list = append(list, ds.Stock{Code: fmt.Sprintf("920%03d", i), Kind: ds.KindStock})
+	}
+	list = append(list, ds.Stock{Code: "605010", Kind: ds.KindStock})
+	bars["605010"] = []ds.StockBar{{Date: "2025-01-02", Close: 10, Mult: 1}} // 长期停牌不占分母
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.UpsertStockList(ctx, list, time.Now()))
+	must(st.SaveStockBars(ctx, "fixture", bars))
+	must(st.SaveStockExt(ctx, ext))
+	r := &Runner{store: st}
+	momentum := backtest.MultiFactorSpec{Weights: map[string]float64{"momentum": 100}}
+	gap := func(spec backtest.MultiFactorSpec, want string) {
+		t.Helper()
+		g, err := r.followGap(ctx, StrategyDef{Kind: registry.KindMultiFactor, MF: &spec}, today)
+		must(err)
+		if (want != "") != g.Bars || !strings.Contains(g.Text, want) {
+			t.Errorf("期望等 %q，实际 %+v", want, g)
+		}
+	}
+	gap(momentum, "全市场日线")
+	cutoff := func(spec backtest.MultiFactorSpec, want string) {
+		t.Helper()
+		if got, err := BacktestMarketDay(ctx, st, spec); err != nil || got != want {
+			t.Fatalf("回测截止日 %s，要求 %s：%v", got, want, err)
+		}
+	}
+	cutoff(momentum, prev)
+	for _, x := range list[4513:4750] {
+		bars[x.Code] = []ds.StockBar{{Date: today, Close: 10, Mult: 1}}
+	}
+	must(st.SaveStockBars(ctx, "fixture", bars))
+	gap(momentum, "")
+	cutoff(momentum, today)
+	value := backtest.MultiFactorSpec{Weights: map[string]float64{"value": 100}}
+	gap(value, "估值")
+	cutoff(value, prev)
+	for _, x := range list[:4750] {
+		ext[x.Code] = []ds.StockExt{{Date: today, TotalMV: new(3e10), PETTM: new(10.)}}
+	}
+	must(st.SaveStockExt(ctx, ext))
+	gap(value, "")
+	cutoff(value, today)
 }
