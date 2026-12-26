@@ -153,7 +153,7 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
       <>
         <button type="button" className="btn h-6 px-2 text-xs" disabled={!ready} onClick={start}
           title="按这组条件，每个月按当时的数据重新筛一遍、挑前 10 只等权持有，看过去 3 年的年化、超额与最大回撤">
-          <Play className="h-3 w-3" aria-hidden="true" />回测这组条件（过去 3 年，约 3–4 分钟）
+          <Play className="h-3 w-3" aria-hidden="true" />回测这组条件（过去 3 年，约 2–3 分钟）
         </button>
         {hint && <span className="text-[var(--ink-3)]">{hint}</span>}
       </>
@@ -190,7 +190,7 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
       {finished && (
         <span className="ml-auto inline-flex items-center gap-2">
           {doneAt && <span className="mono text-[var(--ink-3)]">{backtestedOnText(doneAt)}</span>}
-          <button type="button" className="btn btn-ghost h-6 px-1.5 text-xs" disabled={!ready} onClick={start} title="按最新数据重新回测这组条件（约 3–4 分钟）"><RotateCw className="h-3 w-3" />重新回测</button>
+          <button type="button" className="btn btn-ghost h-6 px-1.5 text-xs" disabled={!ready} onClick={start} title="按最新数据重新回测这组条件（约 2–3 分钟）"><RotateCw className="h-3 w-3" />重新回测</button>
           {replay && <a className="text-[var(--accent)] no-underline hover:underline" href={multiFactorHref(replay)} title="在多因子回测里用同一方案复算，看净值曲线与每次调仓">复算 →</a>}
         </span>
       )}

@@ -39,6 +39,7 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
 	s.screenerCache.mu.Unlock()
+	s.screenerHistory.drop()
 	// 清理持久化快照需要投研写锁，放在缓存锁之外，避免长写期间拖住所有读请求。
 	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
@@ -135,7 +136,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	var backtest *store.ScreenerBacktestSummary
 	if asOfReq != "" && len(matched) > 0 {
 		btBegan := time.Now()
-		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, matched); err == nil {
+		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, res.ForwardDays, matched); err == nil {
 			backtest = bt
 		}
 		elapsedMs += time.Since(btBegan).Milliseconds()

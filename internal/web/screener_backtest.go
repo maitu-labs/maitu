@@ -35,8 +35,9 @@ const (
 	sbtMaxQueue = 4                // 排队中的任务上限（不含正在跑的）
 	sbtMaxKept  = 32               // 保留的已完成任务（结果缓存）
 	sbtTimeout  = 10 * time.Minute // 计算的上限；轮到之前排队另计，同样长（页面定时来问，等久一点不要紧）
-	// sbtEstimate 是界面上写的预计耗时（秒）：测试机临时实例（2 核上限、真实数据）带筛选条件的 3 年月度截面回测约 3.5 分钟。
-	sbtEstimate = 210
+	// sbtEstimate 是界面上写的预计耗时（秒）：测试机临时实例（2 核上限、真实数据）带筛选条件的 3 年月度截面回测
+	// 普通版 1.7–3 分钟、DuckDB 版约 2.8–3 分钟，内置方案和自定义条件差不多。
+	sbtEstimate = 180
 	// sbtMinUniverse：有日线的股票少于这么多时（全市场日线还没同步完）不回测。
 	sbtMinUniverse = 1000
 )
