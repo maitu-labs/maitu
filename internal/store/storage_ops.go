@@ -371,13 +371,8 @@ func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) 
 	}
 	day := 0
 	err = s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
-		report, err = s.importSnapshotTables(ctx, tx, dir, info.Tables)
 		day = -1
-		for _, n := range report.Imported {
-			if n > 0 {
-				day = 0
-			}
-		}
+		report, err = s.importSnapshotTables(ctx, tx, dir, info.Tables, &day)
 		return err
 	}, func() error {
 		s.bumpData()
@@ -392,7 +387,7 @@ func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) 
 	return report, err
 }
 
-func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string, tables map[string]int) (SnapshotImport, error) {
+func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string, tables map[string]int, day *int) (SnapshotImport, error) {
 	result := SnapshotImport{map[string]int{}, map[string]int{}}
 	checked := 0
 	for _, tbl := range parquetTables {
@@ -417,17 +412,28 @@ func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string
 		if n == 0 {
 			continue
 		}
-		if tbl.name == "stock_bar" {
-			if err := queueSnapshotTencent(ctx, tx, parquetPath(dir, tbl.name)); err != nil {
-				return result, err
-			}
+		// 与下方 DO NOTHING 用同一组主键，只统计本次真正补进选股和回测的数据。
+		path := parquetPath(dir, tbl.name)
+		missing := " FROM read_parquet(" + path + ") p ANTI JOIN " + tbl.name + " b USING (" + tbl.pk + ")"
+		var err error
+		switch tbl.name {
+		case "stock_bar":
+			err = queueSnapshotTencent(ctx, tx, missing, day)
+		case "stock_daily_ext":
+			_, err = changedDays(ctx, tx, day, "SELECT COALESCE(MIN(p.d),-1)"+missing)
+		case "raw_metric":
+			_, err = changedDays(ctx, tx, day, `SELECT COALESCE(MIN(CAST(REPLACE(p.trade_date,'-','') AS INTEGER)),-1)`+missing+
+				` WHERE p.metric=? OR (p.metric=? AND p.source='csindex')`, string(ds.CNHS300Close), string(ds.CNHS300TRClose))
+		}
+		if err != nil {
+			return result, err
 		}
 		count := "SELECT COUNT(*) FROM " + tbl.name
 		var before, after int
 		if err := tx.QueryRowContext(ctx, count).Scan(&before); err != nil {
 			return result, err
 		}
-		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet(%s) ON CONFLICT (%s) DO NOTHING", tbl.name, parquetPath(dir, tbl.name), tbl.pk)
+		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet(%s) ON CONFLICT (%s) DO NOTHING", tbl.name, path, tbl.pk)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return result, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
 		}
@@ -441,9 +447,8 @@ func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string
 }
 
 // 只登记即将插入的腾讯日线。旧库扫描只做一次，重导时也不能覆盖正在核对的任务。
-func queueSnapshotTencent(ctx context.Context, tx *sql.Tx, path string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT p.code FROM read_parquet(`+path+`) p
-		ANTI JOIN stock_bar b USING(code,d) WHERE p.source='tencent'`)
+func queueSnapshotTencent(ctx context.Context, tx *sql.Tx, missing string, day *int) error {
+	rows, err := tx.QueryContext(ctx, `SELECT CASE WHEN p.source='tencent' THEN p.code ELSE '' END, MIN(p.d)`+missing+" GROUP BY 1")
 	if err != nil {
 		return err
 	}
@@ -451,10 +456,16 @@ func queueSnapshotTencent(ctx context.Context, tx *sql.Tx, path string) error {
 	codes := map[string]int{}
 	for rows.Next() {
 		var code string
-		if err := rows.Scan(&code); err != nil {
+		var d int
+		if err := rows.Scan(&code, &d); err != nil {
 			return err
 		}
-		codes[code] = 1
+		if code != "" {
+			codes[code] = d
+		}
+		if *day < 0 || d < *day {
+			*day = d
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err

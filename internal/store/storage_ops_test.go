@@ -170,3 +170,38 @@ func TestSnapshotQueuesNewTencentBars(t *testing.T) {
 		t.Fatalf("只核对实际新增的腾讯股票 %v %v", todo, err)
 	}
 }
+
+func TestSnapshotOnlyChangedTablesAdvanceVersions(t *testing.T) {
+	if !SnapshotSupported {
+		t.Skip("仅 DuckDB 支持快照")
+	}
+	src, dst, ctx := openTemp(t), openTemp(t), t.Context()
+	bars := map[string][]ds.StockBar{"600001": {{Date: "2020-01-02", Close: 10, Mult: 1}}}
+	for _, s := range []*Store{src, dst} {
+		if err := s.SaveStockBars(ctx, "tdx", bars); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.SaveKlinesMarket(ctx, "okx", "spot", "BTCUSDT", "1d", []ds.Kline{{T: 1000, Close: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	v := must(dst.MultiFactorDataVersion(ctx))(t)
+	got := importTestSnapshot(t, src, dst)
+	if got.Imported["crypto_bar"] != 1 || got.Imported["stock_bar"] != 0 || must(dst.MultiFactorDataVersion(ctx))(t) != v {
+		t.Errorf("仅补加密行情不能影响选股：%+v", got)
+	}
+	recent := openTemp(t)
+	bars["600001"] = append(bars["600001"], ds.StockBar{Date: time.Now().Format(time.DateOnly), Close: 11, Mult: 1})
+	if err := recent.SaveStockBars(ctx, "tdx", bars); err != nil {
+		t.Fatal(err)
+	}
+	h := must(dst.screenerHistoryVersion(ctx))(t)
+	d := must(dst.AnalyticsVersion(ctx))(t)
+	if _, err := recent.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: time.Now().Format(time.DateOnly), Value: 100}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	importTestSnapshot(t, recent, dst)
+	if must(dst.screenerHistoryVersion(ctx))(t) != h || must(dst.AnalyticsVersion(ctx))(t) == d {
+		t.Error("只补近期日线应只推进近期版本")
+	}
+}
