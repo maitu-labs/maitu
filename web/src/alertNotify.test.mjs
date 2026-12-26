@@ -40,6 +40,8 @@ test('US alert jumps to the US page and the dialog says it only watches the regu
   assert.match(src, /kind === 'us' && <p [^>]*data-alert-part="us-session">\{US_SESSION_NOTE\}<\/p>/)
   assert.match(src, /alertMetricsFor\(kind\)\.map/)
   assert.match(src, /item\.kind === 'us' && <span [^>]*>仅常规时段<\/span>/)
+  assert.match(src, /target\?\.kind === 'us'.*target\.name !== target\.code.*\{target\.code\}/)
+  assert.match(src, /data-alert-part="us-risk">\s*按保存时的价格固定监控/)
 })
 
 // v8-G4 跟进：美股页报价头挂上“设告警”（和 A 股、加密报价头同位），报价头常驻按钮 2 → 3 个。

@@ -55,6 +55,8 @@
   .us-btabs button { height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
   .us-btabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
   .us-pad { margin: 0; padding: 8px 12px; }
+  /* 价格、百分比和铃铛留在一行。按读盘面板实际宽度排一至三列。 */
+  .us-pad .rmap-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(31%, 224px)), 1fr)); }
   .us-readbar { display: grid; gap: 8px; padding: 8px 12px 0; }
   .us-readbar-asof { margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
   .us-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }

@@ -1,7 +1,7 @@
 // v7-W7 看盘决策线（方案 5.2、D6）：K 线与分时上的持仓成本线、价格告警线，快捷下单里的“成本 · 浮盈”。
 // 数据都来自已有接口：成本取模拟盘账户视图（持仓的成本合计与数量，账户视图里的口径，含买入费用），
 // 告警取价格告警列表；这里只做展示性换算（成本合计 ÷ 数量 = 每股成本，现价相对成本的百分比），不算金额。
-import type { PriceAlert, SimView } from '../../api/types'
+import type { SimView } from '../../api/types'
 import type { PriceLevel } from './planModel'
 
 /** 当前证券在当前账户里的持仓：每股成本（成本合计 ÷ 数量）与数量；没有持仓返回 null。 */
@@ -29,19 +29,7 @@ export function costLevel(avg: number, price: number, digits: number): PriceLeve
   return { price: avg, title, tone: 'cost', edgeText: title }
 }
 
-/** 这只证券每条启用中的价格告警一条线：“预警 ≥ 1550.00”，琥珀色。涨跌幅、估值、RSI 类告警没有价位，不画。 */
-export function alertLevels(alerts: readonly PriceAlert[] | null | undefined, kind: string, code: string, digits: number): PriceLevel[] {
-  const out: PriceLevel[] = []
-  const seen = new Set<string>()
-  for (const a of alerts ?? []) {
-    if (!a.enabled || a.metric !== 'price' || a.kind !== kind || a.code !== code || !(a.threshold > 0)) continue
-    const title = `预警 ${a.op === 'lte' ? '≤' : '≥'} ${a.threshold.toFixed(digits)}`
-    if (seen.has(title)) continue
-    seen.add(title)
-    out.push({ price: a.threshold, title, tone: 'alert', edgeText: title })
-  }
-  return out
-}
+export { alertLevels } from '../../kline/alertLevels.ts'
 
 /** 快捷下单里的一行：“成本 93.38 · 浮盈 +0.5%”（亏损写“浮亏”）；现价还没有时只写成本。 */
 export function costLine(avg: number, price: number, digits: number): string {

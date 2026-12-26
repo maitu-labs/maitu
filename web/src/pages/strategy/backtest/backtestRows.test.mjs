@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { strategyLacksData } from './backtestRows.ts'
+import { showBacktestField, strategyLacksData } from './backtestRows.ts'
 
 test('a never-invested strategy in an insufficient run is shown as missing data', () => {
   assert.equal(strategyLacksData({ totalRet: 0, exposure: 0, switches: 0 }, true), true)
@@ -22,4 +22,13 @@ test('数据充足但整段没交易过的策略：写清没触发信号的原�
   assert.match(neverTradedReason(idle, 0), /一次都没有买入/)
   assert.equal(neverTradedReason({ ...idle, switches: 5, exposure: 0.2, totalRet: 0.1 }, 0), '')
   assert.equal(neverTradedReason({ name: 'hold', totalRet: 0, exposure: 0, switches: 0 }, 0), '')
+})
+
+test('估值档持仓隐藏分层仓位参数，切回分层仍显示，规则选择和阈值始终可见', () => {
+  for (const path of ['position.baseCheap', 'position.baseFair', 'position.baseExpensive', 'position.step']) {
+    assert.equal(showBacktestField(path, 'valuation'), false)
+    assert.equal(showBacktestField(path, ''), true)
+    assert.equal(showBacktestField(path, undefined), true)
+  }
+  for (const path of ['position.rule', 'cheapBelow', 'expensiveAbove']) assert.equal(showBacktestField(path, 'valuation'), true)
 })
