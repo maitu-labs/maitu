@@ -693,6 +693,8 @@ func (s *Store) StrategyVersions(ctx context.Context, key, since string) ([]Stra
 
 // StrategyStat 是一条策略某个版本的回测摘要与体检结果缓存。
 type StrategyStat struct {
+	Stale       bool            `json:"-"` // 多因子同一方案的上次摘要，只供标日期展示
+	CheckStale  bool            `json:"-"` // 上次体检可能比摘要更早
 	Outdated    bool            `json:"-"`
 	Key         string          `json:"key"`
 	SpecVersion string          `json:"specVersion"`
@@ -752,6 +754,14 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 	if len(keys) == 0 {
 		return nil
 	}
+	var dataVersion string
+	if slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, StrategyKeyMF) }) {
+		var err error
+		dataVersion, err = s.MultiFactorDataVersion(ctx)
+		if err != nil && !errors.Is(err, ErrMarketChanging) {
+			return err
+		}
+	}
 	args := make([]any, len(keys))
 	for i, k := range keys {
 		args[i] = k
@@ -783,6 +793,14 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		}
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
+		if strings.HasPrefix(st.Key, StrategyKeyMF) {
+			stale := func(raw json.RawMessage) bool {
+				var stamp struct{ DataVersion string }
+				return dataVersion == "" || json.Unmarshal(raw, &stamp) != nil || stamp.DataVersion != dataVersion
+			}
+			st.Stale = stale(st.Backtest)
+			st.CheckStale = ck != "null" && stale(st.Check)
+		}
 		// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让
 		// 之前的摘要（包括缺数失败）失效，不影响策略版本和模拟盘依赖的体检。
 		var summary struct {

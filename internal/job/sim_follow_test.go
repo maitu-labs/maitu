@@ -170,7 +170,11 @@ func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`"}`), now); err != nil {
+	version, err := r.store.MultiFactorDataVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`","dataVersion":"`+version+`"}`), now); err != nil {
 		t.Fatal(err)
 	}
 }

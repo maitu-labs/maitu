@@ -126,3 +126,44 @@ func TestStockDatesRestrictedWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingWriteBlocksAllSnapshots(t *testing.T) {
+	st, ctx := openTemp(t), t.Context()
+	day := "2025-01-03"
+	rows := []ScreenerRow{{Code: "600001"}}
+	if err := st.SaveScreenerSnapshot(ctx, day, rows); err != nil {
+		t.Fatal(err)
+	}
+	q, err := st.factorResearchQuery(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.saveFactorResearch(ctx, q, `{"samples":7}`)
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_reg BEFORE INSERT ON meta WHEN NEW.key='screener.pending'
+		BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+		t.Fatal(err)
+	}
+	save := func() error {
+		return st.SaveStockBars(ctx, "test", map[string][]ds.StockBar{"600001": {{Date: day, Close: 10, Mult: 1}}})
+	}
+	if err := save(); err == nil {
+		t.Fatal("登记失败仍允许写行情")
+	}
+	if bars, err := st.StockBars(ctx, "600001", ""); err != nil || len(bars) != 0 {
+		t.Fatal(bars, err)
+	}
+	if _, err := st.db.Exec(`DROP TRIGGER fail_reg;
+		CREATE TRIGGER fail_version BEFORE INSERT ON meta WHEN NEW.key='screener.data_version'
+		BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(); err == nil || !st.AnalyticsVersionLost() {
+		t.Fatal(err)
+	}
+	if _, _, hit, err := st.LoadScreenerSnapshot(ctx); hit || err != nil {
+		t.Fatal("选股快照命中旧版本", err)
+	}
+	if _, hit, err := st.FactorResearchCached(ctx, "", ""); hit || err != nil {
+		t.Fatal("因子研究命中旧版本", err)
+	}
+}

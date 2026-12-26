@@ -24,30 +24,20 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 		pos[key] = len(values)
 		values = append(values, row)
 	}
-	if err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
 		return bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at,
 			roe=excluded.roe,net_profit_yoy=excluded.net_profit_yoy,rev_yoy=excluded.rev_yoy,
 			div_yield_ttm=excluded.div_yield_ttm,debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at, source=''`, 9, values, duckBulkChunk)
-	}); err != nil {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx, 0)
+	}, nil)
 }
 
 // writeDuckBatch 在投研主库写锁与单事务内执行一批写入。
 func (s *Store) writeDuckBatch(ctx context.Context, fn func(*sql.Tx) error) error {
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.writeMarketBatch(ctx, -1, fn, nil)
 }
 
 // SaveCashDividends 写入现金分红。同一 (code, ex_date) 的「已确认」（带 report_date）记录取代未确认（report_date 为空）
@@ -92,7 +82,10 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 	for key := range confirmed {
 		replaced = append(replaced, key.code+"|"+key.ex)
 	}
-	if err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
 		for start := 0; start < len(replaced); start += duckBulkChunk {
 			part := replaced[start:min(start+duckBulkChunk, len(replaced))]
 			if _, err := tx.ExecContext(ctx, `DELETE FROM stock_cash_dividend WHERE report_date='' AND code||'|'||ex_date IN (`+
@@ -106,10 +99,7 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 		}
 		prefix, suffix := pendingDividendUpsertSQL()
 		return bulkUpsert(ctx, tx, prefix, suffix, 3, pendingRows, duckBulkChunk)
-	}); err != nil {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx, 0)
+	}, nil)
 }
 
 // pendingDividendUpsertSQL 返回「未确认分红」批量写入语句的前后缀（中间由 bulkUpsert 填入 VALUES 元组）。

@@ -215,3 +215,66 @@ func TestPresetScreensRestartAfterYield(t *testing.T) {
 		t.Fatal("让路后没有算完")
 	}
 }
+
+// 跨库提交中断后，重启和只补近期数据都必须先让旧的逐期名单失效。
+func TestPresetVersionRecovery(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			r, st, path, spec := presetResumeFixture(t)
+			ctx := t.Context()
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			read := func() int {
+				src := st.MultiFactorSource(spec.From, spec.To)
+				src.SaveScreens(presetScreenFilters())
+				codes, err := src.ScreenCodes(ctx, spec.From, *spec.Screen)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(codes)
+			}
+			if read() == 0 {
+				t.Fatal("夹具没有命中")
+			}
+			if _, err := db.Exec(`CREATE TRIGGER fail_version BEFORE UPDATE ON meta WHEN NEW.key='screener.history_version'
+				BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+				t.Fatal(err)
+			}
+			ext := map[string][]ds.StockExt{}
+			for i := range 60 {
+				ext[fmt.Sprintf("600%03d", i)] = []ds.StockExt{{Date: spec.From, TotalMV: new(1e8)}}
+			}
+			if err := st.SaveStockExt(ctx, ext); err == nil || !st.AnalyticsVersionLost() {
+				t.Fatalf("应只失败在推进版本：%v", err)
+			}
+			if n := read(); n != 0 {
+				t.Errorf("推进失败后复用旧名单 %d", n)
+			}
+			if _, err := db.Exec("DROP TRIGGER fail_version"); err != nil {
+				t.Fatal(err)
+			}
+			if restart {
+				st.Close()
+				st, err = store.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer st.Close()
+			} else if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600000": {{Date: time.Now().Format(time.DateOnly), Amount: 100}}}); err != nil {
+				t.Fatal(err)
+			}
+			if n := read(); n != 0 || st.AnalyticsVersionLost() {
+				t.Errorf("恢复后仍有旧名单 %d", n)
+			}
+			if !restart {
+				got, err := r.RunMultiFactorBacktest(WithFreshMultiFactor(ctx), spec)
+				if err != nil || len(got.Rebalances) == 0 || got.Rebalances[0].Universe != 0 {
+					t.Errorf("强制重算仍用了旧名单：%v", err)
+				}
+			}
+		})
+	}
+}

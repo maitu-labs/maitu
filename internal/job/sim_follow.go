@@ -223,7 +223,7 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) 
 		return "", err
 	}
 	s := stats[def.Key]
-	if s.Outdated {
+	if s.Outdated || s.CheckStale {
 		return CheckUpdating, nil
 	}
 	if len(s.Check) > 0 && string(s.Check) != "null" {

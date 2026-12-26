@@ -273,6 +273,10 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
 		}
 	}
+	if err := st.recoverScreenerWrite(ctx); err != nil {
+		closeAll()
+		return nil, fmt.Errorf("恢复行情版本: %w", err)
+	}
 	if err := st.finishSchemaUpgrade(ctx, schema); err != nil {
 		closeAll()
 		return nil, fmt.Errorf("数据结构升级已执行但版本号没有写入，重新启动会接着完成: %w", err)

@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"math"
 	"slices"
 	"sync"
 
@@ -20,12 +18,12 @@ import (
 //   - 口径：PresetBacktestVersion（选股、撮合、成本或取数口径改了就加 1）；
 //   - 行情库：store.ScreenerBacktestVersion。日线、估值、财报、分红、除权修正（RepairBars 改 mult）、导入快照，
 //     任何一次写入都会让它变，里面还带着沪深300 全收益序列的条数和最近抓取时间；
-//   - 交易日历：store.HS300CalendarRevision（清理非交易日），加上这次区间内实际用到的交易日和对照点位的摘要——
+//   - 交易日历：store.HS300CalendarRevision（清理非交易日），加上这次全市场截止日前的交易日和对照点位摘要——
 //     结束日留空时每多一个交易日、全市场日线够数的那一天往后挪，结果都会变；
 //   - 清单：股票名单与退市日、简称（ST）、主行业（store.MultiFactorStaticVersion）。
 //
 // 筛选条件里用到当前行业 / 板块成分、自选或名称关键字的方案不存：这些名单没有版本号。
-// 有同步、补录任务在写库时不存也不取；算完发现数据变了重算一遍，又变了就只返回、不存（见 computeMultiFactor）。
+// 有同步、补录任务在写库时不存也不取；算完发现数据变了重算一遍，又变了就不发布（见 computeMultiFactor）。
 // 结果只放在内存里，重启后重算一次。
 
 const (
@@ -128,40 +126,19 @@ func (r *Runner) multiFactorResultKey(ctx context.Context, spec backtest.MultiFa
 	r.mu.Lock()
 	writing := r.cur != nil && r.cur.State == "running"
 	r.mu.Unlock()
-	return key, key != "" && !writing && !r.store.AnalyticsVersionLost() && !(spec.Screen != nil && spec.Screen.UsesCurrentState())
+	return key, key != "" && !writing && !(spec.Screen != nil && spec.Screen.UsesCurrentState())
 }
 
 func (r *Runner) multiFactorDataKey(ctx context.Context, spec backtest.MultiFactorSpec) string {
-	version, err := r.store.ScreenerBacktestVersion(ctx)
+	version, err := r.store.MultiFactorDataVersion(ctx)
 	if err != nil {
 		return ""
-	}
-	revision, err := r.store.HS300CalendarRevision(ctx)
-	if err != nil {
-		return ""
-	}
-	static, err := r.store.MultiFactorStaticVersion(ctx)
-	if err != nil {
-		return ""
-	}
-	cal, bench, err := r.multiFactorBacktestCalendar(ctx, spec)
-	if err != nil {
-		return "" // 缺对照数据等：照常去算，由那边报出原因
-	}
-	days := sha256.New()
-	for _, d := range cal {
-		if d >= spec.From && (spec.To == "" || d <= spec.To) {
-			fmt.Fprintf(days, "%s %x\n", d, math.Float64bits(bench[d]))
-		}
 	}
 	raw, err := json.Marshal(struct {
-		Spec             backtest.MultiFactorSpec
-		Version          int
-		DataVersion      string
-		CalendarRevision int64
-		Calendar         string
-		Static           string
-	}{spec, PresetBacktestVersion, version, revision, hex.EncodeToString(days.Sum(nil)[:12]), static})
+		Spec        backtest.MultiFactorSpec
+		Version     int
+		DataVersion string
+	}{spec, PresetBacktestVersion, version})
 	if err != nil {
 		return ""
 	}

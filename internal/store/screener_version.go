@@ -3,11 +3,18 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
+
+const pendingScreenerWrite = "screener.pending"
+
+// ErrMarketChanging 表示数据还在变，不能把结果发布成当前版本。
+var ErrMarketChanging = errors.New("行情数据正在更新，请稍后重算")
 
 const screenerDataVersionKey = "screener.data_version"
 
@@ -18,11 +25,64 @@ const (
 	screenerHistoryDays = 30
 )
 
-// bumpScreenerDataVersion 在行情库提交之后调用。两个库没法放进同一个事务，所以不跟着请求或同步任务取消：
-// 数据已经写进去了，版本号没加的话，按版本缓存的结果（选股快照、因子研究）会一直是旧的。
-// minDay 是这批数据里最早的日期（YYYYMMDD），说不清时传 0，按改动了历史处理。
+// 行情写锁覆盖登记、行情事务、清单更新和版本发布。下一次写入合并未完成的登记，
+// 不能让一次近期补数把上一次历史更正的登记清掉。登记值是本批最早日期。
+func (s *Store) recoverScreenerWrite(ctx context.Context) error {
+	raw, err := s.Setting(ctx, pendingScreenerWrite)
+	if err != nil || raw == "" {
+		return err
+	}
+	day, _ := strconv.Atoi(raw)
+	return s.bumpScreenerDataVersion(ctx, day)
+}
+
+// writeMarketBatch 在写行情前持久登记。minDay=0 表示可能涉及全部历史，负数表示不影响选股。
+// after 在行情提交后补元数据，即使失败也必须推进版本。
+func (s *Store) writeMarketBatch(ctx context.Context, minDay int, fn func(*sql.Tx) error, after func() error) error {
+	s.duckWriteMu.Lock()
+	defer s.duckWriteMu.Unlock()
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	lost := s.AnalyticsVersionLost()
+	if minDay >= 0 {
+		if lost {
+			raw, err := s.Setting(ctx, pendingScreenerWrite)
+			if err != nil {
+				return err
+			}
+			previous, _ := strconv.Atoi(raw)
+			minDay = min(minDay, previous)
+		}
+		if err := s.SetSetting(ctx, pendingScreenerWrite, strconv.Itoa(minDay)); err != nil {
+			return err
+		}
+		s.versionLost.Store(true)
+	}
+	if err := fn(tx); err != nil {
+		if minDay >= 0 && !lost { // 未提交，旧结果仍有效。
+			if _, e := s.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM meta WHERE key=?", pendingScreenerWrite); e == nil {
+				s.versionLost.Store(false)
+			}
+		}
+		return err
+	}
+	if err := tx.Commit(); err != nil || minDay < 0 {
+		return err
+	}
+	if after != nil {
+		err = after()
+	}
+	if e := s.bumpScreenerDataVersion(ctx, minDay); e != nil {
+		return errors.Join(err, fmt.Errorf("行情已写入，版本未更新: %w", e))
+	}
+	return err
+}
+
+// 行情已提交，发布版本不能跟着请求取消。版本与清除登记在同一个元库事务里。
 func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) (err error) {
-	// 没加上的话库已经变了而版本没变：记下来，按版本留着的结果先停用，下一次加上了再恢复
 	defer func() { s.versionLost.Store(err != nil) }()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -31,21 +91,26 @@ func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) (err er
 		return err
 	}
 	defer tx.Rollback()
-	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, screenerDataVersionKey).Scan(&raw)
-	if err != nil && err != sql.ErrNoRows {
+	if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
 		return err
 	}
-	version, _ := strconv.ParseInt(raw, 10, 64)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, screenerDataVersionKey, strconv.FormatInt(version+1, 10)); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM meta WHERE key=?", pendingScreenerWrite); err != nil {
 		return err
 	}
+	return tx.Commit()
+}
+
+func advanceScreenerVersions(ctx context.Context, tx *sql.Tx, minDay int) error {
+	keys := []string{screenerDataVersionKey}
 	if minDay < screenerHistoryBefore(time.Now()) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1`, screenerHistoryKey); err != nil {
+		keys = append(keys, screenerHistoryKey)
+	}
+	for _, key := range keys {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1`, key); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // screenerHistoryBefore：早于这一天的数据算历史（YYYYMMDD）。
@@ -54,12 +119,7 @@ func screenerHistoryBefore(now time.Time) int {
 }
 
 func (s *Store) screenerHistoryVersion(ctx context.Context) (string, error) {
-	value := "0"
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, screenerHistoryKey).Scan(&value)
-	if err == sql.ErrNoRows {
-		err = nil
-	}
-	return value + "+" + screenerAlgoVersion, err
+	return s.screenerVersion(ctx, screenerHistoryKey)
 }
 
 // screenerAlgoVersion 跟在数据版本后面组成快照版本：选股的计算口径变了（例如 v5-D 股息率 TTM 不再重复计入下一年同期）
@@ -67,15 +127,20 @@ func (s *Store) screenerHistoryVersion(ctx context.Context) (string, error) {
 const screenerAlgoVersion = "a4"
 
 func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
-	var value string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, screenerDataVersionKey).Scan(&value)
-	if err == sql.ErrNoRows {
-		return "0+" + screenerAlgoVersion, nil
-	}
-	return value + "+" + screenerAlgoVersion, err
+	return s.screenerVersion(ctx, screenerDataVersionKey)
 }
 
-// AnalyticsVersionLost 报告最近一次行情写入后版本号是不是没能加上；为 true 时不要按 AnalyticsVersion 复用算好的结果。
+// 版本和登记用同一条查询读取。空版本只允许直算，不能读写缓存。
+func (s *Store) screenerVersion(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
+		WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key=?)`, key, pendingScreenerWrite).Scan(&v)
+	if err == sql.ErrNoRows || s.AnalyticsVersionLost() {
+		return "", nil
+	}
+	return v + "+" + screenerAlgoVersion, err
+}
+
 func (s *Store) AnalyticsVersionLost() bool { return s.versionLost.Load() }
 
 // AnalyticsVersion 是选股、市场广度等全市场计算所依赖数据的版本，任何一次写入都会变。
@@ -88,6 +153,9 @@ func (s *Store) ScreenerBacktestVersion(ctx context.Context) (string, error) {
 	v, err := s.AnalyticsVersion(ctx)
 	if err != nil {
 		return "", err
+	}
+	if v == "" {
+		return "", ErrMarketChanging
 	}
 	var count int
 	var fetched string

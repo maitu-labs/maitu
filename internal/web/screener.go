@@ -21,6 +21,7 @@ import (
 type screenerCache struct {
 	mu      sync.Mutex
 	asOf    string
+	version string
 	builtAt time.Time
 	rows    []store.ScreenerRow
 	gen     uint64 // 失效代际：构建途中发生失效时，旧构建结果不写回缓存
@@ -127,7 +128,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	fillScreenerNames(ctx, s, matched)
 
 	v, err := s.store.ScreenerBacktestVersion(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrMarketChanging) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -327,9 +328,17 @@ const screenerBuildTimeout = 5 * time.Minute
 
 func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.ScreenerRow, string, int64, error) {
 	began := time.Now()
+	version, err := s.store.AnalyticsVersion(ctx)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if version == "" {
+		rows, asOf, err := s.store.BuildScreenerSnapshot(ctx)
+		return rows, asOf, time.Since(began).Milliseconds(), err
+	}
 	c := &s.screenerCache
 	c.mu.Lock()
-	if !refresh && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
+	if !refresh && c.version == version && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
 		rows, asOf := c.rows, c.asOf
 		c.mu.Unlock()
 		return rows, asOf, time.Since(began).Milliseconds(), nil
@@ -337,7 +346,7 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 	gen := c.gen
 	c.mu.Unlock()
 	// refresh 请求不搭非 refresh 的在途构建；代际拼进 key，失效后的新请求不会复用旧构建。
-	key := strconv.FormatUint(gen, 10)
+	key := version + "|" + strconv.FormatUint(gen, 10)
 	if refresh {
 		key += "|refresh"
 	}
@@ -348,6 +357,7 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 		}
 		c.mu.Lock()
 		if c.gen == gen {
+			c.version = version
 			c.rows, c.asOf, c.builtAt = rows, asOf, time.Now()
 		}
 		c.mu.Unlock()

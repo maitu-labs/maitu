@@ -544,3 +544,45 @@ func (s *Store) MultiFactorStaticVersion(ctx context.Context) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)[:12]), nil
 }
+
+// MultiFactorDataVersion 给回测、策略摘要和体检共用。沪深300 各来源的交易日取并集，
+// 用中证全收益点位做对照。日历、名单或同日点位更正都可能不改变末日。
+func (s *Store) MultiFactorDataVersion(ctx context.Context) (string, error) {
+	v, err := s.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	rev, err := s.HS300CalendarRevision(ctx)
+	if err != nil {
+		return "", err
+	}
+	static, err := s.MultiFactorStaticVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	full, err := s.FullMarketDay(ctx)
+	if err != nil {
+		return "", err
+	}
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT cal.d, COALESCE(tr.value, 0)
+		FROM (SELECT DISTINCT trade_date AS d FROM raw_metric WHERE metric=?) cal
+		LEFT JOIN raw_metric tr ON tr.trade_date=cal.d AND tr.metric=? AND tr.source='csindex' ORDER BY cal.d`,
+		string(ds.CNHS300Close), string(ds.CNHS300TRClose))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	fmt.Fprintln(h, v, rev, static, full)
+	for rows.Next() {
+		var d string
+		var value float64
+		if err := rows.Scan(&d, &value); err != nil {
+			return "", err
+		}
+		if full == "" || d <= full {
+			fmt.Fprintf(h, "%s %x\n", d, math.Float64bits(value))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16]), rows.Err()
+}

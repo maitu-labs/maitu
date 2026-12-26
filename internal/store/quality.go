@@ -129,53 +129,47 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 	if len(bars) == 0 {
 		return 0, nil
 	}
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES(?,?,?,?,?) ON CONFLICT(code,d) DO NOTHING RETURNING d`)
-	if err != nil {
-		return 0, err
-	}
-	defer st.Close()
-	inserted := map[int]bool{}
-	for _, b := range bars {
-		var d int
-		err := st.QueryRowContext(ctx, code, dateInt(b.Date), b.Close, b.Mult, source).Scan(&d)
-		if err == sql.ErrNoRows {
-			continue
-		}
+	var n int
+	err := s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+		st, err := tx.PrepareContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES(?,?,?,?,?) ON CONFLICT(code,d) DO NOTHING RETURNING d`)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		inserted[d] = true
-		if err := noteBarDaysTx(ctx, tx, d, d); err != nil {
-			return 0, err
+		defer st.Close()
+		inserted := map[int]bool{}
+		for _, b := range bars {
+			var d int
+			err := st.QueryRowContext(ctx, code, dateInt(b.Date), b.Close, b.Mult, source).Scan(&d)
+			if err == sql.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			inserted[d] = true
+			if err := noteBarDaysTx(ctx, tx, d, d); err != nil {
+				return err
+			}
 		}
-	}
-	var matched []ds.StockExt
-	for _, e := range ext {
-		if inserted[dateInt(e.Date)] {
-			matched = append(matched, e)
+		var matched []ds.StockExt
+		for _, e := range ext {
+			if inserted[dateInt(e.Date)] {
+				matched = append(matched, e)
+			}
 		}
-	}
-	if err := upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: matched}), true); err != nil {
-		return 0, err
-	}
-	n := len(inserted)
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	if n > 0 {
-		if err := s.bumpScreenerDataVersion(ctx, 0); err != nil {
-			return 0, err
+		if err := upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: matched}), true); err != nil {
+			return err
 		}
+		n = len(inserted)
+		if n == 0 {
+			return sql.ErrNoRows // 没有改动，保留现有版本。
+		}
+		return nil
+	}, nil)
+	if err == sql.ErrNoRows {
+		return 0, nil
 	}
-	return n, nil
+	return n, err
 }
 
 func (s *Store) EnsureStocks(ctx context.Context, codes []string, now time.Time) error {
@@ -223,16 +217,12 @@ func (s *Store) RepairBars(ctx context.Context, code string, mult map[string]flo
 	if len(mult)+len(ext) == 0 {
 		return nil
 	}
-	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	return s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
 		for day, m := range mult {
 			if _, err := tx.ExecContext(ctx, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1`, m, code, dateInt(day)); err != nil {
 				return err
 			}
 		}
 		return upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: ext}), false)
-	})
-	if err != nil {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx, 0)
+	}, nil)
 }

@@ -369,33 +369,23 @@ func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) 
 	if err != nil || json.Unmarshal(raw, &info) != nil || info.Name != name || info.Tables == nil {
 		return report, errors.New("快照包不存在或清单已损坏")
 	}
-	report, err = s.importSnapshotTables(ctx, dir, info.Tables)
-	if err != nil {
-		return SnapshotImport{}, err
-	}
-	// 先补证券清单，再发布版本，避免因子研究用新版本缓存旧名单。
-	// 行情已提交，即使清单失败或快照只补估值也要让旧缓存失效。
-	if info.Tables["stock_bar"] > 0 {
-		if syncErr := s.syncSnapshotStocks(ctx, now); syncErr != nil {
-			err = fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", syncErr)
+	err = s.writeMarketBatch(ctx, 0, func(tx *sql.Tx) error {
+		report, err = s.importSnapshotTables(ctx, tx, dir, info.Tables)
+		return err
+	}, func() error {
+		s.bumpData()
+		if info.Tables["stock_bar"] > 0 {
+			if err := s.syncSnapshotStocks(ctx, now); err != nil {
+				return fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", err)
+			}
 		}
-	}
-	s.bumpData()
-	if versionErr := s.bumpScreenerDataVersion(ctx, 0); versionErr != nil {
-		err = errors.Join(err, fmt.Errorf("行情已导入，版本未更新，请重新导入同一快照: %w", versionErr))
-	}
+		return nil
+	})
 	return report, err
 }
 
-func (s *Store) importSnapshotTables(ctx context.Context, dir string, tables map[string]int) (SnapshotImport, error) {
+func (s *Store) importSnapshotTables(ctx context.Context, tx *sql.Tx, dir string, tables map[string]int) (SnapshotImport, error) {
 	result := SnapshotImport{map[string]int{}, map[string]int{}}
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		return result, err
-	}
-	defer tx.Rollback()
 	checked := 0
 	for _, tbl := range parquetTables {
 		n, declared := tables[tbl.name]
@@ -434,7 +424,7 @@ func (s *Store) importSnapshotTables(ctx context.Context, dir string, tables map
 		result.Imported[tbl.name] = after - before
 		result.Skipped[tbl.name] = n - (after - before)
 	}
-	return result, tx.Commit()
+	return result, nil
 }
 
 func (s *Store) syncSnapshotStocks(ctx context.Context, now time.Time) error {

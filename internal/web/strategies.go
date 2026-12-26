@@ -411,11 +411,11 @@ func (r *resolvedStrategy) autoBound() bool {
 
 // 自动模拟还要拿到体检结论。温度计无需体检，其他策略保留原有摘要缓存规则。
 func (r *resolvedStrategy) statFresh(date string) bool {
-	return r.env.Backtest != nil && r.env.Backtest.DataTo == date &&
+	return !r.env.Pending && r.env.Backtest != nil && (r.mf != nil || r.env.Backtest.DataTo == date) &&
 		(!r.autoBound() || r.env.Kind == registry.KindThermo || len(r.env.Check) > 0)
 }
 
-// 即使行情末日没变，补齐全收益后也要重做之前缺对照的多因子摘要和体检。
+// 补齐全收益后优先更新自动模拟。其他方案在打开策略库时按版本排队。
 func (s *Server) totalReturnUpdated(ctx context.Context) {
 	s.invalidateDataHealth()
 	items, _, err := s.loadStrategies(ctx)
@@ -430,8 +430,8 @@ func (s *Server) totalReturnUpdated(ctx context.Context) {
 	}
 	var jobs []strategyStatJob
 	for _, it := range items {
-		if it.mf != nil {
-			jobs = append(jobs, strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound(), afterTR: true})
+		if it.mf != nil && it.autoBound() {
+			jobs = append(jobs, strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: true, afterTR: true})
 		}
 	}
 	s.enqueueStrategyStats(jobs)
@@ -487,11 +487,14 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 	for _, r := range rs {
 		st, ok := stats[r.env.Key]
 		if ok && !st.Outdated {
+			if r.mf != nil && (st.Stale || st.DataTo != dataDate) {
+				r.env.Pending = true
+			}
 			// v7-W5：同一版本、旧数据日期的摘要也先挂上（卡片写“数据截至 mm-dd · 正在更新”），不让卡片在重算期间空着；
 			// 回测摘要里的 dataTo 就是它的数据日期，页面据此区分。
 			var bt registry.BacktestSummary
 			if string(st.Backtest) != "null" && json.Unmarshal(st.Backtest, &bt) == nil {
-				if bt.DataTo == "" {
+				if bt.DataTo == "" && r.mf == nil {
 					bt.DataTo = st.DataTo
 				}
 				// 旧版大盘择时摘要缺少同次回测的基准回撤。样本不足的结果无需重算。
@@ -515,7 +518,7 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 					}
 				}
 			}
-			if !st.Outdated && string(st.Check) != "null" && len(st.Check) > 0 {
+			if !st.Outdated && !st.CheckStale && string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
 			}
 		}
@@ -1161,7 +1164,7 @@ func (s *Server) strategyVersions(w http.ResponseWriter, r *http.Request) {
 			}
 			var bt registry.BacktestSummary
 			if json.Unmarshal(st.Backtest, &bt) == nil {
-				view.Backtest, view.Stale = &bt, st.DataTo != dataDate
+				view.Backtest, view.Stale = &bt, st.Stale || st.DataTo != dataDate
 				break
 			}
 		}
@@ -1348,7 +1351,7 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 			return
 		}
 		retry := s.computeStrategyStat(job.BackgroundCompute(ctx), j)
-		waiting := retry && j.auto && s.goBackground(func(ctx context.Context) { s.retryAutoStat(ctx, j) })
+		waiting := retry && (j.auto || j.slow() && j.retries < 2) && s.goBackground(func(ctx context.Context) { s.retryAutoStat(ctx, j) })
 		q.mu.Lock()
 		if !waiting {
 			delete(q.queued, j.id())
@@ -1423,7 +1426,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	if err != nil || it.env.SpecVersion != j.specVersion {
 		return false // 已删除或已改过：下一次列表会按新版本排队
 	}
-	if j.retries > 0 && (!it.autoBound() || len(s.previousStrategyCheck(ctx, j.key, j.specVersion)) > 0) {
+	if j.retries > 0 && j.auto && (!it.autoBound() || len(s.previousStrategyCheck(ctx, j.key, j.specVersion)) > 0) {
 		return false // 等待期间已解绑或手工补齐体检。
 	}
 	// v6-W4a：排队期间数据日期已经变了的旧任务不再按旧日期写入，免得把新日期的摘要和体检覆盖回旧日期。
@@ -1456,7 +1459,15 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	var check json.RawMessage
 	if it.env.Kind == registry.KindMultiFactor {
 		// v7-W5b：多因子的摘要和体检共用原方案那次回测，体检只多跑一次成本加倍。
-		summary, check, err = s.multiFactorStatAndCheck(ctx, it, j.dataDate)
+		version, e := s.store.MultiFactorDataVersion(ctx)
+		if e != nil {
+			return true
+		}
+		summary, check, err = s.multiFactorStatAndCheck(ctx, it, version)
+		if current, e := s.store.MultiFactorDataVersion(ctx); e != nil || current != version || errors.Is(err, store.ErrMarketChanging) {
+			return true // 两次回测必须使用同一份数据，保留旧结论、重新排队。
+		}
+		summary.DataVersion = version
 	} else {
 		summary, err = s.strategyBacktestSummary(ctx, it)
 	}
@@ -1468,10 +1479,13 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 		return true // 未轮到，不写入失败摘要。
 	}
 	if err != nil {
-		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
+		summary = registry.BacktestSummary{DataVersion: summary.DataVersion, Available: false, Reason: "回测没有算出结果：" + err.Error()}
 	}
 	summary.IndexRows = indexRows
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
+	if it.mf != nil {
+		summary.DataTo = summary.To // 指数可能先到，卡片和体检只写实际跑到的日期。
+	}
 	b, _ := json.Marshal(summary)
 	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。
 	// 温度计、插件策略得到的是结构化的 unsupported；体检出错时这一项留空，不影响回测摘要。
@@ -1484,14 +1498,21 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	// v7-W5b：这次体检没算出来（回测超时、引擎出错）时保留同一版本上一次的体检结论，不用空值覆盖：
 	// 自动模拟按体检结论拦，多因子又没有“重新体检”按钮，一次偶发超时不该把通过的结论抹成“未体检”。
 	// 保留的那份里带着它自己的数据日期（dataTo），卡片和体检接口能看出它是旧的。
-	if len(check) == 0 {
-		check = s.previousStrategyCheck(ctx, j.key, j.specVersion)
+	missing := len(check) == 0
+	if missing {
+		stats, _ := s.store.StrategyStats(ctx, []string{j.key})
+		for _, prev := range stats[j.key] {
+			if prev.SpecVersion == j.specVersion {
+				check = prev.Check
+				break
+			}
+		}
 	}
 	if err := s.store.SaveStrategyStat(ctx, j.key, j.specVersion, j.dataDate, b, check, s.now()); err != nil && ctx.Err() == nil {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
 		return true
 	}
-	return len(check) == 0
+	return missing
 }
 
 // previousStrategyCheck 读同一版本上一次落库的体检结果；没有时返回 nil。
@@ -1501,7 +1522,7 @@ func (s *Server) previousStrategyCheck(ctx context.Context, key, specVersion str
 		return nil
 	}
 	for _, st := range stats[key] {
-		if st.SpecVersion == specVersion && len(st.Check) > 0 && string(st.Check) != "null" {
+		if st.SpecVersion == specVersion && !st.CheckStale && len(st.Check) > 0 && string(st.Check) != "null" {
 			return st.Check
 		}
 	}
@@ -1580,7 +1601,9 @@ func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) 
 			if s.strategyStatComputing(j.id()) || s.strategyStatFresh(bctx, key, j.dataDate) {
 				return
 			}
-			s.computeStrategyStat(bctx, j)
+			if s.computeStrategyStat(bctx, j) && j.slow() {
+				s.enqueueStrategyStats([]strategyStatJob{j})
+			}
 		}) {
 			strategyStatNowRunning.Delete(j.id())
 			writeErr(w, http.StatusServiceUnavailable, "服务正在关闭")

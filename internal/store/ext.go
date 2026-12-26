@@ -80,24 +80,10 @@ func (s *Store) saveStockExt(ctx context.Context, ext map[string][]ds.StockExt, 
 	if len(flat) == 0 {
 		return nil
 	}
-	s.duckWriteMu.Lock()
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	if err := upsertStockExtTx(ctx, tx, flat, fillOnly); err != nil {
-		tx.Rollback()
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	err = tx.Commit()
-	s.duckWriteMu.Unlock()
-	if err != nil {
-		return err
-	}
 	minDay, _ := extRowsDateRange(flat)
-	return s.bumpScreenerDataVersion(ctx, minDay)
+	return s.writeMarketBatch(ctx, minDay, func(tx *sql.Tx) error {
+		return upsertStockExtTx(ctx, tx, flat, fillOnly)
+	}, nil)
 }
 
 type extRow struct {
