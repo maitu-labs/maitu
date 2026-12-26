@@ -223,7 +223,9 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   let changed = false
   const rows = d.rows.map((r) => {
     const q = by.get(`${r.kind}:${r.code}`)
-    if (!q || !(q.price > 0) || (q.price === r.price && !!q.noTrade === !!r.noTrade)) return r
+    if (!q || !(q.price > 0) || r.quoteNote || (r.group === 'hold' && !(q.preClose > 0))) return r
+    if (q.price === r.price && q.preClose === r.preClose && !!q.noTrade === !!r.noTrade &&
+        (!q.time || (q.time.slice(0, 10) === r.quoteTime?.slice(0, 10) && isPreOpenQuote(q.time) === isPreOpenQuote(r.quoteTime ?? '')))) return r
     changed = true
     const pct = q.preClose > 0 ? q.price / q.preClose - 1 : r.pct
     const dayPnL = r.group === 'hold' && r.qty && q.preClose > 0 ? r.qty * (q.price - q.preClose) : r.dayPnL
@@ -234,10 +236,11 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   // 持仓三项跟着报价一起动：每只持仓都有报价时重算市值与今日盈亏，现金不变。
   const held = rows.filter((r) => r.group === 'hold')
   const h = d.holdings
-  if (!h?.available || !held.length || held.some((r) => r.value == null || r.dayPnL == null || r.preClose == null || !r.qty)) return { ...d, rows }
+  if (!h?.available || !held.length || held.some((r) => r.value == null || r.dayPnL == null || !r.qty)) return { ...d, rows }
   const value = held.reduce((s, r) => s + (r.value ?? 0), 0)
   const dayPnL = held.reduce((s, r) => s + (r.dayPnL ?? 0), 0)
-  const prev = held.reduce((s, r) => s + (r.qty ?? 0) * (r.preClose ?? 0), 0)
+  // 停牌和报价待核时，后端仍按收盘估值，行上不返回昨收。用市值减今日盈亏还原昨收市值。
+  const prev = value - dayPnL
   const cash = h.equity != null && h.value != null ? h.equity - h.value : null
   const equity = cash != null ? cash + value : null
   return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
@@ -397,6 +400,22 @@ export function rowSummary(row: MyDayRowV4): string {
 /** “我的”栏的标签：异动（今天有情况的）｜持仓｜全部。 */
 export type MyDayTab = 'flagged' | 'hold' | 'all'
 
+/** 与行上显示的涨跌同口径。没有成交、报价待核等占位金额不参与排序。 */
+export function holdingImpact(row: MyDayRow, blankDay: string): number | null {
+  if (row.group !== 'hold' || row.quoteNote || row.dayPnL == null || !Number.isFinite(row.dayPnL)) return null
+  return rowChange(row, blankDay).state === 'value' ? row.dayPnL : null
+}
+
+const holdingKey = (r: MyDayRow) => r.kind + ':' + r.code
+
+/** 仅在点按时记名次，不保留旧行情。 */
+export function impactOrder(rows: MyDayRow[], blankDay: string): Map<string, number> {
+  const ranked = rows.filter((r) => r.group === 'hold').map((r) => ({ key: holdingKey(r), amount: holdingImpact(r, blankDay) }))
+  const weight = (n: number | null) => n == null ? -1 : Math.abs(n)
+  ranked.sort((a, b) => weight(b.amount) - weight(a.amount))
+  return new Map(ranked.map(({ key }, i) => [key, i]))
+}
+
 /** 有情况的排前面（接口已按严重度排好，这里只做稳定分组）。 */
 function flaggedFirst(rows: MyDayRow[]): MyDayRow[] {
   return [...rows.filter(isFlagged), ...rows.filter((r) => !isFlagged(r))]
@@ -408,8 +427,13 @@ function flaggedFirst(rows: MyDayRow[]): MyDayRow[] {
  * - 持仓：全部持仓，有情况的在前；
  * - 全部：自选和持仓全部，有情况的在前。
  */
-export function myDayTabRows(rows: MyDayRow[], tab: MyDayTab, showQuiet = false): { rows: MyDayRow[]; quiet: number } {
-  if (tab === 'hold') return { rows: flaggedFirst(rows.filter((r) => r.group === 'hold')), quiet: 0 }
+export function myDayTabRows(rows: MyDayRow[], tab: MyDayTab, showQuiet = false, order?: ReadonlyMap<string, number>): { rows: MyDayRow[]; quiet: number } {
+  if (tab === 'hold') {
+    const held = rows.filter((r) => r.group === 'hold')
+    if (!order) return { rows: flaggedFirst(held), quiet: 0 }
+    const rank = (r: MyDayRow) => order.get(holdingKey(r)) ?? order.size
+    return { rows: held.sort((a, b) => rank(a) - rank(b)), quiet: 0 }
+  }
   if (tab === 'all') return { rows: flaggedFirst(rows), quiet: 0 }
   const flagged = rows.filter(isFlagged)
   const quiet = rows.filter((r) => !isFlagged(r))

@@ -16,6 +16,14 @@ const { StrategyCard } = await import('../strategy/library/StrategyCard.tsx')
 const h = React.createElement
 const html = (el) => ReactDOMServer.renderToStaticMarkup(el)
 
+test('持仓行显示盈亏金额并保留原因，其他标签不添金额，停牌不写占位 0', () => {
+  const row = { kind: 'stock', code: '000333', name: '美的集团', group: 'hold', dayPnL: -960, price: 65, pct: -0.012, sev: 2, reasons: [{ kind: 'news', text: '公司公告' }] }
+  const render = (showImpact, over) => html(h(MyDayItem, { row: { ...row, ...over }, today: '2026-12-25', blankDay: '', showImpact }))
+  assert.match(render(true), /美的集团.*000333.*−960 元.*公司公告/)
+  assert.doesNotMatch(render(false), /−960 元/)
+  assert.doesNotMatch(render(true, { price: null, quoteNote: '停牌', dayPnL: 0 }), /myday-amount/)
+})
+
 test('部分持仓缺价时，合计等报价，不能把持仓写成空仓', () => {
   const partial = { count: 1, accounts: 1, available: false, note: '部分持仓暂时取不到报价' }
   assert.equal(holdingNote(partial), '等待报价')
