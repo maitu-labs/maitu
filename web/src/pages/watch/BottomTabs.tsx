@@ -178,8 +178,8 @@ function FinanceSection({ code }: { code: string }) {
 function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
   const [alertState, setAlertState] = useState(initialAlerts)
-  const feed = useMemo(() => createWatchAlerts(api.priceAlertLogs, setAlertState), [])
   const kind = sec?.kind ?? '', code = sec?.code ?? ''
+  const feed = useMemo(() => createWatchAlerts((limit, signal) => api.securityAlertLogs(kind, code, limit, signal), setAlertState), [kind, code])
   const supported = kind === 'stock' || kind === 'fund'
   useEffect(() => {
     setEvents(null)
@@ -189,12 +189,11 @@ function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
     api.holdingEvents([code], signal).then((r) => { if (!signal.aborted) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (!signal.aborted) setEvents([]) })
     return () => controller.abort()
   }, [supported, code])
-  // 全局日志只在资讯事件打开期间复用。推流或重连补回新告警时重新取最近 50 条。
+  // 推流或重连补回新告警时重取本股的最近记录。
   const { recent } = useAlertFeed()
   const connected = useStreamStatus() === 'connected'
   const enabled = open && supported
   useEffect(() => feed.open(enabled), [enabled, recent, feed])
-  useEffect(() => { if (enabled) feed.retryFailed() }, [enabled, kind, code, feed])
   useVisibilityPoll(feed.refresh, alertPollMs(enabled, alertState.status, connected))
   const alerts = alertsForSecurity(alertState.logs ?? [], kind, code)
   return { events, alerts, alertState, retry: feed.retryFailed }
@@ -210,7 +209,7 @@ export function EventsSection({ events, alerts, alertState, retry }: ReturnType<
   const todayAlerts = alerts.filter((a) => new Date(a.triggeredAt + 8 * 3600_000).toISOString().slice(0, 10) === today)
   const eventCount = todays.length ? `今天有 ${todays.length} 个公司事件` : '今天没有公司事件'
   const concl = todayAlerts.length
-    ? `${eventCount}，触发 ${todayAlerts.length} 次价格告警`
+    ? todayAlerts.length > 10 ? `${eventCount}，价格告警仅列最近 10 条` : `${eventCount}，触发 ${todayAlerts.length} 次价格告警`
     : alertState.status === 'ready' && !todays.length
       ? `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件` : ''}`
       : eventCount
@@ -226,7 +225,7 @@ export function EventsSection({ events, alerts, alertState, retry }: ReturnType<
       </p>
       <ul className="wlist">
         {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
-        {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
+        {todayAlerts.slice(0, 10).map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
         {upcoming.map((e) => <li key={`u${e.id}`}><span className="t">{eventDate(e)}</span>{e.title}</li>)}
       </ul>
     </section>

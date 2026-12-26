@@ -3,7 +3,7 @@ import { resolveHash } from '../../navigationModel.ts'
 import { isExchangeFundCode } from '../../newsLogic.ts'
 import { isQuoteTarget } from '../../quoteTargets.ts'
 
-export type WatchTarget = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
+export type WatchTarget = { kind: string; code: string; tradeFocus?: KlineTradeFocus; alertLog?: number }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 /** #/watch?kind=&code=、#/watch/<kind>/<code>、#/watch/<code>，以及旧 #/quote… 都由 resolveHash 统一解析。 */
@@ -21,5 +21,9 @@ export function watchTarget(hash: string): WatchTarget | null {
   if (!isQuoteTarget(kind, code)) return null
   const date = params.get('date') ?? '', end = params.get('end') || date
   const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
+  const id = params.get('alertLog') ?? ''
+  if ((kind === 'stock' || kind === 'fund') && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) {
+    return { kind, code, tradeFocus, alertLog: Number(id) }
+  }
   return { kind, code, tradeFocus }
 }

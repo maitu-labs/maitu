@@ -303,7 +303,22 @@ func alertMetricLabel(metric string) string {
 }
 
 func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT id,alert_id,kind,code,name,metric,value,message,triggered_at FROM price_alert_log ORDER BY id DESC LIMIT ?`, limit)
+	return s.PriceAlertLogsFor(ctx, "", "", 0, limit)
+}
+
+// PriceAlertLogsFor 在限量前筛选证券。深链里的 id 是触发记录号，不能串到同一规则的另一次触发。
+func (s *Store) PriceAlertLogsFor(ctx context.Context, kind, code string, id int64, limit int) ([]PriceAlertLog, error) {
+	query := `SELECT id,alert_id,kind,code,name,metric,value,message,triggered_at FROM price_alert_log WHERE 1=1`
+	var args []any
+	if kind != "" || code != "" {
+		query += " AND kind=? AND code=?"
+		args = append(args, kind, code)
+	}
+	if id > 0 {
+		query += " AND id=?"
+		args = append(args, id)
+	}
+	rows, err := s.readDB.QueryContext(ctx, query+" ORDER BY id DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
