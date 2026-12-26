@@ -14,13 +14,23 @@ mt import-bars [-c config.yaml] [-source 来源名] 文件.csv
 - 导入的是股票时，运行 `mt breadth -local` 重算市场广度；只导入基金不需要。
 - 运行时不要同时开着 `mt serve` 的同步任务（两者写同一个库）。
 
+内置数据源没有北交所的历史日线，要看北交所股票的日 K 或用它做回测，需要自己准备数据导入。导入后不会自动更新，之后的日线也要自己补。
+
+用 Docker 安装的，把 CSV 放进数据目录（例如 `data/bars.csv`），先停服务再导入：
+
+```bash
+docker compose stop &&
+docker compose run --rm mt import-bars /app/data/bars.csv
+docker compose start
+```
+
 ## CSV 格式
 
 UTF-8（可带 BOM），第一行是表头，列名不区分大小写、顺序不限：
 
 | 列 | 必填 | 说明 |
 |---|---|---|
-| `code` | ✅ | 6 位代码，沪深 A 股或场内基金（15/16/18/50/51/52/56/58 开头） |
+| `code` | ✅ | 6 位代码，沪深 A 股、北交所股票（920 开头和旧的 43/83/87/88 开头）或场内基金（15/16/18/50/51/52/56/58 开头） |
 | `date` | ✅ | `YYYY-MM-DD` 或 `YYYYMMDD` |
 | `close` | ✅ | **不复权**收盘价，必须 > 0 |
 | `mult` |  | 当日除权乘数，缺省为 1。定义：除权日**前一日收盘价 ÷ 除权参考价**；没有除权的日子为 1 |

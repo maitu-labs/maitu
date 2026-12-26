@@ -126,3 +126,16 @@ test('v5 W4: US readbar states', () => {
   assert.match(html(h(USReadbarView, { data: null, error: new Error('x'), tone })), /暂时读不到/)
   assert.match(html(h(USReadbarView, { data: readbar({ reading: null, lines: [] }), tone })), /本地还没有这只的日线/)
 })
+
+test('休市时右栏和规则抽屉都写下次开市；开市日自己提前收盘时不重复写两行', () => {
+  const rail = (over) => html(h(USRightRail, { status: { ...ready, ...over }, quotes: {}, overnight: null, active: 'SPX', tone, palette: 'cn', onOpenRules: () => {} }))
+  const closed = { today: { date: '2026-12-25', open: false, reason: '圣诞节' }, nextOpenDay: { date: '2026-12-28', open: true, openAt: '2026-12-28 22:30' }, nextSpecialDay: { date: '2027-01-01', open: false, reason: '元旦' } }
+  assert.match(rail(closed), /下次开市<\/span><span class="mono">美东 12-28（周一）· 北京 22:30/)
+  assert.match(rail(closed), /接下来<\/span><span class="mono">美东 01-01 · 休市（元旦）/)
+  assert.match(html(h(USRulesBody, { status: { ...ready, ...closed } })), /下次开市<\/dt><dd>美东 12-28（周一）/)
+  assert.doesNotMatch(rail({}), /下次开市/)
+  const friday = { date: '2026-11-27', open: true, earlyClose: '13:00', openAt: '2026-11-27 22:30' }
+  const thanksgiving = rail({ today: { date: '2026-11-26', open: false, reason: '感恩节' }, nextOpenDay: friday, nextSpecialDay: friday })
+  assert.match(thanksgiving, /下次开市/)
+  assert.doesNotMatch(thanksgiving, /接下来/)
+})

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from './overviewInsufficient.ts'
+import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarLagDate, radarMissingSentence, splitRadarRows } from './overviewInsufficient.ts'
 
 const inputs = [
   { role: 'index_close', label: '沪深300 收盘价', status: 'ok', count: 5000, affects: '' },
@@ -32,4 +32,14 @@ test('radar rows without PE collapse into one sentence with de-duplicated reason
   assert.deepEqual(missing.map((r) => r.code), ['000300', '000905', '000852'])
   assert.equal(radarMissingSentence(missing), '另有 3 个指数暂无估值数据：沪深300、中证500、中证1000（无行情数据）')
   assert.equal(radarMissingSentence([]), '')
+})
+
+test('点位比应到的交易日旧时写日期，最新的不写', () => {
+  const items = [{ code: '000300', date: '2026-12-25' }, { code: '000905', date: '2026-12-22' }, { code: '000922', date: '2026-12-28', error: '无行情数据' }]
+  assert.equal(radarLagDate(items[1], items, '2026-12-25'), '12-22')
+  assert.equal(radarLagDate(items[0], items, '2026-12-25'), '')
+  assert.equal(radarLagDate(items[0], items, '2026-12-28'), '12-25', '整张表都旧也要写')
+  assert.equal(radarLagDate(items[1], items), '12-22', '没有应到日期时和表里最新的有效行比')
+  assert.equal(radarLagDate(items[0], items), '')
+  assert.equal(radarLagDate({ code: 'x', date: '' }, items, '2026-12-25'), '')
 })

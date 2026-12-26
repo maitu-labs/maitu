@@ -3,16 +3,18 @@
 import type { USSecurityStatus } from '../../api'
 import { US_RULE_SECTIONS } from '../../help/us'
 import { HelpDrawer } from '../../ui/HelpDrawer'
-import { usNextSpecialText, usRulesText, usTodayText } from './usPageModel'
+import { usNextOpenLine, usNextSpecialText, usRulesText, usTodayText } from './usPageModel'
 
 /** 抽屉正文（纯展示，单测直接渲染）。 */
-export function USRulesBody({ status }: { status: Pick<USSecurityStatus, 'today' | 'nextSpecialDay' | 'rules' | 'source' | 'badge' | 'syncError' | 'metaDiffs'> }) {
+export function USRulesBody({ status }: { status: Pick<USSecurityStatus, 'today' | 'nextSpecialDay' | 'nextOpenDay' | 'rules' | 'source' | 'badge' | 'syncError' | 'metaDiffs'> }) {
   const t = status.today
+  const reopen = usNextOpenLine(t, status.nextOpenDay)
   const next = usNextSpecialText(status.nextSpecialDay)
   return (
     <div className="page-help" data-ux-block="us-rules">
       <dl className="us-rules-dl">
         {t?.date && <><dt>今天（美东 {t.date}）</dt><dd>{usTodayText(t)}</dd></>}
+        {reopen && <><dt>下次开市</dt><dd>{reopen}</dd></>}
         {next && <><dt>休市预告</dt><dd>{next}</dd></>}
         <dt>交易时段</dt><dd>{status.rules.session}</dd>
         <dt>交易规则</dt><dd>{usRulesText(status.rules)}</dd>
