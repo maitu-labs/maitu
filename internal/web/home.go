@@ -407,8 +407,14 @@ func (c *prevAmountCache) invalidate() {
 // 开盘前重启时没有上一轮数据，扫到的全是零成交：要写等 9:25，不能写“约 1 分钟”。
 func noSnapshotReason(st job.HomeMarketStatus, then string) string {
 	switch {
+	case st.Scanning && st.LastError != "":
+		return "正在重新读取全市场行情，完成后" + then
 	case st.LastError != "":
-		return "行情读取失败，上次尝试 " + st.LastTry.In(ds.Shanghai).Format("01-02 15:04:05") + "，稍后自动重试"
+		reason := "行情读取失败，上次尝试 " + st.LastTry.In(ds.Shanghai).Format("01-02 15:04:05")
+		if !st.NextRetry.IsZero() {
+			return reason + "，预计 " + st.NextRetry.In(ds.Shanghai).Format("01-02 15:04:05") + " 重试"
+		}
+		return reason + "，稍后自动重试"
 	case st.NoTrades:
 		return "今天还没有成交，集合竞价撮合（9:25）后" + then
 	}

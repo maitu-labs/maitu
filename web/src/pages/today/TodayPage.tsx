@@ -93,7 +93,7 @@ export default function TodayPage() {
   const { modules } = useUIModules()
   // 数据健康：与顶栏状态胶囊、数据横幅同一份共享缓存（外壳已在取，bundle 回来时直接填入）。
   const health = useQuery<DataHealth>(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 60_000 }).data
-  const overnight = useOvernightUS()
+  const { installed: hasUS, summary: overnight } = useOvernightUS()
 
   const loadStatus = useCallback(() => api.marketStatus().then(setStatus, () => {}), [])
   const loadMarket = useCallback(() => api.homeMarket().then((m) => { setMarket(m); setMarketFailed(false) }, () => setMarketFailed(true)), [])
@@ -283,9 +283,9 @@ export default function TodayPage() {
       <DataBanner className="today-banner" />
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
-      <div className={`today-lines ${overnight ? 'has-us' : ''}`}>
+      <div className={`today-lines ${hasUS ? 'has-us' : ''}`}>
         <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} market={market} today={today} />
-        {overnight && <OvernightUSLine data={overnight} />}
+        {hasUS && <OvernightUSLine data={overnight} />}
       </div>
       <div className="today-cols">
         <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />
