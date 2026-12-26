@@ -291,3 +291,27 @@ func TestActiveMarketStockMatchesPattern(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenerMetadataDuringWrite(t *testing.T) {
+	s := openTemp(t)
+	// 后台占着唯一的写连接，选股通过 WAL 仍然读到上一份已提交的自选和行业。
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO stock_watch(kind,code,added_at) VALUES ('stock','600000',1)"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if got, err := s.StockWatched(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("不能等待写入或读到未提交的自选：%v %v", got, err)
+	}
+	if _, err := s.BoardStamp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AllPrimaryIndustries(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

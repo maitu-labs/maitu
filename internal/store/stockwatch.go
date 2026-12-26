@@ -57,7 +57,7 @@ func (s *Store) migrateStockWatch() error {
 // StockWatched 返回 A 股自选（stock、fund、ofund）。美股自选（kind=us）不在这里：选股、广度、因子、首页“我的今天”、
 // 资讯、提醒、AI 等 A 股调用方都读它，美股代码一律不进；美股自选见 IntlWatched。
 func (s *Store) StockWatched(ctx context.Context) ([]StockWatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT w.kind, w.code,
+	rows, err := s.readDB.QueryContext(ctx, `SELECT w.kind, w.code,
 		CASE WHEN w.kind='ofund' THEN COALESCE(f.name,'') ELSE COALESCE(n.name,'') END,
 		w.added_at
 		FROM stock_watch w
