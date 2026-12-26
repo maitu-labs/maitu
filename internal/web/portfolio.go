@@ -373,6 +373,9 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(ext) > 0 {
+			if len(dates) > 0 {
+				out["valuation"] = store.ValuationWindows(ext, dates[len(dates)-1])
+			}
 			byDate := make(map[string]ds.StockExt, len(ext))
 			for _, e := range ext {
 				byDate[e.Date] = e
