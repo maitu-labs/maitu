@@ -215,6 +215,9 @@ func TestPresetTracksBatch(t *testing.T) {
 		t.Fatalf("batch: %d %s (%v)", w.Code, w.Body, err)
 	}
 	r := rows[p.ID]
+	if r.HistoryStatus != "pending" || rows["etf-mom"].HistoryStatus != "" {
+		t.Fatalf("只应等待能回测的股票方案 %+v", rows)
+	}
 	if r.Status != "matched" || r.Backtest == nil || len(r.Backtest.Warnings) != 1 || r.Backtest.Warnings[0] != "缺前收" || r.Backtest.Excess != 0.02 || !r.Sufficient || r.Live.N != job.TrackMinSamples ||
 		r.Live.Count != job.TrackMinSamples+1 || r.Live.AvgExcess == nil || !near(*r.Live.AvgExcess, 0.01) || rows["garp"].Status != "error" ||
 		rows["deep-pb"].Backtest != nil || rows["deep-pb"].Status != "pending" || rows["etf-mom"].Status != "unsupported" || rows["big-value"].Live.Count != 0 {

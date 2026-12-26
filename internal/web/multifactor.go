@@ -82,7 +82,31 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sufficiency := multiFactorSufficiency(result)
-	writeJSON(w, http.StatusOK, map[string]any{"result": result, "elapsedMs": time.Since(began).Milliseconds(),
+	out := struct {
+		backtest.MultiFactorResult
+		History       *backtest.RelativeHistory `json:"history,omitempty"`
+		PresetHistory *backtest.RelativeHistory `json:"presetHistory,omitempty"`
+	}{MultiFactorResult: result}
+	if sufficiency.Sufficient {
+		out.History, err = job.MultiFactorHistory(ctx, s.store, result)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		// 导出的逐年收益也不能跨过日历缺口。原始回测缓存保持不变。
+		out.Yearly = make([]backtest.YearlyStat, 0, len(result.Yearly))
+		for _, y := range out.History.Years {
+			if !y.Missing {
+				out.Yearly = append(out.Yearly, y.YearlyStat)
+			}
+		}
+		if spec.PresetID != "" {
+			if b, err := job.CachedPresetBacktest(ctx, s.store, spec.PresetID); err == nil {
+				out.PresetHistory = b.ReplayHistory(result.Spec)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": out, "elapsedMs": time.Since(began).Milliseconds(),
 		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason})
 }
 

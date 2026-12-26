@@ -69,6 +69,7 @@ type Runner struct {
 	strategyIndexLoads  singleflight.Group
 	tr                  totalReturnSync
 	mfResults           mfResultCache // 多因子回测结果（multifactor_cache.go）
+	historyAttempts     sync.Map      // 内置选股方案 ID → historyAttempt，逐套退避，卡片接口并发读取
 
 	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
 	// 零值 Runner（测试）为 nil，退化为不跟踪。

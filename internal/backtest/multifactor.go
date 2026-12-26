@@ -555,6 +555,15 @@ const MultiFactorBenchmark = "沪深300 全收益（含分红）"
 
 // RunMultiFactor 运行多因子截面回测。cal 为交易日历（升序），bench 为基准收盘价。
 func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, cal []string, bench map[string]float64) (MultiFactorResult, error) {
+	return runMultiFactor(ctx, data, spec, cal, bench, false)
+}
+
+// RunPreparedPreset 仅用于后台已逐期准备好筛选名单的内置月度方案。交互回测仍受 48 期限制。
+func RunPreparedPreset(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, cal []string, bench map[string]float64) (MultiFactorResult, error) {
+	return runMultiFactor(ctx, data, spec, cal, bench, spec.PresetID != "" && spec.Rebalance == "monthly")
+}
+
+func runMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, cal []string, bench map[string]float64, prepared bool) (MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return MultiFactorResult{}, err
 	}
@@ -563,7 +572,11 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		return MultiFactorResult{}, errors.New("回测区间内的交易日不足")
 	}
 	decisions := multiFactorDecisions(days, spec.Rebalance)
-	if limit := spec.maxDecisions(); len(decisions) > limit {
+	limit := spec.maxDecisions()
+	if prepared {
+		limit = maxMultiFactorDecisions
+	}
+	if len(decisions) > limit {
 		if spec.Screen != nil {
 			return MultiFactorResult{}, fmt.Errorf("带选股筛选条件时调仓次数 %d 超过上限 %d（每期需重建选股截面），请缩短区间或降低调仓频率", len(decisions), limit)
 		}
