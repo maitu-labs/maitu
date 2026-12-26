@@ -787,3 +787,90 @@ func TestCorrectedTrackOutcomes(t *testing.T) {
 	}
 	check(1, -.04)
 }
+
+func TestCorrectedTrackClose(t *testing.T) {
+	st, ctx := openTrackStore(t), t.Context()
+	now := shAt("2026-11-20", "18:00")
+	var pts []ds.Point
+	var bars []ds.StockBar
+	for i, d := range trackCal {
+		pts = append(pts, ds.Point{Date: d, Value: 100})
+		bars = append(bars, ds.StockBar{Date: d, Close: 10 + float64(i)/10, Mult: 1})
+	}
+	for _, metric := range []ds.MetricID{ds.CNHS300Close, ds.CNHS300TRClose} {
+		if _, err := st.UpsertPoints(ctx, metric, "csindex", pts, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := st.AppendSignal(ctx, store.SignalRecord{
+		Kind: store.SignalScreener, Subject: "test", EmittedAt: shAt(trackCal[0], "10:00"),
+		TradeDate: trackCal[0], DedupKey: "test", Payload: json.RawMessage(`{"codes":["600000"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(src string, n int, want, dd float64) {
+		t.Helper()
+		if err := st.SaveStockBars(ctx, src, map[string][]ds.StockBar{"600000": bars}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := EvaluateTrackRecord(ctx, st, nil, now); err != nil || got != n {
+			t.Errorf("应算 %d 条，实际 %d %v", n, got, err)
+		}
+		one, err := st.SignalStats(ctx, store.SignalScreener, "test", "", 1)
+		if err != nil || one.AvgExcess == nil {
+			t.Fatal("缺少 1 日超额", err)
+		}
+		if !near(*one.AvgExcess, want) {
+			t.Errorf("1 日超额应为 %.4f，实际 %.4f", want, *one.AvgExcess)
+		}
+		five, err := st.SignalStats(ctx, store.SignalScreener, "test", "", 5)
+		if err != nil || five.MaxDD == nil {
+			t.Fatal("缺少 5 日最大回撤", err)
+		}
+		if !near(*five.MaxDD, dd) {
+			t.Errorf("5 日最大回撤应为 %.4f，实际 %.4f", dd, *five.MaxDD)
+		}
+	}
+	check("tencent", 2, .01, 0)
+	bars[1].Close = 9.9
+	check("tdx", 2, -.01, -.01)
+	bars[0].Close = 11
+	check("tdx", 2, -.1, -.1)
+	bars[3].Close = 8.8
+	check("tdx", 1, -.1, -.2)
+	bars[6].Close = 8
+	check("tdx", 0, -.1, -.2)
+}
+
+func TestCorrectedSuspendedEntry(t *testing.T) {
+	st, ctx := openTrackStore(t), t.Context()
+	now := shAt("2026-11-20", "18:00")
+	var pts []ds.Point
+	for _, day := range trackCal[:4] {
+		pts = append(pts, ds.Point{Date: day, Value: 100})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tencent", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range trackCal[1:3] {
+		if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalAlert, Subject: "600000",
+			EmittedAt: shAt(day, "10:00"), TradeDate: day, DedupKey: day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 第 2 天停牌，入场沿用第 1 天前收。第 3 天起用复牌价，后续信号不受影响。
+	bars := []ds.StockBar{{Date: trackCal[0], Close: 10, Mult: 1}, {Date: trackCal[2], Close: 11, Mult: 1}, {Date: trackCal[3], Close: 11, Mult: 1}}
+	for i, want := range []float64{.05, 0} {
+		bars[0].Close = 10 + float64(i)
+		if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": bars}); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := EvaluateTrackRecord(ctx, st, nil, now); err != nil || n != 2-i {
+			t.Fatalf("第 %d 轮重算 %d 条 %v", i, n, err)
+		}
+		stats, err := st.SignalStats(ctx, store.SignalAlert, "600000", "", 1)
+		if err != nil || stats.AvgRet == nil || !near(*stats.AvgRet, want) {
+			t.Fatalf("第 %d 轮平均收益应为 %.2f %v", i, want, err)
+		}
+	}
+}

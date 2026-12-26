@@ -261,7 +261,7 @@ func flattenStockBars(bars map[string][]ds.StockBar) ([]barRow, map[string]int) 
 	return flat, lastByCode
 }
 
-// RETURNING 只有新值。写前按主键取旧值，一次区分重复数据、只换来源与真正的乘数订正。
+// RETURNING 只有新值。写前按主键取旧值，一次区分重复数据、只换来源与收盘价或乘数订正。
 func changedStockBars(ctx context.Context, tx *sql.Tx, source string, bars []barRow, day *int, changes outcomeChanges) ([][]any, error) {
 	var values [][]any
 	for part := range slices.Chunk(bars, 2000) {
@@ -303,6 +303,7 @@ func changedStockBars(ctx context.Context, tx *sql.Tx, source string, bars []bar
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
+		var closes []any
 		for _, r := range part {
 			prev := old[key{r.code, r.d}]
 			if prev != nil && prev.close == r.close {
@@ -318,14 +319,42 @@ func changedStockBars(ctx context.Context, tx *sql.Tx, source string, bars []bar
 				if *day < 0 || r.d < *day {
 					*day = r.d
 				}
-				if prev != nil && prev.mult != r.mult {
+				if prev != nil && prev.close != r.close {
+					closes = append(closes, r.code, r.d)
+				} else if prev != nil {
 					changes[r.code] = append(changes[r.code], intDate(r.d))
 				}
 			}
 			values = append(values, []any{r.code, r.d, r.close, r.mult, source})
 		}
+		if len(closes) > 0 {
+			if err := recordCloseChanges(ctx, tx, closes, changes); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return values, nil
+}
+
+// 停牌时沿用前收。按订正前的日线找到下一个收盘日，只把此前沿用旧价的入场算进去。
+func recordCloseChanges(ctx context.Context, tx *sql.Tx, pairs []any, changes outcomeChanges) error {
+	values := strings.TrimSuffix(strings.Repeat("(?,?),", len(pairs)/2), ",")
+	rows, err := tx.QueryContext(ctx, `WITH edits(code,d) AS (VALUES `+values+`)
+		SELECT e.code,e.d,COALESCE((SELECT MIN(b.d) FROM stock_bar b WHERE b.code=e.code AND b.d>e.d),99991231)
+		FROM edits e`, pairs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var day, next int
+		if err := rows.Scan(&code, &day, &next); err != nil {
+			return err
+		}
+		changes[code] = append(changes[code], intDate(day)+"/"+intDate(next))
+	}
+	return rows.Err()
 }
 
 func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, cover map[string]BarCover, conflict string) error {

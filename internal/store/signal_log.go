@@ -243,7 +243,7 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-// 按代码记录真正订正的乘数日期，空代码表示中证全收益。与版本一起发布，重启也能恢复。
+// 乘数登记生效日，原价登记“收盘日/下次收盘日”（左闭右开）。空代码是全收益的单日订正。
 type outcomeChanges map[string][]string
 
 func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, corrections []string) error {
@@ -255,20 +255,21 @@ func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, corrections []str
 		return err
 	}
 	// 所有登记共用一份临时索引。按战绩查更正日期，避免每个证券重扫一遍战绩。
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE outcome_changes(code TEXT, d TEXT, PRIMARY KEY(code,d)) WITHOUT ROWID`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE outcome_changes(code TEXT, d TEXT, until_d TEXT, PRIMARY KEY(code,d,until_d)) WITHOUT ROWID`); err != nil {
 		return err
 	}
 	for _, raw := range corrections {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO outcome_changes
-			SELECT c.key,d.value FROM json_each(?) c CROSS JOIN json_each(c.value) d`, raw); err != nil {
+			SELECT c.key,substr(d.value,1,10),substr(d.value,-10)
+			FROM json_each(?) c CROSS JOIN json_each(c.value) d`, raw); err != nil {
 			return err
 		}
 	}
-	// 全收益只取首尾。乘数从生效日起影响复权价，入场当天的乘数在比值中约掉。
+	// 全收益只取首尾。收盘价影响整个区间的净值与回撤，单改入场日乘数则会在比值中约掉。
 	// 老记录还没有证券名单，按原信号的标的、持仓和标的池核对。
 	const benchmark = `(s.kind='screener' OR (s.kind='strategy' AND json_extract(s.payload,'$.kind')='multifactor'))
 		AND EXISTS (SELECT 1 FROM outcome_changes c WHERE c.code='' AND c.d IN (o.entry_date,o.exit_date))`
-	const hit = ` AND c.d>o.entry_date AND c.d<=o.exit_date`
+	const hit = ` AND c.d<=o.exit_date AND c.until_d>o.entry_date`
 	const stock = `EXISTS (SELECT 1 FROM outcome_changes WHERE code>'') AND (
 		(o.market_codes IS NULL AND EXISTS (SELECT 1 FROM outcome_changes c WHERE c.code=s.subject` + hit + `))
 		OR EXISTS (SELECT 1 FROM json_tree(COALESCE(NULLIF(o.market_codes,''),s.payload)) j CROSS JOIN outcome_changes c
@@ -277,7 +278,7 @@ func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, corrections []str
 	if _, err := tx.ExecContext(ctx, `UPDATE signal_outcome AS o SET market_codes='' FROM signal_log AS s
 		WHERE o.signal_id=s.id AND o.market_codes IS NOT ''
 		AND o.exit_date >= (SELECT MIN(d) FROM outcome_changes)
-		AND o.entry_date <= (SELECT MAX(d) FROM outcome_changes)
+		AND o.entry_date <= (SELECT MAX(until_d) FROM outcome_changes)
 		AND ((`+benchmark+`) OR (`+stock+`))`); err != nil {
 		return err
 	}
