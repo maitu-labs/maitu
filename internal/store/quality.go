@@ -167,6 +167,11 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		return 0, err
 	}
 	n := len(inserted)
+	if n > 0 && source == "tencent" {
+		if err := queueTencent(ctx, tx, map[string]int{code: n}); err != nil {
+			return 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
