@@ -52,7 +52,7 @@ function retOver(close: number[], n: number): number | null {
   return len > n && close[len - 1 - n] > 0 ? close[len - 1] / close[len - 1 - n] - 1 : null
 }
 
-function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; valuation: ValuationModel | null }) {
+function OverviewTab({ sec, data, fills }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[] }) {
   const snap = useQuoteSnap(sec.kind === 'ofund' ? null : quoteKey(sec.kind, engineCode(sec.kind, sec.code)))
   if (!data || !data.dates.length) {
     if (sec.kind === 'stock' && isBeijingShare(sec.code)) return <MissingBlock className="m-3" reason={<NoBeijingDaily />} action={null} />
@@ -76,15 +76,15 @@ function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; cod
     ['近 60 日', pctText(retOver(close, 60)), tone(retOver(close, 60))],
     ['近 1 年', pctText(y1), tone(y1)],
     ...(mdd !== null ? [['近 1 年最大回撤', pctText(mdd), 'down'] as [string, string, string]] : []),
-    ['52 周最高', r52 ? r52.hi.toFixed(d) : '', ''],
-    ['52 周最低', r52 ? r52.lo.toFixed(d) : '', ''],
+    ['52 周最高收盘', r52 ? r52.hi.toFixed(d) : '', ''],
+    ['52 周最低收盘', r52 ? r52.lo.toFixed(d) : '', ''],
     ['最近收盘', `${data.close[last].toFixed(d)}（${data.dates[last]}）`, ''],
     ['本地日线自', data.dates[0], ''],
   ]
-  const pe = valuation?.pe
+  const pe = data.valuation?.['5y']?.pe
   const concl = [
     y1 !== null ? `近 1 年${y1 >= 0 ? '上涨' : '下跌'} ${pctText(Math.abs(y1)).replace('+', '')}` : `本地日线 ${close.length} 天，不足 1 年`,
-    pos !== null ? `最近收盘处于 52 周区间 ${Math.round(pos)}% 位置` : '',
+    pos !== null ? `最近收盘处于 52 周收盘区间 ${Math.round(pos)}% 位置` : '',
     pe ? `市盈率 ${pe.last.toFixed(1)}，近 5 年 ${Math.round(pe.pct)}% 分位` : '',
   ].filter(Boolean).join('；')
   return (
@@ -350,7 +350,7 @@ export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body:
     case 'research': body = <QuoteResearchExt code={sec.code} keys={['reports', 'qa', 'lhb']} />; break
     case 'notes': body = <div className="wpad"><NotesBox target={`${sec.kind}:${sec.code}`} label={`${sec.name || sec.code} ${sec.code}`} /></div>; break
     case 'track': body = <TrackTab code={sec.code} />; break
-    default: body = <OverviewTab sec={sec} data={props.data} fills={props.fills} valuation={props.valuation} />
+    default: body = <OverviewTab sec={sec} data={props.data} fills={props.fills} />
   }
   const label = tabs.find((t) => t.key === active)?.label ?? ''
   const bar = (

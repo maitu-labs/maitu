@@ -121,6 +121,8 @@ type State struct {
 	Curve       []Point              `json:"curve"`
 	AsOf        string               `json:"asOf"` // 回放到的最后一个交易日
 	Attribution []HoldingAttribution `json:"-"`
+
+	AttributionBase float64 `json:"-"` // 区间前最后收盘的总资产；区间内开户则用初始资金
 }
 
 // Input 是一次回放的输入。
@@ -132,6 +134,8 @@ type Input struct {
 	Bars     map[string][]ds.StockBar // 证券 → 本地日线（升序，不复权收盘 + 除权乘数）
 	Orders   []Order                  // 按 ID 升序
 	Names    map[string]string        // 证券代码 → 本地简称，用于识别 ST 与部分场内基金
+
+	AttributionFrom string // 只限定归因起点，不截断账户回放、撮合或日线
 }
 
 type pos struct {
@@ -167,13 +171,22 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 	}
 	cash := in.Cash
 	ps := map[string]*pos{}
-	st := State{}
+	st := State{AttributionBase: in.Cash}
 	contributions := map[string]*holdingStats{}
+	from := in.AttributionFrom
 	waited := map[int]int{} // 委托下标 → 已等待的交易日数
 
 	for day, d := range in.Calendar {
 		if d < in.Start {
 			continue
+		}
+		if from != "" && d >= from {
+			// 先取前收，再处理区间首日分红送转。保留原持仓和成本，只结转期初浮盈的相反数。
+			if n := len(st.Curve); n > 0 {
+				st.AttributionBase = st.Curve[n-1].Equity
+				contributions = openingAttribution(ps)
+			}
+			from = ""
 		}
 		// 1. 除权：持股数 × 乘数
 		for code, p := range ps {
@@ -249,9 +262,13 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 		st.Equity += v
 		st.Positions = append(st.Positions, Position{Code: c, Kind: p.kind, Qty: orderQty(p.qty), Cost: p.cost, Price: p.lastPrice,
 			PriceDate: p.lastDate, Value: v, PnL: v - p.cost})
-		contributions[c].Unrealized = v - p.cost
+		contributions[c].Unrealized += v - p.cost
 	}
-	st.Attribution = holdingAttributions(contributions, st.Equity-in.Cash)
+	if from != "" { // 区间内还没有收盘
+		st.AttributionBase = st.Equity
+		contributions = nil
+	}
+	st.Attribution = holdingAttributions(contributions, st.Equity-st.AttributionBase)
 	return orders, st
 }
 

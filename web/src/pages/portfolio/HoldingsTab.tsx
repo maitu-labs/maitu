@@ -10,6 +10,7 @@ import { useQuery } from '../../hooks/useQuery'
 import { liveFeedCap, liveFeedItems, liveFeedState } from '../../screener/liveModel'
 import { noTradeNote } from '../../quoteChange'
 import { beijingDate } from '../../tdxView'
+import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
@@ -164,6 +165,7 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
   const streamStalled = liveFeedState(useStreamStatus(), []).stalled && subscribed.size > 0
   const note = pushing ? feedNote(streamStalled, liveFailed, [...subscribed].map((k) => quoteStore.get(k)?.time).concat((live?.rows ?? []).map((r) => r.quoteTime))) : ''
   const atClose = est ? atCloseNote(live.atClose ?? 0) : ''
+  const narrow = useNarrowTable()
   const cols = est ? 10 : 8
   const tradeButtons = (p: HoldingRow, lr: SimLiveRow | undefined) => {
     if (groups) return <td className="ph-trade nowrap"><button type="button" className="btn btn-ghost"
@@ -182,10 +184,10 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
   }
   const row = (p: HoldingRow, src: string, key: string) => {
     const lr = groups ? sourceValuation(liveBy.get(p.code), p.qty) : liveBy.get(p.code)
-    if (est) return <LiveHoldingRow key={key} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} basis={live.basis} trade={tradeButtons(p, lr)} />
+    if (est) return <LiveHoldingRow key={key} narrow={narrow} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} basis={live.basis} trade={tradeButtons(p, lr)} />
     return (
       <tr key={key}>
-        <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+        <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
         <td className="num mono">{qtyText(p.qty)}</td>
         <td className="num mono nowrap" title={`成本价 / 最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>
           {p.avgCost != null ? fmtNumber(p.avgCost, priceDigits(p.kind)) : ''}<span className="muted"> / </span>{fmtNumber(p.price, priceDigits(p.kind))}
@@ -220,7 +222,7 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
       {rows.length > 0 ? (
         <div className="table-scroll"><table className={`table static ph-holdings ${est ? 'is-live' : ''}`}>
           <thead><tr>
-            <th>证券</th><th className="num">数量</th><th className="num">{priceHeader(pushing, (est ? live.day : live?.closeDate) || rows[0]?.priceDate)}</th><th className="num">市值</th>
+            <th className="pinned-security">证券</th><th className="num">数量</th><th className="num">{priceHeader(pushing, (est ? live.day : live?.closeDate) || rows[0]?.priceDate)}</th><th className="num">市值</th>
             {est && <><th className="num">今日涨跌</th><th className="num">今日盈亏</th></>}
             <th className="num">浮动盈亏</th><th className="num ph-col-weight">占比</th><th>来源</th><th><span className="sr-only">模拟买卖</span></th>
           </tr></thead>
@@ -247,8 +249,8 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
  * 交易时段的一行：现价与今日涨跌取推送快照（推流断了或没订阅时用 /live 的价），市值、今日盈亏、浮动盈亏取服务端。
  * 现价元素带 data-live-price / data-live-sec（方案 7.2 第 1 项），金额带 data-estimated（第 2 项）。
  */
-function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, basis, trade }: {
-  p: HoldingRow; lr: SimLiveRow | undefined; src: string; equity: number; subscribed: boolean; stalled: boolean; basis: SimLive['basis']; trade: ReactNode
+function LiveHoldingRow({ narrow, p, lr, src, equity, subscribed, stalled, basis, trade }: {
+  narrow: boolean; p: HoldingRow; lr: SimLiveRow | undefined; src: string; equity: number; subscribed: boolean; stalled: boolean; basis: SimLive['basis']; trade: ReactNode
 }) {
   const live = basis === 'live'
   const tagged = live ? '' : undefined
@@ -266,7 +268,7 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, basis, trade 
   const priceSource = lr?.daily ? '今天已入库的收盘价' : !live ? '今天的收盘报价' : shown.from === 'push' ? '实时推送' : '每 5 秒刷新'
   return (
     <tr>
-      <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+      <td className="pinned-security"><SecName layout={narrow ? 'stack' : 'inline'} code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
       <td className="num mono">{qtyText(p.qty)}</td>
       <td className="num mono nowrap">
         {p.avgCost != null ? fmtNumber(p.avgCost, digits) : ''}<span className="muted"> / </span>
