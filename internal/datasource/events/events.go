@@ -379,13 +379,30 @@ func normalize(kind Kind, rows []map[string]any, q Query) ([]Event, error) {
 	return out, nil
 }
 
+// 不足一万股按股显示，比例仍用未舍入的数量计算。
+func lockupShares(v float64) string {
+	unit := " 万股"
+	if v > 0 && v < 1 {
+		v *= 10000
+		unit = " 股"
+		if v < 1 {
+			return "不足 1 股"
+		}
+	}
+	s := strconv.FormatFloat(math.Round(v), 'f', 0, 64)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s + unit
+}
+
 // RPT_LIFT_STAGE 的数量单位为万股。解除限售后仍可能有高管锁定等限制，
 // 只有 CURRENT_FREE_SHARES 是新增流通量，FREE_SHARES 为本批变动后的流通量。
 func lockupTitle(r map[string]any) string {
 	title := "限售解禁"
 	var parts []string
 	if added := num(r["CURRENT_FREE_SHARES"]); added != nil && *added >= 0 {
-		text := "预计新增流通 " + str(*added) + " 万股"
+		text := "预计新增流通 " + lockupShares(*added)
 		if after := num(r["FREE_SHARES"]); after != nil && *after > *added {
 			pct := *added / (*after - *added) * 100
 			if *added > 0 && pct < 0.005 {
@@ -397,7 +414,7 @@ func lockupTitle(r map[string]any) string {
 		parts = append(parts, text)
 	}
 	if total := num(r["ABLE_FREE_SHARES"]); total != nil && *total >= 0 {
-		parts = append(parts, "解除限售 "+str(*total)+" 万股")
+		parts = append(parts, "解除限售 "+lockupShares(*total))
 	}
 	if len(parts) > 0 {
 		title += "：" + strings.Join(parts, "，")

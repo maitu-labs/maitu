@@ -290,7 +290,7 @@ func TestLockupRefresh(t *testing.T) {
 		}
 		read(6)
 	}
-	a.Title = "限售解禁：预计新增流通 1785 万股（首发）"
+	a.Title = "限售解禁：预计新增流通 1,785 万股（首发）"
 	fake.data[events.KindLockup] = []events.Event{a, b}
 	if n, err := syncOnce(); err != nil || n != 1 {
 		t.Fatalf("修订 %d %v", n, err)

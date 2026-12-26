@@ -626,7 +626,11 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 	to := local.AddDate(0, 0, 7).Format(time.DateOnly)
 	kinds := map[string]string{}
 	for _, c := range codes {
-		kinds[c] = store.SecStock
+		kind := store.SecStock
+		if _, ok := funds[c]; ok {
+			kind = store.SecFund
+		}
+		kinds[kind+":"+c] = kind
 	}
 	if evs, err := s.store.CorporateEvents(ctx, kinds, today, to); err == nil {
 		out = mergeReasons(out, eventReasons(evs, local))
