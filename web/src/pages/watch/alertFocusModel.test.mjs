@@ -44,4 +44,3 @@ test('规则删除、停用、改价、再次触发、证券或指标不匹配�
     { time: '2026-12-25 10:05:59' }, { date: '2026-12-24' }]) assert.deepEqual(check(rule, { ...snap, ...over }), facts)
   assert.deepEqual(check(rule, snap, log, true, Date.parse('2026-12-25T16:00Z')), { ...facts, time: '12-25 10:06' })
 })
-

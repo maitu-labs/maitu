@@ -33,6 +33,12 @@ test('在跟踪时写上线进度，不再给“开始跟踪”；体检有结�
   assert.match(m, /基准 −40\.0%/)
 })
 
+test('已有账户绑定时直接修改跟踪，即使上线记录尚未返回', () => {
+  const m = html({ bindings: [{ accountId: 2, allocPct: .3, mode: 'proposal' }] })
+  assert.match(m, /修改跟踪/)
+  assert.doesNotMatch(m, /开始跟踪/)
+})
+
 test('还没有回测：写暂无结论和原因，没有数字区', () => {
   const m = html({ backtest: null, pending: true })
   assert.match(m, /data-verdict="none"/)
@@ -53,4 +59,12 @@ test('旧大盘择时摘要等待重算，零回撤是有效值', () => {
   assert.match(m, /正在重算/)
   assert.doesNotMatch(m, /<details|data-evidence="backtest"/)
   assert.match(html({ backtest: { ...backtest, benchMaxDD: 0 } }), /基准 0\.0%/)
+})
+
+test('历史更正时说明只显示一次，旧数字和截止日可查', () => {
+  const m = html({ kind: 'multifactor', pending: true, pendingNote: '数据有更正，正在重算', check: null })
+  assert.match(m, /data-verdict="none"/)
+  assert.match(m, /数据截至 2026-01-02/)
+  assert.match(m, /看数字/)
+  assert.equal(m.match(/数据有更正/g)?.length, 1)
 })

@@ -26,4 +26,3 @@ export function alertFocus(log: PriceAlertLog, rules: PriceAlert[] | undefined, 
       : (snap.price < rule.threshold ? '仍在下方' : '已回到上方')
   return { time, text, state }
 }
-

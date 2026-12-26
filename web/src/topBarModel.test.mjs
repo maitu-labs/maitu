@@ -43,7 +43,7 @@ test('v5 W2: the status capsule shows HH:MM, the anomaly count and a job dot, al
   assert.equal(beijingHM(Date.parse('2026-12-10T02:39:15Z')), '10:39')
   assert.equal(beijingHM(Number.NaN), '--:--')
   const calm = statusCapsuleView({ marketLabel: '休市', clock: '10:39', problems: 0 })
-  assert.deepEqual([calm.text, calm.clock], ['休市', '10:39'], 'the clock is separate so phones can drop it')
+  assert.deepEqual([calm.text, calm.clock], ['A 股休市', '10:39'], 'the clock is separate so phones can drop it')
   assert.equal(calm.warn, '', 'no anomalies: no amber chip')
   assert.match(calm.label, /数据正常/)
   const broken = statusCapsuleView({ marketLabel: '休市', clock: '10:39', problems: 4 })

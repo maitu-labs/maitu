@@ -21,6 +21,7 @@ import (
 type screenerCache struct {
 	mu      sync.Mutex
 	asOf    string
+	version string
 	builtAt time.Time
 	rows    []store.ScreenerRow
 	gen     uint64 // 失效代际：构建途中发生失效时，旧构建结果不写回缓存
@@ -127,7 +128,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	fillScreenerNames(ctx, s, matched)
 
 	v, err := s.store.ScreenerBacktestVersion(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrMarketChanging) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -183,6 +184,17 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	// 预备截面：股票行是新装时先用最近一年多的日线算的。页面据此写“历史还在补”，近 5 年分位、股息率不出数。
 	if res.Prep {
 		response["prep"] = true
+		req := screenerBacktestRequest{Filters: map[string]string{}, Sort: sortKey, Desc: q.Get("desc"), FactorWeights: weights}
+		for k := range q {
+			req.Filters[k] = q.Get(k)
+		}
+		spec, _, _, _ := sbtSpec(req, asOf)
+		if _, err := s.store.FormalMarketDay(ctx, job.MarketNeeds(spec), asOf); errors.Is(err, store.ErrMarketFilling) {
+			response["backtestWait"] = err.Error()
+		} else if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	if res.HistoryLacking != "" {
 		response["historyLacking"] = res.HistoryLacking
@@ -327,17 +339,28 @@ const screenerBuildTimeout = 5 * time.Minute
 
 func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.ScreenerRow, string, int64, error) {
 	began := time.Now()
+	// 取版本也可能等待。先记下代际，期间被清空的旧请求不能把结果写回。
 	c := &s.screenerCache
 	c.mu.Lock()
-	if !refresh && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
+	gen := c.gen
+	c.mu.Unlock()
+	version, err := s.store.AnalyticsVersion(ctx)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if version == "" {
+		rows, asOf, err := s.store.BuildScreenerSnapshot(ctx)
+		return rows, asOf, time.Since(began).Milliseconds(), err
+	}
+	c.mu.Lock()
+	if !refresh && c.gen == gen && c.version == version && len(c.rows) > 0 && time.Since(c.builtAt) < 10*time.Minute {
 		rows, asOf := c.rows, c.asOf
 		c.mu.Unlock()
 		return rows, asOf, time.Since(began).Milliseconds(), nil
 	}
-	gen := c.gen
 	c.mu.Unlock()
 	// refresh 请求不搭非 refresh 的在途构建；代际拼进 key，失效后的新请求不会复用旧构建。
-	key := strconv.FormatUint(gen, 10)
+	key := version + "|" + strconv.FormatUint(gen, 10)
 	if refresh {
 		key += "|refresh"
 	}
@@ -348,6 +371,7 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 		}
 		c.mu.Lock()
 		if c.gen == gen {
+			c.version = version
 			c.rows, c.asOf, c.builtAt = rows, asOf, time.Now()
 		}
 		c.mu.Unlock()

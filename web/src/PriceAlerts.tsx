@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoSymbolsResp, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
+import { queryCache } from './hooks/useQuery'
+import { PRICE_ALERTS_KEY } from './kline/alertLevels'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
@@ -21,10 +23,10 @@ import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { useStreamStatus } from './hooks/streamHub'
-import { alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
+import { spotAlertQuote, alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
-const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', us: '美股' }
+const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密现货', us: '美股' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
 const closeCompositeMetrics = { has: (metric: CompositeMetric) => isCloseMetric(metric) }
@@ -99,11 +101,11 @@ function useDialogQuote(target: QuoteTargetRef | null): AlertQuote | undefined {
   const cn = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
   useQuoteFeed(cn ? [cn] : [])
   const snap = useQuoteSnap(cn ? quoteKey(cn.kind, cn.code) : null)
-  const crypto = useCryptoQuotes(target?.kind === 'crypto' ? [target] : [])
+  const crypto = useCryptoDialogQuote(target?.kind === 'crypto' ? target : null)
   const us = useUSDialogQuote(target?.kind === 'us' ? target.code : null)
   if (!target) return undefined
   if (target.kind === 'us') return us
-  return target.kind === 'crypto' ? crypto[target.code] : snapQuote(snap)
+  return target.kind === 'crypto' ? crypto : snapQuote(snap)
 }
 
 /**
@@ -142,6 +144,19 @@ function useUSAlertWatch(active: boolean): Record<string, USAlertWatchItem> {
   return items
 }
 
+// 基础价格接口没有 24 小时涨跌。弹窗单独查默认现货交易所的滚动行情，规则列表不增加请求。
+function useCryptoDialogQuote(target: QuoteTargetRef | null) {
+  const code = target?.code ?? null
+  const [snapshot, setSnapshot] = useState<CryptoSymbolsResp | null>(null)
+  useVisibilityPoll(async ({ active }) => {
+    if (!code) return
+    const data = await api.cryptoSymbols({ venue: 'auto', symbols: [code] }).catch(() => null)
+    if (active()) setSnapshot(data)
+  }, code ? 60_000 : null, { immediate: true, key: code ?? '' })
+  const prices = useCryptoQuotes(target ? [target] : [])
+  return code ? spotAlertQuote(code, snapshot, prices[code]) : undefined
+}
+
 /** 加密交易对的现价：用加密页已有的报价接口，30 秒刷新一次，后台标签页暂停。最多 10 只。 */
 function useCryptoQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
   const symbols = uniqueTargets(targets.filter((t) => t.kind === 'crypto')).slice(0, 10).map((t) => t.code)
@@ -150,7 +165,7 @@ function useCryptoQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> 
   useVisibilityPoll(async () => {
     const next: Record<string, AlertQuote> = {}
     await Promise.all(symbols.map((symbol) => api.cryptoPrice(symbol).then((tick) => {
-      if (tick.price > 0) next[symbol] = { price: tick.price, changePct: tick.pct24h ?? null }
+      if (tick.price > 0) next[symbol] = { price: tick.price, changePct: tick.pct24h ?? null, source: tick.source }
     }, () => {})))
     setQuotes(next)
   }, symbols.length ? 30_000 : null, { immediate: true, key })
@@ -240,13 +255,14 @@ function AlertLogRow({ item }: { item: PriceAlertLog }) {
       {item.kind === 'crypto' && (!item.name || item.name === item.code)
         ? <strong className="mono">{item.code}</strong>
         : <SecName code={item.code} name={item.name} kind={item.kind} className="font-semibold" />}
+      {item.kind === 'crypto' && <span className="tag tag-muted ml-1.5">现货</span>}
       <span className="ml-1.5">{logDetail(item)}</span>
     </span>
     <time className="muted shrink-0 text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time>
   </>
   const cls = 'flex flex-wrap items-baseline justify-between gap-2 py-3'
   return href
-    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密行情' : item.kind === 'us' ? '进美股页' : '进看盘'}>{body}</a>
+    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密现货' : item.kind === 'us' ? '进美股页' : '进看盘'}>{body}</a>
     : <div className={cls}>{body}</div>
 }
 
@@ -323,6 +339,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
     }
     void update(async () => {
       const result = await api.savePriceAlert(rule, editing?.id)
+      if (result.kind === 'us' || editing?.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
       if (target) { toast.success('已设盯盘告警'); onSaved?.(result); onClose(); return }
       setItems((all) => editing ? all.map((item) => item.id === result.id ? result : item) : [result, ...all])
       // 从某条规则直接进入编辑（消息中心里点“编辑”）：保存后关窗口，回到消息中心的列表。
@@ -348,6 +365,10 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
   }
   const thresholdInput = useRef<HTMLInputElement>(null)
   const opSelect = useRef<HTMLSelectElement>(null)
+  const switchMetric = (next: AlertMetric) => {
+    if (next !== metric && thresholdInput.current) thresholdInput.current.value = ''
+    setMetric(next)
+  }
   const applyPreset = (pct: number) => {
     if (!formTarget || !formQuote) return
     const value = presetThreshold(formTarget.kind, formQuote.price, pct)
@@ -363,19 +384,20 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
+        {kind === 'crypto' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="crypto-market">只监控默认现货，不跟随图表切换交易所或永续。</p>}
         {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote" data-stalled={formStalled ? '' : undefined}><span className={`mono ${formStalled ? 'text-[var(--ink-3)]' : ''}`} {...livePriceAttrs(formTarget, formQuote.price)} data-live-stale={formStalled ? '' : undefined}>{quoteText(formTarget.kind, formQuote)}</span>{formStalled && <span className="muted ml-2 text-xs">{formStalled}</span>}</p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
             setKind(next)
-            if (!alertMetricsFor(next).includes(metric)) setMetric('price')
+            if (!alertMetricsFor(next).includes(metric)) switchMetric('price')
           }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="grid gap-1">代码<input className={inputClass} name="code" defaultValue={editing?.code} placeholder={kind === 'crypto' ? 'BTCUSDT' : kind === 'fund' ? '510300' : kind === 'us' ? 'AAPL' : '600519'} maxLength={24} required /></label>
           <label className="grid gap-1">名称（可选）<input className={inputClass} name="name" defaultValue={editing?.name} maxLength={80} /></label>
         </div>}
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => setMetric(e.target.value as AlertMetric)}>
-            {alertMetricsFor(kind).map((value) => <option key={value} value={value}>{metrics[value]}</option>)}
+          <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => switchMetric(e.target.value as AlertMetric)}>
+            {alertMetricsFor(kind).map((value) => <option key={value} value={value}>{kind === 'crypto' && value === 'change_pct' ? '24 小时涨跌幅 (%)' : metrics[value]}</option>)}
           </select></label>
           <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? prefillOp ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
           <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold ?? prefillThreshold} required /></label>
@@ -389,6 +411,9 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
         </div>
         <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? (metric === 'change_pct' ? '涨跌幅相对上一个常规时段收盘。' : '') : '在 A 股交易时段检查。'}</p>
         {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
+        {kind === 'us' && metric === 'price' && prefillThreshold != null && <p className="m-0 text-xs" data-alert-part="us-risk">
+          按保存时的价格固定监控，不随风险地图调整。若已越过阈值，需重新穿越才提醒。
+        </p>}
         <ChannelHint feature="alert" />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
@@ -407,6 +432,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <div className="min-w-0 break-words">
                 <AlertTargetName kind={item.kind} code={item.code} name={item.name} />
+                {item.kind === 'crypto' && <span className="tag tag-muted ml-1.5">默认现货</span>}
                 <div className="muted text-xs">{metrics[item.metric]} {item.op === 'gte' ? '≥' : '≤'} {item.threshold} · 冷却 {item.cooldownMin} 分钟{item.kind === 'us' && <span className="tag tag-muted ml-1.5" data-alert-part="us-session">仅常规时段</span>}</div>
                 {item.kind === 'us' && item.enabled && <USWatchLine item={usWatch[item.code]} />}
                 {item.enabled && <RuleDistance rule={item} quote={ruleQuotes[`${item.kind}:${item.code}`]} />}
@@ -415,6 +441,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={() => void update(async () => {
                   const result = await api.savePriceAlert({ ...item, enabled: !item.enabled }, item.id)
+                  if (item.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
                   setItems((all) => all.map((a) => a.id === result.id ? result : a))
                 })} />启用</label>
                 <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => startEdit(item)}>编辑</button>
@@ -422,6 +449,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
                   <button type="button" className="btn btn-ghost" onClick={() => setDeleting(undefined)}>取消</button>
                   <button type="button" className="btn" disabled={busy} onClick={() => void update(async () => {
                     await api.deletePriceAlert(item.id)
+                    if (item.kind === 'us') queryCache.invalidate(PRICE_ALERTS_KEY)
                     setItems((all) => all.filter((a) => a.id !== item.id)); setDeleting(undefined)
                   })}>确认删除</button>
                 </> : <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDeleting(item.id)}>删除</button>}
@@ -450,10 +478,12 @@ function AlertDialog(props: AlertManagerProps) {
     return () => window.removeEventListener('hashchange', onClose)
   }, [onClose])
   return <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}
-    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
+    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto whitespace-normal rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
     <div className="grid gap-4 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}</h2>
+        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}
+          {target?.kind === 'us' && target.name && target.name !== target.code && <span className="mono muted ml-1.5">{target.code}</span>}
+        </h2>
         <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
       </div>
       <AlertManager {...props} compact={false} onOpenEditor={undefined} />

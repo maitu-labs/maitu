@@ -14,6 +14,7 @@ import { useChartTheme } from '../../../hooks/useChartTheme'
 import { useVisibilityPoll } from '../../../hooks/useVisibilityPoll'
 import { MF_FACTORS, benchmarkMessage, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from '../../../multiFactorScreen'
+import { findPreset } from '../../../screenerPresets'
 import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
 import { multiFactorReport } from '../../../researchReports'
 import { ErrorState } from '../../../ui/StateViews'
@@ -49,6 +50,7 @@ function fromSaved(spec: MultiFactorSpec): MultiFactorSpec {
 export default function MultiFactorBacktest({ edit, prefill }: { edit: WorkbenchEdit<MultiFactorSpec>; prefill?: Partial<MultiFactorSpec> }) {
   const carried = carriedFromScreener(prefill)
   const [spec, setSpec] = useState<MultiFactorSpec>(() => (edit.spec ? fromSaved(edit.spec) : { ...defaultMultiFactorSpec(), ...prefill }))
+  const preset = spec.presetId ? findPreset(spec.presetId) : undefined
   const [progress, setProgress] = useState<Awaited<ReturnType<typeof api.multiFactorBenchmark>>>()
   const [deferred, setDeferred] = useState<MultiFactorSpec>()
   const [result, setResult] = useState<MultiFactorResult | null>(null)
@@ -90,7 +92,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
 
   const run = async () => {
     const weights = cleanWeights(spec.weights)
-    if (totalWeight(weights) <= 0) { setError('至少一个因子权重须大于 0'); return }
+    if (!preset && totalWeight(weights) <= 0) { setError('至少一个因子权重须大于 0'); return }
     abort.current?.abort()
     const ctrl = new AbortController()
     abort.current = ctrl
@@ -151,9 +153,15 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const waiting = !!message && deferred === spec
   const runLabel = busy ? '回测中…' : waiting ? '等待对照数据' : '运行回测'
   return (
-    <BacktestWorkbench workbench="multifactor" paramsTitle="多因子方案参数"
+    <BacktestWorkbench workbench="multifactor" paramsTitle={preset ? '按原方案复算' : '多因子方案参数'}
       paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy || waiting} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => message ? setDeferred(spec) : void run()}><Play size={13} />{runLabel}</button>}
-      params={<>
+      params={preset ? <section className="grid gap-2 text-sm" aria-label="内置选股原方案">
+        <strong>{preset.name}</strong>
+        <span>{preset.desc}</span>
+        <span>{{ monthly: '每月', biweekly: '每两周', weekly: '每周' }[spec.rebalance]}末按原排序取前 {spec.topN} 只，等权持有</span>
+        <span className="mono">{spec.from} 至 {spec.to || '最新'}</span>
+        <span className="muted text-xs" title="费用和调仓条件沿用选股回测。跟踪时按最新完整收盘截面计算目标。">单边成本 {spec.costBps} bp · 卖出另收印花税 {spec.stampDutyBps} bp</span>
+      </section> : <>
       {prefill && carried.length > 0 && (
         <p className="m-0 text-xs text-[var(--ink-2)]" role="note">来自选股：已带入{carried.join('、')}</p>
       )}
@@ -222,13 +230,13 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       {message && <p className="notice" role="status">{message}{waiting ? '，补齐后自动回测' : ''}</p>}
       {error && <ErrorState error={error} />}
       {busy && waitText && <p className="m-0 text-xs text-[var(--ink-2)]" role="status" data-compute-wait="">{waitText}</p>}
-      {!result && !error && !waiting && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
+      {!result && !error && !waiting && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : preset ? '点“运行回测”核对逐期名单。保存后可按最新收盘数据跟踪。' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
 
       {result && (
         <>
           <BacktestConclusion conclusion={backtestConclusion({
             subject: edit.subject, from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
-            base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
+            base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, inclusiveTie: !!preset, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${backfill.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
@@ -267,7 +275,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           <section className="panel space-y-2 p-3">
             <strong>逐期调仓明细</strong>
             {/* v6.1 P2-3：月频 6 年就有 72 行，表在框里滚动（新的在上），整页不再被这张表撑到三屏。 */}
-            <div className="table-scroll max-h-[480px] overflow-y-auto"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
+            <div className="table-scroll max-h-[480px] overflow-y-auto"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（{preset ? '名次' : '得分'} · 行业 · 权重）</th></tr></thead><tbody>
               {[...result.rebalances].reverse().map((r) => (
                 <tr key={r.decision}>
                   <td className="mono nowrap">{r.decision}</td>
@@ -282,7 +290,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
                     </button>
                     {openRebalance === r.decision && (
                       <ul className="m-0 mt-1 list-none p-0">
-                        {r.picks.map((p) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {p.score.toFixed(1)} · {p.industry || '未分类'} · {pct(p.weight)}</li>)}
+                    {r.picks.map((p, i) => <li key={p.code}><a className="mono" href={`#/quote/stock/${p.code}`}>{p.code}</a> {p.name} · {preset ? `第 ${i + 1} 名` : p.score.toFixed(1)} · {p.industry || '未分类'} · {pct(p.weight)}</li>)}
                       </ul>
                     )}
                   </td>

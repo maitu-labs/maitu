@@ -176,15 +176,23 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 		rows = append(rows, row)
 	}
 	funds := finFundamentalRows(reports, now)
-	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	minDay := -1
+	if len(funds) > 0 {
+		minDay = 0
+	}
+	return s.writeMarketChanges(ctx, &minDay, func(tx *sql.Tx) error {
+		minDay = -1
 		if err := markReportChanges(ctx, tx, rows, dateInt(now.In(ds.Shanghai).Format(time.DateOnly))); err != nil {
+			return err
+		}
+		if err := earlierPublication(ctx, tx, funds, true, &minDay); err != nil {
 			return err
 		}
 		// 财务指标：只补东财（source=''）没有的报告期；已是通达信来源的行随文件更新。
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at,source) VALUES `,
 			` ON CONFLICT(code,report_date) DO UPDATE SET published_at=excluded.published_at, roe=excluded.roe,
 			net_profit_yoy=excluded.net_profit_yoy, rev_yoy=excluded.rev_yoy, debt_ratio=excluded.debt_ratio, updated_at=excluded.updated_at
-			WHERE COALESCE(stock_fundamental.source, '') = 'tdx'`, 10, funds, duckBulkChunk); err != nil {
+			WHERE COALESCE(stock_fundamental.source, '') = 'tdx' AND `+fundamentalChange, 10, funds, duckBulkChunk, &minDay); err != nil {
 			return err
 		}
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_fin_report(code,period,published,np_parent,equity_parent,total_shares) VALUES `,
@@ -196,11 +204,7 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 			ON CONFLICT(name) DO UPDATE SET period=excluded.period, hash=excluded.hash, rows=excluded.rows, synced_at=excluded.synced_at`,
 			f.Name, f.Period, f.Hash, len(rows), ts(now))
 		return err
-	})
-	if err != nil || len(funds) == 0 {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx, 0)
+	}, nil)
 }
 
 // finFundamentalRows 把财报摘要里的财务指标转成 stock_fundamental 行（来源 tdx）。公告日缺失时用法定披露截止日，
@@ -406,8 +410,16 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 	if len(values) == 0 && len(conditions) == 0 {
 		return 0, nil
 	}
+	minDay := -1
+	if len(values) > 0 {
+		minDay = math.MaxInt
+		for _, v := range values {
+			minDay = min(minDay, v[1].(int))
+		}
+	}
 	var updated int64
-	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	err := s.writeMarketChanges(ctx, &minDay, func(tx *sql.Tx) error {
+		minDay = -1
 		if len(conditions) > 0 {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_pending WHERE `+strings.Join(conditions, " OR "), args...); err != nil {
 				return err
@@ -425,36 +437,26 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 		if err := bulkUpsert(ctx, tx, `INSERT INTO valuation_stage(code,d,pe,pb,tmv,fmv) VALUES `, ``, 6, values, duckBulkChunk); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE stock_daily_ext SET pe_ttm=v.pe, pb=v.pb, total_mv=v.tmv, float_mv=v.fmv
-			FROM valuation_stage v WHERE stock_daily_ext.code=v.code AND stock_daily_ext.d=v.d`)
+		n, err := changedDays(ctx, tx, &minDay, `UPDATE stock_daily_ext SET pe_ttm=v.pe, pb=v.pb, total_mv=v.tmv, float_mv=v.fmv
+			FROM valuation_stage v WHERE stock_daily_ext.code=v.code AND stock_daily_ext.d=v.d
+			AND (stock_daily_ext.pe_ttm IS DISTINCT FROM v.pe OR stock_daily_ext.pb IS DISTINCT FROM v.pb
+				OR stock_daily_ext.total_mv IS DISTINCT FROM v.tmv OR stock_daily_ext.float_mv IS DISTINCT FROM v.fmv) RETURNING d`)
 		if err != nil {
 			return err
 		}
-		updated, _ = res.RowsAffected()
+		updated = n
 		// 日线来源不带扩展字段（没有扩展行）的日子：只写估值，开高低与成交留空（读取时按“没有 OHLC”处理）。
-		res, err = tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,pe_ttm,pb,total_mv,float_mv)
+		inserted, err := changedDays(ctx, tx, &minDay, `INSERT INTO stock_daily_ext(code,d,pe_ttm,pb,total_mv,float_mv)
 			SELECT v.code, v.d, v.pe, v.pb, v.tmv, v.fmv FROM valuation_stage v
-			WHERE v.tmv IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_daily_ext e WHERE e.code=v.code AND e.d=v.d)`)
+			WHERE v.tmv IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_daily_ext e WHERE e.code=v.code AND e.d=v.d) RETURNING d`)
 		if err != nil {
 			return err
 		}
-		inserted, _ := res.RowsAffected()
 		updated += inserted
 		_, err = tx.ExecContext(ctx, `DELETE FROM valuation_stage`)
 		return err
-	})
-	if err != nil || len(values) == 0 {
-		return 0, err
-	}
-	minDay := math.MaxInt
-	for _, v := range values {
-		if d, ok := v[1].(int); ok {
-			minDay = min(minDay, d)
-		} else {
-			minDay = 0
-		}
-	}
-	return updated, s.bumpScreenerDataVersion(ctx, minDay)
+	}, nil)
+	return updated, err
 }
 
 // ValuationCoverage 是某个交易日的估值覆盖：当天有日线的 A 股里，有总市值、有 PB、有 PE 的各多少只。

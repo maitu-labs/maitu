@@ -124,11 +124,23 @@ func (s *Store) Scores(ctx context.Context, mkt, version, from, to string) ([]en
 // 读出的参数以默认值为底再覆盖，因此新增参数项对旧参数集自动取默认值；
 // 合并后内容变化（版本号变化）时，以新版本号另存并设为生效。
 func (s *Store) ActiveParams(ctx context.Context, now time.Time) (engine.Params, error) {
+	return s.activeParams(ctx, now, true)
+}
+
+// ActiveParamsReadOnly 读取同一套生效参数，缺失或升级时只在内存补齐，供试算使用。
+func (s *Store) ActiveParamsReadOnly(ctx context.Context) (engine.Params, error) {
+	return s.activeParams(ctx, time.Time{}, false)
+}
+
+func (s *Store) activeParams(ctx context.Context, now time.Time, persist bool) (engine.Params, error) {
 	var version, name, js string
-	err := s.db.QueryRowContext(ctx, `SELECT version, COALESCE(name,''), params_json FROM param_set WHERE is_active=1 LIMIT 1`).
+	err := s.readDB.QueryRowContext(ctx, `SELECT version, COALESCE(name,''), params_json FROM param_set WHERE is_active=1 LIMIT 1`).
 		Scan(&version, &name, &js)
 	if errors.Is(err, sql.ErrNoRows) {
 		p := engine.DefaultParams()
+		if !persist {
+			return p, nil
+		}
 		return p, s.SaveParams(ctx, "默认参数", p, true, now)
 	}
 	if err != nil {
@@ -138,7 +150,7 @@ func (s *Store) ActiveParams(ctx context.Context, now time.Time) (engine.Params,
 	if err := json.Unmarshal([]byte(js), &p); err != nil {
 		return engine.Params{}, err
 	}
-	if p.Version() != version {
+	if persist && p.Version() != version {
 		// 程序升级新增了参数项：以合并后的新版本替换旧记录（旧版本已无法复现）
 		if err := s.SaveParams(ctx, name, p, true, now); err != nil {
 			return p, err

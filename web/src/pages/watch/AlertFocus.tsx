@@ -33,4 +33,3 @@ export function AlertFocus({ kind, code, id, reload, rules, snap, connected, clo
     </div>
   )
 }
-

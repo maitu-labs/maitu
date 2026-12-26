@@ -343,14 +343,36 @@ const settingGlobalDailyTry = "schedule.global_indices.last_try"
 // globalDailyRetry：海外指数补齐失败（例如 Yahoo 限流）后，隔多久再试。
 const globalDailyRetry = 6 * time.Hour
 
-// GlobalIndexExpected 是海外与宏观指数“应该更新到”的日期：UTC 前一天所在的最近一个工作日
-// （美股周五收盘在北京时间周六清晨，周末也应看到周五）。数据健康与每日补齐共用。
+// GlobalIndexExpected 是海外数据源的取数上限。无专用日历时仍按工作日探查新数据，
+// 但没有新收盘不代表缺数据，不能拿该上限做健康判断。
 func GlobalIndexExpected(now time.Time) string {
 	t := now.UTC().AddDate(0, 0, -1)
 	for t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
 		t = t.AddDate(0, 0, -1)
 	}
 	return t.Format(time.DateOnly)
+}
+
+// GlobalUSIndexExpected 只看已到海外日线更新时间（北京时间 08:00）的美股收盘。
+// LastSession 优先用库内日历，包含临时休市和提前收盘，缺日历时按 NYSE 规则。
+func GlobalUSIndexExpected(ctx context.Context, st *store.Store, now time.Time) string {
+	date, _, _ := (&USMarket{st: st}).LastSession(ctx, now.UTC().Truncate(24*time.Hour))
+	return date
+}
+
+// GlobalIndexDue 返回各指数应有日期。港股、美债、美元指数和黄金各属不同市场，
+// 目前每个市场只有一个标的且没有日历，只认该源实际取得的最后日期，不互相推断。
+func GlobalIndexDue(ctx context.Context, st *store.Store, now time.Time, dates map[string]string) map[string]string {
+	us := GlobalUSIndexExpected(ctx, st, now)
+	due := make(map[string]string, len(ds.GlobalMarkets))
+	for _, def := range ds.GlobalMarkets {
+		code := "global:" + def.Code
+		due[code] = dates[code]
+		if usStrategyIndex(code) && us != "" {
+			due[code] = us
+		}
+	}
+	return due
 }
 
 // tickGlobalIndices：海外与宏观指数每天补一次。以前只在首次回填和手动“补齐指数”时拉，平时停在原地，
@@ -373,13 +395,17 @@ func (s *Scheduler) tickGlobalIndices(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
-	expected := GlobalIndexExpected(now)
+	us, through := GlobalUSIndexExpected(ctx, st, now), GlobalIndexExpected(now)
 	seen, lagging := false, false
 	for _, def := range ds.StrategyIndices() {
 		if def.Global == nil || dates[def.Code] == "" {
 			continue
 		}
 		seen = true
+		expected := through // 无专用日历也要探查新日线，否则永远发现不了新收盘。
+		if usStrategyIndex(def.Code) {
+			expected = us
+		}
 		lagging = lagging || dates[def.Code] < expected
 	}
 	if !seen || !lagging {

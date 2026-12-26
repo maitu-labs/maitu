@@ -15,7 +15,8 @@ import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
-import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, restoredPreset, type DataGap } from '../../screenerPresets'
+import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { PresetBar } from './PresetBar'
@@ -30,7 +31,7 @@ import NLQuery from '../../screener/NLQuery'
 import ConditionBacktest from '../../screener/ConditionBacktest'
 import '../../screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, filterFromParams, groupCounts, marketLabel, MARKETS, MAX_EXCLUDE, removeChip, splitList, type ConditionGroup } from '../../screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from '../../screener/liveModel'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, narrowScreenerColumns, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from '../../screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from '../../screener/LiveQuote'
 
 type FilterState = ScreenerFilter
@@ -103,7 +104,7 @@ export default function Screener() {
   const live = price.mode === 'live'
   const [f, setF] = useState<FilterState>(restored.filter)
   const [benchmark, setBenchmark] = useState('')
-  const [activePreset, setActivePreset] = useState<string>(restored.preset)
+  const [activePreset, setActivePreset] = useState(() => restoredPreset(restored.preset, restored.filter))
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -385,10 +386,11 @@ export default function Screener() {
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   // 选股预备期间（新装时全市场日线还没取完）：结果用的是最近一年多的日线，近 5 年分位这类列写“历史还在补”。
   const prepNote = data?.prep ? `新装预备截面（${data.asOf}）：股票用的是每只最近一年多的日线，完整历史取完后才有近 5 年分位、股息率和综合排名` : undefined
+  const narrow = useNarrowTable()
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
-      { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
+      { key: 'code', label: '名称 / 代码', className: 'pinned-security', render: (r) => <SecName layout={narrow ? 'stack' : 'inline'} className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
     const changeColumn: DataColumn<ScreenerRow> = { key: 'liveChg', label: '今日涨跌', title: live ? '相对昨收的今日涨跌幅（盘中实时）' : '今天收盘相对昨收的涨跌幅', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false }
     const liveColumns: DataColumn<ScreenerRow>[] = live ? [
@@ -455,8 +457,9 @@ export default function Screener() {
     }
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
-    return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, prepNote, price, showFundamentalColumns, toggleWatch])
+    const ordered = narrow ? narrowScreenerColumns(columns, isRanked ? 'compositeScore' : f.sort) : columns
+    return needed.length ? ordered.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : ordered
+  }, [narrow, applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, prepNote, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -524,7 +527,7 @@ export default function Screener() {
       )}
 
       <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
-        <PresetBar active={activePreset} apply={applyPreset} onBenchmark={(message) => {
+        <PresetBar result={result} active={activePreset} apply={applyPreset} onBenchmark={(message) => {
           if (benchmark && !message) run(f)
           setBenchmark(message)
         }} />
@@ -627,7 +630,9 @@ export default function Screener() {
           <button type="button" className="btn" aria-pressed={Boolean(f.factorWeights)} onClick={() => patchFilter({ factorWeights: f.factorWeights ? undefined : DEFAULT_FACTOR_WEIGHTS })} title="按价值、质量、红利、成长、动量、低波六个因子加权打分排序">综合打分</button>
           {f.kind === 'fund'
             ? <button type="button" className="btn" disabled title="多因子回测只覆盖 A 股，请先把证券类别切到股票">带入多因子回测</button>
-            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))} title="带入当前综合打分权重、成交额下限、TopN 与全部筛选条件：回测时每个调仓日按当日截面重新筛选股票池（只用当日及以前的数据）">带入多因子回测</a>}
+            : <a className="btn" href={multiFactorHref(prefillFromScreener(f, f.factorWeights ? topN : undefined))}
+              title={activeDef ? '保留筛选条件，另用因子权重排序，和卡片上的回测口径不同' : '带入当前综合打分权重、成交额下限、TopN 与筛选条件，每个调仓日按当日截面重新筛选股票池'}>
+              {activeDef ? '另用因子打分' : '带入多因子回测'}</a>}
           <button type="button" className="btn btn-ghost ml-auto" onClick={resetFilter} title="清除本标签页记住的筛选条件，恢复默认">
             <RotateCcw className="h-3 w-3" />
             重置条件
@@ -911,7 +916,7 @@ export default function Screener() {
         </div>
         {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复）；v7 W4 起点按钮才跑 */}
         {!activeDef && <ConditionBacktest benchmark={benchmark} filter={f} calendarRevision={data?.calendarRevision} dataVersion={data?.backtestVersion} total={data?.total} ready={!!data && !busy}
-          disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined} />}
+          disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : data?.backtestWait ?? (noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined)} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">
             <InsufficientState compact={thinPool && allItems.length > 0}

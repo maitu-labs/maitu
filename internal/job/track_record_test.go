@@ -349,6 +349,7 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 		want   bool
 	}{
 		{"never computed", nil, false},
+		{"previous valuation version", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Eligible: 30, Universe: 5000, Version: 6}, false},
 		{"fresh success", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", ComputedAt: recent, Picked: 30, Eligible: 30, Universe: 5000, Version: PresetBacktestVersion}, true},
 		{"success but data moved on", &PresetBacktest{From: "2023-12-01", To: "2026-11-20", ComputedAt: recent, Universe: 5000, Version: PresetBacktestVersion}, false},
 		{"recent failure waits a week", &PresetBacktest{ComputedAt: recent, Warnings: []string{"超时"}, Universe: 5000, Version: PresetBacktestVersion}, true},

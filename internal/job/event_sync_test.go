@@ -38,6 +38,80 @@ func (f *fakeEvents) Fetch(ctx context.Context, kind events.Kind, q events.Query
 	return f.data[kind], nil
 }
 
+func TestEventCalendarChecksTrackCoverage(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "checks.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	fake := &fakeEvents{}
+	e := NewEventSyncer(st, fake)
+	e.now = func() time.Time { return now }
+	if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]string{"600519": store.SecStock}
+	if c := CheckCNEvents(ctx, st, codes); c.Verified || c.CheckedAt != "" {
+		t.Fatalf("未同步：%+v", c)
+	}
+	if _, err := e.Sync(ctx, EventScopeWatch, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := CheckCNEvents(ctx, st, codes); !c.Verified || c.CheckedAt != now.Format(time.RFC3339) {
+		t.Fatalf("成功但零新增仍要记录：%+v", c)
+	}
+	codes["000001"] = store.SecStock
+	if c := CheckCNEvents(ctx, st, codes); c.Verified {
+		t.Fatalf("新增自选未经核实：%+v", c)
+	}
+	now = now.Add(time.Hour)
+	fake.fail = map[events.Kind]error{events.KindLockup: errors.New("缺解禁数据")}
+	if _, err := e.Sync(ctx, EventScopeMarket, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := CheckCNEvents(ctx, st, codes); c.Verified || c.CheckedAt != now.Format(time.RFC3339) {
+		t.Fatalf("部分失败仍未核实：%+v", c)
+	}
+	now = now.Add(time.Hour)
+	fake.fail = nil
+	if _, err := e.Sync(ctx, EventScopeMarket, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := CheckCNEvents(ctx, st, codes); !c.Verified {
+		t.Fatalf("成功查全市场后覆盖新自选：%+v", c)
+	}
+}
+
+func TestEventCalendarUSChecksRequireEntireList(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	put := func(sym, status string) {
+		if err := st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlDatasetEvents, status, "", "", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codes := []string{"AAPL", "QQQ"}
+	put("AAPL", store.IntlFetchOK)
+	if c := CheckUSEvents(ctx, st, codes); c.Verified {
+		t.Fatal("还有未查的证券")
+	}
+	put("QQQ", store.IntlFetchNone)
+	if c := CheckUSEvents(ctx, st, codes); !c.Verified || c.CheckedAt == "" {
+		t.Fatalf("明确查无财报应算已核实：%+v", c)
+	}
+	put("AAPL", store.IntlFetchFailed)
+	if c := CheckUSEvents(ctx, st, codes); c.Verified {
+		t.Fatal("上次成功不代表本次成功")
+	}
+}
+
 func TestEventSyncerP10(t *testing.T) {
 	ctx := t.Context()
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "events.db"), store.Open)

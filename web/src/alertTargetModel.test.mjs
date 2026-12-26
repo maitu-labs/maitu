@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertMetricsFor, alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE } from './alertTargetModel.ts'
+import { spotAlertQuote, alertMetricsFor, alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE } from './alertTargetModel.ts'
+
+test('加密弹窗使用同一默认现货的 24 小时涨跌，异源、缺数或陈旧不补零', () => {
+  const quote = { price: 1234, source: 'okx', changePct: null }
+  const item = { symbol: 'BTCUSDT', last: 1233, pct24h: -2.34 }
+  const snap = { venue: 'okx', tickersAt: 1, stale: false, items: [item] }
+  assert.deepEqual(spotAlertQuote('BTCUSDT', snap, quote), { price: 1234, changePct: -2.34 })
+  assert.equal(spotAlertQuote('BTCUSDT', { ...snap, venue: 'binance' }, quote), quote)
+  assert.equal(spotAlertQuote('ETHUSDT', snap), undefined)
+  assert.equal(spotAlertQuote('BTCUSDT', { ...snap, stale: true }, quote), quote)
+  assert.equal(spotAlertQuote('BTCUSDT', { ...snap, items: [{ ...item, pct24h: 0 }] }).changePct, 0)
+  assert.equal(spotAlertQuote('BTCUSDT', { ...snap, tickersAt: 0 }), undefined)
+})
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
@@ -52,7 +64,7 @@ test('close-only metrics and missing quotes give no distance', () => {
 test('alert targets link to the watch or crypto page', () => {
   assert.equal(alertTargetHref('stock', '600519'), '#/watch?kind=stock&code=600519')
   assert.equal(alertTargetHref('fund', '510300'), '#/watch?kind=fund&code=510300')
-  assert.equal(alertTargetHref('crypto', 'BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT')
+  assert.equal(alertTargetHref('crypto', 'BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot')
   assert.equal(alertTargetHref('stock', 'bad'), '')
   // v8-G4：美股有了告警链路，进美股页（原来这里断言美股没有去处）。
   assert.equal(alertTargetHref('us', 'AAPL'), '#/us?code=AAPL')

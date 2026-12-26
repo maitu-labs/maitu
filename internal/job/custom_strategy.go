@@ -73,7 +73,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 	}
 	// 加载生效参数的大盘温度/估值序列（供 index 目标或个股叠加大盘择时使用）
 	thermoByDate := map[string][2]float64{}
-	p, err := r.store.ActiveParams(ctx, r.now())
+	p, err := r.store.ActiveParamsReadOnly(ctx)
 	if err == nil {
 		if days, derr := r.store.Scores(ctx, market.CN.ID, p.Version(), "", ""); derr == nil {
 			for _, d := range days {

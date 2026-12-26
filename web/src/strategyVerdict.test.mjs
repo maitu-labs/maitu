@@ -191,3 +191,10 @@ test('内置规则正在重算时不沿用旧结论，同版行情更新时仍�
   assert.deepEqual([direct.level, direct.text, direct.checks], ['none', pendingNote, []])
   assert.equal(level({ pending: true, pendingNote: '数据同步进行中' }), 'follow')
 })
+
+test('历史更正后保留数字，暂不评胜负', () => {
+  const pendingNote = '数据有更正，正在重算'
+  const v = strategyVerdict({ kind: 'multifactor', pending: true, pendingNote, backtest: bt({ cagr: -0.3 }) })
+  assert.equal(v.level, 'none')
+  assert.equal(v.text, pendingNote)
+})

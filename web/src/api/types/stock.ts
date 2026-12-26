@@ -2,11 +2,13 @@
 import type { AIInsightFact } from './ai.ts'
 import type { Num } from './common.ts'
 
-export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
+export type SecurityHit = { held?: boolean; watched?: boolean; code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
 export type BoardInfo = { code: string; name: string; kind: 'industry' | 'concept'; updatedAt: number }
 export type BoardWithCount = BoardInfo & { members: number }
 
+type ValuationBand = { from: string; last: number; pct: number; p20: number; p50: number; p80: number }
 export type SecuritySeries = {
+  valuation?: Partial<Record<'3y' | '5y' | 'all', { to: string; pe?: ValuationBand; pb?: ValuationBand }>> | null
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
   nextSession?: string; hasMore?: boolean; needsRefresh?: boolean
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐

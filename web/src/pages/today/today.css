@@ -106,6 +106,12 @@
   .myday-kpis .xs { font-family: var(--font-sans); font-size: 11px; font-weight: 400; }
   .myday-kpis .v-note { color: var(--ink-3); font-family: var(--font-sans); font-size: 12px; font-weight: 400; line-height: 22px; }
   .myday-body { flex: 1; min-height: 0; overflow-y: auto; }
+  .myday-impact { position: relative; }
+  .myday-impact button.k { display: block; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+  .myday-impact button::after { content: ''; position: absolute; inset: 0; }
+  .myday-impact button:hover { text-decoration: underline; }
+  .myday-sort { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 5px 12px; border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: 11px; }
+  .myday-amount { white-space: nowrap; font-weight: 600; }
   .myday-list { margin: 0; padding: 0; list-style: none; }
   /* 一行：名称 代码 · 价 · 涨跌；有原因时第二行是原因徽章（窄栏也不截断名称）。 */
   .myday-list > li {
@@ -147,7 +153,8 @@
   .myday-global > .myday-list > li:hover { background: var(--panel-2); }
   .myday-global-link { min-width: 0; color: var(--ink); text-decoration: none; }
   .myday-global-link::after { position: absolute; inset: 0; content: ''; }
-  .myday-global .myday-more { position: relative; z-index: 1; }
+  .myday-global .reasons[data-crypto-reasons] { flex-wrap: wrap; }
+  .myday-global .reasons > a, .myday-global .myday-more { position: relative; z-index: 1; }
   .today-mine > .myday-global { flex: 1; min-height: 0; overflow-y: auto; }
 
   /* 3.2 市场：云图小图撑满，涨跌榜默认折叠在下面 */
