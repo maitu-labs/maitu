@@ -26,12 +26,13 @@ const followCloseGrace = 10 * time.Minute
 
 // followHold 是一条策略当天被拦下的记录（存在 app_config，按策略 key；评估成功后清掉）。
 type followHold struct {
-	Date        string `json:"date"`
-	SpecVersion string `json:"specVersion"`
-	Gap         string `json:"gap"`                // 缺什么，例如“分数缺「市场广度」维度”
-	Decision    bool   `json:"decision,omitempty"` // 多因子：被拦的那天是调仓决策日，补评估时仍按决策日处理
-	Long        string `json:"long,omitempty"`     // 连续两个以上交易日取不到的维度，见 dataGap.Long
-	Bars        bool   `json:"bars,omitempty"`     // 缺的数据要靠全市场日线补，见 dataGap.Bars
+	Bindings    []store.SimBinding `json:"bindings,omitempty"` // 截止这次收盘评估的绑定快照，补评不能扩大范围。
+	Date        string             `json:"date"`
+	SpecVersion string             `json:"specVersion"`
+	Gap         string             `json:"gap"`                // 缺什么，例如“分数缺「市场广度」维度”
+	Decision    bool               `json:"decision,omitempty"` // 多因子：被拦的那天是调仓决策日，补评估时仍按决策日处理
+	Long        string             `json:"long,omitempty"`     // 连续两个以上交易日取不到的维度，见 dataGap.Long
+	Bars        bool               `json:"bars,omitempty"`     // 缺的数据要靠全市场日线补，见 dataGap.Bars
 }
 
 // dataGap 说明一条策略用到的数据当天缺什么；Text 为空表示不缺。
@@ -242,7 +243,7 @@ func (r *Runner) hasFollowHold(ctx context.Context, day string) bool {
 	}
 	for _, b := range bindings {
 		var h followHold
-		if ok, err := r.store.LoadJSON(ctx, followHoldKey(b.StrategyKey), &h); err == nil && ok && h.Date == day {
+		if ok, err := r.store.LoadJSON(ctx, followHoldKey(b.StrategyKey), &h); err == nil && ok && h.Date == day && slices.Contains(h.Bindings, b) {
 			return true
 		}
 	}
@@ -328,7 +329,7 @@ const followHoldLinger = 150 * time.Minute
 // followHoldInfo 给出最近一个收盘日的拦截说明；没有被拦或已经是更早的事时返回 nil。
 func (r *Runner) followHoldInfo(ctx context.Context, b store.SimBinding, specVersion string, now time.Time) (*FollowHoldInfo, error) {
 	h, ok, err := loadFollowHold(ctx, r.store, b.StrategyKey, specVersion)
-	if err != nil || !ok || (h.Date != latestFinalTradingDay(ctx, r.store, now) && h.Date != latestFinalTradingDay(ctx, r.store, now.Add(-followHoldLinger))) {
+	if err != nil || !ok || !slices.Contains(h.Bindings, b) || (h.Date != latestFinalTradingDay(ctx, r.store, now) && h.Date != latestFinalTradingDay(ctx, r.store, now.Add(-followHoldLinger))) {
 		return nil, err
 	}
 	_, deadline := ScheduleWindow(ctx, r.store, DefaultScheduleStart, DefaultScheduleDeadline)

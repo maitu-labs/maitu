@@ -286,7 +286,7 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 	}
 	b = list[0]
 	target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
-	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+	if err := r.followBinding(ctx, b, def, target, target.Date, false, false, now); err != nil {
 		t.Fatal(err)
 	}
 	p, err := r.store.DailySimProposal(ctx, account, key, target.Date)
@@ -335,7 +335,7 @@ func TestFollowBindingChangedWhileComputing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+			if err := r.followBinding(ctx, b, def, target, target.Date, false, false, now); err != nil {
 				t.Fatal(err)
 			}
 			if orders, err := r.store.SimOrders(ctx, account); err != nil || len(orders) != 0 {

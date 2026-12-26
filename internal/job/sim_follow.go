@@ -641,7 +641,7 @@ func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnl
 			}
 			done[b.StrategyKey] = ev
 		}
-		if !ev.ok || (b.Mode != store.SimFollowProposal && b.Mode != store.SimFollowAuto) {
+		if !ev.ok || heldOnly && !slices.Contains(ev.waiting, b) || (b.Mode != store.SimFollowProposal && b.Mode != store.SimFollowAuto) {
 			continue
 		}
 		if !ev.decision {
@@ -649,7 +649,7 @@ func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnl
 				continue
 			}
 		}
-		if err := r.followBinding(ctx, b, ev.def, ev.t, day, ev.refresh, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
+		if err := r.followBinding(ctx, b, ev.def, ev.t, day, ev.refresh, heldOnly, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
 			if !errors.Is(err, ErrSimRiskRejected) {
 				delete(resolved, b.StrategyKey) // 这次没出成：留着记录，下次同步接着出（被风控拦下的已经有结果，不算）
 			}
@@ -661,6 +661,7 @@ func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnl
 type followEvaluation struct {
 	def      StrategyDef
 	resolved bool
+	waiting  []store.SimBinding
 	t        strategyTarget
 	ok       bool
 	decision bool // 多因子：今天是调仓决策日
@@ -678,8 +679,20 @@ func (r *Runner) evaluateFollow(ctx context.Context, bindings []store.SimBinding
 	if err == nil {
 		hold, held, err = loadFollowHold(ctx, r.store, def.Key, def.SpecVersion)
 	}
-	if heldOnly && err == nil && (!held || hold.Date != day) {
-		return ev, nil
+	if heldOnly && err == nil {
+		if !held || hold.Date != day {
+			return ev, nil
+		}
+		// 同一策略只算一次。反复补数仍未齐时，只保留原名单中没有变动的绑定。
+		for _, b := range hold.Bindings {
+			if b.StrategyKey == key && slices.Contains(bindings, b) {
+				ev.waiting = append(ev.waiting, b)
+			}
+		}
+		if len(ev.waiting) == 0 {
+			return ev, nil // 旧版记录没有绑定快照，也不能据此自动下单。
+		}
+		bindings = ev.waiting
 	}
 	if err == nil {
 		ev.def, ev.decision = def, true
@@ -720,23 +733,31 @@ func (r *Runner) holdFollow(ctx context.Context, bindings []store.SimBinding, de
 	if err != nil || gap.Text == "" {
 		return false, err
 	}
-	if def.Kind == registry.KindMultiFactor && !decision {
-		// 今天本来就不出提案的多因子不用提示“等补齐”。
-		due := false
-		for _, b := range bindings {
-			if b.StrategyKey != def.Key || b.Mode == store.SimFollowTrack || due {
+	var waiting []store.SimBinding
+	for _, b := range bindings {
+		if b.StrategyKey != def.Key {
+			continue
+		}
+		if !decision {
+			// 非调仓日只等本来就要出提案的多因子绑定。
+			if b.Mode == store.SimFollowTrack {
 				continue
 			}
-			if due, err = r.mfDue(ctx, b, day); err != nil {
+			due, err := r.mfDue(ctx, b, day)
+			if err != nil {
 				return false, err
 			}
+			if !due {
+				continue
+			}
 		}
-		if !due {
-			return true, nil
-		}
+		waiting = append(waiting, b)
+	}
+	if len(waiting) == 0 {
+		return true, nil
 	}
 	r.logf("策略 %s 先不评估：今天%s，等补齐后再评估", def.Name, gap.Text)
-	return true, r.store.SaveJSON(ctx, followHoldKey(def.Key), followHold{Date: day, SpecVersion: def.SpecVersion, Gap: gap.Text, Long: gap.Long, Bars: gap.Bars,
+	return true, r.store.SaveJSON(ctx, followHoldKey(def.Key), followHold{Date: day, Bindings: waiting, SpecVersion: def.SpecVersion, Gap: gap.Text, Long: gap.Long, Bars: gap.Bars,
 		Decision: def.Kind == registry.KindMultiFactor && decision})
 }
 
@@ -766,7 +787,7 @@ var errFollowChanged = errors.New("计算期间跟踪设置或策略已变化，
 // followBinding 为一条绑定出当天的提案；自动模拟的绑定在策略满足条件时直接经核心风控提交。
 // 自动模拟但策略不满足条件（AI 来源、体检未通过或未体检）的，当天改出提案并写明原因，不自动下单。
 // refresh：今天的数据刚补齐，当天已有、还没处理的提案（按不完整的数据出的）清单变了就换成最终结果。
-func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def StrategyDef, t strategyTarget, day string, refresh bool, now time.Time) error {
+func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def StrategyDef, t strategyTarget, day string, refresh, heldOnly bool, now time.Time) error {
 	err := r.commitFollow(ctx, b, def, t, day, refresh, now)
 	if !errors.Is(err, errFollowChanged) {
 		return err
@@ -782,6 +803,9 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 	if i < 0 || list[i].Mode == store.SimFollowTrack {
 		return nil
 	}
+	if heldOnly && b != list[i] {
+		return nil
+	}
 	b = list[i]
 	current, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
 	if err != nil {
@@ -790,6 +814,9 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 	// 只改资金、方式或体检时目标仓位不变，按新绑定和新体检重做委托清单即可。
 	if current.SpecVersion == def.SpecVersion {
 		return r.commitFollow(ctx, b, current, t, day, refresh, now)
+	}
+	if heldOnly {
+		return nil // 补评期间改过的策略没有对应版本的等待记录。
 	}
 	ev, err := r.evaluateFollow(ctx, list, b.StrategyKey, day, now, false)
 	if err != nil {
