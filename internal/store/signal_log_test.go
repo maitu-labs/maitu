@@ -292,3 +292,42 @@ func TestOutcomeRecoveryAndVersionGuard(t *testing.T) {
 		t.Error("重建行情应保留原信号，派生收益全部待重算")
 	}
 }
+
+func TestLargeOutcomeRecovery(t *testing.T) {
+	st, ctx := openTemp(t), t.Context()
+	// 半数为没有预存代码的旧战绩，另一半使用新格式。前 1000 只在区间内更正。
+	if _, err := st.db.Exec(`WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<49999)
+		INSERT INTO signal_log(kind,subject,emitted_at,trade_date,dedup_key)
+		SELECT 'alert', printf('%06d',600000+n%2000),'2020-01-02','2020-01-02',n FROM seq;
+		INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,max_dd,evaluated_at,market_codes)
+		SELECT id,5,'2020-01-02','2020-01-09',0,0,'old',CASE WHEN id%2=0 THEN json_array(subject) END FROM signal_log`); err != nil {
+		t.Fatal(err)
+	}
+	changes := outcomeChanges{}
+	for i, code := range marketCodes(2000) {
+		day := "2020-01-06"
+		if i >= 1000 {
+			day = "2020-01-10"
+		}
+		changes[code] = []string{day}
+	}
+	raw, _ := json.Marshal(changes)
+	if err := st.SetSetting(ctx, pendingScreenerWrite+st.pendingPrefix+"large", "20200106|"+string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := st.Paths()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	st = must(Open(path))(t)
+	defer st.Close()
+	t.Log("重开", time.Since(start))
+	var n int
+	if err := st.db.QueryRow("SELECT COUNT(*) FROM signal_outcome WHERE market_codes=''").Scan(&n); err != nil || n != 25000 {
+		t.Fatalf("待重算 %d %v", n, err)
+	}
+	if _, err := st.ScreenerBacktestVersion(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

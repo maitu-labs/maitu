@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -245,35 +246,43 @@ func placeholders(n int) string {
 // 按代码记录真正订正的乘数日期，空代码表示中证全收益。与版本一起发布，重启也能恢复。
 type outcomeChanges map[string][]string
 
-func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, raw string) error {
-	if raw == "rebuild" {
+func invalidateSignalOutcomes(ctx context.Context, tx *sql.Tx, corrections []string) error {
+	if len(corrections) == 0 {
+		return nil
+	}
+	if slices.Contains(corrections, "rebuild") {
 		_, err := tx.ExecContext(ctx, "UPDATE signal_outcome SET market_codes=''")
 		return err
 	}
-	var changes outcomeChanges
-	if err := json.Unmarshal([]byte(raw), &changes); err != nil {
+	// 所有登记共用一份临时索引。按战绩查更正日期，避免每个证券重扫一遍战绩。
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE outcome_changes(code TEXT, d TEXT, PRIMARY KEY(code,d)) WITHOUT ROWID`); err != nil {
 		return err
 	}
-	for code, dates := range changes {
-		days, _ := json.Marshal(dates)
-		// 全收益只在首尾两天取值。乘数改变从当天起的复权价，入场当天的乘数在比值中约掉。
-		const mark = `UPDATE signal_outcome AS o SET market_codes='' FROM signal_log AS s
-			WHERE o.signal_id=s.id AND o.market_codes IS NOT '' AND `
-		if code == "" {
-			if _, err := tx.ExecContext(ctx, mark+`(s.kind='screener' OR (s.kind='strategy' AND json_extract(s.payload,'$.kind')='multifactor'))
-				AND (o.entry_date IN (SELECT value FROM json_each(?1)) OR o.exit_date IN (SELECT value FROM json_each(?1)))`, string(days)); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, mark+`EXISTS (SELECT 1 FROM json_each(?1) WHERE value>o.entry_date AND value<=o.exit_date)
-			AND ((o.market_codes IS NULL AND s.subject=?2) OR EXISTS (
-				SELECT 1 FROM json_tree(COALESCE(NULLIF(o.market_codes,''),s.payload)) j WHERE j.atom=?2
-				AND (o.market_codes IS NOT NULL OR j.path IN ('$.codes','$.pool') OR (j.path LIKE '$.targets[%]' AND lower(j.key)='code'))))`, string(days), code); err != nil {
+	for _, raw := range corrections {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO outcome_changes
+			SELECT c.key,d.value FROM json_each(?) c CROSS JOIN json_each(c.value) d`, raw); err != nil {
 			return err
 		}
 	}
-	return nil
+	// 全收益只取首尾。乘数从生效日起影响复权价，入场当天的乘数在比值中约掉。
+	// 老记录还没有证券名单，按原信号的标的、持仓和标的池核对。
+	const benchmark = `(s.kind='screener' OR (s.kind='strategy' AND json_extract(s.payload,'$.kind')='multifactor'))
+		AND EXISTS (SELECT 1 FROM outcome_changes c WHERE c.code='' AND c.d IN (o.entry_date,o.exit_date))`
+	const hit = ` AND c.d>o.entry_date AND c.d<=o.exit_date`
+	const stock = `EXISTS (SELECT 1 FROM outcome_changes WHERE code>'') AND (
+		(o.market_codes IS NULL AND EXISTS (SELECT 1 FROM outcome_changes c WHERE c.code=s.subject` + hit + `))
+		OR EXISTS (SELECT 1 FROM json_tree(COALESCE(NULLIF(o.market_codes,''),s.payload)) j CROSS JOIN outcome_changes c
+			WHERE c.code=j.atom` + hit + `
+			AND (o.market_codes IS NOT NULL OR j.path IN ('$.codes','$.pool') OR (j.path LIKE '$.targets[%]' AND lower(j.key)='code'))))`
+	if _, err := tx.ExecContext(ctx, `UPDATE signal_outcome AS o SET market_codes='' FROM signal_log AS s
+		WHERE o.signal_id=s.id AND o.market_codes IS NOT ''
+		AND o.exit_date >= (SELECT MIN(d) FROM outcome_changes)
+		AND o.entry_date <= (SELECT MAX(d) FROM outcome_changes)
+		AND ((`+benchmark+`) OR (`+stock+`))`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DROP TABLE temp.outcome_changes`)
+	return err
 }
 
 // SaveSignalOutcomes 写入（或按重算结果覆盖）前瞻表现。

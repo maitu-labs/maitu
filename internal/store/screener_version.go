@@ -29,6 +29,7 @@ const (
 // 每个 Store 使用独立前缀。启动时只处理当时遗留的登记，之后只处理自己的。
 func (s *Store) recoverScreenerWrite(ctx context.Context) error {
 	s.pendingPrefix = rand.Text() + "."
+	// 启动时没有在线写入竞争。遗留登记可能有多批，随开库处理完，不套单次在线发布时限。
 	return s.publishScreenerVersion(ctx, -1, pendingScreenerWrite)
 }
 
@@ -104,14 +105,14 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 }
 
 func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	return s.publishScreenerVersion(ctx, minDay, pendingScreenerWrite+s.pendingPrefix)
 }
 
 // 行情已提交，发布版本不能跟着请求取消。版本与清除登记在同一个元库事务里。
 func (s *Store) publishScreenerVersion(ctx context.Context, minDay int, prefix string) (err error) {
 	defer func() { s.versionLost.Store(err != nil) }()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -139,10 +140,8 @@ func (s *Store) publishScreenerVersion(ctx context.Context, minDay int, prefix s
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, raw := range corrections {
-		if err := invalidateSignalOutcomes(ctx, tx, raw); err != nil {
-			return err
-		}
+	if err := invalidateSignalOutcomes(ctx, tx, corrections); err != nil {
+		return err
 	}
 	if err := advanceScreenerVersions(ctx, tx, minDay); err != nil {
 		return err
