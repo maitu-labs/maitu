@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { api, type CalendarEvent, type EventSyncReport } from '../../api'
+import { api, type CalendarEvent, type EventChecks, type EventSyncReport } from '../../api'
+import { calendarChecks } from './calendarChecks'
 import { SYNC_SCOPES, eventDateText, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from '../../eventCalendarView'
 import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, type CalendarRange } from './calendarFilter'
 import { SecName } from '../../ui/SecName'
@@ -18,6 +19,7 @@ import './news.css'
  */
 export default function EventCalendar() {
   const [items, setItems] = useState<CalendarEvent[]>([])
+  const [checks, setChecks] = useState<EventChecks>({})
   const [loaded, setLoaded] = useState(false)
   const [syncAvailable, setSyncAvailable] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -38,6 +40,7 @@ export default function EventCalendar() {
     const request = range === 'market' ? api.eventCalendarMarket() : api.eventCalendar()
     return request.then((result) => {
       if (gen !== generation.current) return
+      setChecks('checks' in result ? result.checks : {})
       setItems(result.items ?? []); setSyncAvailable(Boolean(result.syncAvailable)); setTruncated('truncated' in result && Boolean(result.truncated)); setLoadError(''); setLoaded(true)
     }, (e: Error) => { if (gen === generation.current) { setLoadError(e.message); setLoaded(true) } })
   }, [range])
@@ -97,21 +100,26 @@ export default function EventCalendar() {
 
   const body = <>
     {tools}
+    {range === 'mine' && loaded && !loadError && <div className="panel grid gap-2 px-4 py-3 text-sm" aria-label="各市场事件检查">
+      {calendarChecks(items, checks, today).map(row => <div key={row.market} className="flex items-baseline gap-2" data-event-check={row.market}>
+        <strong className="w-10 shrink-0">{row.label}</strong><span>{row.text}</span>
+      </div>)}
+    </div>}
     {error && <ErrorState error={error} />}
     {notice && <p className="muted text-xs" role="status">{notice}</p>}
     {failedKinds.length > 0 && <p className="muted text-xs">失败子源：{failedKinds.map((k) => `${k.label}（${k.error}）`).join('；')}。其余子源结果已保存。</p>}
-    <Panel title={range === 'market' ? '全市场事件' : '自选与持仓事件'} meta={loaded ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
+    <Panel title={range === 'market' ? '全市场事件' : '自选与持仓事件'} meta={loaded && (range === 'market' || visible.length > 0) ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
       data-ux-block="calendar-events" helpKey="calendar-events" loading={!loaded} loadingLabel="正在读取事件…" error={items.length === 0 ? loadError : ''} onRetry={() => void load()}
       actions={base.length > 0 && <><label className="sr-only" htmlFor="event-type-filter">事件类型</label><select id="event-type-filter" className="input h-7" value={filter} onChange={(e) => setFilter(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></>}
       empty={visible.length === 0 && recent.length === 0 && (base.length === 0
         ? range === 'market'
           ? { title: '全市场今天以后没有已同步的事件', action: syncAvailable ? { label: '同步全市场事件', onClick: () => void sync() } : { label: '看自选与持仓', onClick: () => switchRange('mine') } }
           : (includePast
-          ? { title: '自选和持仓近期没有事件', action: syncAvailable ? { label: '同步最新事件', onClick: () => void sync() } : { label: '去 A 股看盘加自选', href: '#/watch' } }
-          : { title: '自选和持仓今天以后没有事件', action: { label: '看近 30 天', onClick: () => setIncludePast(true) } })
+          ? { title: '暂未收录自选和持仓的近期事件', action: syncAvailable ? { label: '同步最新事件', onClick: () => void sync() } : { label: '去 A 股看盘加自选', href: '#/watch' } }
+          : { title: '暂未收录自选和持仓的后续事件', action: { label: '看近 30 天', onClick: () => setIncludePast(true) } })
         : { title: '当前类型下没有事件', action: { label: '看全部类型', onClick: () => setFilter('all') } })}>
       {recent.length > 0 ? <div className="grid gap-2" data-calendar-recent="">
-        <p className="m-0 text-sm">自选和持仓今天以后没有事件 · <strong>近 {RECENT_DAYS} 天已发生</strong><span className="muted mono text-[11px]"> {recent.length} 条</span></p>
+        <p className="m-0 text-sm">暂未收录后续事件 · <strong>近 {RECENT_DAYS} 天已发生</strong><span className="muted mono text-[11px]"> {recent.length} 条</span></p>
         <div className="table-scroll"><table className="table">{tableHead}<tbody>{eventRows(recent)}</tbody></table></div>
       </div> : <div className="news-cal-weeks">
         {weeks.map((week) => <details key={week.key || 'unknown'} className="news-cal-week" open={week.open} data-week={week.key}>
