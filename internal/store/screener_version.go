@@ -46,20 +46,41 @@ func (s *Store) writeMarketChanges(ctx context.Context, day *int, fn func(*sql.T
 			return err
 		}
 	}
-	if err := fn(tx); err != nil {
-		if first >= 0 {
-			_, _ = s.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM meta WHERE key=?", key)
+	// 回滚后只清本批登记。请求可能已取消，不能用原上下文清理。
+	abort := func(cause error) error {
+		_ = tx.Rollback()
+		if first < 0 {
+			return cause
 		}
-		return err
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, e := s.db.ExecContext(cleanup, "DELETE FROM meta WHERE key=?", key)
+		if e != nil {
+			s.versionLost.Store(true)
+		}
+		return errors.Join(cause, e)
+	}
+	if err := fn(tx); err != nil {
+		return abort(err)
 	}
 	// 混合批次里的旧数据可能全都没变。提交前缩小登记，重启恢复时也按实际变化处理。
 	if first != *day {
 		if err := s.SetSetting(ctx, key, strconv.Itoa(*day)); err != nil {
-			return err
+			return abort(err)
 		}
 	}
-	if err := tx.Commit(); err != nil || first < 0 {
-		return err
+	if err := ctx.Err(); err != nil {
+		return abort(err)
+	}
+	if first < 0 {
+		return tx.Commit()
+	}
+	if err := tx.Commit(); err != nil {
+		if errors.Is(err, sql.ErrTxDone) || tx.Rollback() == nil {
+			return abort(err)
+		}
+		// 驱动已收到提交请求，无法确认是否落库。仍在写锁内，按可能已提交发布。
+		return errors.Join(err, s.bumpScreenerDataVersion(ctx, *day))
 	}
 	if after != nil {
 		err = after()
