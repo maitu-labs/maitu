@@ -243,7 +243,7 @@ export const PAGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   screener: ['选股', 'screener'],
   news: ['资讯', '新闻', 'news'],
   // v6-W7（方案 5.3）：“策略”落在策略库；“战绩”“信号战绩”是信号表现页的旧叫法。
-  library: ['策略库', '策略', '我的策略', '回测', 'strategy'],
+  library: ['策略库', '策略', '我的策略', '策略编辑', '回测', 'strategy'],
   signals: ['信号表现', '战绩', '信号战绩', '信号'],
   valuation: ['估值', '温度计', 'valuation'],
   sim: ['持仓', '模拟盘'],
@@ -257,6 +257,19 @@ export function pageEntryScore(query: string, page: { path: string; label: strin
   const q = normalizeQuery(query)
   if (q && (normalizeQuery(page.label) === q || (PAGE_ALIASES[page.path] ?? []).some((alias) => normalizeQuery(alias) === q))) return -1
   return matchScore(query, page.label, `${page.path} ${(PAGE_ALIASES[page.path] ?? []).join(' ')} ${page.keywords ?? ''}`)
+}
+
+/** 交给命令面板的页面。off：没启用（模块关着、插件没装），打开后页面自己说明怎么启用。 */
+export type PalettePage = { path: string; label: string; group: string; keywords?: string; off?: boolean }
+
+/** 页面组：没启用的页面也搜得到，排在同分的已启用页面后面并写明“未启用”；空输入时不列它们。 */
+export function palettePageEntries(query: string, pages: readonly PalettePage[]): PaletteEntry[] {
+  const listed = normalizeQuery(query) ? [...pages.filter((page) => !page.off), ...pages.filter((page) => page.off)] : pages.filter((page) => !page.off)
+  return listed.flatMap((page): PaletteEntry[] => {
+    const score = pageEntryScore(query, { path: page.path, label: page.label, keywords: `${page.group} ${page.keywords ?? ''}` })
+    if (score === null) return []
+    return [{ key: `page:${page.path}`, section: '页面', title: page.label, detail: page.off ? `${page.group} · 未启用` : page.group, effect: { type: 'href', href: pageHref(page.path) }, score }]
+  })
 }
 
 // ---- v5 W11：被合并页面的去处（方案 5.3、5.4）----
@@ -279,8 +292,8 @@ export type PageShortcut = {
  */
 export const PAGE_SHORTCUTS: readonly PageShortcut[] = [
   { key: 'calendar', page: 'news', title: '事件日历', detail: '资讯 · 日历', query: { tab: 'calendar' }, aliases: ['日历', '事件日历', 'calendar', '财报日历', '解禁'] },
-  { key: 'lab', page: 'strategy-tools', gate: 'library', title: '参数网格', detail: '策略库 · 高级工具（原温度计实验室）', query: { tool: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
-  { key: 'combo', page: 'strategy-tools', gate: 'library', title: '母组合', detail: '策略库 · 高级工具', query: { tool: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
+  { key: 'lab', page: 'strategy-tools', gate: 'library', title: '参数网格', detail: '策略 · 高级工具（原温度计实验室）', query: { tool: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
+  { key: 'combo', page: 'strategy-tools', gate: 'library', title: '母组合', detail: '策略 · 高级工具', query: { tool: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
   // v6-W7（方案 5.3）：持仓页的两个分段。
   { key: 'follow', page: 'sim', title: '策略跟踪', detail: '持仓 · 绑定的策略与调仓提案', query: { tab: 'follow' }, aliases: ['策略跟踪', '跟随', '提案', '跟踪', '策略跟随'] },
   { key: 'review', page: 'sim', title: '复盘', detail: '持仓 · 净值、归因与交易记录', query: { tab: 'review' }, aliases: ['复盘', '交易记录', '收益归因'] },

@@ -10,12 +10,14 @@ export type MenuItem = {
   danger?: boolean
   disabled?: boolean
   title?: string
+  /** 和上一项之间画一条分隔线（第一项不画）。 */
+  divided?: boolean
   /** 写进 data-action，评审脚本按它点（方案 7.1 的 V4、V9）。 */
   action?: string
 }
 
 /**
- * v6-W6：策略库与编辑页共用的小下拉菜单（卡片“⋯”、“+ 新建 ▾”、“高级工具 ▾”）。
+ * v6-W6：策略库与编辑页共用的小下拉菜单（卡片和编辑页的“⋯”、“+ 新建 ▾”）。
  * 点按钮开关；点外面、按 Esc 或选中一项后收起。没有可选项时不渲染。
  */
 export function Menu({ label, items, title, className = 'btn btn-ghost h-8 px-2', align = 'right', buttonAttrs }: {
@@ -47,7 +49,7 @@ export function Menu({ label, items, title, className = 'btn btn-ghost h-8 px-2'
       {open && (
         <ul id={id} role="menu" className={`strat-menu-list ${align === 'left' ? 'left-0' : 'right-0'}`}>
           {items.map((it) => (
-            <li key={it.key} role="none">
+            <li key={it.key} role="none" className={it.divided ? 'is-divided' : undefined}>
               {it.href && !it.disabled
                 ? <a role="menuitem" href={hashHref(it.href)} title={it.title} data-action={it.action} className={it.danger ? 'is-danger' : ''} onClick={() => setOpen(false)}>{it.label}</a>
                 : <button type="button" role="menuitem" title={it.title} data-action={it.action} disabled={it.disabled} className={it.danger ? 'is-danger' : ''}
