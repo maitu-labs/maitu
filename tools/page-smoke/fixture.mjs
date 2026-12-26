@@ -53,6 +53,7 @@ export function seed(dir) {
 // 断网没有实时报价、全市场扫描和美股插件。只替换这几个明确的上游入口。
 const date = '2026-12-18'
 const stock = { kind: 'stock', code: '600519', date, preClose: 19.98, trading: false, seq: 1 }
+const index = { kind: 'index', code: 'sh000001', date, preClose: 3999, trading: false, seq: 1 }
 const quote = { ...stock, price: 20, name: '示例股份0', change: 0.02, changePct: 0.1, time: '15:00:00',
   open: 20, high: 21, low: 19, volume: 1000000, amount: 20000000, source: 'demo' }
 const sector = { count: 1, up: 1, down: 0, halted: 0, flat: 0, amount: quote.amount, pct: 0.001, size: 8e9, est: false }
@@ -60,6 +61,10 @@ const us = '/api/securities/us/QQQ'
 const open = Date.parse('2026-12-18T14:30:00Z')
 const bars = Array.from({ length: 30 }, (_, i) => ({ t: open + i * 60000, o: 50, h: 52, l: 49, c: 51, v: 100 }))
 const responses = {
+  '/api/securities/index/000001/quote': { ...index, name: '上证指数', price: 4000, time: '15:00:00', source: 'demo' },
+  '/api/securities/index/sh000001/minute': { ...index, synthetic: false, points: [
+    { i: 0, t: +now / 1000 - 30540, label: '09:31', price: 4000, avg: 3500, vol: 1e8 },
+  ] },
   '/api/securities/stock/600519/quote': quote,
   '/api/securities/stock/600519/minute': { ...stock, synthetic: true, points: [{ i: 0, t: +now / 1000 - 30540, label: '09:31', price: 20, avg: 20, vol: 100 }] },
   '/api/securities/stock/600519/ticks': { ...stock, available: true, ticks: [] },
