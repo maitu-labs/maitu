@@ -87,14 +87,15 @@ func (s *Server) savedMultiFactorCheck(ctx context.Context, it *resolvedStrategy
 		backtest.CheckResult
 		DataTo string `json:"dataTo"`
 	}
-	if !it.env.Pending && it.env.Backtest != nil && json.Unmarshal(it.env.Check, &stored) == nil && stored.DataTo == it.env.Backtest.DataTo {
+	state, _ := s.multiFactorCheckState(it)
+	if state == "done" && it.env.Backtest != nil && json.Unmarshal(it.env.Check, &stored) == nil && stored.DataTo == it.env.Backtest.DataTo {
 		switch stored.Status {
 		case job.CheckPass, job.CheckCaution, job.CheckFail, job.CheckUnsupported:
 			return stored.CheckResult, true, nil
 		}
 	}
-	if it.env.PendingNote != "" && it.env.Backtest == nil {
-		return backtest.CheckResult{}, false, checkUnavailable(it.env.PendingNote)
+	if it.benchmarkGap != "" {
+		return backtest.CheckResult{}, false, checkUnavailable(it.benchmarkGap)
 	}
 	j := strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound(), wake: true}
 	if !s.enqueueStrategyStats([]strategyStatJob{j}) {
@@ -116,12 +117,12 @@ func (s *Server) multiFactorCheckState(it *resolvedStrategy) (string, string) {
 		return "queued", "体检已排队"
 	case q.failed[id].reason != "":
 		return "failed", q.failed[id].reason
-	case it.env.Backtest == nil && it.env.PendingNote != "":
-		return "failed", it.env.PendingNote
-	case !it.env.Pending && len(it.env.Check) > 0:
-		return "done", ""
+	case it.benchmarkGap != "":
+		return "failed", it.benchmarkGap
 	case it.env.Backtest != nil && it.env.Backtest.CheckError != "":
 		return "failed", it.env.Backtest.CheckError
+	case !it.env.Pending && len(it.env.Check) > 0:
+		return "done", ""
 	default:
 		return "failed", "未取得体检结果，请重新体检"
 	}

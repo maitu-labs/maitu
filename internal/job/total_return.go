@@ -14,12 +14,13 @@ import (
 
 // TotalReturnProgress 只报告真正缺点位的区间，不阻塞已能比较的较短回测。
 type TotalReturnProgress struct {
-	FullDay string      `json:"fullDay,omitempty"`
-	Gaps    [][2]string `json:"gaps,omitempty"`
-	From    string      `json:"from,omitempty"`
-	To      string      `json:"to,omitempty"`
-	Message string      `json:"message,omitempty"`
-	RetryAt time.Time   `json:"-"`
+	Screener string      `json:"screener,omitempty"`
+	FullDay  string      `json:"fullDay,omitempty"`
+	Gaps     [][2]string `json:"gaps,omitempty"`
+	From     string      `json:"from,omitempty"`
+	To       string      `json:"to,omitempty"`
+	Message  string      `json:"message,omitempty"`
+	RetryAt  time.Time   `json:"-"`
 }
 
 type totalReturnSync struct {
@@ -72,8 +73,19 @@ func (r *Runner) BacktestBenchmark(ctx context.Context) (TotalReturnProgress, er
 	if p.Message == "" {
 		p.Message = "缺沪深300 全收益实值"
 	}
-	p.FullDay, err = r.store.FullMarketDay(ctx)
+	stats, err := r.store.StockStats(ctx)
+	p.FullDay = stats.Last
+	p.Screener = p.ForScreener()
 	return p, err
+}
+
+// ForScreener 与选股任务共用截止日，不能从今天或最新指数日期倒推。
+func (p TotalReturnProgress) ForScreener() string {
+	day, err := time.Parse(time.DateOnly, p.FullDay)
+	if err != nil {
+		return ""
+	}
+	return p.For(day.AddDate(-trackBacktestYears, 0, 0).Format(time.DateOnly), p.FullDay)
 }
 
 func (p TotalReturnProgress) For(from, to string) string {

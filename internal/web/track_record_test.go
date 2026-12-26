@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -283,5 +284,45 @@ func TestPresetTracksWhileWriting(t *testing.T) {
 	w := do(h, http.MethodGet, "/api/track-record/presets", "", ck, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "正在更新") {
 		t.Fatalf("%d %.200s", w.Code, w.Body)
+	}
+}
+
+func TestScreenerBenchmarkWindow(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: "2024-12-31", Close: 11, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		day string
+		gap bool
+	}{{"2021-12-30", false}, {"2025-01-02", false}, {"2022-01-04", true}} {
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: test.day, Value: 10}}, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/api/track-record/presets", "/api/multifactor/benchmark"} {
+			rec := do(h, http.MethodGet, path, "", ck, "")
+			var rows map[string]presetTrack
+			var progress job.TotalReturnProgress
+			var msg string
+			if strings.HasSuffix(path, "/presets") {
+				if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+					t.Fatal(err)
+				}
+				msg = rows["big-value"].Benchmark
+			} else {
+				if err := json.Unmarshal(rec.Body.Bytes(), &progress); err != nil {
+					t.Fatal(err)
+				}
+				msg = progress.Screener
+			}
+			if rec.Code != 200 || (msg != "") != test.gap || test.gap && !strings.Contains(msg, test.day) {
+				t.Fatalf("截止日应为 2024-12-31 %s %s %d %q", path, test.day, rec.Code, msg)
+			}
+		}
 	}
 }

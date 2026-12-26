@@ -395,8 +395,11 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]presetTrack{}
-	progress := s.runner.TotalReturnProgress()
-	benchmark := progress.For(s.now().AddDate(-3, 0, 0).Format(time.DateOnly), "")
+	progress, err := s.runner.BacktestBenchmark(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	for _, p := range screen.Presets {
 		live, sufficient := job.LiveFromStats(stats[p.ID], horizon)
 		row := presetTrack{trackRecordResponse: trackRecordResponse{Kind: store.SignalScreener, Subject: p.ID, Horizon: horizon,
@@ -418,8 +421,9 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 			row.Status = "matched"
 			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
 		}
-		if p.Factor != "" && benchmark != "" {
-			row.Benchmark = benchmark
+		if p.Factor != "" && progress.Screener != "" {
+			row.Benchmark = progress.Screener
+			row.Status, row.Backtest, row.Verdict = "pending", nil, verdictInsufficient
 		}
 		out[p.ID] = row
 	}

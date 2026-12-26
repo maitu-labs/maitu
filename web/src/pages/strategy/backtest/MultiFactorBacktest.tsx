@@ -266,8 +266,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'yearly' && <>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
-              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></tr>)}
+            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th>{!isInsufficient(sufficiency) && <><th className="num">超额</th><th className="num">最大回撤</th></>}</tr></thead><tbody>
+              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td>{!isInsufficient(sufficiency) && <><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></>}</tr>)}
             </tbody></table></div>
           </section>
           </>}

@@ -36,15 +36,16 @@ const (
 
 // resolvedStrategy 是信封加上跑引擎需要的原始定义。
 type resolvedStrategy struct {
-	env      registry.Strategy
-	specHash string
-	builtin  *registry.Builtin
-	custom   *store.CustomStrategyItem
-	mf       *store.MultiFactorStrategy
-	thermo   *store.ThermoStrategy
-	params   *engine.Params // thermo
-	line     string         // thermo：backtest.Run 里的持仓线
-	since    string         // 版本列表的起点（多因子方案 id 可能复用）
+	env          registry.Strategy
+	benchmarkGap string // 仅真实缺口阻止手动重算，过期提示不阻止。
+	specHash     string
+	builtin      *registry.Builtin
+	custom       *store.CustomStrategyItem
+	mf           *store.MultiFactorStrategy
+	thermo       *store.ThermoStrategy
+	params       *engine.Params // thermo
+	line         string         // thermo：backtest.Run 里的持仓线
+	since        string         // 版本列表的起点（多因子方案 id 可能复用）
 }
 
 func (r *resolvedStrategy) customSpec() *backtest.CustomSpec {
@@ -533,7 +534,8 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 			}
 		}
 		if r.mf != nil {
-			if msg := progress.For(r.mf.Spec.From, r.mf.Spec.To); msg != "" {
+			r.benchmarkGap = progress.For(r.mf.Spec.From, r.mf.Spec.To)
+			if msg := r.benchmarkGap; msg != "" {
 				r.env.Backtest, r.env.Check = nil, nil
 				r.env.Pending, r.env.PendingNote = true, msg
 				continue
@@ -1667,12 +1669,17 @@ func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) 
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	if !it.statFresh(dataDate) || (it.mf != nil && len(it.env.Check) == 0) {
+	fresh := it.statFresh(dataDate)
+	if it.mf != nil {
+		state, _ := s.multiFactorCheckState(it)
+		fresh = fresh && state == "done"
+	}
+	if !fresh {
 		j := strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: dataDate, kind: it.env.Kind}
 		// 后台队列正在算同一条（多因子一条要几分钟）：不再另开一份，回 202 让页面照常轮询（Fable 评审 #148 建议）。
 		if j.slow() {
-			if it.env.Backtest == nil && it.env.PendingNote != "" {
-				writeErr(w, http.StatusConflict, it.env.PendingNote)
+			if it.benchmarkGap != "" {
+				writeErr(w, http.StatusConflict, it.benchmarkGap)
 				return
 			}
 			j.auto, j.wake = it.autoBound(), true

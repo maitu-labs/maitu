@@ -142,6 +142,15 @@ func TestSeparateBenchmarkGaps(t *testing.T) {
 		t.Fatalf("两端缺口之间的完整区间不应等待：%+v", p)
 	}
 	p.FullDay = spec.To
+	p.Gaps = append([][2]string{{"1999-01-04", "1999-01-04"}}, p.Gaps...)
+	if gap := p.ForScreener(); !strings.Contains(gap, "2022-12-30") {
+		t.Fatalf("按实际截止日前推三年应报区间内缺口 %q", gap)
+	}
+	p.Gaps = append(p.Gaps[:1], p.Gaps[2:]...)
+	if gap := p.ForScreener(); gap != "" {
+		t.Fatalf("选股回测被首尾区间外缺口阻塞 %s", gap)
+	}
+	p.Gaps = [][2]string{{"2022-12-30", "2022-12-30"}, {"2025-01-02", "2025-01-02"}}
 	if p.For(spec.From, "") != "" || !strings.Contains(p.For("2022-12-30", ""), "2022-12-30") {
 		t.Fatal("应先裁掉尚未齐全的尾段，区间内缺值要给出日期")
 	}

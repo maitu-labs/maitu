@@ -4,6 +4,7 @@ import { api, ApiError, type ScreenerBacktestJob } from '../api'
 import { pct, signedPct } from '../fmt'
 import { multiFactorHref, replayPrefill } from '../multiFactor'
 import type { ScreenerFilter } from '../screenerFilters'
+import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { HelpTip } from '../ui/HelpTip'
 import { Term } from '../ui/Term'
 import { backtestKey, backtestProgressText, backtestRequest } from './nlModel'
@@ -26,7 +27,7 @@ const remember = (key: string, entry: BacktestEntry | null) => writeBacktestEntr
 type View = { k: 'idle' } | { k: 'loading'; text: string } | { k: 'job'; job: ScreenerBacktestJob } | { k: 'error'; msg: string }
 
 type Props = {
-  benchmark?: string
+  onFilled: () => void
   filter: ScreenerFilter
   calendarRevision: number | undefined
   dataVersion: string | undefined
@@ -38,11 +39,19 @@ type Props = {
   total?: number
 }
 
-export default function ConditionBacktest({ benchmark, filter, calendarRevision, dataVersion, ready, disabledReason, total }: Props) {
+export default function ConditionBacktest({ onFilled, filter, calendarRevision, dataVersion, ready, disabledReason, total }: Props) {
   const req = useMemo(() => backtestRequest(filter), [filter])
   const key = useMemo(() => calendarRevision == null || !dataVersion ? '' : backtestKey(req, calendarRevision, dataVersion), [req, calendarRevision, dataVersion])
   const [view, setView] = useState<View>({ k: 'idle' })
   const [deferred, setDeferred] = useState('')
+  const [gap, setGap] = useState<{ key: string; message: string }>()
+  const benchmark = gap?.key === key ? gap.message : ''
+  useVisibilityPoll(async ({ active }) => {
+    const p = await api.multiFactorBenchmark().catch(() => null)
+    if (!p || !active()) return
+    if (benchmark && !p.screener) onFilled()
+    setGap({ key, message: p.screener ?? '' })
+  }, ready && key && !disabledReason && (gap?.key !== key || benchmark) ? 10_000 : null, { immediate: true, key })
   const [revisit, setRevisit] = useState('')
   const [doneAt, setDoneAt] = useState('')
   const lastId = useRef('')

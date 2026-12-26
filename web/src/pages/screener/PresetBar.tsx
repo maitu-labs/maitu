@@ -9,9 +9,9 @@ import { TIE } from '../../strategyVerdict'
 import { HelpTip } from '../../ui/HelpTip'
 import { factorNames, presetVersion, rankPresets } from './presetRanking'
 
-type Props = { result: ScreenerResp | null; active: string; onBenchmark: (message: string) => void; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
+type Props = { result: ScreenerResp | null; active: string; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
 
-export function PresetBar({ result, active, apply, onBenchmark }: Props) {
+export function PresetBar({ result, active, apply }: Props) {
   // 用上一次列表响应的版本，切换条件时不重拉。同日补数也要立刻撤掉旧卡片的复算入口。
   const version = presetVersion(result)
   const [snapshot, setSnapshot] = useState<{ version: string; records: Record<string, PresetTrack> }>()
@@ -23,7 +23,6 @@ export function PresetBar({ result, active, apply, onBenchmark }: Props) {
       const data = await api.presetTracks()
       if (!visible()) return
       setSnapshot({ version, records: data })
-      onBenchmark(Object.values(data).find((r) => r.benchmark)?.benchmark ?? '')
     } catch {
       if (visible()) setSnapshot(old => old?.version === version ? old : { version, records: {} })
     }

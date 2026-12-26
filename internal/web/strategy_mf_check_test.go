@@ -59,6 +59,22 @@ func seedStatCheckMarket(t *testing.T, st *store.Store) string {
 	return days[0]
 }
 
+func waitForMFStatQueue(t *testing.T, srv *Server) {
+	t.Helper()
+	q := srv.strategyStatQueue()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		q.mu.Lock()
+		busy := q.running || len(q.pending) > 0
+		q.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue did not go idle")
+		}
+	}
+}
+
 // v7-W5b：多因子体检随卡片摘要在后台算：摘要任务跑完后，库里这条方案有 3 项体检（交易次数、样本外、成本加倍），
 // 体检接口带 key 返回它；还没算出来时回 202 并排队。
 func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
@@ -77,11 +93,7 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Key == "" {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
-	date, err := st.StrategyDataDate(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.computeStrategyStat(ctx, strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: date, kind: "multifactor"})
+	waitForMFStatQueue(t, srv)
 	rec = do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+created.Key+`"}`, cookies, "http://mt.local")
 	var res struct {
 		Status    string `json:"status"`
@@ -136,18 +148,7 @@ func TestStrategyStatKeepsPreviousCheckWhenCheckFails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Key == "" {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
-	q := srv.strategyStatQueue()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		q.mu.Lock()
-		busy := q.running || len(q.pending) > 0
-		q.mu.Unlock()
-		if !busy {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("queue did not go idle")
-		}
-	}
+	waitForMFStatQueue(t, srv)
 	prev := json.RawMessage(`{"status":"pass","items":[],"hints":[],"dataTo":"2026-01-02"}`)
 	if err := st.SaveStrategyStat(ctx, created.Key, created.Strategy.SpecVersion, "2026-01-02", json.RawMessage(`null`), prev, time.Now()); err != nil {
 		t.Fatal(err)
@@ -301,13 +302,17 @@ func TestMultiFactorExplicitCheckQueuesWithoutBinding(t *testing.T) {
 	}
 	summary["checkError"] = "上次成本加倍回测失败"
 	raw, _ := json.Marshal(summary)
-	if err := st.SaveStrategyStat(ctx, key, v, date, raw, nil, time.Now()); err != nil {
+	if err := st.SaveStrategyStat(ctx, key, v, date, raw, stats[key].Check, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	q := srv.strategyStatQueue()
 	q.mu.Lock()
 	q.running = true // 固定后台队列，检查两次请求是否只排一次。
 	q.mu.Unlock()
+	failed := do(h, http.MethodGet, "/api/strategies/"+key+"?check=1", "", cookies, "")
+	if !strings.Contains(failed.Body.String(), `"state":"failed"`) || !strings.Contains(failed.Body.String(), "成本加倍") {
+		t.Errorf("旧体检盖住了本轮失败 %s", failed.Body)
+	}
 	for range 2 {
 		rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
 		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "上次成本加倍回测失败") {
@@ -342,6 +347,22 @@ func TestMultiFactorExplicitCheckQueuesWithoutBinding(t *testing.T) {
 	rec = do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "队列已满") {
 		t.Fatalf("队满应说明原因 %d %s", rec.Code, rec.Body)
+	}
+	delete(summary, "eligiblePeriods")
+	delete(summary, "checkError")
+	raw, _ = json.Marshal(summary)
+	if err := st.SaveStrategyStat(ctx, key, v, date, raw, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	q.mu.Lock()
+	q.pending = nil
+	q.failed[pending[0].id()] = statFailure{version: summary["dataVersion"].(string), reason: "排队超时"}
+	q.mu.Unlock()
+	for _, path := range []string{"/api/strategies/check", "/api/strategies/" + key + "/stat"} {
+		rec = do(h, http.MethodPost, path, `{"key":"`+key+`"}`, cookies, "http://mt.local")
+		if rec.Code != http.StatusAccepted {
+			t.Errorf("旧版待重算应允许手动重试 %d %s", rec.Code, rec.Body)
+		}
 	}
 	// 即使已有旧摘要，也不能绕开区间内丢失的全收益实值。
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2025-01-04", Value: 4010}}, time.Now()); err != nil {

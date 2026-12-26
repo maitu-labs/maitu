@@ -35,10 +35,10 @@ export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Par
  */
 function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: boolean; onChecked: () => void }) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(!item.pending && !item.check ? item.backtest?.checkError ?? '' : '')
+  const [error, setError] = useState('')
   const [fresh, setFresh] = useState<ReturnType<typeof normalizeCheck>>()
   const check = fresh ?? normalizeCheck(item.check)
-  const [waiting, setWaiting] = useState(item.kind === 'multifactor' && !!item.pending && !item.check)
+  const [waiting, setWaiting] = useState(item.kind === 'multifactor' && !!(item.pending || item.backtest?.checkError))
   const [progress, setProgress] = useState('')
   useEffect(() => {
     if (!waiting) return
@@ -71,7 +71,7 @@ function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: b
     timer = setTimeout(poll, 1500)
     return () => { controller.abort(); clearTimeout(timer); clearTimeout(timeout) }
   }, [waiting, item.key, item.specVersion])
-  const checkable = item.kind === 'rule' || item.kind === 'rotation' || (item.kind === 'multifactor' && !check)
+  const checkable = item.kind === 'rule' || item.kind === 'rotation' || (item.kind === 'multifactor' && (!check || !!error))
   const recheck = async () => {
     setBusy(true)
     setError('')
