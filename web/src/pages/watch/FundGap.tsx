@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { api } from '../../api'
 import { useQuery } from '../../hooks/useQuery'
 import { useNow } from '../../hooks/quoteStore'
+import { safeExternalURL } from '../../newsLogic'
 import { Modal } from '../../ui/Modal'
 import { fundGapPct, fundGapText } from './watchModel'
 
@@ -34,7 +35,7 @@ export function FundGap({ code, range52, lastDate }: { code: string; range52: st
           <p className="muted text-xs">收盘价 ÷ 单位净值 − 1。净值可能在收盘后才公布，跨境市场收盘时间也不同，不能当作实时溢价。</p>
         </> : <p>{item?.date ? `净值截至 ${item.date}，暂无可核对的近期同日收盘差。` : loading ? '正在核对净值…' : '暂无可核对的场内份额净值。'}</p>}
         <div className="text-xs muted">
-          <a href={`https://fund.eastmoney.com/${encodeURIComponent(code)}.html`} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]">天天基金 · 查看净值 ↗</a>
+          <a href={safeExternalURL(`https://fund.eastmoney.com/${encodeURIComponent(code)}.html`)} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]">天天基金 · 查看净值 ↗</a>
           {item?.firstSeen && <div className="mt-1">本机首次取得于 {item.firstSeen.slice(0, 16).replace('T', ' ')}（北京时间）</div>}
         </div>
         {range52 && <div className="border-t border-[var(--line)] pt-3 text-xs muted">{range52}</div>}
