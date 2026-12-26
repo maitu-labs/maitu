@@ -709,6 +709,8 @@ type StrategyStat struct {
 	Backtest    json.RawMessage `json:"backtest"`
 	Check       json.RawMessage `json:"check"`
 	ComputedAt  string          `json:"computedAt"`
+
+	SelectionVersion string `json:"-"` // 当前行业和 ST 名单，提交前与计算目标时比对
 }
 
 // 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
@@ -761,13 +763,9 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 	if len(keys) == 0 {
 		return nil
 	}
-	var dataVersion string
-	if slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, StrategyKeyMF) }) {
-		var err error
-		dataVersion, err = s.MultiFactorDataVersion(ctx)
-		if err != nil && !errors.Is(err, ErrMarketChanging) {
-			return err
-		}
+	versions, err := s.MultiFactorCheckVersions(ctx, keys...)
+	if err != nil && !errors.Is(err, ErrMarketChanging) {
+		return err
 	}
 	args := make([]any, len(keys))
 	for i, k := range keys {
@@ -801,7 +799,9 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		if strings.HasPrefix(st.Key, StrategyKeyMF) {
+			dataVersion := versions[st.Key]
 			history, _, _ := strings.Cut(dataVersion, "/")
+			_, st.SelectionVersion, _ = strings.Cut(history, "~")
 			var bt struct {
 				DataVersion     string
 				Available       bool

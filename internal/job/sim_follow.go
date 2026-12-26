@@ -111,6 +111,8 @@ type StrategyDef struct {
 	MF          *backtest.MultiFactorSpec
 	Params      *engine.Params // thermo
 	Reference   bool           // 只作参照的内置策略（温度计信号持仓），不能上模拟盘
+
+	selectionVersion string // 选股依赖的行业和 ST 名单，不改策略身份
 }
 
 // ResolveStrategy 按 key 解析策略（builtin:<slug> / cs:<id> / mf:<id> / thermo:<sid>）。
@@ -206,7 +208,7 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 		rule = def.Custom
 	}
 	def.SpecVersion = registry.SpecVersion(def.Kind, hash, registry.Uses(def.Kind, rule), home.Version())
-	if def.Check, err = strategyCheckStatus(ctx, st, def, now); err != nil {
+	if def.Check, err = strategyCheckStatus(ctx, st, &def, now); err != nil {
 		return StrategyDef{}, err
 	}
 	return def, nil
@@ -214,7 +216,7 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 
 // strategyCheckStatus 读当前版本的体检结论（strategy_stat.check_json，W4a 写入）。温度计不做体检（附录 C：unsupported 不拦自动模拟）；
 // 用了外部插件的条件择时也不能体检，按“未体检”处理。v7-W5b：多因子有了 3 项体检（随策略库卡片摘要在后台算），和规则策略一样读结论。
-func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef, now time.Time) (string, error) {
+func strategyCheckStatus(ctx context.Context, st *store.Store, def *StrategyDef, now time.Time) (string, error) {
 	if def.Kind == registry.KindThermo {
 		return CheckUnsupported, nil
 	}
@@ -223,6 +225,7 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef, 
 		return "", err
 	}
 	s := stats[def.Key]
+	def.selectionVersion = s.SelectionVersion
 	if s.Outdated || s.CheckStale {
 		return CheckUpdating, nil
 	}
@@ -812,13 +815,13 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 		return err
 	}
 	// 只改资金、方式或体检时目标仓位不变，按新绑定和新体检重做委托清单即可。
-	if current.SpecVersion == def.SpecVersion {
+	if current.SpecVersion == def.SpecVersion && current.selectionVersion == def.selectionVersion {
 		return r.commitFollow(ctx, b, current, t, day, refresh, now)
 	}
-	if heldOnly {
+	if heldOnly && current.SpecVersion != def.SpecVersion {
 		return nil // 补评期间改过的策略没有对应版本的等待记录。
 	}
-	ev, err := r.evaluateFollow(ctx, list, b.StrategyKey, day, now, false)
+	ev, err := r.evaluateFollow(ctx, list, b.StrategyKey, day, now, heldOnly)
 	if err != nil {
 		return err
 	}
@@ -862,7 +865,7 @@ func (r *Runner) commitFollow(ctx context.Context, b store.SimBinding, def Strat
 	if err != nil {
 		return err
 	}
-	if current.SpecVersion != def.SpecVersion || current.Source != def.Source || current.Check != def.Check {
+	if current.SpecVersion != def.SpecVersion || current.selectionVersion != def.selectionVersion || current.Source != def.Source || current.Check != def.Check {
 		return errFollowChanged
 	}
 	def = current
@@ -977,7 +980,7 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	if err != nil {
 		return nil, err
 	}
-	if current.SpecVersion != def.SpecVersion {
+	if current.SpecVersion != def.SpecVersion || current.selectionVersion != def.selectionVersion {
 		return nil, r.supersedeProposal(ctx, proposal, "计算期间策略已修改，原提案已失效", now)
 	}
 	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, def.SpecVersion, proposal.StrategyKey)
