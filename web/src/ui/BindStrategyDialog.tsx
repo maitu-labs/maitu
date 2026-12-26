@@ -18,6 +18,17 @@ export const BIND_MODES: { mode: SimBindingMode; label: string; hint: string }[]
   { mode: 'auto_sim', label: '自动模拟', hint: '收盘后按提案直接提交模拟委托（仍经过核心风控）' },
 ]
 export const DEFAULT_BIND_ALLOC = 30
+
+export function bindingDefaults(bindings: SimBindingBudget['bindings'], key: string, initialMode: SimBindingMode = 'proposal') {
+  const existing = bindings.find(b => b.strategyKey === key)
+  const used = bindings.reduce((sum, b) => sum + b.allocPct, 0)
+  const percent = (x: number) => Math.max(0, Math.round(x * 10000) / 100)
+  return {
+    modifying: !!existing, alloc: existing ? percent(existing.allocPct) : DEFAULT_BIND_ALLOC,
+    mode: existing?.mode ?? initialMode, free: percent(1 - used), limit: percent(1 - used + (existing?.allocPct ?? 0)),
+  }
+}
+
 const INDEX_ETF: Record<string, string> = { '000300': '510300' }
 
 /** “自动模拟”不可选的原因（与服务端 AutoSimBlock 同一规则）；空串表示可选。 */
@@ -97,6 +108,8 @@ function BindingTrial({ p }: { p: SimBindingPreview }) {
 export type BindStrategyDialogProps = {
   /** 固定账户（持仓页“策略跟踪”分段）；不给时在对话框里选账户（策略库、编辑页入口，W7 接入）。 */
   accountId?: number
+  /** 从策略库或详情进来时，优先选中已在跟踪的账户，仍可换账户。 */
+  preferredAccountId?: number
   /** 预选的策略（策略库入口）；编辑已有绑定时给 editing。 */
   strategyKey?: string
   specVersion?: string
@@ -107,15 +120,15 @@ export type BindStrategyDialogProps = {
   onSaved?: (resp: SimBindingsResp) => void
 }
 
-export default function BindStrategyDialog({ accountId, strategyKey, specVersion, editing, initialMode, onClose, onSaved }: BindStrategyDialogProps) {
+export default function BindStrategyDialog({ accountId, preferredAccountId, strategyKey, specVersion, editing, initialMode, onClose, onSaved }: BindStrategyDialogProps) {
   const [accounts, setAccounts] = useState<SimAccount[] | null>(null)
-  const [account, setAccount] = useState(accountId ?? 0)
+  const [account, setAccount] = useState(accountId ?? preferredAccountId ?? 0)
   const [current, setCurrent] = useState<SimBindingBudget | null>(null)
   const equity = current?.equity
   const [strategies, setStrategies] = useState<SimBindableStrategy[] | null>(null)
   const [key, setKey] = useState(editing?.strategyKey ?? strategyKey ?? '')
-  const [alloc, setAlloc] = useState(editing ? Math.round(editing.allocPct * 100) : DEFAULT_BIND_ALLOC)
-  const [mode, setMode] = useState<SimBindingMode>(editing?.mode ?? initialMode ?? 'proposal')
+  const [inputAlloc, setAlloc] = useState<number>()
+  const [inputMode, setMode] = useState<SimBindingMode>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<SimBindingsResp | null>(null)
@@ -135,7 +148,11 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
     const ctrl = new AbortController()
     api.bindableStrategies(ctrl.signal).then((r) => setStrategies(r.items ?? []), (e: Error) => { if (!ctrl.signal.aborted) setError(e.message) })
     if (accountId == null) {
-      api.simAccounts().then((r) => { setAccounts(r.accounts ?? []); setAccount((cur) => cur || r.accounts?.[0]?.id || 0) }, (e: Error) => setError(e.message))
+      api.simAccounts().then(({ accounts }) => {
+        if (ctrl.signal.aborted) return
+        setAccounts(accounts ?? [])
+        setAccount(cur => accounts?.some(a => a.id === cur) ? cur : accounts?.[0]?.id ?? 0)
+      }, (e: Error) => { if (!ctrl.signal.aborted) setError(e.message) })
     }
     return () => ctrl.abort()
   }, [accountId])
@@ -149,15 +166,19 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
   }, [account])
 
   const others = useMemo(() => (current?.bindings ?? []).filter((b) => b.strategyKey !== key), [current, key])
-  const otherAlloc = others.reduce((sum, b) => sum + b.allocPct, 0)
-  const remaining = Math.max(0, Math.round((1 - otherAlloc) * 100))
+  const defaults = bindingDefaults(current?.bindings ?? [], key, initialMode)
+  const { modifying, limit: remaining } = defaults
+  const alloc = inputAlloc ?? defaults.alloc
+  const mode = inputMode ?? defaults.mode
+  const free = saved ? bindingDefaults(saved.bindings, key).free : defaults.free
   const selected = strategies?.find((s) => s.key === key) ?? null
   const candidates = useMemo(() => (strategies ?? []).filter((s) => s.key === key || (!s.hidden && !others.some((b) => b.strategyKey === s.key))), [strategies, others, key])
   const autoReason = editing && editing.strategyKey === key ? (editing.autoBlocked ?? autoSimBlockReason(selected, editing.checkStatus)) : autoSimBlockReason(selected, selected?.check?.status)
   const expected = editing?.specVersion ?? (key === strategyKey ? specVersion : undefined)
   const changed = selected && expected && selected.specVersion !== expected
-  const blocked = changed ? '策略版本已变，请刷新后重新确认' : selected ? bindBlockReason(selected) : ''
-  const full = !editing && (current?.bindings.length ?? 0) >= (current?.max ?? 4) && !current?.bindings.some((b) => b.strategyKey === key)
+  const blocked = editing && current && !modifying ? '跟踪设置已变化，请刷新后重新确认'
+    : changed ? '策略版本已变，请刷新后重新确认' : selected ? bindBlockReason(selected) : ''
+  const full = !modifying && (current?.bindings.length ?? 0) >= (current?.max ?? 4)
   const allocValid = Number.isFinite(alloc) && alloc >= 1 && alloc <= remaining
   const draft = { strategyKey: key, allocPct: alloc / 100, mode, specVersion: selected?.specVersion }
   const canSave = !!current && !!selected && !!account && !!key && !blocked && allocValid && !full && !(mode === 'auto_sim' && autoReason) && !busy && !trying
@@ -202,11 +223,11 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
     : <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" className="btn btn-ghost" onClick={onClose}>取消</button>
         <button type="button" className="btn" data-action="try-binding" disabled={!canSave} onClick={() => void tryNow()}>{trying ? '试算中…' : '先试算'}</button>
-        <button type="button" className="btn btn-primary" data-action="bind" disabled={!canSave} onClick={() => void save()}>{editing ? '保存跟踪设置' : '开始跟踪'}</button>
+        <button type="button" className="btn btn-primary" data-action="bind" disabled={!canSave} onClick={() => void save()}>{!current || modifying ? '保存跟踪设置' : '开始跟踪'}</button>
       </div>
 
   return (
-    <Modal title={editing ? `修改跟踪：${editing.strategyName}` : '上模拟盘跟踪'}
+    <Modal title={!current ? '跟踪设置' : modifying ? '修改跟踪' : '上模拟盘跟踪'}
       icon={<Link2 className="h-4 w-4" />} size="lg" onClose={onClose} footer={footer}>
       {/* v6-W7：单列 minmax(0,1fr)，下拉框满宽：策略名很长时不再把整块撑宽（试算后预览出来会横向溢出）。 */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2 text-sm" data-ux-block="bind-strategy">
@@ -214,14 +235,14 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
           <label className="grid gap-1">模拟账户
             {accounts == null ? <span className="muted text-xs">加载中…</span> : accounts.length === 0
               ? <a href="#/portfolio">先创建模拟账户</a>
-              : <select className="w-full min-w-0" value={account} disabled={busy || !!saved} onChange={(e) => { resetTrial(); setCurrent(null); setAccount(+e.target.value) }}>
+              : <select className="w-full min-w-0" value={account} disabled={busy || !!saved} onChange={(e) => { resetTrial(); setCurrent(null); setAlloc(undefined); setMode(undefined); setAccount(+e.target.value) }}>
                   {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>}
           </label>
         )}
         <label className="grid gap-1">策略
           {strategies == null ? <LoadingState rows={1} label="正在读取策略…" /> : (
-            <select className="w-full min-w-0" value={key} disabled={busy || !!editing || !!saved} onChange={(e) => { resetTrial(); setKey(e.target.value); setMode('proposal') }}>
+            <select className="w-full min-w-0" value={key} disabled={!current || busy || !!editing || modifying || !!saved} onChange={(e) => { resetTrial(); setKey(e.target.value); setAlloc(undefined); setMode(undefined) }}>
               <option value="" disabled>选择一条策略</option>
               {candidates.map((s) => <option key={s.key} value={s.key}>{s.name} · {s.kindLabel} · {SOURCE_TEXT[s.source] ?? s.source}</option>)}
             </select>
@@ -232,12 +253,13 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
         {full && <p className="m-0 text-xs text-[var(--bad)]" role="alert">这个账户已经跟踪了 {current?.max ?? 4} 条策略，先停止一条再加。</p>}
         <label className="grid gap-1">资金上限（%）
           <span className="flex flex-wrap items-center gap-2">
-            <input type="number" className="w-24" min={1} max={remaining} step={5} value={Number.isFinite(alloc) ? alloc : ''} disabled={busy || !!saved} aria-invalid={!allocValid}
+            <input type="number" className="w-24" min={1} max={remaining} step={5} value={current && Number.isFinite(alloc) ? alloc : ''} disabled={!current || busy || !!saved} aria-invalid={!allocValid}
               onChange={(e) => { resetTrial(); setAlloc(e.target.valueAsNumber) }} />
             <span className="muted text-xs">
-              {equity != null && Number.isFinite(alloc) ? `约 ${money(equity * alloc / 100, 0)} 元 · ` : ''}还可分配 {remaining}%（其他策略已占 {Math.round(otherAlloc * 100)}%）
+              {equity != null && Number.isFinite(alloc) && `约 ${money(equity * alloc / 100, 0)} 元`}
             </span>
           </span>
+          {current && <span className="muted text-xs">账户剩余 {free}%{modifying && ` · 本策略可调上限 ${remaining}%`}</span>}
           {!allocValid && <span className="text-xs text-[var(--bad)]">资金上限须在 1%–{remaining}% 之间；各策略合计不超过 100%</span>}
         </label>
         <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
@@ -246,7 +268,7 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
             {BIND_MODES.map((m) => {
               const reason = m.mode === 'auto_sim' ? autoReason : ''
               return <label key={m.mode} title={reason || m.hint} className="flex items-center gap-1 text-xs">
-                <input type="radio" name="bind-mode" data-mode={m.mode} checked={mode === m.mode} disabled={!!reason || busy || !!saved}
+                <input type="radio" name="bind-mode" data-mode={m.mode} checked={!!current && mode === m.mode} disabled={!current || !!reason || busy || !!saved}
                   onChange={() => { resetTrial(); setMode(m.mode) }} />
                 {m.label}
               </label>
@@ -258,7 +280,7 @@ export default function BindStrategyDialog({ accountId, strategyKey, specVersion
         {error && <ErrorState error={error} />}
         {saved && (
           <div className="rounded-lg border border-[var(--ok)] px-3 py-2 text-xs" role="status">
-            已开始跟踪。下次评估：{nextEvalText(saved.nextEvalAt) || '下一个交易日收盘同步后（约 15:30）'}。想现在看看会怎么调，点“立即试算”（只预览，不生成提案）。
+            {modifying ? '已保存跟踪设置' : '已开始跟踪'}。下次评估：{nextEvalText(saved.nextEvalAt) || '下一个交易日收盘同步后（约 15:30）'}。想现在看看会怎么调，点“立即试算”（只预览，不生成提案）。
           </div>
         )}
         {preview && !changed && <BindingTrial p={preview} />}

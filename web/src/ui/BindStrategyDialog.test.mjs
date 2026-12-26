@@ -5,6 +5,15 @@ import assert from 'node:assert/strict'
 const { autoSimBlockReason, bindBlockReason, bindTargetNote, bindingOrderSummary, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
 const { bindingLiveText, bindingCheckTag, bindingPreviewKey, finishPreview } = await import('../pages/portfolio/SimFollow.tsx')
 
+test('已有跟踪回填额度和方式，账户空余与单策略可调上限分开计算', async () => {
+  const { bindingDefaults } = await import('./BindStrategyDialog.tsx')
+  const a = { strategyKey: 'cs:1', allocPct: .3, mode: 'proposal' }
+  const b = { strategyKey: 'cs:2', allocPct: .3, mode: 'track' }
+  assert.deepEqual(bindingDefaults([a, b], a.strategyKey, 'track'), { modifying: true, alloc: 30, mode: 'proposal', free: 40, limit: 70 })
+  assert.deepEqual(bindingDefaults([{ ...b, allocPct: .125 }], b.strategyKey), { modifying: true, alloc: 12.5, mode: 'track', free: 87.5, limit: 100 })
+  assert.deepEqual(bindingDefaults([b], a.strategyKey, 'track'), { modifying: false, alloc: 30, mode: 'track', free: 70, limit: 70 })
+})
+
 test('跟踪设置改变就撤下旧试算，迟到的成功或错误不能写回新清单', () => {
   const row = { accountId: 1, id: 7, strategyKey: 'cs:9', specVersion: 'v1', allocPct: .3, mode: 'track' }
   const key = bindingPreviewKey(row)
