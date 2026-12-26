@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,7 +37,7 @@ func checkStatuses(res CheckResult) map[string]string {
 	return out
 }
 
-// v7-W5b：多因子体检 3 项各一个通过和一个未通过的构造用例（方案 7.2）。
+// 先确认有效样本，达到门槛后才评交易次数、样本外和成本。
 func TestCheckMultiFactorPassAndFail(t *testing.T) {
 	// 通过：96 期有效调仓（样本外 60 期）；样本外年化 15% 高于基准 5%；成本翻倍后年化 13% 仍跑赢。
 	base := mfCheckFixture(0.15, 0.05, 200)
@@ -53,20 +54,17 @@ func TestCheckMultiFactorPassAndFail(t *testing.T) {
 		t.Fatalf("回测摘要 = %+v runs=%d", res.Backtest, res.Runs)
 	}
 
-	// 未通过：候选股只有 15 只（不到持股数 2 倍），没有一期算有效调仓；策略年化 −10%，样本外和成本加倍都跑输。
-	base = mfCheckFixture(-0.10, 0.05, 15)
-	doubled = mfCheckFixture(-0.12, 0.05, 15)
-	res, err = CheckMultiFactor(base, doubled, false, "", CheckOptions{})
-	if err != nil {
-		t.Fatal(err)
+	bad, err := CheckMultiFactor(mfCheckFixture(-0.10, 0.05, 200), mfCheckFixture(-0.12, 0.05, 200), false, "", CheckOptions{})
+	if err != nil || bad.Status != CheckStatusFail || bad.Headline == "" || checkStatuses(bad)[checkItemCost] != CheckStatusFail || checkStatuses(bad)[checkItemOOS] != CheckStatusFail {
+		t.Fatalf("样本足够但跑输时应未通过：%+v %v", bad, err)
 	}
-	got = checkStatuses(res)
-	if got[checkItemTrades] != CheckStatusFail || got[checkItemOOS] != CheckStatusFail || got[checkItemCost] != CheckStatusFail || res.Status != CheckStatusFail || res.Headline == "" {
-		t.Fatalf("应全部未通过：%s %+v %q", res.Status, got, res.Headline)
-	}
-	for _, it := range res.Items {
-		if it.Reason == "" || it.Threshold == "" {
-			t.Fatalf("未通过的项要有一句原因和判定口径：%+v", it)
+	for _, test := range []MultiFactorResult{mfCheckFixture(-0.10, 0.05, 15), base} {
+		if test.Rebalances[0].Universe == 200 {
+			test.Dates, test.Equity, test.Bench = test.Dates[:249], test.Equity[:249], test.Bench[:249]
+		}
+		got, err := CheckMultiFactor(test, MultiFactorResult{}, false, "", CheckOptions{})
+		if err != nil || got.Status != CheckStatusUnsupported || !strings.Contains(got.Reason, "样本不足，不评") || got.Backtest != nil {
+			t.Fatalf("样本不足不应评级：%+v %v", got, err)
 		}
 	}
 }

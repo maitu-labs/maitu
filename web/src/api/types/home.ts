@@ -161,7 +161,7 @@ export type StockSituations = {
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。
-export type HomeGlobalReason = { kind: 'alert' | 'earnings' | 'signal' | 'move'; tone: string; text: string; detail?: string; sev: number }
+export type HomeGlobalReason = { market?: 'spot'; venue?: string; kind: 'alert' | 'earnings' | 'signal' | 'move'; tone: string; text: string; detail?: string; sev: number }
 export type HomeGlobalRow = {
   kind: 'us' | 'crypto'
   code: string

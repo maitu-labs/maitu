@@ -85,12 +85,15 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 		// 领头的那个取消或失败时没有结果可取，下一轮由等着的接手自己算。
 		done, leader := r.mfResults.join(key)
 		if !leader {
+			if w, ok := ctx.Value(computeWaitKey{}).(*ComputeWait); ok {
+				w.watchShared(done)
+			}
 			select {
 			case <-done:
 				fresh = false
 				continue
 			case <-ctx.Done():
-				return backtest.MultiFactorResult{}, ctx.Err()
+				return backtest.MultiFactorResult{}, computeStopped(ctx)
 			}
 		}
 		defer r.mfResults.leave(key) // 计算中途 panic 也要放行等着的请求
@@ -169,7 +172,7 @@ func (r *Runner) multiFactorBacktestCalendar(ctx context.Context, spec backtest.
 	if err != nil {
 		return nil, nil, err
 	}
-	full, err := r.store.FullMarketDay(ctx)
+	full, err := BacktestMarketDay(ctx, r.store, spec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -284,10 +287,8 @@ func (r *Runner) mfTarget(ctx context.Context, spec backtest.MultiFactorSpec, no
 		return strategyTarget{}, nil, 0, errors.New("本地还没有已收盘的交易日")
 	}
 	// 要下单的不退回上一天：当天日线不够数时直接说明，免得按只到了几只的截面换仓。
-	if full, err := r.store.FullMarketDay(ctx); err != nil {
+	if _, err := r.store.FormalMarketDay(ctx, MarketNeeds(spec), date); err != nil {
 		return strategyTarget{}, nil, 0, err
-	} else if full != "" && full < date {
-		return strategyTarget{}, nil, 0, fmt.Errorf("%s 的全市场日线还没同步完（完整的到 %s），同步做完后再试", date, full)
 	}
 	// 与回测同一入口：方案带选股筛选条件时，按最新截面同口径过滤股票池
 	cross, err := backtest.MultiFactorCross(ctx, r.store.MultiFactorSource(date, date), spec, date)

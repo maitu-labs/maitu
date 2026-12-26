@@ -116,14 +116,14 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   // 补齐后仅接续点过运行的同一份参数。改参数或离开页面不替用户提交。
   const message = benchmarkMessage(progress, spec)
   useVisibilityPoll(async ({ active }) => {
-    const p = await api.multiFactorBenchmark().catch(() => null)
+    const p = await api.multiFactorBenchmark(spec).catch(() => null)
     if (!p || !active()) return
     setProgress(p)
     if (deferred && !benchmarkMessage(p, deferred)) {
       setDeferred(undefined)
       if (deferred === spec) void run()
     }
-  }, !progress || progress.message ? 10_000 : null, { immediate: true })
+  }, !progress || progress.message ? 10_000 : null, { immediate: true, key: JSON.stringify([spec.presetId, spec.screen, !!spec.weights.value, !!spec.weights.pb]) })
 
   const chart = useChartTheme()
   const navOption = useMemo<EChartsOption | null>(() => {
@@ -234,16 +234,16 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
 
       {result && (
         <>
-          <BacktestConclusion conclusion={backtestConclusion({
+          {!isInsufficient(sufficiency) && <BacktestConclusion conclusion={backtestConclusion({
             subject: edit.subject, from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, inclusiveTie: !!preset, insufficient: isInsufficient(sufficiency),
-          })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
+          })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />}
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${backfill.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
             eta={backfill.eta}
             action={backfill.action} />
           {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
-          {edit.compare}
+          {!isInsufficient(sufficiency) && edit.compare}
           {/* v6.1 P2-3：净值、分年度、逐期调仓明细（月频 5 年就有 60 行）原来一路平铺，改成标签页，只显示选中的一块。 */}
           <ResultTabs label="多因子回测结果" value={resultTab} onChange={setResultTab} tabs={[
             { key: 'nav', label: '净值对比' }, { key: 'yearly', label: '分年度' }, { key: 'rebalances', label: `逐期调仓明细（${result.rebalances.length} 期）` },
@@ -254,11 +254,11 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
               <strong>净值对比沪深300 全收益（含分红）</strong>
               <span className="muted small mono">{result.dates[0]} – {result.dates.at(-1)} · 调仓 {result.rebalances.length} 次 · 耗时 {(elapsed / 1000).toFixed(1)}s</span>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {!isInsufficient(sufficiency) && <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {summaryTiles(result.summary).map(([label, value]) => (
                 <div key={label} className="rounded-lg border border-[var(--line)] p-2"><div className="muted text-[11px]"><TermLabel label={label} /></div><div className="mono text-sm font-semibold">{value}</div></div>
               ))}
-            </div>
+            </div>}
             {navOption && <EChart option={navOption} height={380} />}
             {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
           </section>
@@ -266,8 +266,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'yearly' && <>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
-              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></tr>)}
+            <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300 全收益（含分红）</th>{!isInsufficient(sufficiency) && <><th className="num">超额</th><th className="num">最大回撤</th></>}</tr></thead><tbody>
+              {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td>{!isInsufficient(sufficiency) && <><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></>}</tr>)}
             </tbody></table></div>
           </section>
           </>}

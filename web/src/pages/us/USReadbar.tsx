@@ -1,10 +1,13 @@
 // v5 W4：美股 K 线读盘（下方面板，设计稿 04）：四张结论卡 + 两行规则摘要（数字悬停看出处，EvidenceText）+ 五因子 + 风险地图。
 // 数据来自 K 线读盘接口（与 A 股同一个接口，kind=us），卡片只挑接口字段，缺的卡不出现；口径说明在区块 ⓘ（help/us.ts），不常驻。
+import { useState } from 'react'
+import { PriceAlertDialog } from '../../PriceAlerts'
+import type { RiskAlert } from '../watch/planModel'
 import type { SecurityReadbar } from '../../api'
 import { EvidenceText } from '../../ui/EvidenceText'
 import { HoverTip } from '../../ui/Term'
 import { readbarAsOfText, scoreChips } from '../watch/readbarModel'
-import { RiskMapCard, useReadbar } from '../watch/RiskMapCard'
+import { RiskMapView, useReadbar } from '../watch/RiskMapCard'
 import { usReadbarCards } from './usPageModel'
 import { USEarningsRiskNote } from './USEarningsBadge'
 
@@ -51,6 +54,7 @@ export function USReadbarView({ data, error, tone, digits = 2 }: { data: Securit
 
 export function USReadbar({ code, tone, digits }: { code: string; tone: Tone; digits?: number }) {
   const { data, error } = useReadbar('us', code)
+  const [alert, setAlert] = useState<RiskAlert | null>(null)
   return (
     <>
       <USReadbarView data={data} error={error} tone={tone} digits={digits} />
@@ -58,7 +62,8 @@ export function USReadbar({ code, tone, digits }: { code: string; tone: Tone; di
         <>
           {/* v8-G3：财报在 7 天以内时风险地图上面加一行提示（只是提示，不改止损和仓位的算法） */}
           <USEarningsRiskNote code={code} />
-          <div className="us-pad"><RiskMapCard kind="us" code={code} /></div>
+          {alert && <PriceAlertDialog target={{ kind: 'us', code, name: data.name || code }} {...alert} onClose={() => setAlert(null)} />}
+          <div className="us-pad"><RiskMapView kind="us" data={data} plan={null} onAlert={setAlert} /></div>
         </>
       )}
       {data?.reading && data.tradable === false && <p className="us-pad muted">指数不能直接买卖，不给风险地图；要算止损和股数，看跟踪它的 ETF（如 SPY、QQQ）。</p>}
