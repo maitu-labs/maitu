@@ -80,24 +80,11 @@ func (s *Store) saveStockExt(ctx context.Context, ext map[string][]ds.StockExt, 
 	if len(flat) == 0 {
 		return nil
 	}
-	s.duckWriteMu.Lock()
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	if err := upsertStockExtTx(ctx, tx, flat, fillOnly); err != nil {
-		tx.Rollback()
-		s.duckWriteMu.Unlock()
-		return err
-	}
-	err = tx.Commit()
-	s.duckWriteMu.Unlock()
-	if err != nil {
-		return err
-	}
 	minDay, _ := extRowsDateRange(flat)
-	return s.bumpScreenerDataVersion(ctx, minDay)
+	return s.writeMarketChanges(ctx, &minDay, func(tx *sql.Tx) error {
+		minDay = -1
+		return upsertStockExtTx(ctx, tx, flat, fillOnly, &minDay)
+	}, nil)
 }
 
 type extRow struct {
@@ -137,7 +124,7 @@ func positiveOrNil(v float64) any {
 // （高低价防御修正要用收盘价）写入。逐块（每块几百行）联表时每条语句都要扫一遍千万行的日线，
 // 一批 100 只、几十万行要好几分钟。
 // fillOnly 时只写本地有日线、且还没有开高低的日子（见 FillStockExtOHLC）。
-func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly bool) error {
+func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly bool, day *int) error {
 	if len(flat) == 0 {
 		return nil
 	}
@@ -171,13 +158,21 @@ func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly b
 		WHERE NOT EXISTS (SELECT 1 FROM stock_daily_ext x WHERE x.code=e.code AND x.d=e.d AND x.high>0)`
 		args = nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
+	if _, err := changedDays(ctx, tx, day, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
 		SELECT e.code,e.d,e.open,`+high+`,`+low+`,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
 		FROM `+from+`
 		ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
 		volume=excluded.volume, amount=COALESCE(excluded.amount, stock_daily_ext.amount),
 		pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
-		total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`, args...); err != nil {
+		total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)
+		WHERE stock_daily_ext.open IS DISTINCT FROM excluded.open OR stock_daily_ext.high IS DISTINCT FROM excluded.high
+		OR stock_daily_ext.low IS DISTINCT FROM excluded.low OR stock_daily_ext.volume IS DISTINCT FROM excluded.volume
+		OR (excluded.amount IS NOT NULL AND stock_daily_ext.amount IS DISTINCT FROM excluded.amount)
+		OR (excluded.pe_ttm IS NOT NULL AND stock_daily_ext.pe_ttm IS DISTINCT FROM excluded.pe_ttm)
+		OR (excluded.pb IS NOT NULL AND stock_daily_ext.pb IS DISTINCT FROM excluded.pb)
+		OR (excluded.total_mv IS NOT NULL AND stock_daily_ext.total_mv IS DISTINCT FROM excluded.total_mv)
+		OR (excluded.float_mv IS NOT NULL AND stock_daily_ext.float_mv IS DISTINCT FROM excluded.float_mv)
+		RETURNING d`, args...); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM ext_stage`)

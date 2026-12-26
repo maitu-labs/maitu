@@ -352,6 +352,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	// v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；见 strategy_sim.go、docs/sim.md）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/bindings", s.auth(s.simBindings))
 	api.HandleFunc("PUT /api/sim/accounts/{id}/bindings", s.auth(s.putSimBindings))
+	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/preview", s.auth(s.previewSimBinding))
 	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/{key}/preview", s.auth(s.previewSimBinding))
 	// v6.1 P2-9：当前运行的版本号、提交号、构建时间与分析引擎（系统菜单底部显示；评审脚本用它确认部署到哪个提交，见 version.go）。
 	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))

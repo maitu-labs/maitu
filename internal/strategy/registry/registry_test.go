@@ -7,7 +7,26 @@ import (
 	"testing"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/screen"
 )
+
+func TestMultiFactorSummaryOriginalPreset(t *testing.T) {
+	for _, p := range screen.Presets {
+		if p.Factor == "" {
+			continue
+		}
+		f := p.Filter()
+		s := backtest.MultiFactorSpec{PresetID: p.ID, Screen: &f, TopN: 10, Rebalance: "monthly", Weighting: "equal"}
+		got := MultiFactorSummary(s)
+		if !strings.Contains(got, p.Label) || !strings.Contains(got, "原排序") || !strings.Contains(got, "前 10 只") || strings.Contains(got, "打分") {
+			t.Errorf("%s 摘要不符：%s", p.ID, got)
+		}
+		s.PresetID, s.Weights = "", map[string]float64{"quality": 1}
+		if got := MultiFactorSummary(s); strings.Contains(got, "原排序") || !strings.Contains(got, "质量 100%") {
+			t.Errorf("旧方案误用预设排序：%s", got)
+		}
+	}
+}
 
 func TestBuiltinCatalogIsFixedValidAndUnrecommended(t *testing.T) {
 	all := Builtins()

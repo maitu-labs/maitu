@@ -49,10 +49,16 @@ type SimView struct {
 	Cutoff  string            `json:"cutoff"` // 撮合只用到这一天（不含）之前的日线
 	// Holdings 是各策略名下的持股数（策略 key → 证券 → 股数），由带策略标记的已成交委托回放得出，未和当前持仓取小。
 	Holdings map[string]map[string]float64 `json:"-"`
+	quotes   *simQuotes
+}
+
+type simQuotes struct {
+	prices map[string]float64
+	dates  map[string]string
 }
 
 // simInputs 读取回放所需的本地数据：交易日历与基准（沪深300）、委托涉及证券的日线。
-func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, acc store.SimAccount, orders []sim.Order, extra []string, now time.Time) (sim.Input, map[string]float64, map[string]float64, string, error) {
+func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, acc store.SimAccount, orders []sim.Order, extra []string, now time.Time) (sim.Input, *simQuotes, map[string]float64, string, error) {
 	bench, err := loadMetric(ctx, st, hub, mkt.Roles[market.RoleClose])
 	if err != nil {
 		return sim.Input{}, nil, nil, "", err
@@ -68,7 +74,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 			benchAt[p.Date] = p.Value
 		}
 	}
-	prices := map[string]float64{}
+	quotes := &simQuotes{prices: map[string]float64{}, dates: map[string]string{}}
 	codes := append([]string(nil), extra...)
 	for _, o := range orders {
 		codes = append(codes, o.Code)
@@ -84,7 +90,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 		in.Bars[c] = bars
 		for i := len(bars) - 1; i >= 0; i-- {
 			if bars[i].Date <= final {
-				prices[c] = bars[i].Close
+				quotes.prices[c], quotes.dates[c] = bars[i].Close, bars[i].Date
 				break
 			}
 		}
@@ -103,7 +109,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 			in.Names[item.Code] = names[item.Kind+":"+item.Code]
 		}
 	}
-	return in, prices, benchAt, cutoff, nil
+	return in, quotes, benchAt, cutoff, nil
 }
 
 func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, now time.Time) (sim.JournalStats, error) {
@@ -146,7 +152,7 @@ func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 	if err != nil {
 		return nil, nil, err
 	}
-	in, prices, benchAt, cutoff, err := simInputs(ctx, st, hub, mkt, acc, orders, extra, now)
+	in, quotes, benchAt, cutoff, err := simInputs(ctx, st, hub, mkt, acc, orders, extra, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -204,7 +210,8 @@ func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 			}
 		}
 	}
-	return v, prices, nil
+	v.quotes = quotes
+	return v, quotes.prices, nil
 }
 
 // HoldingOwner 是一只持仓里归某条策略名下的数量；持仓数量减去各策略名下合计就是手工部分。
@@ -341,7 +348,7 @@ var ErrSimRiskRejected = errors.New("模拟委托未通过风控")
 
 // checkSimOrders 规整委托字段（就地修改 orders）并逐笔执行 sim.Checkers，返回与 orders 对齐的拒绝原因（通过为 nil）。
 // 第二个返回值是委托里证券的简称（代码 → 简称，取不到的没有）；第三个是无法开始检查的错误（数量不合法、代码无效、读库失败）。
-func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]error, map[string]string, error) {
+func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, persist bool, v *SimView) ([]error, map[string]string, error) {
 	if len(orders) == 0 || len(orders) > 100 {
 		return nil, nil, errors.New("一次须提交 1–100 笔委托")
 	}
@@ -357,10 +364,15 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		o.Qty = math.Round(o.Qty*10000) / 10000
 		codes = append(codes, o.Code)
 	}
-	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
-	if err != nil {
-		return nil, nil, err
+	// 只有只读预检能复用生成计划的回放，正式提交始终在委托锁内重新加载。
+	if persist || v == nil {
+		var err error
+		v, _, err = loadSim(ctx, st, hub, mkt, id, codes, now, persist)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
+	prices := v.quotes.prices
 	var pending []sim.Order
 	for _, o := range v.Orders {
 		if o.Status == sim.StatusPending {
@@ -392,7 +404,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 // validateSimOrders 校验一批委托：任何一笔未通过 sim.Checkers 就返回包含全部拒绝原因的错误（整批不提交）。
 func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
-	errs, names, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now)
+	errs, names, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now, true, nil)
 	if err != nil {
 		return err
 	}
@@ -413,9 +425,11 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 // 同一时点的价格与当日统计），但不提交、不写审计。返回与 orders 对齐的拒绝原因，通过为空串。
 // 只用于调仓预览逐笔提示；真正提交时 PlaceSimOrders 会重新完整校验，预检结果不能替代它。
 func PreviewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]string, error) {
-	unlock := st.LockSimOrders()
-	defer unlock()
-	errs, _, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now)
+	return previewSimOrderChecks(ctx, st, hub, mkt, id, orders, source, now, nil)
+}
+
+func previewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, v *SimView) ([]string, error) {
+	errs, _, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now, false, v)
 	if err != nil {
 		return nil, err
 	}
@@ -504,8 +518,12 @@ type RebalancePlan struct {
 	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
 	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
 	Prices map[string]float64 `json:"prices,omitempty"`
+	// 仅跟踪试算使用，正式委托不接受预检结论。
+	PriceDates    map[string]string `json:"priceDates,omitempty"`
+	PreviewChecks []string          `json:"-"`
 	// ReservedCash 是同账户里别的策略或手工待成交买单预计占用的现金（按策略调仓时从可用资金里扣掉）。
 	ReservedCash float64 `json:"reservedCash,omitempty"`
+	EmptyReason  string  `json:"emptyReason,omitempty"` // 试算无委托时能确定的原因
 }
 
 // PlanScope 是调仓范围（证券代码）。
@@ -550,7 +568,8 @@ const (
 
 // PlanOptions 描述一次调仓的范围与资金上限。零值为 PlanAll。
 type PlanOptions struct {
-	Mode string
+	previewOnly bool // 跟踪试算不把旧挂单的回放结果写回账户
+	Mode        string
 	// SellOthers：目标组合方式下同时卖出目标之外的持仓（用户在预览里勾选确认）。
 	SellOthers bool
 	// 以下只用于 PlanStrategy。
@@ -571,7 +590,7 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 		}
 		codes = append(codes, targets[i].Code)
 	}
-	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
+	v, prices, err := loadSim(ctx, st, hub, mkt, id, codes, now, !opt.previewOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +669,22 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 	if plan.Orders, err = sim.Rebalance(v.State, targets, prices, v.Account.Params, scope); err != nil {
 		return nil, err
 	}
+	if opt.previewOnly {
+		if len(plan.Orders) == 0 {
+			plan.EmptyReason = emptyBindingReason(v, plan, scope, prices)
+			plan.PreviewChecks = []string{}
+		} else {
+			plan.PreviewChecks, err = previewSimOrderChecks(ctx, st, hub, mkt, id, plan.Orders, "strategy", now, v)
+			if err != nil {
+				return nil, err
+			}
+			plan.PriceDates = make(map[string]string, len(plan.Orders))
+		}
+	}
 	for _, o := range plan.Orders {
+		if opt.previewOnly {
+			plan.PriceDates[o.Code] = v.quotes.dates[o.Code]
+		}
 		if prices[o.Code] > 0 {
 			if plan.Prices == nil {
 				plan.Prices = map[string]float64{}
@@ -659,6 +693,38 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 		}
 	}
 	return plan, nil
+}
+
+// 只给出能按名下数量和整手约束核实的原因。现金不足、停牌或未能清掉的零股不算达标。
+func emptyBindingReason(v *SimView, plan *RebalancePlan, scope sim.Scope, prices map[string]float64) string {
+	owned := map[string]float64{}
+	for _, pos := range v.State.Positions {
+		if q := scope.OwnedQty(pos.Code, pos.Qty); scope.Contains(pos.Code) && q > 0 {
+			owned[pos.Code] = q
+		}
+	}
+	if plan.TargetWeight == 0 && len(owned) == 0 {
+		return "目标空仓，名下没有需要卖出的持仓"
+	}
+	budget := v.State.Equity * plan.AllocPct * (1 - sim.CashBuffer)
+	held := len(owned) > 0
+	for _, t := range plan.Targets {
+		if t.Weight == 0 {
+			continue
+		}
+		price := prices[t.Code]
+		if price <= 0 || math.Abs(t.Weight*budget/price-owned[t.Code]) >= float64(v.Account.Params.LotSize) {
+			return ""
+		}
+		delete(owned, t.Code)
+	}
+	if len(owned) > 0 {
+		return ""
+	}
+	if held {
+		return "名下持仓与目标的差额均不足一手"
+	}
+	return "各标的分到的预算均不足一手"
 }
 
 // PortfolioTargets 把组合的权重归一化为调仓目标（场外基金不支持）。

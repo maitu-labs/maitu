@@ -39,7 +39,7 @@ export function withLegacyHidden(current: ReadonlySet<string>, columnKeys: reado
 }
 
 /** 实际展示的列：去掉隐藏列；全部被隐藏时保留第一列，表格不会变成空壳。 */
-export function displayColumns<C extends { key: string }>(columns: readonly C[], hidden: ReadonlySet<string>): readonly C[] {
-  const active = columns.filter((column) => !hidden.has(column.key))
+export function displayColumns<C extends { key: string; alwaysVisible?: boolean }>(columns: readonly C[], hidden: ReadonlySet<string>): readonly C[] {
+  const active = columns.filter((column) => column.alwaysVisible || !hidden.has(column.key))
   return active.length > 0 ? active : columns.slice(0, 1)
 }

@@ -1112,16 +1112,17 @@ func (s *Server) saveStrategyCheck(ctx context.Context, it *resolvedStrategy, re
 	if err != nil {
 		return err
 	}
-	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, s.checkStatJSON(res, dataDate), s.now())
+	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, s.checkStatJSON(res, dataDate, ""), s.now())
 }
 
 // checkStatJSON 是落库的体检结果：CheckResult 加数据日期与计算时间。
-func (s *Server) checkStatJSON(res backtest.CheckResult, dataDate string) json.RawMessage {
+func (s *Server) checkStatJSON(res backtest.CheckResult, dataDate, version string) json.RawMessage {
 	b, _ := json.Marshal(struct {
 		backtest.CheckResult
-		DataTo     string `json:"dataTo"`
-		ComputedAt string `json:"computedAt"`
-	}{res, dataDate, s.now().UTC().Format(time.RFC3339)})
+		DataVersion string `json:"dataVersion,omitempty"`
+		DataTo      string `json:"dataTo"`
+		ComputedAt  string `json:"computedAt"`
+	}{res, version, dataDate, s.now().UTC().Format(time.RFC3339)})
 	return b
 }
 
@@ -1145,7 +1146,7 @@ func (s *Server) strategyStatCheck(ctx context.Context, it *resolvedStrategy, da
 		}
 		return nil
 	}
-	return s.checkStatJSON(res, dataDate)
+	return s.checkStatJSON(res, dataDate, "")
 }
 
 // checkInputStatus 标记“请求本身不对”的错误（回 400 并直接给出原因）；其余错误回 400 并按 writeInternal 脱敏。

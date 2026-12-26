@@ -14,6 +14,8 @@ import { SimJournalPanel, SimReview } from './SimJournal'
 import { attributionAxisLabel } from './simHoldings'
 import { escapeHtml } from '../../ui/escapeHtml'
 import { orderSourceLabel, type SourcedOrder } from './portfolioModel'
+import { REVIEW_RANGES, reviewPeriod, type ReviewRange } from './reviewRange'
+import { ReviewTotals } from './ReviewTotals'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -30,31 +32,29 @@ const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits
  */
 export default function ReviewTab({ view, reload, onError }: { view: SimView; reload: () => void; onError: (message: string) => void }) {
   const a = view.account
+  const [range, setRange] = useState<ReviewRange>('all')
+  const period = useMemo(() => reviewPeriod(view, range), [view, range])
   const name = useCallback((code: string) => view.names[code] ?? '', [view.names])
   return (
     <>
-      <NavPanel view={view} />
+      <NavPanel period={period} onRange={setRange} />
       <div className="ph-doctor" data-ux-block="review-doctor">
         {/* v4 P16（方案 7.7）：“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要；数字的出处在“依据”里。
             “AI 复盘医生”按钮放在这张卡标题行的右侧（评审 #122 第 6 条），不再单独悬在两块之间。 */}
         <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
         <span className="ph-doctor-action"><AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" /></span>
       </div>
-      <AttributionChart view={view} />
+      {!period.empty && <AttributionChart key={`${a.id}-${range}-${view.replayVersion}`} view={view} period={period} />}
       <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
       <SimJournalPanel key={`j-${a.id}`} accountId={a.id} orders={view.orders} />
     </>
   )
 }
 
-function NavPanel({ view }: { view: SimView }) {
-  const { account: a, state: s } = view
+type Period = ReturnType<typeof reviewPeriod>
+function NavPanel({ period, onRange }: { period: Period; onRange: (range: ReviewRange) => void }) {
   const chartTheme = useChartTheme()
-  const curve = useMemo(() => s.curve ?? [], [s.curve])
-  const bench = useMemo(() => view.bench ?? [], [view.bench])
-  const st = view.stats
-  const ret = a.cash > 0 ? s.equity / a.cash - 1 : 0
-  const benchRet = st?.benchRet ?? (curve.length > 1 && bench[0] > 0 ? bench[bench.length - 1] / bench[0] - 1 : null)
+  const { curve, bench, base, baseDate, range, ret, benchRet, excess } = period
   const option = useMemo<EChartsOption | null>(() => {
     if (curve.length < 2) return null
     const ink = chartTheme.css('--ink-2'), inkMain = chartTheme.css('--ink'), line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
@@ -74,26 +74,33 @@ function NavPanel({ view }: { view: SimView }) {
       yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: line, type: 'dashed' } }, axisLabel: { color: ink, fontSize: 11 } },
       dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } }],
       series: [
-        { name: '账户净值', type: 'line', data: curve.map((p) => p.equity / a.cash), showSymbol: false, lineStyle: { width: 2, color: chartTheme.css('--accent') }, itemStyle: { color: chartTheme.css('--accent') } },
-        { name: '沪深300', type: 'line', data: bench.map((b) => (bench[0] > 0 ? b / bench[0] : null)), showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
+        { name: '账户净值', type: 'line', data: curve.map((p) => base > 0 ? p.equity / base : null), showSymbol: false, lineStyle: { width: 2, color: chartTheme.css('--accent') }, itemStyle: { color: chartTheme.css('--accent') } },
+        { name: '沪深300', type: 'line', data: bench.map((b) => (bench[0] > 0 && b > 0 ? b / bench[0] : null)), showSymbol: false, lineStyle: { width: 1.3, color: ink }, itemStyle: { color: ink } },
       ],
     }
-  }, [curve, bench, a.cash, chartTheme])
+  }, [curve, bench, base, chartTheme])
   return (
     <section className="panel chart-panel" aria-label="净值与超额" data-ux-block="review-curve">
-      <div className="panel-head">
-        <strong><HoverTip tip="账户总资产 ÷ 初始资金；沪深300 为价格指数">净值与超额</HoverTip></strong>
+      <div className="panel-head flex-wrap gap-2">
+        <strong><HoverTip tip={`按${baseDate ? baseDate + ' 收盘总资产' : '开户资金'}计算；沪深300 为价格指数。滑块只缩放曲线。`}>净值与超额</HoverTip></strong>
         <HelpTip helpKey="review-curve" label="净值与超额" />
-        <span className="muted mono text-xs">总收益 {signedPct(ret, 2)}{benchRet != null && ` · 沪深300 ${signedPct(benchRet, 2)}`}{st?.excessRet != null && ` · 超额 ${signedPct(st.excessRet, 2)}`}</span>
+        <div className="flex gap-1" role="group" aria-label="复盘区间">
+          {(Object.keys(REVIEW_RANGES) as ReviewRange[]).map(k => <button key={k} type="button" aria-pressed={range === k}
+            className={`btn h-8 px-2 text-xs ${range === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => onRange(k)}>{REVIEW_RANGES[k]}</button>)}
+        </div>
+        {!period.empty && <span className="mono flex flex-wrap gap-x-3 text-xs">
+          <span>{range === 'all' ? '总' : REVIEW_RANGES[range]}收益 {signedPct(ret, 2)}</span>
+          <span>沪深300 {signedPct(benchRet, 2)}</span><span>超额 {signedPct(excess, 2)}</span>
+        </span>}
       </div>
-      {option ? <EChart option={option} height={280} />
+      {period.empty ? <p role="status" className="muted px-4 text-sm">{REVIEW_RANGES[range]}还没有可回放的收盘数据。</p> : option ? <EChart option={option} height={280} />
         : <EmptyState className="py-6" title="净值曲线还没有两天的数据" hint="账户从起始日开始逐日回放，满两个交易日后出现曲线。" action={null} />}
     </section>
   )
 }
 
 /** 收益归因（方案 6.5：表里的数已经在持仓表的浮动盈亏列，这里只留图，数字放在悬停里）。纵轴写“名称 + 代码”。 */
-function AttributionChart({ view }: { view: SimView }) {
+function AttributionChart({ view, period }: { view: SimView; period: Period }) {
   const [result, setResult] = useState<SimAttribution>()
   const [error, setError] = useState('')
   const chartTheme = useChartTheme()
@@ -102,9 +109,14 @@ function AttributionChart({ view }: { view: SimView }) {
     let active = true
     setResult(undefined)
     setError('')
-    api.simAttribution(accountId).then((data) => { if (active) setResult(data) }, (e: Error) => { if (active) setError(e.message) })
+    api.simAttribution(accountId, period.from).then((data) => {
+      if (!active) return
+      if (data.asOf !== view.state.asOf || Math.abs(data.baseEquity - period.base) >= .005 || Math.abs(data.equity - view.state.equity) >= .005) {
+        setError('账户数据已变化，请刷新后查看同一区间的归因')
+      } else setResult(data)
+    }, (e: Error) => { if (active) setError(e.message) })
     return () => { active = false }
-  }, [accountId, view.orders])
+  }, [accountId, view.orders, view.state.asOf, view.state.equity, period.from, period.base])
   const net = (row: SimAttribution['items'][number]) => row.realized + row.unrealized
   const option = useMemo<EChartsOption | undefined>(() => {
     if (!result?.items.length) return
@@ -122,7 +134,7 @@ function AttributionChart({ view }: { view: SimView }) {
           const row = rows[p?.dataIndex ?? 0]
           if (!row) return ''
           const label = [row.name || view.names[row.code], row.code].filter(Boolean).join(' ')
-          const parts = [`净盈亏 ${signedMoney(net(row))} 元`, `浮动 ${signedMoney(row.unrealized)}`]
+          const parts = [`净盈亏 ${signedMoney(net(row))} 元`, `浮盈变动 ${signedMoney(row.unrealized)}`]
           if (row.sales > 0) parts.push(`已实现 ${signedMoney(row.realized)}`, `卖出胜率 ${row.winRate == null ? '—' : `${fmtNumber(row.winRate * 100, 1)}%（${row.sales} 笔）`}`)
           parts.push(`佣金 ${money(row.commission)}${row.stampDuty ? ` · 印花税 ${money(row.stampDuty)}` : ''}`)
           if (row.contribution != null) parts.push(`贡献 ${signedPct(row.contribution, 1)}`)
@@ -143,14 +155,15 @@ function AttributionChart({ view }: { view: SimView }) {
       <div className="panel-head">
         <strong>收益归因</strong>
         <HelpTip helpKey="review-attribution" label="收益归因" />
-        {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
+        {result?.asOf && <span className="muted text-xs">{period.from ? period.from + ' 至 ' : '截至 '}{result.asOf} · 净盈亏 {signedMoney(result.equity - result.baseEquity)} 元</span>}
       </div>
       {error ? <ErrorState error={error} className="m-3" /> : result && option ? (
         <div className="px-3 pb-2">
           {result.items.length > 12 && <p className="muted m-0 text-xs">只画净盈亏绝对值最高的 12 只。</p>}
           <EChart option={option} height={Math.max(120, Math.min(12, result.items.length) * 26 + 36)} />
         </div>
-      ) : <p className="muted px-4 text-sm" role="status">{result ? '暂无已成交委托，成交后可查看归因。' : '正在回放账户成交…'}</p>}
+      ) : <p className="muted px-4 text-sm" role="status">{result ? '区间内没有持仓和成交。' : '正在回放账户成交…'}</p>}
+      {result && <ReviewTotals result={result} />}
     </section>
   )
 }

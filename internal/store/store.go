@@ -83,6 +83,7 @@ type Store struct {
 	newsIndustryAt    time.Time
 	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
 	dataGen        atomic.Uint64
+	pendingPrefix  string        // 每次打开独立分配的行情写入登记前缀
 	versionLost    atomic.Bool   // 最近一次行情写入后选股数据版本没能加上（screener_version.go）
 	shareGen       atomic.Uint64 // 已提交的股本变更，使云图基数失效
 	factorFallback atomic.Pointer[factorResearchFallback]
@@ -273,6 +274,10 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
 		}
 	}
+	if err := st.recoverScreenerWrite(ctx); err != nil {
+		closeAll()
+		return nil, fmt.Errorf("恢复行情版本: %w", err)
+	}
 	if err := st.finishSchemaUpgrade(ctx, schema); err != nil {
 		closeAll()
 		return nil, fmt.Errorf("数据结构升级已执行但版本号没有写入，重新启动会接着完成: %w", err)
@@ -381,41 +386,58 @@ func (s *Store) writePoints(ctx context.Context, metric ds.MetricID, source stri
 		}
 	}
 
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-
-	tx, err := s.duck.BeginTx(ctx, nil)
+	day := -1
+	if metric == ds.CNHS300TRClose && source == "csindex" {
+		day = 0
+	}
+	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
+		if day == 0 {
+			// 抓取时间仍供数据健康页使用，回测只关心新增、修订或删除的实值。
+			day = -1
+			old, err := tx.QueryContext(ctx, `SELECT trade_date,value FROM raw_metric WHERE metric=? AND source=?`, string(metric), source)
+			if err != nil {
+				return err
+			}
+			defer old.Close()
+			for old.Next() {
+				var date string
+				var value float64
+				if err := old.Scan(&date, &value); err != nil {
+					return err
+				}
+				i, ok := pos[date]
+				if ok && dedup[i].Value == value {
+					delete(pos, date)
+				} else if !ok && replace {
+					pos[date] = -1
+				}
+			}
+			if err := old.Err(); err != nil {
+				return err
+			}
+			for date := range pos {
+				if d := dateInt(date); day < 0 || d < day {
+					day = d
+				}
+			}
+		}
+		if replace {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM raw_metric WHERE metric=? AND source=?`, string(metric), source); err != nil {
+				return err
+			}
+		}
+		rows := make([][]any, len(dedup))
+		f := ts(fetchedAt)
+		for i, p := range dedup {
+			rows[i] = []any{string(metric), p.Date, source, p.Value, f}
+		}
+		return bulkUpsert(ctx, tx, `INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at) VALUES `,
+			` ON CONFLICT(metric,trade_date,source) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at`, 5, rows, 500)
+	}, nil)
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-
-	f := ts(fetchedAt)
-	mStr := string(metric)
-	if replace {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM raw_metric WHERE metric=? AND source=?`, mStr, source); err != nil {
-			return 0, err
-		}
-	}
-	const chunk = 500
-	for i := 0; i < len(dedup); i += chunk {
-		part := dedup[i:min(i+chunk, len(dedup))]
-		var sb strings.Builder
-		sb.WriteString(`INSERT INTO raw_metric(metric,trade_date,source,value,fetched_at) VALUES `)
-		args := make([]any, 0, len(part)*5)
-		for j, p := range part {
-			if j > 0 {
-				sb.WriteByte(',')
-			}
-			sb.WriteString(`(?,?,?,?,?)`)
-			args = append(args, mStr, p.Date, source, p.Value, f)
-		}
-		sb.WriteString(` ON CONFLICT(metric,trade_date,source) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at`)
-		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
-			return 0, err
-		}
-	}
-	return len(dedup), tx.Commit()
+	return len(dedup), nil
 }
 
 type Coverage struct {

@@ -236,3 +236,16 @@ ai:
 		t.Fatalf("旧配置里仍有效的项没有读到：listen=%q stocks=%v", c.Listen, c.Stocks.SourceList())
 	}
 }
+
+func TestNewsCoinDeskOptIn(t *testing.T) {
+	c := Default()
+	for _, name := range c.News.Sources {
+		if name == "coindesk_rss" {
+			t.Fatal("CoinDesk requires a challenge")
+		}
+	}
+	c.News.Sources = []string{"coindesk_rss"}
+	if err := c.Normalize(); err != nil || len(c.News.Sources) != 1 || c.News.Sources[0] != "coindesk_rss" {
+		t.Fatalf("explicit choice lost: %v, %v", c.News.Sources, err)
+	}
+}

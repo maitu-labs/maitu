@@ -10,7 +10,8 @@ const selectors = {
   news: 'article[data-news-id]',
   library: '[data-strategy-card] [data-strategy-name] a',
   signals: '[data-ux-block="signal-table"] tr[data-row]',
-  data: '[data-anomaly-count]',
+  // 有异常时认计数徽标；全部正常时页面不显示徽标，改认正常项汇总。两者都在检查结果到了以后才出现。
+  data: '[data-anomaly-count], [data-health-summary]',
 }
 
 export const pages = Object.entries(selectors).map(([key, selector]) => {
