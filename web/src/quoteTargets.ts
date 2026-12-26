@@ -34,7 +34,11 @@ export function simQuoteHash(sec: Pick<RecentSec, 'kind' | 'code'>, id?: number)
 
 /** 没指定才沿用上次选择。非法或重复的参数用 0 表示，必须重新选户。 */
 export function simAccountFromHash(hash: string): number | undefined {
-  const ids = new URLSearchParams(resolveHash(hash).query).getAll('simAccount')
+  return simAccountFromQuery(new URLSearchParams(resolveHash(hash).query))
+}
+
+export function simAccountFromQuery(params: URLSearchParams) {
+  const ids = params.getAll('simAccount')
   if (!ids.length) return undefined
   return ids.length === 1 && /^[1-9]\d*$/.test(ids[0]) && Number.isSafeInteger(Number(ids[0])) ? Number(ids[0]) : 0
 }

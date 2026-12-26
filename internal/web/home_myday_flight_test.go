@@ -15,8 +15,7 @@ import (
 // 沿用原先的逐项口径：独立回放账户取现金，按报价与昨收算各行和合计，连空原因、行序、来源一起比较。
 func TestMyDayMatchesSerialHoldings(t *testing.T) {
 	f := newHoldingsFixture(t)
-	now := time.Now().In(ds.Shanghai)
-	f.srv.now = func() time.Time { return now }
+	now := f.marketOpen()
 	cash := f.cash(t)
 	stamp := now.Format(time.DateTime)
 	want := &mydayResponse{

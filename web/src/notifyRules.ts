@@ -222,9 +222,10 @@ export function codeKind(code: string): 'fund' | 'stock' {
   return newsCodeKind(code)
 }
 
-export function securityNewsHref(code: string, newsID?: string): string {
+export function securityNewsHref(code: string, newsID?: string, simAccount?: number): string {
   const base = `#/watch/${codeKind(code)}/${code}`
-  return newsID ? `${base}?news=${encodeURIComponent(newsID)}` : base
+  const href = newsID ? `${base}?news=${encodeURIComponent(newsID)}` : base
+  return simAccount === undefined ? href : `${href}${newsID ? '&' : '?'}simAccount=${simAccount}`
 }
 
 /**

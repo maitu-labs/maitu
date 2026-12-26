@@ -4,6 +4,7 @@ import { api, ApiError, type CalendarEvent, type NewsItem, type SimView } from '
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
+import { simQuoteHash } from '../../quoteTargets'
 import { pageHref } from '../../navigationModel'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from './simHoldings'
@@ -91,9 +92,9 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
     return holdingFeed(
       rows.map((e) => ({ id: e.id, date: String(e.date), code: String(e.code), name: e.name, kind: e.kind, tag: eventTypeLabel(e), title: e.title, past: e.past })),
       news.map((n) => ({ id: n.id, ts: n.ts, title: n.title, codes: n.codes, importance: n.importance, url: n.url, names: n.names })),
-      held, view.names, FEED_LIMIT, new Date(), 3, funds,
+      held, view.names, FEED_LIMIT, new Date(), 3, funds, accountId,
     )
-  }, [events, news, held, view.names, funds])
+  }, [events, news, held, view.names, funds, accountId])
 
   const cancel = async (id: number) => {
     try { await api.cancelSimOrder(accountId, id); onChanged() }
@@ -133,7 +134,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
             {todo.pendingOrders.slice(0, 3).map((o) => (
               <li key={o.id}>
                 <span className={`shrink-0 ${o.side === 'buy' ? 'up' : 'down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
-                <SecName className="min-w-0" code={o.code} name={view.names[o.code]} kind={o.kind} />
+                <SecName className="min-w-0" code={o.code} name={view.names[o.code]} kind={o.kind} href={simQuoteHash(o, accountId)} />
                 <span className="mono muted ml-auto shrink-0">{qtyText(o.qty)} 股</span>
                 <button type="button" className="btn btn-ghost h-6 px-2 text-xs" onClick={() => void cancel(o.id)}>撤单</button>
               </li>
@@ -143,7 +144,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
         </>}
       </>}
       {feed.length > 0 ? <>
-          <div className="ph-todo-h ph-todo-feed flex items-baseline">持仓动态<a className="ml-auto font-normal" href={pageHref('news')}>全部 → 资讯页</a></div>
+          <div className="ph-todo-h ph-todo-feed flex items-baseline">持仓动态<a className="ml-auto font-normal" href={pageHref('news', { simAccount: String(accountId) })}>全部 → 资讯页</a></div>
           <ul className="ph-todo-list" data-ux-block="holding-events">
             {feed.map((item) => {
               return (
@@ -151,7 +152,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
                   <span className="mono shrink-0 whitespace-nowrap tabular-nums text-[var(--ink-3)]">{item.date}</span>
                   <span className={`tag tag-${item.tone} shrink-0`}>{item.tag}</span>
                   <span className="min-w-0 flex-1">
-                    <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={`#/watch/${item.kind || 'stock'}/${item.code}`} />
+                    <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={simQuoteHash({ kind: item.kind || (funds.includes(item.code) ? 'fund' : 'stock'), code: item.code }, accountId)} />
                     <span className="line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{item.newsHref ? <a href={hashHref(item.newsHref)} className="hover:underline">{item.title}</a> : item.title}</span>
                   </span>
                 </li>
@@ -161,7 +162,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
         </> : (
         <div className="ph-todo-h ph-todo-feed flex items-baseline font-normal">
           {neverSynced && <span className="muted">持仓公司事件还没同步过</span>}
-          <a className="ml-auto" href={pageHref('news')}>全部 → 资讯页</a>
+          <a className="ml-auto" href={pageHref('news', { simAccount: String(accountId) })}>全部 → 资讯页</a>
         </div>
       )}
       {preview && <ProposalPreview account={view.account} proposal={preview} names={view.names} matchDate={matchDate} strategyNames={strategyNames}

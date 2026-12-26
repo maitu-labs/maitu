@@ -45,6 +45,40 @@ func TestTimingAdverseMedian(t *testing.T) {
 	}
 }
 
+func TestOriginalPresetInLibrary(t *testing.T) {
+	h, st := newTestServerStore(t)
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
+	if _, err := st.SaveMultiFactorStrategy(t.Context(), store.MultiFactorStrategy{Name: "测试原方案", Spec: spec}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Items []struct{ Name, PresetID string }
+	}
+	if err := json.Unmarshal(strategyRequester(t, h)("GET", "/api/strategies", "", 200), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range list.Items {
+		if item.Name == "测试原方案" && item.PresetID == p.ID {
+			return
+		}
+	}
+	t.Fatal("策略库列表缺少原方案标识")
+}
+
+func TestOriginalPresetAnnualTie(t *testing.T) {
+	bench := 0.05
+	for _, cagr := range []float64{0.049, 0.051} {
+		excess := cagr - bench
+		if got := backtestVerdict(&excess, true); got != btTie {
+			t.Errorf("原方案年化 %v，应持平，实际 %s", cagr, got)
+		}
+		if got := backtestVerdict(&excess, false); got == btTie {
+			t.Errorf("普通策略不能套用原方案边界")
+		}
+	}
+}
+
 func TestTrackOverviewEndpoint(t *testing.T) {
 	h, _ := newTestServerStore(t)
 	ck := testAdminCookies(t, h)

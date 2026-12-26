@@ -75,6 +75,10 @@ func TestTodaySnapshot(t *testing.T) {
 	if todaySnapshot(snap, "2026-12-22") != nil {
 		t.Fatal("yesterday's scan must not price today's PnL")
 	}
+	snap.QuoteDay = "2026-12-18"
+	if todaySnapshot(snap, "2026-12-21") != nil {
+		t.Fatal("扫描时间是今天，但报价日是昨天")
+	}
 	if todaySnapshot(nil, "2026-12-21") != nil {
 		t.Fatal("nil scan")
 	}
@@ -169,8 +173,8 @@ func TestSimLiveDuringSession(t *testing.T) {
 	days := recentWeekdays(time.Now(), 3)
 	now := liveClock(days, 10, 0)
 	f.srv.now = func() time.Time { return now }
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: now.Format(time.DateOnly), Trading: true}
-	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: "2026-12-21 10:00:00", Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 
 	resp := f.live(t)
 	if resp["estimated"] != true || resp["phase"] != "open" || resp["missing"] != float64(0) || resp["closeDate"] != days[2] {
@@ -195,7 +199,7 @@ func TestSimLiveDuringSession(t *testing.T) {
 	}
 	rows := liveRowsByCode(resp)
 	mt, etf := rows["600000"], rows["510300"]
-	if mt["quoted"] != true || mt["name"] != "浦发银行" || mt["quoteTime"] != "2026-12-21 10:00:00" || mt["reason"] != nil {
+	if mt["quoted"] != true || mt["name"] != "浦发银行" || mt["quoteTime"] != now.Format(time.DateTime) || mt["reason"] != nil {
 		t.Fatalf("600000 row = %v", mt)
 	}
 	wantNum(t, "600000 price", mt["price"], 10.5)
@@ -218,19 +222,23 @@ func TestSimLiveDuringSession(t *testing.T) {
 	}
 	wantNum(t, "value with one missing", resp["value"], value)
 	wantNum(t, "equity with one missing", resp["equity"], view.State.Cash+value)
-	wantNum(t, "dayPnL with one missing", resp["dayPnL"], 300)
+	if resp["waiting"] != float64(1) || resp["dayPnL"] != nil || resp["dayPnLPct"] != nil {
+		t.Fatalf("缺报不汇总：%v", resp)
+	}
 	if etf := liveRowsByCode(resp)["510300"]; etf["quoted"] != false || etf["suspect"] != nil || etf["reason"] != "missing" {
 		t.Fatalf("missing row = %v", etf)
 	}
 
-	// 报价日期不是今天：停牌，按收盘价计
+	// 报价日期不是今天：待报价，按收盘价计
 	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4.0, Time: days[2] + " 15:00:00", Date: days[2]}
 	resp = f.live(t)
-	if etf := liveRowsByCode(resp)["510300"]; etf["reason"] != "halted" || etf["price"] != nil {
-		t.Fatalf("halted row = %v", etf)
+	if etf := liveRowsByCode(resp)["510300"]; etf["reason"] != "stale" || etf["price"] != nil {
+		t.Fatalf("stale row = %v", etf)
 	}
-	wantNum(t, "value with one halted", resp["value"], value)
-	wantNum(t, "dayPnL with one halted", resp["dayPnL"], 300)
+	wantNum(t, "value with one stale", resp["value"], value)
+	if resp["dayPnL"] != nil || resp["waiting"] != float64(1) {
+		t.Fatalf("stale totals: %v", resp)
+	}
 
 	// 当天没有成交：价格是昨收，标 noTrade，页面写“无成交”而不是 0.00%；有成交的不标
 	f.quotes["510300"] = LiveQuote{Kind: "fund", Price: 4.05, PreClose: 4.05, Time: now.Format(time.DateOnly) + " 10:00:00", Date: now.Format(time.DateOnly)}
@@ -244,7 +252,7 @@ func TestSimLiveDuringSession(t *testing.T) {
 	delete(f.quotes, "510300")
 	delete(f.quotes, "600000")
 	resp = f.live(t)
-	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["note"] != "实时报价暂时取不到，金额按收盘口径显示" {
+	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["waiting"] != float64(2) || resp["note"] != "实时报价暂时取不到，金额按收盘口径显示" {
 		t.Fatalf("no quotes = %v", resp)
 	}
 	for _, r := range liveRowsByCode(resp) {
@@ -283,9 +291,9 @@ func TestAtCloseReason(t *testing.T) {
 	}{
 		{"正常", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{Date: today}, true, fresh, ""},
 		{"报价待核", holdingMark{Price: 10, PreClose: 10, Suspect: true}, LiveQuote{Date: today, Suspect: true}, true, fresh, "suspect"},
-		{"报价日期不是今天：停牌", holdingMark{Price: 10, PreClose: 9.9}, LiveQuote{Date: "2026-12-18"}, true, fresh, "halted"},
+		{"报价日期不是今天：待报价", holdingMark{Price: 10, PreClose: 9.9}, LiveQuote{Date: "2026-12-18"}, true, fresh, "stale"},
 		{"行情源标明停牌（日期是今天）", holdingMark{Price: 13.13, PreClose: 13.13}, LiveQuote{Date: today, Halted: true}, true, fresh, "halted"},
-		{"没有日期不判停牌", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{}, true, fresh, ""},
+		{"没有日期不计入当日", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{}, true, fresh, "missing"},
 		{"取不到", holdingMark{}, LiveQuote{}, false, fresh, "missing"},
 		{"有价没昨收", holdingMark{Price: 10.3}, LiveQuote{Date: today}, true, fresh, "missing"},
 		{"今日除权（10 送 3）", holdingMark{Price: 7.8, PreClose: 7.69}, LiveQuote{Date: today}, true, fresh, "exrights"},
@@ -312,7 +320,9 @@ func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 	if resp["estimated"] != false || resp["phase"] != "closed" || resp["basis"] != "close" || resp["missing"] != float64(1) {
 		t.Fatalf("after close = %v", resp)
 	}
-	wantNum(t, "after close dayPnL", resp["dayPnL"], 300)
+	if resp["waiting"] != float64(1) || resp["dayPnL"] != nil {
+		t.Fatalf("收盘缺报不汇总：%v", resp)
+	}
 	if resp["nextMatchDate"] == "" || resp["nextMatchDate"].(string) <= now.Format(time.DateOnly) {
 		t.Fatalf("nextMatchDate = %v", resp["nextMatchDate"])
 	}

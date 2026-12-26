@@ -633,7 +633,7 @@ func todayBriefRule(p *facts.Pack) string {
 }
 
 // todayBriefOutdated：生成当时的事实和最新事实方向相反——放量变缩量（或反过来），或涨多跌少变跌多涨少。
-// 只看方向，数值变化不算；任一边没有可比的数（开盘头 5 分钟等）也不算。
+// 持仓盈亏还要核对有无报价、上一交易日与今日的切换，以及盘后正式日线订正的金额。
 func todayBriefOutdated(used []facts.Fact, current *facts.Pack) bool {
 	value := func(list []facts.Fact, label string) (float64, bool) {
 		for _, f := range list {
@@ -642,6 +642,13 @@ func todayBriefOutdated(used []facts.Fact, current *facts.Pack) bool {
 			}
 		}
 		return 0, false
+	}
+	for _, label := range []string{tbPnL, tbPnLPrev} {
+		was, had := value(used, label)
+		now, has := value(current.Facts, label)
+		if had != has || current.Subject == briefPhasePost && was != now {
+			return true
+		}
 	}
 	for _, label := range []string{tbSameChg, tbFullChg} {
 		was, ok1 := value(used, label)

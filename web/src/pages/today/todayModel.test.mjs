@@ -289,3 +289,63 @@ test('cold init request failure schedules a retry even if health is not initiali
   cache.set('init-status', { state: 'done' })
   assert.equal(initPollMs(cache.get('init-status'), false), null)
 })
+
+test('隔日只到一条报价时不能把昨天的五十元计入今天，补齐后恢复', () => {
+  const a = { group: 'hold', kind: 'stock', code: '600000', qty: 100, price: 10, preClose: 9.5, value: 1000, dayPnL: 50, quoteTime: '2026-12-24 15:00:00' }
+  const b = { ...a, code: '600001' }
+  const d = { rows: [a, b], holdings: { count: 2, available: true, equity: 5000, value: 2000, dayPnL: 100 } }
+  const q = { kind: 'stock', code: b.code, price: 10.1, preClose: 10, time: '2026-12-25 10:00:00' }
+  const partial = applyQuotes(d, [q])
+  assert.equal(partial.holdings.dayPnL, null)
+  assert.equal(partial.holdings.dayPnLPct, null)
+  assert.equal(partial.holdings.waiting, 1)
+  assert.equal(holdingImpact(partial.rows[0], ''), null)
+  const full = applyQuotes(partial, [{ ...q, code: a.code }])
+  assert.ok(Math.abs(full.holdings.dayPnL - 20) < 1e-8)
+  assert.equal(full.holdings.equity, 5020)
+  assert.equal(applyQuotes(full, [{ ...q, price: 10, time: a.quoteTime }]), full)
+})
+
+test('推送改为除权或停牌只按收盘估值，恢复时重新计算', () => {
+  const a = { group: 'hold', kind: 'stock', code: '600000', qty: 100, price: 10.1, preClose: 10, value: 1010, dayPnL: 10, quoteTime: '2026-12-25 10:00:00' }
+  const d = { rows: [a], holdings: { count: 1, available: true, equity: 4010, value: 1010, dayPnL: 10 } }
+  for (const quoteNote of ['今日除权', '停牌', '报价待核']) {
+    const q = { kind: a.kind, code: a.code, price: 0, preClose: 0, time: a.quoteTime, close: 10, quoteNote }
+    const blocked = applyQuotes(d, [q])
+    assert.equal(blocked.holdings.value, 1000)
+    assert.equal(blocked.holdings.dayPnL, null)
+    assert.equal(blocked.rows[0].quoteNote, quoteNote)
+    const next = applyQuotes(blocked, [{ ...q, quoteNote: '', price: 10.1, preClose: 10 }])
+    assert.ok(Math.abs(next.holdings.dayPnL - 10) < 1e-8)
+  }
+})
+
+test('同日正式日线优先于稍晚的报价，另一只缺报时暂停合计，下一交易日重新接收报价', () => {
+  const make = (code, qty, price, preClose) => ({ group: 'hold', kind: 'stock', code, qty, price, preClose, value: qty * price,
+    dayPnL: qty * (price - preClose), quoteTime: '2026-12-25 15:00:03' })
+  const a = make('600000', 1000, 10.5, 10.2)
+  const b = { ...make('510300', 10000, 4.1, 4.05), kind: 'fund' }
+  const d = { rows: [a, b], holdings: { count: 2, available: true, value: 51500, equity: 61500, dayPnL: 800 } }
+  const bar = { kind: a.kind, code: a.code, time: '2026-12-25 15:00:00', daily: true, price: 10.4, preClose: 10.2, quoteNote: '' }
+  const partial = applyQuotes(d, [bar])
+  assert.equal(partial.rows[0].quoteTime, bar.time)
+  assert.equal(partial.rows[0].daily, true)
+  assert.equal(Math.round(partial.holdings.dayPnL), 700)
+  const late = { ...bar, daily: false, time: a.quoteTime, price: 10.5 }
+  assert.equal(applyQuotes(partial, [late]), partial)
+  const samePrice = applyQuotes(d, [{ ...bar, price: a.price }])
+  assert.equal(samePrice.rows[0].daily, true)
+  assert.equal(applyQuotes(samePrice, [{ ...late, price: 10.6 }]), samePrice)
+  const missing = { kind: b.kind, code: b.code, quoteNote: '暂无报价', waiting: true, close: 4.05, price: 0, preClose: 0, time: '' }
+  const gap = applyQuotes(partial, [missing])
+  assert.equal(gap.holdings.waiting, 1)
+  assert.equal(gap.holdings.dayPnL, null)
+  assert.equal(gap.holdings.dayPnLPct, null)
+  const full = applyQuotes(gap, [{ ...bar, kind: b.kind, code: b.code, price: b.price, preClose: b.preClose }])
+  assert.equal(Math.round(full.holdings.dayPnL), 700)
+  assert.equal(full.holdings.waiting, 0)
+  const next = applyQuotes(full, [{ ...late, time: '2026-12-28 10:00:00' }])
+  assert.equal(next.rows[0].price, 10.5)
+  assert.equal(next.holdings.waiting, 1)
+  assert.equal(next.holdings.dayPnL, null)
+})

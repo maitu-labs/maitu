@@ -38,7 +38,7 @@ const (
 	FallbackDisabled      = "这个位置的 AI 解读已在设置里停用"
 	FallbackBudget        = "今天这个位置的 AI 额度已用完"
 	FallbackVoided        = "AI 输出里的数字没能和事实对上，已改用规则摘要"
-	FallbackOutdated      = "行情方向已经变了，先显示按最新数据写的规则摘要"
+	FallbackOutdated      = "数据已变化，先显示按最新数据写的规则摘要"
 	FallbackUnsafe        = "AI 输出未通过安全检查，已改用规则摘要"
 	FallbackFailed        = "AI 模型暂时不可用，已改用规则摘要"
 )

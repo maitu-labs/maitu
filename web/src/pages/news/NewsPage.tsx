@@ -453,7 +453,7 @@ function NewsFeed() {
                   : groups.map(group => (
                     <div key={group.label}>
                       <div className="news-group">{group.label}</div>
-                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} fresh={highlight.has(item.id)} quotes={quotes} ai={aiState} onSelect={() => openRow(item)} />)}
+                      {group.items.map(item => <NewsRow key={item.id} item={item} simAccount={route.simAccount} selected={item.id === selectedID} fresh={highlight.has(item.id)} quotes={quotes} ai={aiState} onSelect={() => openRow(item)} />)}
                     </div>
                   ))}
             {hasMore && items.length > 0 && <div className="p-3"><button type="button" className="btn btn-ghost h-7 text-xs" disabled={loadingMore} onClick={() => { void loadMore() }}>{loadingMore ? '加载中…' : '加载更早的资讯'}</button></div>}
@@ -461,7 +461,7 @@ function NewsFeed() {
         </section>
 
         <section ref={detailRef} className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
-          {selected ? <NewsDetail item={selected} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
+          {selected ? <NewsDetail item={selected} simAccount={route.simAccount} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
             : <div className="p-4"><EmptyState title={loading ? '正在加载资讯' : '这里没有可显示的资讯'} action={null} /></div>}
         </section>
       </div>
@@ -475,7 +475,7 @@ function NewsFeed() {
   )
 }
 
-function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsItemWithAI; selected: boolean; fresh?: boolean; quotes: Record<string, Quote>; ai: NewsAIResp | null; onSelect: () => void }) {
+function NewsRow({ simAccount, item, selected, fresh, quotes, ai, onSelect }: { simAccount?: number; item: NewsItemWithAI; selected: boolean; fresh?: boolean; quotes: Record<string, Quote>; ai: NewsAIResp | null; onSelect: () => void }) {
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
   const count = sourceCount(item.sources, item.source)
   const text = newsHeadline(item)
@@ -491,7 +491,7 @@ function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsIt
       </button>
       <div className="news-row-meta">
         <span className="tag tag-muted">{item.mine ? '与我相关' : categoryLabel(item.category)}</span>
-        {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
+        {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id, simAccount)} /><QuoteChange quote={quotes[code]} /></span>)}
         <span className="muted">{count > 1 ? `${count} 个来源` : sourceLabel(item.source)}</span>
         {/* v4 P10：方向判断不配色（方案 8.5），旁边紧跟战绩或“尚无战绩” */}
         {item.ai && (item.ai.direction === '利好' || item.ai.direction === '利空')
@@ -505,7 +505,7 @@ function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsIt
 /** 当前这条的关联证券最多前 LIVE_SECS 只用实时推流（价格 + 涨跌），其余仍用列表的 30 秒报价。 */
 const LIVE_SECS = 3
 
-function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes: string[]; quotes: Record<string, Quote> }) {
+function DetailSecurities({ simAccount, item, codes, quotes }: { simAccount?: number; item: NewsItemWithAI; codes: string[]; quotes: Record<string, Quote> }) {
   const live = useMemo(() => codes.slice(0, LIVE_SECS).map(code => ({ kind: codeKind(code), code })), [codes])
   useQuoteFeed(live)
   // 推流断开（重连中、离线）时快照会停在最后一笔：这时 3 只都退回 30 秒刷新的报价（Fable 评审 #151 第 1 条）。
@@ -514,7 +514,7 @@ function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes
     <div className="news-detail-secs" data-notify-avoid data-live-secs={live.length}>
       <span className="muted text-[11px]">关联证券</span>
       {codes.map((code, i) => <span key={code} className="inline-flex items-baseline gap-1">
-        <SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />
+        <SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id, simAccount)} />
         {i < LIVE_SECS && streaming ? <LiveQuote kind={codeKind(code)} code={code} fallback={quotes[code]} /> : <QuoteChange quote={quotes[code]} />}
       </span>)}
     </div>
@@ -532,7 +532,7 @@ function LiveQuote({ kind, code, fallback }: { kind: string; code: string; fallb
   </>
 }
 
-function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; quotes: Record<string, Quote>; ai: NewsAIResp | null; onToggleRead: () => void }) {
+function NewsDetail({ simAccount, item, quotes, ai, onToggleRead }: { simAccount?: number; item: NewsItemWithAI; quotes: Record<string, Quote>; ai: NewsAIResp | null; onToggleRead: () => void }) {
   const toast = useToast()
   const [feedback, setFeedback] = useState('')
   const url = safeExternalURL(item.url)
@@ -560,15 +560,15 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
       {/* v7 N2：常用操作上移到标题下（1440×900 首屏内）；没开 AI 摘要时原因做成直达设置那一项的小标签，不再渲染复读正文的“规则摘要”框。 */}
       <div className="news-detail-ops" data-news-ops="">
-        {firstCode && <a className="btn h-7 px-2.5 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))} data-jump="news-watch">{codes.length > 1 ? `看${cleanSecName(firstCode, item.names?.[firstCode]) || firstCode}` : '去看盘页'}</a>}
+        {firstCode && <a className="btn h-7 px-2.5 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id, simAccount))} data-jump="news-watch">{codes.length > 1 ? `看${cleanSecName(firstCode, item.names?.[firstCode]) || firstCode}` : '去看盘页'}</a>}
         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
         {aiMode !== 'ai' && aiTag && (aiTag.href
           ? <a className="tag tag-muted no-underline" href={hashHref(aiTag.href)} title={aiTag.title} data-jump="ai-settings">{aiTag.label}</a>
           : <span className="tag tag-muted" title={aiTag.title}>{aiTag.label}</span>)}
       </div>
       <p className="muted m-0 text-[11px]">来源：{sources.map(sourceLabel).join('、')}{url && <> · <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5">查看原文<ExternalLink className="h-3 w-3" aria-hidden /></a></>}</p>
-      {aiMode === 'ai' && <NewsAIDigest item={item} ai={ai} />}
-      {codes.length > 0 && <DetailSecurities item={item} codes={codes} quotes={quotes} />}
+      {aiMode === 'ai' && <NewsAIDigest simAccount={simAccount} item={item} ai={ai} />}
+      {codes.length > 0 && <DetailSecurities simAccount={simAccount} item={item} codes={codes} quotes={quotes} />}
       <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
       <div className="news-history" data-ux-block="news-track-record" data-help-key="news-track-record">
         <div className="mb-1 flex items-center gap-1 text-sm font-semibold">同类事件之后发生了什么<HelpTip helpKey="news-track-record" label="同类事件之后发生了什么" /></div>

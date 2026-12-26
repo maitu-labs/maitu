@@ -1,9 +1,10 @@
 import type { SimAttribution } from '../../api'
+import { simQuoteHash } from '../../quoteTargets'
 import { signedMoney } from '../../fmt'
 import { SecName } from '../../ui/SecName'
 import { attributionDifference } from './reviewRange'
 
-export function ReviewTotals({ result }: { result: SimAttribution }) {
+export function ReviewTotals({ result, accountId }: { result: SimAttribution; accountId: number }) {
   const pnl = result.equity - result.baseEquity
   const difference = attributionDifference(result.items, pnl)
   return <>
@@ -15,7 +16,7 @@ export function ReviewTotals({ result }: { result: SimAttribution }) {
       <ul className="m-0 max-h-72 list-none divide-y divide-[var(--line)] overflow-auto p-0">
         {[...result.items].sort((a, b) => (a.realized + a.unrealized) - (b.realized + b.unrealized)).map(row => (
           <li key={row.code} className="flex flex-wrap justify-between gap-1 py-2">
-            <SecName code={row.code} name={row.name} href={`#/watch/${row.code}`} />
+            <SecName code={row.code} name={row.name} kind={row.kind} href={simQuoteHash(row, accountId)} />
             <span className="mono">{signedMoney(row.realized + row.unrealized)} 元</span>
           </li>
         ))}
