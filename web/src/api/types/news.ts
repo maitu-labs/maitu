@@ -1,5 +1,7 @@
 // 资讯与事件日历。
 
+export type EventChecks = Partial<Record<'cn' | 'us', { checkedAt?: string; verified: boolean }>>
+
 export type CalendarEvent = { id: string | number; kind?: string; code?: string; name?: string; type?: string; title: string; series?: string; date?: string; start?: string; end?: string; source?: string; closed?: boolean }
 export type EventSyncKindReport = { kind: string; label: string; fetched: number; kept: number; inserted: number; error?: string }
 export type EventSyncReport = { scope: 'watchlist' | 'market'; codes: number; inserted: number; kinds: EventSyncKindReport[]; message?: string; startedAt: string; finishedAt: string }

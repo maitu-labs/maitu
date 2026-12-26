@@ -26,7 +26,32 @@ var (
 )
 
 func (s *Server) multiFactorBenchmark(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.runner.TotalReturnProgress())
+	progress, err := s.runner.BacktestBenchmark(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(progress.Gaps) > 0 {
+		var spec backtest.MultiFactorSpec
+		q := r.URL.Query()
+		if raw := q.Get("screener"); raw != "" {
+			var req screenerBacktestRequest
+			if json.Unmarshal([]byte(raw), &req) != nil {
+				writeErr(w, http.StatusBadRequest, "选股条件格式无效")
+				return
+			}
+			spec, _, _, _ = sbtSpec(req, progress.FullDay)
+		} else if raw := q.Get("spec"); raw != "" && json.Unmarshal([]byte(raw), &spec) != nil {
+			writeErr(w, http.StatusBadRequest, "多因子方案格式无效")
+			return
+		}
+		progress, err = progress.ForMarket(r.Context(), s.store, spec)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, progress)
 }
 
 func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {

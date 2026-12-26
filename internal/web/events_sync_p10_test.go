@@ -47,6 +47,23 @@ func newEventsServer(t *testing.T, fetch job.EventFetcher) (http.Handler, *store
 	return New(opt, st, hub, job.NewRunner(st, hub, market.CN, time.Now())).Handler(), st
 }
 
+func TestEmptyWatchCalendarDoesNotShowMarketEvents(t *testing.T) {
+	h, st := newEventsServer(t, nil)
+	now := time.Now()
+	event := store.CorporateEvent{Kind: store.SecStock, Code: "600519", Date: now.Format(time.DateOnly), Type: "lockup", Title: "解禁", Source: "csv"}
+	if err := st.ImportCorporateEvents(t.Context(), []store.CorporateEvent{event}, now); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/calendar/events", "", testAdminCookies(t, h), "")
+	var res struct {
+		Items  []map[string]any                  `json:"items"`
+		Checks map[string]job.EventCalendarCheck `json:"checks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Items) != 0 || res.Checks["cn"].CheckedAt != "" {
+		t.Fatalf("空自选误用全市场或 CSV 更新时间：%v %v", res, err)
+	}
+}
+
 func TestEventsSyncEndpointP10(t *testing.T) {
 	h, st := newEventsServer(t, webFakeEvents{})
 	cookies := testAdminCookies(t, h)
@@ -80,6 +97,12 @@ func TestEventsSyncEndpointP10(t *testing.T) {
 	}
 	if err := json.Unmarshal(cal.Body.Bytes(), &body); err != nil || !body.SyncAvailable || len(body.Items) != 4 {
 		t.Fatalf("calendar: %s err=%v", cal.Body, err)
+	}
+	var checks struct {
+		Checks map[string]job.EventCalendarCheck `json:"checks"`
+	}
+	if err := json.Unmarshal(cal.Body.Bytes(), &checks); err != nil || len(checks.Checks) != 2 || checks.Checks["cn"].CheckedAt == "" || checks.Checks["cn"].Verified || checks.Checks["us"].Verified {
+		t.Fatalf("一类失败和美股未启用都不能算核实：%+v %v", checks, err)
 	}
 }
 

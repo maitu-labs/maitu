@@ -233,6 +233,9 @@ func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef, 
 		}
 		if json.Unmarshal(s.Check, &c) == nil {
 			if def.Kind == registry.KindMultiFactor {
+				if c.Status == CheckUnsupported {
+					return CheckUnsupported, nil
+				}
 				at, err := time.Parse(time.RFC3339, c.ComputedAt)
 				if err != nil {
 					return CheckUpdating, nil
@@ -274,6 +277,8 @@ func AutoSimBlock(def StrategyDef) string {
 			return "数据有更正或体检已过期，正在重算"
 		}
 		return StrategyUpdatingText
+	case def.Kind == registry.KindMultiFactor && def.Check == CheckUnsupported:
+		return "样本不足，不评，不能自动模拟"
 	case def.Check == CheckFail:
 		return "这条策略体检未通过，不能无人值守地自动下单"
 	case def.Check == CheckPass || def.Check == CheckCaution:
@@ -584,6 +589,11 @@ func (p *RebalancePlan) missingQuotes(latest string) string {
 // ---------- 收盘跟随 ----------
 
 func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
+	r.evaluateSimAccounts(ctx, now, false)
+}
+
+// 例行收盘评估全部绑定。补齐数据和启动补评只处理当天被拦下的同一版本策略。
+func (r *Runner) evaluateSimAccounts(ctx context.Context, now time.Time, heldOnly bool) {
 	local := now.In(ds.Shanghai)
 	day := local.Format(time.DateOnly)
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday || day != ds.LatestFinalDate(now) {
@@ -638,6 +648,10 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			var held, waiting bool // held：有还没补评估的拦截记录；waiting：这次仍不评估
 			if err == nil {
 				hold, held, err = loadFollowHold(ctx, r.store, def.Key, def.SpecVersion)
+			}
+			if heldOnly && err == nil && (!held || hold.Date != day) {
+				done[b.StrategyKey] = ev
+				continue
 			}
 			if err == nil {
 				ev.def, ev.decision = def, true

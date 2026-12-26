@@ -79,12 +79,14 @@ func FromMultiFactorResult(res backtest.MultiFactorResult, split string) Backtes
 	if days > 0 {
 		from, to = res.Dates[0], res.Dates[days-1]
 	}
-	if days < minSummaryDays {
-		return lacking(from, to, shortReason(days))
+	eligible, largest := backtest.EligiblePeriods(res)
+	if reason := backtest.MultiFactorSampleReason(res.Spec.TopN, eligible, largest, days); reason != "" {
+		return lacking(from, to, reason)
 	}
 	m := res.Summary
 	out := BacktestSummary{
-		Available: true, From: from, To: to, Split: split,
+		EligiblePeriods: iptr(eligible),
+		Available:       true, From: from, To: to, Split: split,
 		CAGR: fptr(m.CAGR), BenchCAGR: fptr(m.BenchCAGR), MaxDD: fptr(m.MaxDD), Trades: iptr(len(res.Rebalances)),
 		Turnover: fptr(m.AnnualTurnover), Benchmark: backtest.MultiFactorBenchmark,
 	}

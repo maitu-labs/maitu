@@ -395,3 +395,28 @@ func TestMultiFactorWaiterSurvivesLeaderPanic(t *testing.T) {
 		t.Fatalf("等着的请求应自己算完：err=%v runs=%d", err, runs)
 	}
 }
+
+func TestMultiFactorSharedWaitTimeout(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	t.Cleanup(ForceComputeGate())
+	spec := mfCacheSpec(days)
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	key, ok := r.multiFactorResultKey(t.Context(), spec)
+	if !ok {
+		t.Fatal("夹具没有缓存键")
+	}
+	r.mfResults.join(key)
+	defer r.mfResults.leave(key)
+	ctx, cancel := WithComputeLimits(t.Context(), 300*time.Millisecond, time.Minute)
+	defer cancel()
+	ctx, wait := WatchCompute(ctx)
+	_, err := r.RunMultiFactorBacktest(ctx, spec)
+	if !errors.Is(err, ErrComputeBusy) || !errors.Is(context.Cause(ctx), ErrComputeBusy) {
+		t.Errorf("同参排队超时误报为 %v，实际原因 %v", err, context.Cause(ctx))
+	}
+	if behind, _ := wait.Queued(); behind == "" {
+		t.Error("等待同参结果时没有排队说明")
+	}
+}

@@ -44,18 +44,23 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	codes := only
+	checks := map[string]job.EventCalendarCheck{}
 	if !scoped {
 		// 自选、组合与模拟盘持仓（与“同步最新事件”的自选 + 持仓范围同口径）。
 		codes = map[string]string{}
 		if watch, watchErr := job.WatchCodes(r.Context(), s.store); watchErr == nil {
+			checks["cn"] = job.CheckCNEvents(r.Context(), s.store, watch)
 			for code, kind := range watch {
 				codes[kind+":"+code] = kind
 			}
+		} else {
+			writeInternal(w, http.StatusInternalServerError, watchErr)
+			return
 		}
 	}
 	fromDate, toDate := calendarDate(from), calendarDate(to)
 	var corporate []store.CorporateEvent
-	if !scoped || len(codes) > 0 { // CorporateEvents 的空 codes 表示不过滤：限定范围却没有有效代码时不查
+	if len(codes) > 0 { // 空 codes 对 CorporateEvents 表示全市场，空自选不能误计全市场命中。
 		var err error
 		if corporate, err = s.store.CorporateEvents(r.Context(), codes, fromDate, toDate); err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
@@ -76,9 +81,11 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
 	if !scoped {
-		items = append(items, s.usCalendarItems(r.Context(), fromDate, toDate)...) // v8-G3：自选美股的财报（类别 us，见 us_earnings.go）
+		us, check := s.usCalendarItems(r.Context(), fromDate, toDate)
+		checks["us"] = check
+		items = append(items, us...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "checks": checks, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
 
 // marketCalendarLimit 是资讯页日历“全市场”范围一次最多返回的事件数（按日期从近到远截取）。
