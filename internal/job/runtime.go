@@ -82,4 +82,14 @@ func (cfg *runtimeCfg) chain(kind string) []ds.StockSource {
 	return cfg.stocks
 }
 
+// canFetchBars 表示有没有数据源可能给出这只证券的日线。内置源都没有北交所的历史日线，
+// 只配了内置源时不必去问；装了外部个股插件才值得试。
+func (cfg *runtimeCfg) canFetchBars(code, kind string) bool {
+	srcs := cfg.chain(kind)
+	if !ds.IsBeijingShare(code) {
+		return len(srcs) > 0
+	}
+	return slices.ContainsFunc(srcs, func(s ds.StockSource) bool { return !ds.BuiltinStock(s.Name()) })
+}
+
 func (cfg *runtimeCfg) hasStocks() bool { return len(cfg.stocks) > 0 || len(cfg.funds) > 0 }

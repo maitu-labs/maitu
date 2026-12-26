@@ -68,6 +68,7 @@ type Runner struct {
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
 	tr                  totalReturnSync
+	mfResults           mfResultCache // 多因子回测结果（multifactor_cache.go）
 
 	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
 	// 零值 Runner（测试）为 nil，退化为不跟踪。
@@ -97,6 +98,9 @@ type Runner struct {
 	finBlockMu    sync.Mutex
 	finBlockUntil time.Time
 	finBlockWhy   string
+
+	// prep：选股预备这一轮在内存里的进度（见 screener_prep.go）；只有初始化的预备阶段读写。
+	prep *screenerPrepRun
 
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex

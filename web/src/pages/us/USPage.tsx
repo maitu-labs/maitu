@@ -38,7 +38,7 @@ export function USView({ code }: { code: string }) {
   // 时段说明（今天开不开市、是否交易中）只在接口里：页面一直开着，跨过开盘、收盘和换日也要更新。
   // 用 /api/us/status：只读本地日历，不向行情源取数。取不到就沿用上一次的。
   useVisibilityPoll(({ active }) => api.usStatus().then((s) => {
-    if (active() && s.today) setStatus((cur) => (cur?.code === code ? { ...cur, today: s.today!, nextSpecialDay: s.nextSpecialDay } : cur))
+    if (active() && s.today) setStatus((cur) => (cur?.code === code ? { ...cur, today: s.today!, nextSpecialDay: s.nextSpecialDay, nextOpenDay: s.nextOpenDay } : cur))
   }, () => {}), status?.code === code ? 5 * 60_000 : null, { key: code })
   const host = useTerminalHost()
   // 站内切换代码时三栏不卸载（不整页闪成“正在读取”），但立刻换成新代码：状态没回来之前用 pendingUSStatus，不显示上一只的内容。

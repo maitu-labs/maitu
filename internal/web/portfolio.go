@@ -301,7 +301,7 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 		}
 		q := r.URL.Query()
 		before := q.Get("before")
-		hasSrc := s.runner != nil && s.runner.HasStockSource()
+		hasSrc := s.runner.CanFetchBars(code, kind)
 		hasMore := false
 		if before != "" {
 			// 向更早历史按需翻页：从 before 往前再拉 6 年

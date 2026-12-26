@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loginState } from '../ux-review/perf.mjs'
-import { checkAI, usSymbols } from './browser.mjs'
+import { checkAI, usSymbols, visible } from './browser.mjs'
 import { compare, items, pages, render, summarize } from './report.mjs'
 import { checkCopy, prepareReports, reviewTarget } from './review.mjs'
 
@@ -98,6 +98,24 @@ test('AI 配置缺字段、启用模型或保留任一密钥都不能打开页�
   const codes = usSymbols({ installed: true, items: [{ code: 'ADP' }] })
   assert.equal(codes.includes('ADP'), false)
   assert.equal(new Set(codes.slice(0, 3)).size, 3)
+})
+
+test('数据健康页有异常或全部正常都算打开完成，检查中不算', t => {
+  const target = pages.find(p => p.key === 'data')
+  const src = readFileSync(new URL('../../web/src/pages/data/DataPage.tsx', import.meta.url), 'utf8')
+  const attrs = target.selector.split(',').map(s => s.trim().slice(1, -1))
+  for (const attr of attrs) assert.ok(src.includes(attr + '='), `页面里已经没有 ${attr}`)
+  const old = globalThis.document
+  t.after(() => { globalThis.document = old })
+  const ready = (...shown) => {
+    globalThis.document = { querySelectorAll: selector => shown.filter(attr => selector.split(',').some(s => s.trim() === `[${attr}]`))
+      .map(() => ({ checkVisibility: () => true, getClientRects: () => [{}] })) }
+    return visible(target) !== false
+  }
+  assert.equal(ready(), false, '正在检查')
+  assert.equal(ready('data-anomaly-count'), true, '全是异常')
+  assert.equal(ready('data-anomaly-count', 'data-health-summary'), true, '部分异常')
+  assert.equal(ready('data-health-summary'), true, '全部正常')
 })
 
 function fixture() {

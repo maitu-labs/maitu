@@ -119,6 +119,7 @@ type Server struct {
 	stockSource      string       // 个股数据源名称，仅用于展示
 	compact          compactJob   // 最近一次“整理空间”
 	screenerCache    screenerCache
+	screenerHistory  screenerHistory
 	warmupScan       atomic.Pointer[store.BackgroundScan] // 正在进行的后台预算（warmup.go）
 	boardIndex       boardIndex
 	marketBreadth    marketBreadthCache

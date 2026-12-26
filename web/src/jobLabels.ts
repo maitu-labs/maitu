@@ -10,7 +10,7 @@ export const JOB_TEXT: Record<string, string> = {
   'ext-backfill': '回填 K 线与估值指标', 'ohlc-backfill': '补齐日线开高低与成交量', 'ohlc-fill': '按日期补开高低（参考源）', valuation: '补齐个股估值', 'valuation-history': '订正历史估值', fundamentals: '同步财报与现金分红',
   'cn-index-warmup': '补齐境内宽基与估值雷达', 'global-index-warmup': '补齐海外与宏观指数', derived: '重算市场广度与温度', 'follow-recheck': '启动时补评策略',
   'init-core': '初始化：核心指标', 'init-names': '初始化：证券清单与名称', 'init-watchlist': '初始化：自选与持仓', 'init-indices': '初始化：指数日线',
-  'init-stocks': '初始化：全市场日线', 'init-valuation': '初始化：个股估值', 'init-fundamentals': '初始化：财报与分红', 'init-derived': '初始化：广度与因子快照',
+  'init-prep': '初始化：选股预备', 'init-stocks': '初始化：全市场日线', 'init-valuation': '初始化：个股估值', 'init-fundamentals': '初始化：财报与分红', 'init-derived': '初始化：广度与因子快照',
 }
 
 export function jobPhaseLabel(job: JobStatus) {
@@ -32,7 +32,7 @@ export function jobPhaseLabel(job: JobStatus) {
  */
 export function jobProgress(job: Pick<JobStatus, 'kind' | 'done' | 'total'>): string {
   if (job.total <= 0 || job.kind === 'init-valuation') return ''
-  if (job.kind === 'init-stocks') return `${percentOf(job.done, job.total)}%`
+  if (job.kind === 'init-stocks' || job.kind === 'init-prep') return `${percentOf(job.done, job.total)}%`
   return `${job.done}/${job.total}`
 }
 

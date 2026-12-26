@@ -92,3 +92,13 @@ test('指数带成交额的短形式：放量 / 缩量 + 百分比，原句放�
   assert.equal(limitBrief({ limitUp: 0, limitDown: 0, broken: 0 }), '涨停 0 · 跌停 0')
   assert.equal(limitBrief(undefined), '')
 })
+
+test('手机宽度“我的”三格：盈亏百分比另起一行、建议仓位可折行，不用省略号截断', async () => {
+  const { readFileSync } = await import('node:fs')
+  const css = readFileSync(new URL('./today.css', import.meta.url), 'utf8')
+  const phone = css.slice(css.indexOf('@media (max-width: 767px)'))
+  assert.match(phone, /\.myday-kpis \.v \{ overflow: visible;/)
+  assert.match(phone, /\.myday-kpis \.v \.pct \{ display: block; \}/)
+  assert.match(phone, /\.myday-kpis \.v \.block, \.myday-kpis \.v-note \{ white-space: normal; \}/)
+  assert.match(readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8'), /className="xs pct"/)
+})

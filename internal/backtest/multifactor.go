@@ -69,12 +69,15 @@ func (s *MultiFactorSpec) Validate() error {
 	if s.To != "" && s.To < s.From {
 		return errors.New("起始日不得晚于结束日")
 	}
-	total := 0.0
 	for k, v := range s.Weights {
 		if !slices.Contains(MultiFactorKeys, k) || math.IsNaN(v) || v < 0 || v > 100 {
 			return fmt.Errorf("因子 %q 的权重无效，须为已支持因子的 0–100 权重", k)
 		}
-		total += v
+	}
+	// 按固定顺序相加：直接遍历 map 的话顺序每次不同，合计的末位跟着变，归一化后的权重（也是结果复用的键）就不稳定
+	total := 0.0
+	for _, k := range MultiFactorKeys {
+		total += s.Weights[k]
 	}
 	if s.PresetID != "" {
 		if s.Screen == nil || len(s.Weights) != 0 || s.ExcludeST || s.MinAvgAmount != 0 || s.MaxPerIndustry != 0 || s.Weighting != "equal" {
@@ -85,6 +88,10 @@ func (s *MultiFactorSpec) Validate() error {
 		}
 	} else if total <= 0 {
 		return errors.New("至少一个因子权重须大于 0")
+	}
+	// 合计已经是 1 的不再除：保存过的方案每次运行都会再校验一遍，重复归一化会让末位来回变
+	if math.Abs(total-1) <= 1e-12 {
+		total = 1
 	}
 	norm := map[string]float64{}
 	for k, v := range s.Weights {
@@ -188,6 +195,12 @@ type MultiFactorData interface {
 	Bars(ctx context.Context, codes []string, from, to string) (map[string][]MFBar, error)
 	// Delistings 返回已退市股票的最后交易日。
 	Delistings(ctx context.Context) (map[string]string, error)
+}
+
+// MultiFactorPlanner 由能把多期共用的数据一次备好的数据源实现（store.MultiFactorSource）：回测开始前报上全部决策日。
+// 只是提速，名单外的日子仍可以取，结果与不报名单相同。
+type MultiFactorPlanner interface {
+	Plan(dates []string)
 }
 
 // MultiFactorScreener 由支持选股筛选条件的数据源实现（store.MultiFactorSource）。
@@ -527,6 +540,17 @@ type mfHolding struct {
 	lastDate  string // 最后一根已计价日线的日期（长期停牌 / 数据截断提示用）
 }
 
+// heldCodes 返回持仓代码（升序）。市值求和与退市清算都按这个顺序做：直接遍历 map 的话顺序每次不同，
+// 浮点加法的末位跟着变，同一份数据两次回测的净值就不逐位相同。
+func heldCodes(holdings map[string]*mfHolding) []string {
+	codes := make([]string, 0, len(holdings))
+	for code := range holdings {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
 const MultiFactorBenchmark = "沪深300 全收益（含分红）"
 
 // RunMultiFactor 运行多因子截面回测。cal 为交易日历（升序），bench 为基准收盘价。
@@ -549,6 +573,13 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		if _, ok := data.(MultiFactorScreener); !ok {
 			return MultiFactorResult{}, errors.New("当前数据源不支持选股筛选条件")
 		}
+	}
+	if planner, ok := data.(MultiFactorPlanner); ok {
+		planned := make([]string, len(decisions))
+		for k, i := range decisions {
+			planned[k] = days[i]
+		}
+		planner.Plan(planned)
 	}
 	delisted, err := data.Delistings(ctx)
 	if err != nil {
@@ -588,7 +619,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			}
 		}
 		// 2. 退市清算：最后交易日之后按最后可用价格转为现金
-		for code, h := range holdings {
+		for _, code := range heldCodes(holdings) {
+			h := holdings[code]
 			if last, ok := delisted[code]; ok && d > last {
 				cash += h.value
 				res.Liquidations = append(res.Liquidations, MFLiquidation{Code: code, LastDate: last, Date: d, Value: h.value})
@@ -599,8 +631,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		if k, ok := execAt[i]; ok && pendingRebalance == k {
 			reb := &res.Rebalances[len(res.Rebalances)-1]
 			equity := cash
-			for _, h := range holdings {
-				equity += h.value
+			for _, code := range heldCodes(holdings) {
+				equity += holdings[code].value
 			}
 			target := map[string]float64{}
 			for _, p := range pending {
@@ -617,12 +649,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				return sim.AtPriceLimit(code, names[code], d, side, prev, b.Close, b.Mult)
 			}
 			traded, cost := 0.0, 0.0
-			codes := make([]string, 0, len(holdings))
-			for code := range holdings {
-				codes = append(codes, code)
-			}
-			sort.Strings(codes)
-			for _, code := range codes {
+			for _, code := range heldCodes(holdings) {
 				h := holdings[code]
 				tv := target[code] * equity
 				if h.value <= tv+1e-12 {
@@ -712,8 +739,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		}
 		// 4. 净值
 		equity := cash
-		for _, h := range holdings {
-			equity += h.value
+		for _, code := range heldCodes(holdings) {
+			equity += holdings[code].value
 		}
 		res.Equity[i] = equity
 		res.Bench[i] = bench[d] / bench[days[0]]
