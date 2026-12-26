@@ -14,9 +14,9 @@ export function calendarChecks(items: CalendarEvent[], checks: EventChecks, toda
     const ms = Date.parse(check?.checkedAt ?? '')
     const checked = Number.isFinite(ms)
     const stamp = checked ? new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''
-    const time = stamp ? `最近检查 ${stamp.slice(stamp.startsWith(today.slice(0, 4)) ? 5 : 0)}` : '还没核实'
     const verified = checked && check?.verified
-    const hits = verified ? `命中 ${n} 条` : n ? `已收录 ${n} 条` : '—'
+    const time = stamp ? `${verified ? '最近检查' : '检查'} ${stamp.slice(stamp.startsWith(today.slice(0, 4)) ? 5 : 0)}` : '还没核实'
+    const hits = verified ? `命中 ${n} 条` : n ? `${n} 条` : '—'
     const status = checked && !verified ? ' · 还没核实' : ''
     return { market, label: market === 'cn' ? 'A 股' : '美股', text: `${time}${status} · 未来 7 天 ${hits}` }
   })

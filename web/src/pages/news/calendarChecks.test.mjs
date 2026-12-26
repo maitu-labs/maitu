@@ -25,4 +25,7 @@ test('只在确实检查过时显示命中 0，未知或局部检查不能用零
   const [partial] = calendarChecks([{ date: today, kind: 'stock' }], { cn: { ...complete, verified: false } }, today)
   assert.match(partial.text, /还没核实/)
   assert.match(partial.text, /1 条/)
+  const [, imported] = calendarChecks([{ date: today, kind: 'us' }], {}, today)
+  assert.match(imported.text, /还没核实.*未来 7 天 1 条/)
+  assert.doesNotMatch(imported.text, /检查时间|命中 0 条/)
 })

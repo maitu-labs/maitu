@@ -102,7 +102,7 @@ export default function EventCalendar() {
     {tools}
     {range === 'mine' && loaded && !loadError && <div className="panel grid gap-2 px-4 py-3 text-sm" aria-label="各市场事件检查">
       {calendarChecks(items, checks, today).map(row => <div key={row.market} className="flex items-baseline gap-2" data-event-check={row.market}>
-        <strong className="w-10 shrink-0">{row.label}</strong><span>{row.text}</span>
+        <strong className="w-7 shrink-0">{row.label}</strong><span>{row.text}</span>
       </div>)}
     </div>}
     {error && <ErrorState error={error} />}
