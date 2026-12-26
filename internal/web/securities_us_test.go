@@ -105,6 +105,41 @@ func TestUSMarketDayPrefersCalendarTable(t *testing.T) {
 	}
 }
 
+// 休市时给出下一个开市日（节假日、普通周末都算），开市的日子不给；两个接口都要有，美股页开着时靠状态接口更新。
+func TestUSNextOpenDay(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountFakeUS(t, webFakeUS{})
+	next := func(now time.Time) (day map[string]any) {
+		t.Helper()
+		srv.now = func() time.Time { return now }
+		for _, path := range []string{"/api/securities/us/AAPL", "/api/us/status"} {
+			got, _ := usDecode(t, do(h, http.MethodGet, path, "", cookies, "").Body.String())["nextOpenDay"].(map[string]any)
+			if day != nil && got["date"] != day["date"] {
+				t.Fatalf("两个接口不一致：%v %v", day, got)
+			}
+			day = got
+		}
+		return day
+	}
+	bj := ds.Shanghai
+	if d := next(time.Date(2026, 12, 26, 1, 0, 0, 0, bj)); d["date"] != "2026-12-28" || d["openAt"] != "2026-12-28 22:30" {
+		t.Fatalf("圣诞节应写 12-28 开市：%v", d)
+	}
+	if d := next(time.Date(2026, 12, 20, 12, 0, 0, 0, bj)); d["date"] != "2026-12-21" {
+		t.Fatalf("普通周末应写周一开市：%v", d)
+	}
+	if d := next(time.Date(2026, 12, 24, 23, 0, 0, 0, bj)); d != nil {
+		t.Fatalf("开市日不写：%v", d)
+	}
+	if err := st.UpsertMarketCalendar(t.Context(), "US", []ds.MarketDay{{Date: "2026-12-28", Open: false, Note: "临时休市"}}, "manual", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if d := next(time.Date(2026, 12, 26, 1, 0, 0, 0, bj)); d["date"] != "2026-12-29" {
+		t.Fatalf("应以日历表为准：%v", d)
+	}
+}
+
 // 2026-12-25 凌晨（美东还是 12-24）页面没有提示次日圣诞休市：接口要给出下一个休市日或提前收盘日，普通周末不算。
 func TestUSNextSpecialDay(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)

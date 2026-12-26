@@ -46,6 +46,21 @@ export function groupDomains(domains: DataHealthDomain[] | null | undefined): He
   return out
 }
 
+/** 退避期间页面也要发现自动重试的结果。只读健康缓存，不向中证发请求。 */
+export function totalReturnPollMs(domains?: DataHealthDomain[]) {
+  const tr = domains?.find((d) => d.domain === 'core.hs300_tr')
+  if (!tr || !isProblem(tr.status)) return null
+  return tr.syncing ? 10_000 : tr.recover ? 60_000 : null
+}
+
+/** 同步期间该项不在异常表中。保留可用的中证实值覆盖率和补齐说明入口。 */
+export function totalReturnProgress(syncing: DataHealthDomain[]) {
+  const tr = syncing.find((d) => d.domain === 'core.hs300_tr')
+  if (!tr?.detail) return null
+  const coverage = coverageText(tr.coverage)
+  return { text: ['沪深300 全收益', '中证实值' + (coverage ? ' ' + coverage : ''), tr.note].filter(Boolean).join(' · '), detail: tr.detail }
+}
+
 /** 未完成的工作单列进度，不进入异常表，也不提前报全部正常。 */
 export function healthProgress(health: DataHealth | null | undefined, job?: JobStatus | null): string {
   if (health?.initPaused) return '初始化已暂停'

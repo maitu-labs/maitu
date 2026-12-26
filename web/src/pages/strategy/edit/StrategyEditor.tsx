@@ -225,6 +225,11 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
     ? { key: 'unhide', action: 'unhide', label: '取消隐藏', onSelect: () => void setHidden(false) }
     : { key: 'hide', action: 'hide', label: '隐藏', onSelect: () => void setHidden(true) })
   if (item && item.source !== 'builtin') menu.push({ key: 'delete', action: 'delete', label: '删除', danger: true, onSelect: () => void remove() })
+  // v11 P5：高级工具从策略库右上角收到这里，新建策略时也有。
+  menu.push(
+    { key: 'lab', action: 'tool-lab', divided: true, label: '参数网格', title: '批量试多组温度计参数，按样本外成绩排序', href: pageHref('strategy-tools', { tool: 'lab' }) },
+    { key: 'combo', action: 'tool-combo', label: '母组合', title: '把几个策略按权重拼成一个组合一起回测', href: pageHref('strategy-tools', { tool: 'combo' }) },
+  )
 
   const subject = `「${name.trim() || item?.name || NEW_NAME[kind]}」`
   const Heading = embedded ? 'h2' : 'h1'
@@ -280,7 +285,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
               ? <button type="button" className="btn h-8 px-3" data-action="refine" disabled title="先保存，再用一句话修改（带过去的是保存后的这一版）"><Wand2 className="h-4 w-4" />用一句话修改</button>
               : <a className="btn h-8 px-3 no-underline" data-action="refine" href={pageHref('strategy-new', { base: item!.key })} title="在这条策略上用一句话修改，生成新版本并和原来的比较"><Wand2 className="h-4 w-4" />用一句话修改</a>)}
             {item && <button type="button" className="btn h-8 px-3" data-action="bind" onClick={() => setBinding('proposal')} title="选模拟账户、资金上限和方式（只记录 / 提案审批 / 自动模拟）">上模拟盘跟踪</button>}
-            {menu.length > 0 && <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={menu} />}
+            <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={menu} />
           </div>
         </div>
         {item && (

@@ -14,10 +14,10 @@ export type ScreenerPresetDef = {
 }
 
 export const PRESETS: ScreenerPresetDef[] = [
-  { id: 'dividend-low-vol', name: '高股息、走势稳', desc: '股息率 ≥3%、近 20 日波动不大，按股息率从高到低，适合想稳稳收分红的人', patch: { divYieldMin: '3', vol20Max: '25', sort: 'divYieldTtm', desc: '1' } },
-  { id: 'garp', name: '赚钱多、增长快、还不贵', desc: 'ROE ≥10%、净利润增长 ≥10%、市盈率 25 倍以内、负债率 ≤65%，按利润增速排序', patch: { roeMin: '10', profitYoYMin: '10', peMin: '0', peMax: '25', debtRatioMax: '65', sort: 'profitYoY', desc: '1' } },
+  { id: 'dividend-low-vol', name: '高股息、走势稳', desc: '市值 ≥50 亿、股息率 ≥3%、20 日年化波动率 ≤25%，按股息率从高到低', patch: { divYieldMin: '3', vol20Max: '25', sort: 'divYieldTtm', desc: '1' } },
+  { id: 'garp', name: '赚钱多、增长快、还不贵', desc: '市值 ≥50 亿、ROE ≥10%、净利润增长 ≥10%、市盈率 0–25 倍、负债率 ≤65%，按利润增速排序', patch: { roeMin: '10', profitYoYMin: '10', peMin: '0', peMax: '25', debtRatioMax: '65', sort: 'profitYoY', desc: '1' } },
   { id: 'big-value', name: '便宜的大公司', desc: '市值 200 亿以上、盈利且市盈率 ≤15 倍，按市盈率从低到高', patch: { kind: 'stock', mvMin: '200', peMin: '0', peMax: '15', pePctMax: '', pbMax: '', aboveMa200: '', sort: 'pe', desc: '0' } },
-  { id: 'low-pct', name: '估值在自己 5 年低位', desc: '市值 100 亿以上、市盈率低于自己过去 5 年 80% 的时间，按估值分位从低到高', patch: { kind: 'stock', mvMin: '100', peMin: '0', peMax: '', pePctMax: '20', pbMax: '', aboveMa200: '', sort: 'pePct', desc: '0' } },
+  { id: 'low-pct', name: '估值在自己 5 年低位', desc: '市值 100 亿以上、市盈率非负且处于自身 5 年最低 20%，按估值分位从低到高', patch: { kind: 'stock', mvMin: '100', peMin: '0', peMax: '', pePctMax: '20', pbMax: '', aboveMa200: '', sort: 'pePct', desc: '0' } },
   { id: 'ma200-up', name: '大盘股走强', desc: '市值 100 亿以上、股价站上 200 日均线，按近 20 日涨幅从高到低，跟随趋势', patch: { kind: 'stock', mvMin: '100', peMin: '', peMax: '', pePctMax: '', pbMax: '', aboveMa200: '1', sort: 'ret20', desc: '1' } },
   { id: 'deep-pb', name: '股价低于净资产', desc: '市净率 ≤0.8 且盈利、市值 50 亿以上，按市净率从低到高（常见于银行、地产等）', patch: { kind: 'stock', mvMin: '50', peMin: '0', peMax: '', pePctMax: '', pbMin: '0', pbMax: '0.8', aboveMa200: '', sort: 'pb', desc: '0' } },
   { id: 'etf-mom', name: '近期最强的 ETF', desc: '场内 ETF 按近 20 日涨幅从高到低，看资金在追哪些方向', noBacktest: true, patch: { kind: 'fund', mvMin: '', peMin: '', peMax: '', pePctMax: '', pbMin: '', pbMax: '', aboveMa200: '', sort: 'ret20', desc: '1' } },

@@ -4,16 +4,17 @@
 // 实时：行情快照进 quoteStore（delta=1 增量合并，按代码订阅只重绘对应行与图）；焦点证券另订分时 / 当前这根 K / 逐笔；
 // 推流断开时焦点证券 3 秒 REST 兜底，价格旁写“推送中断 · 轮询中”。快捷键：F5 分时 / K 线，↑↓ 切换列表，直接敲代码搜索。
 import './watch.css'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
 import { dailyRequests, refreshDaily } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
+import { prefetchStore } from '../../api/prefetch'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
 import { positionCost } from './decisionModel'
-import { quoteKey, useQuoteFeed, useQuotePoll, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
+import { quoteKey, quoteStore, useQuoteFeed, useQuotePoll, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
 import { STREAM_PRIORITY, useStreamDropped, useStreamStatus } from '../../hooks/streamHub'
 import { engineTopicKey } from '../../hooks/streamHubCore'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
@@ -28,7 +29,6 @@ import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { cleanSecName, secLabel, splitSecPrefix } from '../../ui/secNameModel'
 import { TerminalLayout } from '../../ui/TerminalLayout'
-import type { KlineTradeFocus } from '../../kline/kline'
 import { useBottomPanel } from './BottomTabs'
 import { ChartPanel, type AdjustMode, type Fill } from './ChartPanel'
 import { OrderBook, TickList } from './DepthPanels'
@@ -41,11 +41,14 @@ import { IndexMembersCard, OtcFundCard, useIndexMembers } from './RightCards'
 import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { usCodeFromHash } from './usTarget'
-import { USSecurityPage } from './USSecurityPage'
+import { watchTarget, type WatchTarget as Target } from './watchTarget'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { duePolls, pickFeed, POLL_BATCH, POLL_MS } from './watchFeed'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, rowId, type BottomKey, type WatchCat } from './watchTerminalModel'
+
+// 美股一般已被地址改写到 #/us，这里只在旧地址落到看盘页时才用到。
+const USSecurityPage = lazy(() => import('./USSecurityPage').then((m) => ({ default: m.USSecurityPage })))
 
 const CORE_ETFS: SecRef[] = [
   ['510300', '沪深300ETF'], ['510500', '中证500ETF'], ['588000', '科创50ETF'], ['159915', '创业板ETF'], ['515080', '中证红利ETF'],
@@ -67,26 +70,7 @@ const ALERTS_KEY = 'watch:price-alerts' // v7-W7：K 线与分时上的告警线
 const SITUATIONS_RETRY_MS = 5000
 const SITUATIONS_RETRY_MAX = 7
 
-type Target = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
-const datePattern = /^\d{4}-\d{2}-\d{2}$/
-
-/** #/watch?kind=&code=、#/watch/<kind>/<code>、#/watch/<code>，以及旧 #/quote… 都由 resolveHash 统一解析。 */
-function fromHash(): Target | null {
-  const route = resolveHash(location.hash)
-  if (route.page !== 'quote') return null
-  const [first = '', second = ''] = route.rest
-  // v7-W7（v5 盘中补测 P2-7）：手输 #/watch/stock/510300 这类地址把场内基金当股票（2 位小数、标签“沪 A”），按代码纠正成 fund。
-  const fixKind = (kind: string, code: string) => (kind === 'stock' && isExchangeFundCode(code) ? 'fund' : kind)
-  if (route.rest.length === 2 && /^(stock|fund|ofund|index)$/.test(first) && /^\d{6}$/.test(second)) return { kind: fixKind(first, second), code: second }
-  if (route.rest.length === 1 && /^\d{6}$/.test(first)) return { kind: fixKind('stock', first), code: first }
-  if (route.rest.length) return null
-  const params = new URLSearchParams(route.query)
-  const code = params.get('code') ?? '', kind = fixKind(params.get('kind') ?? '', code)
-  if (!isQuoteTarget(kind, code)) return null
-  const date = params.get('date') ?? '', end = params.get('end') || date
-  const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
-  return { kind, code, tradeFocus }
-}
+const fromHash = () => watchTarget(location.hash)
 const isBareHash = () => { const r = resolveHash(location.hash); return r.page === 'quote' && r.rest.length === 0 && r.query === '' }
 const focusNewsId = () => new URLSearchParams(resolveHash(location.hash).query).get('news') ?? ''
 
@@ -269,6 +253,14 @@ function CNWatchPage() {
     if (target || !isBareHash()) return
     openRemembered()
   }, [target, openRemembered])
+
+  // 打开页面时 boot 脚本已经先取了这只的报价：不等推流连上就能显示。推流先到时 quoteStore 会丢掉较旧的这一笔。
+  useEffect(() => {
+    if (!target) return
+    let alive = true
+    void prefetchStore.take(`/api/securities/${target.kind}/${target.code}/quote`)?.then((hit) => { if (alive && hit) quoteStore.apply(hit.data, Date.now()) })
+    return () => { alive = false }
+  }, [target])
 
   const targetSnap = useQuoteSnap(target && hasRealtime(target.kind, target.code) ? quoteKey(target.kind, engineCode(target.kind, target.code)) : null)
   const { data, error: dataError, loadOlder, loadingMore } = useDailySeries(target, targetSnap?.date ?? '')

@@ -309,6 +309,33 @@ func TestRunHealthFixExplainsWhyItDidNotStart(t *testing.T) {
 	}
 }
 
+func TestTotalReturnHealthCountsOnlyOfficialHistory(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 0, 0, 0, ds.Shanghai)
+	_, st, r := newHealthServer(t, now)
+	s := &Server{store: st, runner: r}
+	ctx := t.Context()
+	days := []ds.Point{{Date: "2026-12-08", Value: 100}, {Date: "2026-12-09", Value: 102}, {Date: "2026-12-10", Value: 105}}
+	for _, v := range []struct {
+		id     ds.MetricID
+		src    string
+		points []ds.Point
+	}{{ds.CNHS300Close, "tdx", days}, {ds.CNHS300TRClose, "estimated", days}, {ds.CNHS300TRClose, "csindex", []ds.Point{days[0], days[2]}}, {ds.CNHS300TRClose, "csindex", days}} {
+		if _, err := st.UpsertPoints(ctx, v.id, v.src, v.points, now); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := s.totalReturnHealth(ctx, days[2].Date, job.HealthCalendar{})
+		if v.src == "estimated" && (d.Status != job.HealthMissing || d.Latest != "" || !strings.Contains(d.Source, "外推") || !strings.Contains(d.Note, "暂无其他实值来源")) {
+			t.Fatalf("estimate: %+v", d)
+		}
+		if v.src == "csindex" && len(v.points) == 2 && (d.Status != job.HealthPartial || !strings.Contains(d.Detail, days[1].Date) || d.Coverage == nil || *d.Coverage != 2.0/3) {
+			t.Fatalf("middle gap: %+v", d)
+		}
+		if v.src == "csindex" && len(v.points) == 3 && (d.Status != job.HealthOK || !strings.Contains(d.Source, "实值")) {
+			t.Fatalf("ready: %+v", d)
+		}
+	}
+}
+
 func TestHealthProgressMatchesFullStatus(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
 	ctx := t.Context()

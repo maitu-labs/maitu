@@ -31,6 +31,9 @@ func seedStatCheckMarket(t *testing.T, st *store.Store) string {
 	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", bench, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", bench, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	bars := map[string][]ds.StockBar{}
 	ext := map[string][]ds.StockExt{}
 	var list []ds.Stock

@@ -27,7 +27,7 @@ export type JobRun = {
 }
 export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
 export type InitPhase = {
-  key: 'core' | 'names' | 'boards' | 'watchlist' | 'indices' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  key: 'core' | 'names' | 'boards' | 'watchlist' | 'indices' | 'prep' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
   detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
 }
 /** V3 首次初始化（GET /api/init）。 */
@@ -120,6 +120,7 @@ export type DataHealthDomain = {
   fix?: { action: string; label: string; estimate?: string }
   /** 正在由后台任务（或首次初始化）补齐，不计入总体状态。 */
   syncing?: boolean
+  recover?: string
   /** 影响很小（例如个别美股取不到财报日）：只在数据健康页列出，首页横幅与顶栏不提示、不计数。 */
   minor?: boolean
 }

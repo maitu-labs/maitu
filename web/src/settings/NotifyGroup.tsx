@@ -56,8 +56,8 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
     const text = settingText(`notify.${key}`)
     if (key === 'signals' && next) {
       const ok = await confirm({
-        title: '开启择时信号推送',
-        message: '开启后，每个交易日收盘自动同步完成后，若触发底部观察区、顶部警戒区或正式买卖信号，会自动发到你的机器人。确定开启？',
+        title: '开启信号推送总开关',
+        message: '开启后可收到估值档切换提醒。要接收底部观察、顶部警戒和正式买卖信号，还需在“信号表现”中打开“择时信号”推送。确定开启？',
         confirmText: '确认开启',
       })
       if (!ok) return

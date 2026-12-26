@@ -30,8 +30,9 @@ class ReleasePolicy(unittest.TestCase):
             lines = []
             for target in ("linux_amd64.tar.gz", "linux_arm64.tar.gz", "darwin_arm64.tar.gz", "windows_amd64.zip"):
                 name = "mt_v1_" + target
-                (folder / name).write_bytes(b"archive")
-                lines.append(hashlib.sha256(b"archive").hexdigest() + "  " + name)
+                data = target.encode()  # 内容各不相同：清单按文件名排，不是按校验和排
+                (folder / name).write_bytes(data)
+                lines.append(hashlib.sha256(data).hexdigest() + "  " + name)
             (folder / "SHA256SUMS.txt").write_text("\n".join(lines))
             verify(folder, "v1")
             (folder / name).write_bytes(b"changed")

@@ -356,16 +356,30 @@ func (c *sqliteScan) breadth(ctx context.Context, market, cutoff int, themes []s
 	return slices.DeleteFunc(rows, func(r breadthRow) bool { return r.count == 0 }), nil
 }
 
-// crossSection 计算多因子截面的逐只行情与估值，口径见 MultiFactorSource.CrossSection 里的 SQL。
+// crossSection 计算一个决策日的多因子截面，口径见 crossRowsSQL。
 func (c *sqliteScan) crossSection(ctx context.Context, codes []string, at time.Time) ([]crossRow, error) {
-	d := dateInt(at.Format(time.DateOnly))
-	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly))
-	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))
-	rows := make([]crossRow, len(codes))
+	out, err := c.crossSections(ctx, codes, []mfWindow{mfWindowOf(at)})
+	if err != nil {
+		return nil, err
+	}
+	return out[0], nil
+}
+
+// crossSections 计算多个决策日（升序）的多因子截面：每只证券把整段区间的日线和估值各取一次，再逐个决策日在内存里算。
+// 每个决策日的算法与只取这一天时完全相同（复权价从各自窗口的第一天累乘），所以多期一起取和逐日取逐位一致。
+func (c *sqliteScan) crossSections(ctx context.Context, codes []string, windows []mfWindow) ([][]crossRow, error) {
+	out := make([][]crossRow, len(windows))
+	if len(windows) == 0 {
+		return out, nil
+	}
+	for k := range out {
+		out[k] = make([]crossRow, len(codes))
+	}
+	barFrom, extFrom, to := windows[0].barFrom, windows[0].extFrom, windows[len(windows)-1].d
 	err := c.each(ctx, codes, func(ctx context.Context, tx *sql.Tx) (func(int, string) error, error) {
 		st, err := prepareAll(ctx, tx,
 			`SELECT d, close, mult FROM stock_bar WHERE code=? AND d>? AND d<=? AND close>0 ORDER BY d`,
-			`SELECT pe_ttm, pb, amount FROM stock_daily_ext WHERE code=? AND d>? AND d<=? ORDER BY d DESC`)
+			`SELECT d, pe_ttm, pb, amount FROM stock_daily_ext WHERE code=? AND d>? AND d<=? ORDER BY d DESC`)
 		if err != nil {
 			return nil, err
 		}
@@ -373,86 +387,128 @@ func (c *sqliteScan) crossSection(ctx context.Context, codes []string, at time.T
 		if err != nil {
 			return nil, err
 		}
-		var adj []float64
+		// 同一次除权会落进相邻几期的窗口：ln / exp 问过库的记下来
+		lns, exps := map[float64]float64{}, map[float64]float64{}
+		ln := func(mult float64) (float64, error) {
+			if v, ok := lns[mult]; ok {
+				return v, nil
+			}
+			v, err := calc.lnMult(mult)
+			if err == nil {
+				lns[mult] = v
+			}
+			return v, err
+		}
+		exp := func(x float64) (float64, error) {
+			if v, ok := exps[x]; ok {
+				return v, nil
+			}
+			v, err := calc.expOf(x)
+			if err == nil {
+				exps[x] = v
+			}
+			return v, err
+		}
+		var bars []panelBar
+		var exts []panelExt // 日期降序
+		var adj, amounts []float64
 		return func(i int, code string) error {
-			row := crossRow{code: code}
-			adj = adj[:0]
-			var logs kahanSum
+			bars, exts = bars[:0], exts[:0]
 			if err := queryEach(ctx, st[0], func(r *sql.Rows) error {
-				var closeV, mult float64
-				if err := r.Scan(&row.lastD, &closeV, &mult); err != nil {
+				var b panelBar
+				if err := r.Scan(&b.d, &b.close, &b.mult); err != nil {
 					return err
 				}
-				if mult > 0 && mult != 1 {
-					ln, err := calc.lnMult(mult)
+				bars = append(bars, b)
+				return nil
+			}, code, barFrom, to); err != nil {
+				return err
+			}
+			if len(bars) == 0 {
+				return nil // 整段都没有日线：哪一期都不进截面
+			}
+			if err := queryEach(ctx, st[1], func(r *sql.Rows) error {
+				var e panelExt
+				if err := r.Scan(&e.d, &e.pe, &e.pb, &e.amount); err != nil {
+					return err
+				}
+				exts = append(exts, e)
+				return nil
+			}, code, extFrom, to); err != nil {
+				return err
+			}
+			for k, w := range windows {
+				row := crossRow{code: code}
+				adj = adj[:0]
+				var logs kahanSum
+				for _, b := range windowBars(bars, w) {
+					if b.mult > 0 && b.mult != 1 {
+						v, err := ln(b.mult)
+						if err != nil {
+							return err
+						}
+						logs.step(v)
+					}
+					factor, err := exp(logs.value())
 					if err != nil {
 						return err
 					}
-					logs.step(ln)
+					row.lastD, row.close = b.d, b.close
+					adj = append(adj, float64(b.close*factor))
 				}
-				factor, err := calc.expOf(logs.value())
-				if err != nil {
-					return err
+				n := len(adj)
+				if n == 0 {
+					continue // 窗口内没有日线：不进截面
 				}
-				row.close = closeV
-				adj = append(adj, float64(closeV*factor))
-				return nil
-			}, code, winStart, d); err != nil {
-				return err
-			}
-			n := len(adj)
-			if n == 0 {
-				return nil // 窗口内没有日线：不进截面
-			}
-			row.p0 = adj[n-1]
-			if n >= 21 {
-				row.p20 = sql.NullFloat64{Float64: adj[n-21], Valid: true}
-			}
-			if n >= 61 {
-				row.p60 = sql.NullFloat64{Float64: adj[n-61], Valid: true}
-			}
-			var sum, squares kahanSum
-			for k := max(1, n-20); k < n; k++ {
-				ret := adj[k]/adj[k-1] - 1
-				sum.add(ret)
-				squares.add(float64(ret * ret))
-			}
-			if row.n20 = sum.n; sum.n > 0 {
-				mean := sum.avg()
-				row.var20 = sql.NullFloat64{Float64: squares.avg() - float64(mean*mean), Valid: true}
-			}
-			var amounts []float64
-			if err := queryEach(ctx, st[1], func(r *sql.Rows) error {
-				var pe, pb, amount sql.NullFloat64
-				if err := r.Scan(&pe, &pb, &amount); err != nil {
-					return err
+				row.p0 = adj[n-1]
+				if n >= 21 {
+					row.p20 = sql.NullFloat64{Float64: adj[n-21], Valid: true}
 				}
-				if !row.pe.Valid {
-					row.pe = pe
+				if n >= 61 {
+					row.p60 = sql.NullFloat64{Float64: adj[n-61], Valid: true}
 				}
-				if !row.pb.Valid {
-					row.pb = pb
+				var sum, squares kahanSum
+				for j := max(1, n-20); j < n; j++ {
+					ret := adj[j]/adj[j-1] - 1
+					sum.add(ret)
+					squares.add(float64(ret * ret))
 				}
-				if amount.Valid && amount.Float64 > 0 {
-					amounts = append(amounts, amount.Float64)
+				if row.n20 = sum.n; sum.n > 0 {
+					mean := sum.avg()
+					row.var20 = sql.NullFloat64{Float64: squares.avg() - float64(mean*mean), Valid: true}
 				}
-				return nil
-			}, code, amtStart, d); err != nil {
-				return err
+				amounts = amounts[:0]
+				for _, e := range exts {
+					if e.d > w.d || e.d <= w.extFrom {
+						continue
+					}
+					if !row.pe.Valid {
+						row.pe = e.pe
+					}
+					if !row.pb.Valid {
+						row.pb = e.pb
+					}
+					if e.amount.Valid && e.amount.Float64 > 0 {
+						amounts = append(amounts, e.amount.Float64)
+					}
+				}
+				if len(amounts) > 0 {
+					var total kahanSum
+					for _, v := range amounts {
+						total.add(v)
+					}
+					row.amount = sql.NullFloat64{Float64: total.avg(), Valid: true}
+				}
+				out[k][i] = row
 			}
-			if len(amounts) > 0 {
-				var total kahanSum
-				for _, v := range amounts {
-					total.add(v)
-				}
-				row.amount = sql.NullFloat64{Float64: total.avg(), Valid: true}
-			}
-			rows[i] = row
 			return nil
 		}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rows, func(r crossRow) bool { return r.lastD == 0 }), nil
+	for k := range out {
+		out[k] = slices.DeleteFunc(out[k], func(r crossRow) bool { return r.lastD == 0 })
+	}
+	return out, nil
 }

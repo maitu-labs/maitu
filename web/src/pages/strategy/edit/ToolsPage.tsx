@@ -13,7 +13,7 @@ const readTool = (): Tool => (new URLSearchParams(location.hash.split('?')[1] ??
 
 /**
  * v6-W6（方案 6.2 末条，D1）：#/strategy/tools?tool=lab|combo 高级工具。参数网格和母组合两个工作台原样迁入，
- * 从策略库右上角“高级工具 ▾”进来。
+ * 从策略编辑页右上角“⋯”菜单进来（v11 P5），⌘K 也能直达。
  */
 export default function ToolsPage() {
   const [tool, setToolState] = useState<Tool>(readTool)

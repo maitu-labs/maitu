@@ -36,6 +36,29 @@ func TestDiagnosticsAllowlist(t *testing.T) {
 	}
 }
 
+// v1.0.2 验收：18 条里多数是同一句“拒绝访问或限流”，看不出是哪个来源。日志取自主实例当天和代码里的写法。
+func TestDiagnosticsNamesSourceCategory(t *testing.T) {
+	for line, want := range map[string]string{
+		"2026/12/26 00:29:19 新闻源 ths_724 失败，5s 后重试：news source ths_724: HTTP 403":                               "资讯源：拒绝访问或限流",
+		"新闻源 eastmoney_724 失败，5s 后重试：Get \"https://np-listapi.eastmoney.com/x?k=1\": context deadline exceeded": "资讯源：长时间无响应",
+		"中证官网第 1 次请求失败，稍后重试：http 403":                                                                           "指数官网：拒绝访问或限流",
+		"✗ 沪深300 市盈率：csindex: http 403":                                                                         "指数官网：拒绝访问或限流",
+		"✗ 600519：tdx: dial tcp 192.0.2.1:7709: connection refused":                                             "行情源：网络连接失败",
+		"首页全市场扫描失败：tdx 行情读取：i/o timeout":                                                                        "行情源：长时间无响应",
+		"✗ 永续 okx BTCUSDT 资金费率：HTTP 429":                                                                        "加密行情源：拒绝访问或限流",
+		"推送失败，渠道 ID 1，第 2 次，1m0s 后重试：timeout":                                                                   "消息推送：长时间无响应",
+		"ai call failed purpose=\"x\" status=429":                                                               "AI 模型：拒绝访问或限流",
+		"web: request 1 failed: context deadline exceeded":                                                      "页面请求：长时间无响应",
+		"信号表现：评估失败：boom":                                                                                        "其他：其他错误",
+	} {
+		logs := &DiagnosticLog{}
+		fmt.Fprintln(logs, line)
+		if got := logs.summary(); !strings.Contains(got, " "+want) {
+			t.Errorf("%s\n得到 %q，应含 %q", line, got, want)
+		}
+	}
+}
+
 func TestDiagnosticsEndpoint(t *testing.T) {
 	srv, h, _ := newTestServerWithStore(t)
 	t.Cleanup(srv.Close)

@@ -218,3 +218,11 @@ test('缺少目标权重的旧战绩标明等权估算次数', () => {
   assert.equal(liveRecordCell(r, 20, NOW).sub, '其中 3 次按等权估算')
   assert.equal(liveRecordCell(row(), 20, NOW).sub, undefined)
 })
+
+test('选股持平和旧成绩失效时都不显示跑赢跑输', () => {
+  const r = row({ kind: 'screener', live: live({ note: '规则更新，正在重算' }) })
+  r.backtest.verdict = 'tie'
+  r.backtest.baseline = '沪深300 全收益（含分红）'
+  assert.equal(backtestVerdictCell(r).text, '与沪深300 全收益（含分红）持平')
+  assert.equal(liveCollectingCell(r, 20).text, '规则更新，正在重算')
+})

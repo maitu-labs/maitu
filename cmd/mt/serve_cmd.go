@@ -260,6 +260,7 @@ func cmdServe(args []string) error {
 	if *schedule {
 		scheduler = job.NewScheduler(a.runner, pusher)
 		scheduler.SetInitGate(initializer.CorePending)
+		a.runner.Go(a.runner.RunTotalReturnHistory)
 		initializer.SetDailySync(scheduler.NextSync) // 要在初始化开始之前接上
 	}
 	a.runner.Go(initializer.Run)

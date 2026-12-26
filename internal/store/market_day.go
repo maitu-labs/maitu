@@ -12,12 +12,16 @@ const (
 	StockCoverageOK  = 0.95 // 覆盖率门槛
 )
 
+// notBeijingSQL 把北交所股票（同 ds.IsBeijingShare）排除在全市场日线的分母之外：内置源没有它们的日线，用户自己导入的不会每天更新，
+// 算进来的话导入得多了，完整同步的日子也到不了 95%，全市场的截止日会停在前一天。
+const notBeijingSQL = ` AND substr(code,1,3)<>'920' AND substr(code,1,2) NOT IN ('43','83','87','88')`
+
 // fullMarketDay 返回全市场日线够数的最近一个交易日（YYYYMMDD）：有人看过一只股票的 K 线、收盘同步只做到一半，
 // 都不会让“最新交易日”提前变成当天。有日线的在市股票还不到 StockUniverseMin 只（刚新装、历史没补齐）时返回 0，由调用方照旧取最大日期。
 // 只读 mt.db 里每只证券的最后日期（几千行），不碰一千多万行的日线表。
 func (s *Store) fullMarketDay(ctx context.Context) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT last_date, COUNT(*) FROM stock_list
-		WHERE kind='stock' AND delisted=0 AND last_date>0 GROUP BY last_date ORDER BY last_date DESC`)
+		WHERE kind='stock' AND delisted=0 AND last_date>0`+notBeijingSQL+` GROUP BY last_date ORDER BY last_date DESC`)
 	if err != nil {
 		return 0, err
 	}

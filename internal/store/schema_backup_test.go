@@ -144,6 +144,56 @@ func TestSchemaBackupRestartBeforeUpgradeMarker(t *testing.T) {
 	}
 }
 
+// 备份好了但没升级成，用旧版又跑了一阵再升级：以前会沿用旧备份，这段时间的改动就没有备份。
+func TestSchemaBackupRedoneAfterSourceChanged(t *testing.T) {
+	path := newSchemaFixture(t)
+	editMeta(t, path, `DELETE FROM meta WHERE key='schema_version'`)
+	failUpgrade := func() {
+		t.Helper()
+		if st, err := OpenWithTick(path, filepath.Join(t.TempDir(), "missing.db")); err == nil {
+			st.Close()
+			t.Fatal("应在写入升级标记前失败")
+		}
+	}
+	has := func(file, key string) bool {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=ro&immutable=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM meta WHERE key=?`, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	backup := path + ".before-v0"
+	failUpgrade()
+	editMeta(t, path, `INSERT INTO meta(key,value) VALUES('later-1','x')`)
+	failUpgrade()
+	if !has(backup, "later-1") || checkBackupReceipt(backup) != nil {
+		t.Fatal("源库变过之后应重做备份")
+	}
+	if has(backup+retiredSuffix, "later-1") || checkBackupReceiptAs(backup+retiredSuffix, backup) != nil {
+		t.Fatal("原来那份应改名留着")
+	}
+	// 断在“旧副本已挪走、登记文件还在”时，下次接着做，不能卡住。
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	editMeta(t, path, `INSERT INTO meta(key,value) VALUES('later-2','x')`)
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertFixtureData(t, st)
+	if !has(backup, "later-2") || checkBackupReceipt(backup) != nil {
+		t.Fatal("登记文件过时也应重做备份")
+	}
+}
+
 func TestSchemaBackupReceipt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mt.db")
 	editMeta(t, path, `CREATE TABLE x(a)`)

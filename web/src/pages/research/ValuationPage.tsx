@@ -32,7 +32,7 @@ import { PageHeader } from '../../ui/PageHeader'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip, Term } from '../../ui/Term'
 import { isInsufficient } from '../../ui/stateViewsModel'
-import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from './overviewInsufficient'
+import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarLagDate, radarMissingSentence, splitRadarRows } from './overviewInsufficient'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { replaceHashQuery } from '../../hashRoute'
 import { HOME_STRATEGY_KEY, isPageHash, pageHref } from '../../navigationModel'
@@ -753,6 +753,7 @@ export default function ValuationPage() {
                       <tbody>
                         {radarRows.ready.map((x) => {
                           const pct10 = x.pePct10Y
+                          const lag = radarLagDate(x, radar.items, radar.expected)
                           const pctColor = (v: Num) =>
                             v === null ? 'var(--ink-2)' : v <= 30 ? 'var(--t-cold-2)' : v >= 70 ? 'var(--t-hot-2)' : 'var(--accent)'
                           const pFmt = (v: Num) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${fmtNumber(v * 100,1)}%`)
@@ -773,7 +774,10 @@ export default function ValuationPage() {
                                 <td colSpan={5} className="muted small">暂不可用：{x.error}</td>
                               ) : (
                                 <>
-                                  <td className="num mono nowrap">{fmtNumber(x.close,2)}</td>
+                                  <td className="num mono nowrap">
+                                    {fmtNumber(x.close,2)}
+                                    {lag && <div className="small muted" title="还没取到最新收盘，这是当天的点位">{lag} 收盘</div>}
+                                  </td>
                                   <td className="num mono nowrap">
                                     {x.pe !== null ? fmtNumber(x.pe,2) : '—'}
                                     {x.peDegraded && <div className="small muted">成分估算</div>}

@@ -360,11 +360,12 @@ func TestApproveRejectsProposalAfterStrategyChanged(t *testing.T) {
 	}
 }
 
-// 轮动、多因子总是满仓，上线超额不能相对“满仓持有自身”（恒为 0）：轮动相对标的池等权，多因子相对沪深300。
+// 轮动、多因子总是满仓，上线超额不能相对“满仓持有自身”（恒为 0）：轮动相对标的池等权，多因子相对沪深300 全收益。
 func TestStrategySignalBaselinesForRotationAndMultiFactor(t *testing.T) {
 	cal := []string{"2026-01-05", "2026-01-06"}
-	in := trackInput{cal: cal, bench: trackSeries{dates: cal, px: []float64{100, 102}},
-		stocks: map[string]trackSeries{"510300": {dates: cal, px: []float64{4, 4.4}}, "510500": {dates: cal, px: []float64{6, 5.4}}}}
+	in := trackInput{cal: cal, bench: trackSeries{dates: cal, px: []float64{100, 101}},
+		totalReturn: map[string]float64{cal[0]: 100, cal[1]: 102},
+		stocks:      map[string]trackSeries{"510300": {dates: cal, px: []float64{4, 4.4}}, "510500": {dates: cal, px: []float64{6, 5.4}}}}
 	rot := store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(`{"weight":1,"kind":"rotation","codes":["510300"],"pool":["510300","510500"]}`)}
 	spec, ok := specOf(rot)
 	if !ok || spec.vsSubject || len(spec.benchCodes) != 2 {
@@ -379,7 +380,7 @@ func TestStrategySignalBaselinesForRotationAndMultiFactor(t *testing.T) {
 	if spec, ok = specOf(mf); !ok {
 		t.Fatal("multifactor spec")
 	}
-	// 持有 510500 跌 10%；沪深300 涨 2%：超额 −12%
+	// 持有 510500 跌 10%；沪深300 价格涨 1%、全收益涨 2%：超额 −12%
 	if o, ok = evaluateHorizon(spec, in, 0, 1); !ok || o.Excess == nil || *o.Excess > -0.1199 || *o.Excess < -0.1201 {
 		t.Fatalf("multifactor outcome：%+v", o)
 	}
