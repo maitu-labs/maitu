@@ -456,7 +456,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		eligible, _ := backtest.EligiblePeriods(res)
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
-			Eligible: eligible,
+			Eligible: eligible, Days: len(res.Dates),
 			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, DataVersion: v, CalendarRevision: rev, Warnings: res.Warnings,
 			Note:       "按选股页条件与排序取前 10 只等权，首日和月末选股，次日收盘调仓。单边成本 10bp，卖出另收印花税 5bp，对照" + backtest.MultiFactorBenchmark,
 			ComputedAt: now.UTC().Format(time.RFC3339)}

@@ -11,7 +11,8 @@ test('全收益缺口只让与它重叠的回测等待，补齐后解除', () =>
   assert.equal(benchmarkMessage({}, { from: '2023-12-25', to: '' }), '')
   const separated = { ...p, from: '2022-12-30', to: '2025-01-02', gaps: [['2022-12-30', '2022-12-30'], ['2025-01-02', '2025-01-02']] }
   assert.equal(benchmarkMessage(separated, { from: '2023-11-01', to: '2024-11-29' }), '')
-  assert.equal(benchmarkMessage(separated, { from: '2025-01-02', to: '' }), p.message)
+  assert.match(benchmarkMessage(separated, { from: '2025-01-02', to: '' }), /2025-01-02/)
+  assert.equal(benchmarkMessage({ ...separated, fullDay: '2024-12-31' }, { from: '2023-01-01', to: '' }), '')
 })
 
 test('多因子回测按北京日历减三年，闰日回退到二月末', () => {

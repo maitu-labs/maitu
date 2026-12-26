@@ -133,8 +133,16 @@ func TestSeparateBenchmarkGaps(t *testing.T) {
 	if err := r.fillTotalReturn(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p := r.TotalReturnProgress()
+	p, err := r.BacktestBenchmark(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.FullDay = ""
 	if p.For(spec.From, spec.To) != "" || p.For("2022-12-30", "2022-12-30") == "" || p.For("2025-01-02", "") == "" {
 		t.Fatalf("两端缺口之间的完整区间不应等待：%+v", p)
+	}
+	p.FullDay = spec.To
+	if p.For(spec.From, "") != "" || !strings.Contains(p.For("2022-12-30", ""), "2022-12-30") {
+		t.Fatal("应先裁掉尚未齐全的尾段，区间内缺值要给出日期")
 	}
 }

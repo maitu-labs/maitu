@@ -211,6 +211,7 @@ export type StrategySource = 'builtin' | 'user' | 'ai'
 export type StrategyTarget = { kind: string; code?: string; name: string; codes?: string[] }
 export type StrategyOrigin = { type?: 'template' | 'copy' | 'ai'; from?: string; text?: string; model?: string; generatedAt?: string; dataTo?: string }
 export type StrategyBacktestSummary = {
+  checkError?: string
   available: boolean
   reason?: string
   from?: string
@@ -377,6 +378,8 @@ export type StrategyCheckBacktest = {
   maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
 }
 export type StrategyCheckResult = {
+  dataTo?: string
+  state?: 'queued' | 'running' | 'done' | 'failed'
   pending?: boolean
   status: StrategyCheckStatus | 'unsupported' | 'none'
   /** status=unsupported 时：为什么不做体检。 */

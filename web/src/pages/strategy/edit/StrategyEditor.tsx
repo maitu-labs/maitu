@@ -34,17 +34,54 @@ export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Par
  */
 function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: boolean; onChecked: () => void }) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const check = normalizeCheck(item.check)
-  const toast = useToast()
+  const [error, setError] = useState(!item.pending && !item.check ? item.backtest?.checkError ?? '' : '')
+  const [fresh, setFresh] = useState<ReturnType<typeof normalizeCheck>>()
+  const check = fresh ?? normalizeCheck(item.check)
+  const [waiting, setWaiting] = useState(item.kind === 'multifactor' && !!item.pending && !item.check)
+  const [progress, setProgress] = useState('')
+  useEffect(() => {
+    if (!waiting) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const timeout = setTimeout(() => {
+      controller.abort()
+      setWaiting(false)
+      setError('后台仍在处理，请稍后再查看')
+    }, 300_000)
+    const poll = async () => {
+      try {
+        const r = await strategyApi.checkState(item.key, controller.signal)
+        if (controller.signal.aborted) return
+        if (r.specVersion !== item.specVersion) throw new Error('策略已修改，请重新打开')
+        if (r.state === 'failed') throw new Error(r.reason)
+        if (r.state === 'done') {
+          setFresh(normalizeCheck(r.check))
+          setWaiting(false)
+          return
+        }
+        setProgress(r.reason)
+        timer = setTimeout(poll, 3000)
+      } catch (e) {
+        if (controller.signal.aborted) return
+        setWaiting(false)
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    }
+    timer = setTimeout(poll, 1500)
+    return () => { controller.abort(); clearTimeout(timer); clearTimeout(timeout) }
+  }, [waiting, item.key, item.specVersion])
   const checkable = item.kind === 'rule' || item.kind === 'rotation' || (item.kind === 'multifactor' && !check)
   const recheck = async () => {
     setBusy(true)
     setError('')
     try {
       const result = await draftApi.check({ key: item.key })
-      if (result.pending && result.reason) toast.success(result.reason)
-      onChecked()
+      if (result.pending) {
+        setProgress(result.reason ?? '体检已排队')
+        setWaiting(true)
+      } else if (item.kind === 'multifactor') {
+        setFresh(normalizeCheck(result))
+      } else onChecked()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -52,14 +89,14 @@ function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: b
     }
   }
   // 体检按库里保存的这一版算：有未保存改动时不让点，免得以为体检的是屏幕上正在改的参数（Fable 评审建议）。
-  const action = checkable && !busy
+  const action = checkable && !busy && !waiting && !error
     ? (dirty
       ? <button type="button" className="btn btn-sm" data-action="recheck" disabled title="体检按保存后的这一版算，先保存再体检">先保存再体检</button>
       : <button type="button" className="btn btn-sm" data-action="recheck" onClick={() => void recheck()}>重新体检</button>)
     : undefined
   return (
-    <StrategyCheckCard help check={check} loading={busy} error={error} onRetry={checkable && !dirty ? () => void recheck() : undefined}
-      note={dirty && check ? '这是已保存版本的体检；保存后重新体检才算改动后的规则。' : undefined}
+    <StrategyCheckCard help check={check} loading={busy || waiting} progress={waiting ? progress : undefined} error={error} onRetry={checkable && !dirty ? () => void recheck() : undefined}
+      note={[check?.dataTo && '体检截至 ' + check.dataTo, dirty && check && '仅适用于已保存的版本'].filter(Boolean).join(' · ')}
       action={action} />
   )
 }
@@ -316,7 +353,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
             : kind === 'rotation' ? <RotationStrategy key={workbenchKey} edit={edit<RotationSpec>()} initialPool={isNew ? prefill?.pool : undefined} customId={customId} />
               : <MultiFactorBacktest key={workbenchKey} edit={edit<MultiFactorSpec>()} prefill={isNew ? prefill?.mf : undefined} />}
       </Suspense>
-      {item && <CheckSection item={item} dirty={dirty} onChecked={() => void load(item.key)} />}
+      {item && <CheckSection key={item.key + item.specVersion} item={item} dirty={dirty || nameDirty} onChecked={() => void load(item.key)} />}
       {item && <LiveSection item={item} onBind={setBinding} />}
       {binding && item && <BindStrategyDialog strategyKey={item.key} initialMode={binding} onClose={() => setBinding(null)} onSaved={() => void load(item.key)} />}
       {activating && item && <ActivateDialog strategyKey={item.key} name={item.name} onClose={() => setActivating(false)}

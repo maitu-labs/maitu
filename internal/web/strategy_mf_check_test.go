@@ -19,7 +19,7 @@ func seedStatCheckMarket(t *testing.T, st *store.Store) string {
 	t.Helper()
 	ctx := t.Context()
 	var days []string
-	for d := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC); len(days) < 200; d = d.AddDate(0, 0, 1) {
+	for d := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC); len(days) < 260; d = d.AddDate(0, 0, 1) {
 		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
 			days = append(days, d.Format(time.DateOnly))
 		}
@@ -314,7 +314,24 @@ func TestMultiFactorExplicitCheckQueuesWithoutBinding(t *testing.T) {
 			t.Fatalf("缺体检应排队 %d %s", rec.Code, rec.Body)
 		}
 	}
+	state := func(want string) {
+		t.Helper()
+		rec := do(h, http.MethodGet, "/api/strategies/"+key+"?check=1", "", cookies, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"`+want+`"`) {
+			t.Fatalf("期望 %s，得到 %d %s", want, rec.Code, rec.Body)
+		}
+	}
+	state("queued")
+	rec := do(h, http.MethodPost, "/api/strategies/"+key+"/stat", "", cookies, "http://mt.local")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("卡片和体检应共用队列 %d %s", rec.Code, rec.Body)
+	}
 	q.mu.Lock()
+	q.current = q.pending[0].id()
+	q.mu.Unlock()
+	state("running")
+	q.mu.Lock()
+	q.current = ""
 	pending := q.pending
 	clear(q.queued)
 	q.pending = make([]strategyStatJob, strategyStatQueueMax)
@@ -322,8 +339,73 @@ func TestMultiFactorExplicitCheckQueuesWithoutBinding(t *testing.T) {
 	if len(pending) != 1 || pending[0].key != key {
 		t.Fatalf("排队任务 %+v", pending)
 	}
-	rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
+	rec = do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "队列已满") {
 		t.Fatalf("队满应说明原因 %d %s", rec.Code, rec.Body)
+	}
+	// 即使已有旧摘要，也不能绕开区间内丢失的全收益实值。
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2025-01-04", Value: 4010}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec = do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "2025-01-04") {
+		t.Fatalf("应指出缺失日期 %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMultiFactorRetryStopsAndWakes(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	spec := backtest.MultiFactorSpec{From: "2025-01-02", Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "退避", Spec: spec}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := job.MultiFactorKey(saved.ID)
+	j := strategyStatJob{key: key, specVersion: store.MultiFactorSpecVersion(saved.Spec), kind: "multifactor"}
+	q := srv.strategyStatQueue()
+	if !srv.enqueueStrategyStats([]strategyStatJob{j}) {
+		t.Fatal("未入队")
+	}
+	wait := func(f func() bool) {
+		t.Helper()
+		for until := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			q.mu.Lock()
+			ok := f()
+			q.mu.Unlock()
+			if ok {
+				return
+			}
+			if time.Now().After(until) {
+				t.Fatal("体检任务未按预期退避或终止")
+			}
+		}
+	}
+	wait(func() bool { return q.wake[j.id()] != nil })
+	q.mu.Lock()
+	wake := q.wake[j.id()]
+	q.mu.Unlock()
+	rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+key+`"}`, cookies, "http://mt.local")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("手工体检没有唤醒退避任务")
+	}
+	wait(func() bool { return q.failed[j.id()].reason != "" })
+	if srv.enqueueStrategyStats([]strategyStatJob{j}) {
+		t.Fatal("同一错误两次后不应继续定时执行")
+	}
+	rec = do(h, http.MethodGet, "/api/strategies/"+key+"?check=1", "", cookies, "")
+	if !strings.Contains(rec.Body.String(), `"state":"failed"`) || !strings.Contains(rec.Body.String(), "回测失败") {
+		t.Fatalf("应说明失败原因 %s", rec.Body)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: spec.From, Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.enqueueStrategyStats([]strategyStatJob{j}) {
+		t.Fatal("数据更新后应恢复排队")
 	}
 }

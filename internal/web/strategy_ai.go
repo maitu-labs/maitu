@@ -1065,11 +1065,11 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
-			reason := "多因子体检已排队，约需几分钟"
+			state, reason := s.multiFactorCheckState(saved)
 			if bt := saved.env.Backtest; bt != nil && !saved.env.Pending && bt.CheckError != "" {
 				reason = bt.CheckError + "，已重新排队"
 			}
-			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "reason": reason})
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "state": state, "reason": reason})
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
@@ -1078,7 +1078,8 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 			SpecVersion string `json:"specVersion"`
 			Persisted   bool   `json:"persisted"`
 			ElapsedMs   int64  `json:"elapsedMs"`
-		}{res, saved.env.Key, saved.env.SpecVersion, true, time.Since(start).Milliseconds()})
+			DataTo      string `json:"dataTo"`
+		}{res, saved.env.Key, saved.env.SpecVersion, true, time.Since(start).Milliseconds(), saved.env.Backtest.DataTo})
 		return
 	}
 	res, status, err := s.runStrategyCheck(ctx, kind, spec, opts)

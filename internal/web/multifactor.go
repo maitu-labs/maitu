@@ -26,7 +26,12 @@ var (
 )
 
 func (s *Server) multiFactorBenchmark(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.runner.TotalReturnProgress())
+	progress, err := s.runner.BacktestBenchmark(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, progress)
 }
 
 func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {

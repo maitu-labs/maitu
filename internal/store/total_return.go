@@ -31,32 +31,31 @@ func (s *Store) HS300TotalReturnRange(ctx context.Context, from, to string) (Tot
 	return c, err
 }
 
-// HS300TotalReturnGaps 按交易日合并连续缺口，避免把两段缺口之间已有实值的日期算进去。
+// HS300TotalReturnGaps 按自然日合并连续缺口，避免把两段缺口之间已有实值的日期算进去。
 func (s *Store) HS300TotalReturnGaps(ctx context.Context) ([][2]string, error) {
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT cal.d, tr.trade_date IS NULL
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT cal.d
 		FROM (SELECT DISTINCT trade_date AS d FROM raw_metric WHERE metric=?) cal
-		LEFT JOIN raw_metric tr ON tr.trade_date=cal.d AND tr.metric=? AND tr.source='csindex' AND tr.value>0 ORDER BY cal.d`,
+		LEFT JOIN raw_metric tr ON tr.trade_date=cal.d AND tr.metric=? AND tr.source='csindex' AND tr.value>0 WHERE tr.trade_date IS NULL ORDER BY cal.d`,
 		string(ds.CNHS300Close), string(ds.CNHS300TRClose))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var gaps [][2]string
-	var prev bool
+	var prev int
 	for rows.Next() {
 		var d string
-		var missing bool
-		if err := rows.Scan(&d, &missing); err != nil {
+		if err := rows.Scan(&d); err != nil {
 			return nil, err
 		}
-		if missing {
-			if !prev {
-				gaps = append(gaps, [2]string{d, d})
-			} else {
-				gaps[len(gaps)-1][1] = d
-			}
+		// 只合并同月相邻日，以免把周末或假期当成区间内第一个缺失日期。
+		day := dateInt(d)
+		if len(gaps) == 0 || day != prev+1 {
+			gaps = append(gaps, [2]string{d, d})
+		} else {
+			gaps[len(gaps)-1][1] = d
 		}
-		prev = missing
+		prev = day
 	}
 	return gaps, rows.Err()
 }

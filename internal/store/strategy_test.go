@@ -638,7 +638,7 @@ func TestMultiFactorLegacySample(t *testing.T) {
 		{`"available":false`, false},
 	} {
 		bt := json.RawMessage(`{"dataVersion":"` + version + `",` + tc.fields + `}`)
-		check := json.RawMessage(`{"status":"pass","dataVersion":"` + version + `"}`)
+		check := json.RawMessage(`{"status":"pass","sampleDays":250,"eligiblePeriods":12,"dataVersion":"` + version + `"}`)
 		if err := s.SaveStrategyStat(ctx, key, "same", "2026-12-18", bt, check, time.Now()); err != nil {
 			t.Fatal(err)
 		}

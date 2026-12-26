@@ -14,6 +14,7 @@ import (
 
 // TotalReturnProgress 只报告真正缺点位的区间，不阻塞已能比较的较短回测。
 type TotalReturnProgress struct {
+	FullDay string      `json:"fullDay,omitempty"`
 	Gaps    [][2]string `json:"gaps,omitempty"`
 	From    string      `json:"from,omitempty"`
 	To      string      `json:"to,omitempty"`
@@ -60,11 +61,32 @@ func (r *Runner) TotalReturnAuto() bool {
 	return r.tr.scheduled
 }
 
+// BacktestBenchmark 按本地实值核对，补数任务只提供进度提示。每个列表请求只查一次。
+func (r *Runner) BacktestBenchmark(ctx context.Context) (TotalReturnProgress, error) {
+	p := r.TotalReturnProgress()
+	gaps, err := r.store.HS300TotalReturnGaps(ctx)
+	if err != nil || len(gaps) == 0 {
+		return TotalReturnProgress{}, err
+	}
+	p.Gaps, p.From, p.To = gaps, gaps[0][0], gaps[len(gaps)-1][1]
+	if p.Message == "" {
+		p.Message = "缺沪深300 全收益实值"
+	}
+	p.FullDay, err = r.store.FullMarketDay(ctx)
+	return p, err
+}
+
 func (p TotalReturnProgress) For(from, to string) string {
+	if p.FullDay != "" && (to == "" || p.FullDay < to) {
+		to = p.FullDay
+	}
+	if to != "" && to < from {
+		return ""
+	}
 	if len(p.Gaps) > 0 {
 		for _, gap := range p.Gaps {
 			if gap[1] >= from && (to == "" || gap[0] <= to) {
-				return p.Message
+				return max(from, gap[0]) + " 起" + p.Message
 			}
 		}
 		return ""
@@ -182,11 +204,7 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 	if _, err = r.store.LoadJSON(ctx, trRetryKey, &retry); err != nil {
 		return err
 	}
-	gaps, err := r.store.HS300TotalReturnGaps(ctx)
-	if err != nil {
-		return err
-	}
-	p := TotalReturnProgress{From: before.GapFrom, To: before.GapTo, Gaps: gaps}
+	p := TotalReturnProgress{From: before.GapFrom, To: before.GapTo}
 	segments, err := r.totalReturnSegments(ctx, p)
 	if err != nil {
 		return err
@@ -225,9 +243,6 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 		c, readErr := r.store.HS300TotalReturnRange(ctx, start, end)
 		if readErr != nil {
 			err = readErr
-			break
-		}
-		if p.Gaps, err = r.store.HS300TotalReturnGaps(ctx); err != nil {
 			break
 		}
 		if c.GapFrom == "" {

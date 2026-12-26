@@ -38,6 +38,13 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 		return registry.BacktestSummary{}, nil, err
 	}
 	summary := registry.FromMultiFactorResult(base, "")
+	if !summary.Available {
+		res, err := backtest.CheckMultiFactor(base, backtest.MultiFactorResult{}, false, "", checkOptionsFor(it))
+		if err != nil {
+			return summary, nil, err
+		}
+		return summary, s.checkStatJSON(res, summary.To, version), nil
+	}
 	baseMs := time.Since(start).Milliseconds()
 	doubledSpec, capped := backtest.MultiFactorDoubledCost(spec)
 	dctx, cancel := job.WithComputeLimits(ctx, multiFactorStatTimeout, multiFactorStatTimeout)
@@ -47,8 +54,10 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 		if ctx.Err() == nil {
 			log.Printf("web: multifactor check %s: 成本加倍回测失败：%v", it.env.Key, err)
 		}
-		summary.CheckError = "上次成本加倍回测失败"
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, job.ErrComputeBusy) {
+		summary.CheckError = "上次成本加倍回测失败：" + err.Error()
+		if errors.Is(err, job.ErrComputeBusy) {
+			summary.CheckError = "成本加倍回测排队超时"
+		} else if errors.Is(err, context.DeadlineExceeded) {
 			summary.CheckError = "上次成本加倍回测超时"
 		}
 		return summary, nil, nil
@@ -80,16 +89,40 @@ func (s *Server) savedMultiFactorCheck(ctx context.Context, it *resolvedStrategy
 	}
 	if !it.env.Pending && it.env.Backtest != nil && json.Unmarshal(it.env.Check, &stored) == nil && stored.DataTo == it.env.Backtest.DataTo {
 		switch stored.Status {
-		case job.CheckPass, job.CheckCaution, job.CheckFail:
+		case job.CheckPass, job.CheckCaution, job.CheckFail, job.CheckUnsupported:
 			return stored.CheckResult, true, nil
 		}
 	}
 	if it.env.PendingNote != "" && it.env.Backtest == nil {
 		return backtest.CheckResult{}, false, checkUnavailable(it.env.PendingNote)
 	}
-	j := strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound()}
+	j := strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound(), wake: true}
 	if !s.enqueueStrategyStats([]strategyStatJob{j}) {
 		return backtest.CheckResult{}, false, checkUnavailable("体检队列已满或服务正在关闭，请稍后重新体检")
 	}
 	return backtest.CheckResult{}, false, nil
+}
+
+// 查询不入队。等待重试也算已排队，显式请求可以提前唤醒。
+func (s *Server) multiFactorCheckState(it *resolvedStrategy) (string, string) {
+	id := (strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, kind: it.env.Kind}).id()
+	q := s.strategyStatQueue()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch {
+	case q.current == id:
+		return "running", "正在体检"
+	case q.queued[id]:
+		return "queued", "体检已排队"
+	case q.failed[id].reason != "":
+		return "failed", q.failed[id].reason
+	case it.env.Backtest == nil && it.env.PendingNote != "":
+		return "failed", it.env.PendingNote
+	case !it.env.Pending && len(it.env.Check) > 0:
+		return "done", ""
+	case it.env.Backtest != nil && it.env.Backtest.CheckError != "":
+		return "failed", it.env.Backtest.CheckError
+	default:
+		return "failed", "未取得体检结果，请重新体检"
+	}
 }
