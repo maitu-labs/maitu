@@ -195,7 +195,8 @@ func (s *Store) SaveStockPack(ctx context.Context, source string, bars map[strin
 	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, ext, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
-const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
+const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source
+	WHERE stock_bar.close IS DISTINCT FROM excluded.close OR stock_bar.mult IS DISTINCT FROM excluded.mult OR stock_bar.source IS DISTINCT FROM excluded.source`
 
 // SaveStockBatch 在同一个 DuckDB 事务里写入日线（来源 → 代码 → 日线）与同一批拉取顺带记下的扩展字段
 // （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
@@ -287,14 +288,15 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	for _, r := range extRows {
 		minDay = min(minDay, r.d)
 	}
-	return s.writeMarketBatch(ctx, minDay, func(dtx *sql.Tx) error {
+	return s.writeMarketChanges(ctx, &minDay, func(dtx *sql.Tx) error {
+		minDay = -1
 		// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
 		for _, b := range batches {
 			rows := make([][]any, len(b.flat))
 			for i, r := range b.flat {
 				rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
 			}
-			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict, 5, rows, 600); err != nil {
+			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
 				return err
 			}
 			first, last := b.flat[0].d, b.flat[0].d
@@ -305,7 +307,7 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 				return err
 			}
 		}
-		return upsertStockExtTx(ctx, dtx, extRows, false)
+		return upsertStockExtTx(ctx, dtx, extRows, false, &minDay)
 	}, func() error {
 		var err error
 		for _, b := range batches {
