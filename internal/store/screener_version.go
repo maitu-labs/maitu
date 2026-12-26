@@ -158,20 +158,27 @@ func (s *Store) ScreenerBacktestVersion(ctx context.Context) (string, error) {
 
 // MultiFactorDataVersion 的前半段决定旧结论能否继续展示和用于模拟，后半段只决定是否需要后台更新。
 func (s *Store) MultiFactorDataVersion(ctx context.Context) (string, error) {
-	var history string
-	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0')
+	rev, err := s.HS300CalendarRevision(ctx)
+	if err != nil {
+		return "", err
+	}
+	// 两段版本和登记必须来自同一次读取。否则中途登记的历史更正会被误当作近期写入。
+	var history, latest string
+	var pending bool
+	err = s.readDB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key=?),'0'),
+		COALESCE((SELECT value FROM meta WHERE key=?),'0'), EXISTS (SELECT 1 FROM meta WHERE key GLOB ?)
 		WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key GLOB ? AND CAST(value AS INTEGER) BETWEEN 0 AND ?-1)`,
-		screenerHistoryKey, pendingScreenerWrite+"*", screenerHistoryBefore(time.Now())).Scan(&history)
+		screenerHistoryKey, screenerDataVersionKey, pendingScreenerWrite+"*", pendingScreenerWrite+"*",
+		screenerHistoryBefore(time.Now())).Scan(&history, &latest, &pending)
 	if err == sql.ErrNoRows {
 		return "", ErrMarketChanging
 	}
 	if err != nil {
 		return "", err
 	}
-	rev, err := s.HS300CalendarRevision(ctx)
-	if err != nil {
-		return "", err
+	prefix := fmt.Sprintf("%s+%s+%d/", history, screenerAlgoVersion, rev)
+	if pending || s.AnalyticsVersionLost() {
+		return prefix, ErrMarketChanging
 	}
-	latest, err := s.ScreenerBacktestVersion(ctx)
-	return fmt.Sprintf("%s+%s+%d/%s", history, screenerAlgoVersion, rev, latest), err
+	return prefix + latest + "+" + screenerAlgoVersion, nil
 }
