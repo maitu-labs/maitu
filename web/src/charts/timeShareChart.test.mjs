@@ -29,3 +29,11 @@ test('五日和加密单日在手机宽度也放得下全部分钟槽', () => {
   const spacing = Number(src.match(/minBarSpacing: ([\d.]+)/)?.[1] ?? 0.5)
   assert.ok(spacing * 1440 <= 200, `每槽至少 ${spacing} 像素，1440 个槽要 ${spacing * 1440} 像素`)
 })
+
+test('量区间只挂看盘分时和五日，历史浮卡保留换日键；闲置时不常驻结果或画布', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  assert.equal(read('../pages/watch/ChartPanel.tsx').match(/<TimeShareChart [^>]*allowRange=/g)?.length, 2)
+  assert.doesNotMatch(read('./DayMinuteCard.tsx'), /allowRange|MinuteRange/)
+  assert.match(read('./TimeShareChart.tsx'), /measure \? <MinuteRange[\s\S]*?: <StableLegend/)
+  assert.doesNotMatch(read('./MinuteRange.tsx'), /api\.|useMinuteFeed|fetch\(/)
+})

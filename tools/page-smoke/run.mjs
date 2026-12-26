@@ -79,6 +79,7 @@ async function visit(ctx, target, width) {
   try {
     await page.goto('/' + target.hash, { waitUntil: 'domcontentloaded' })
     if (target.tab) await page.locator('.wbottom-tabs button').filter({ hasText: target.tab }).click()
+    if (target.action) await target.action(page)
     const content = page.locator(target.selector).first()
     await content.waitFor({ state: 'visible' })
     await settled()
