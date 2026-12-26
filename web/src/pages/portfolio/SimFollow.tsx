@@ -59,6 +59,31 @@ export function finishPreview(old: Previews, key: string, seq: number, value: Si
   return old[key]?.seq === seq ? { ...old, [key]: { seq, value } } : old
 }
 
+/** 只比较这次试算与提案。委托按证券和方向分别计数，不能把不同证券的买卖相抵。 */
+export function proposalDifference(p: SimProposalV6, preview: SimBindingPreview | string | undefined) {
+  if (p.status !== 'pending' || p.mode !== 'proposal' || !preview || typeof preview === 'string' ||
+      preview.date !== p.signalDate || (preview.strategyKey ?? preview.plan.strategyKey) !== p.strategyKey) return ''
+  const changes: string[] = []
+  const budget = preview.budget ?? preview.plan.budget
+  if (budget != null && p.plan.budget != null) {
+    const cents = Math.round(budget * 100) - Math.round(p.plan.budget * 100)
+    if (cents) changes.push(`预算${cents > 0 ? '增加' : '减少'} ${money(Math.abs(cents) / 100)} 元`)
+  }
+  const quantities = new Map<string, { code: string; side: 'buy' | 'sell'; qty: number }>()
+  for (const [orders, sign] of [[p.plan.orders, -1], [preview.plan.orders, 1]] as const) {
+    for (const o of orders) {
+      const key = `${o.code}:${o.side}`
+      quantities.set(key, { ...o, qty: (quantities.get(key)?.qty ?? 0) + sign * o.qty })
+    }
+  }
+  for (const { code, side, qty } of quantities.values()) {
+    if (!qty) continue
+    const name = preview.names?.[code]
+    changes.push(`${name ? name + ' ' : ''}${code} ${qty > 0 ? '多' : '少'}${side === 'buy' ? '买' : '卖'} ${money(Math.abs(qty), 0)} 股`)
+  }
+  return changes.length ? `与原提案相比，刚才的试算${changes.join('，')}。确认的是原提案，提交时会重新核对。` : ''
+}
+
 export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => void }) {
   const accountId = view.account.id
   const [data, setData] = useState<SimBindingsResp | null>(null)
@@ -193,6 +218,8 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
       <div className="max-h-96 divide-y divide-[var(--line)] overflow-auto">
         {proposals.map((p) => {
           const pending = p.mode === 'proposal' && p.status === 'pending'
+          const binding = pending && bindings.find(b => b.accountId === accountId && b.strategyKey === p.strategyKey)
+          const difference = binding && proposalDifference(p, previews[bindingPreviewKey(binding)]?.value)
           return <details key={p.id} open={pending || undefined} className="px-4 py-2 text-sm">
             <summary className="cursor-pointer">
               <time className="mono" dateTime={p.signalDate}>{p.signalDate}</time>
@@ -205,7 +232,11 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
             {p.plan.orders.length > 0 && <div className="mt-2">
               <RebalancePreview orders={p.plan.orders} info={p.plan} names={view.names} prices={p.plan.prices} note={p.plan.note} busy={busy}
                 onConfirm={pending ? () => resolve(p, true) : undefined}
-                actions={pending ? <><AIScreenButton orders={p.plan.orders} /><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => resolve(p, false)}>忽略</button></> : undefined} />
+                actions={pending ? <>
+                  {difference && <p role="status" className="m-0 basis-full text-xs text-[var(--warn)]">{difference}</p>}
+                  <AIScreenButton orders={p.plan.orders} />
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => resolve(p, false)}>忽略</button>
+                </> : undefined} />
             </div>}
           </details>
         })}

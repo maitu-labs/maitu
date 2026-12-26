@@ -13,16 +13,18 @@ export type HomeBreadth = {
   total: number; up: number; flat: number; down: number; halted: number
   limitUp: number; limitDown: number; broken: number; amountSH: number; amountSZ: number; amountBJ: number
 }
+export type HomeRanks = Record<'rise' | 'fall', { code: string; name: string; price: number; value: number }[]>
 export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string; /** 成交额所属的交易日（盘前、休市日是上一交易日）。 */ dataDay?: string }
 export type HomeMarket = {
   phase: MarketStatus
   indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
   sufficient: boolean; reason?: string; detail?: string; scanning?: boolean; stale?: boolean; staleReason?: string
+  restored?: boolean; snapshotLabel?: string; ranks?: HomeRanks
   /** 开盘前：下面是上一交易日收盘的数据。 */
   note?: string
   breadth?: HomeBreadth; amount?: HomeAmount; asOf?: string; day?: string; pages?: number
 }
-export type HomeBreadthEvent = { breadth: HomeBreadth; amount: HomeAmount; asOf: string; day: string; pages: number }
+export type HomeBreadthEvent = { breadth: HomeBreadth; amount: HomeAmount; ranks: HomeRanks; asOf: string; day: string; pages: number }
 export type HomeIndicesEvent = { indices: HomeIndexQuote[]; asOf: string; error: string }
 export type HeatStock = { code: string; name: string; pct: number; price: number; amount: number; mine: boolean }
 export type HeatGroup = { code: string; name: string; pct: number; amount: number; count: number; mine: number; estimated: boolean; stocks: HeatStock[] }

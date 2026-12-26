@@ -170,7 +170,8 @@ func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string
 	if err != nil {
 		t.Fatal(err)
 	}
-	version, err := r.store.MultiFactorDataVersion(t.Context())
+	versions, err := r.store.MultiFactorCheckVersions(t.Context(), key)
+	version := versions[key]
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,15 +281,190 @@ func TestMultiFactorAutoCheckAgeAndCorrection(t *testing.T) {
 		t.Fatalf("只读试算也要识别历史更正: %v", err)
 	}
 	b := store.SimBinding{AccountID: account, StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}
-	if _, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now); err != nil {
+	list, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{b}, now)
+	if err != nil {
 		t.Fatal(err)
 	}
+	b = list[0]
 	target := strategyTarget{Date: "2026-12-01", Targets: []sim.Target{{Code: "600000", Weight: .5}}, Scope: []string{"600000"}}
-	if err := r.followBinding(ctx, b, def, target, target.Date, false, now); err != nil {
+	if err := r.followBinding(ctx, b, def, target, target.Date, false, false, now); err != nil {
 		t.Fatal(err)
 	}
 	p, err := r.store.DailySimProposal(ctx, account, key, target.Date)
 	if err != nil || p.Mode != store.SimFollowProposal || p.Status != "pending" || !strings.Contains(p.Reason, "更正") {
 		t.Fatalf("历史更正必须保留待审批提案 %+v %v", p, err)
+	}
+}
+
+// 固定“取完目标、尚未写提案”的交错，不靠 sleep 碰运气。
+func TestFollowBindingChangedWhileComputing(t *testing.T) {
+	for _, change := range []string{"budget", "strategy", "check", "approval", "unbind"} {
+		t.Run(change, func(t *testing.T) {
+			r, now, id := simFollowFixture(t)
+			ctx := t.Context()
+			account := createFollowAccount(t, r, now, id, store.SimFollowAuto, 0)
+			list, err := r.store.SimBindings(ctx, account)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("绑定 %v %v", list, err)
+			}
+			b := list[0]
+			def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := r.strategyTargetOf(ctx, def, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			later := now.Add(time.Second)
+			switch change {
+			case "budget", "approval":
+				in := SimBindingInput{StrategyKey: b.StrategyKey, AllocPct: .01, Mode: b.Mode}
+				if change == "approval" {
+					in.Mode, in.AllocPct = store.SimFollowProposal, 1
+				}
+				_, err = r.SetSimBindingsIfCurrent(ctx, account, []SimBindingInput{in}, later, list)
+			case "strategy":
+				item := store.CustomStrategyItem{ID: id, Name: def.Name, Spec: *def.Custom}
+				item.Spec.PositionPct = .01
+				_, err = r.store.SaveCustomStrategy(ctx, item, later)
+			case "check":
+				seedCheck(t, r, def.Key, later, CheckFail)
+			case "unbind":
+				_, err = r.SetSimBindingsIfCurrent(ctx, account, nil, later, list)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.followBinding(ctx, b, def, target, target.Date, false, false, now); err != nil {
+				t.Fatal(err)
+			}
+			if orders, err := r.store.SimOrders(ctx, account); err != nil || len(orders) != 0 {
+				t.Fatalf("旧计划不应下单 %+v %v", orders, err)
+			}
+			proposals, err := r.store.SimProposals(ctx, account)
+			if change == "unbind" {
+				if err != nil || len(proposals) != 0 {
+					t.Fatalf("解绑仍有提案 %+v %v", proposals, err)
+				}
+				return
+			}
+			if err != nil || len(proposals) != 1 {
+				t.Fatalf("未按最新设置重算 %+v %v", proposals, err)
+			}
+			p := proposals[0]
+			current, err := r.ResolveStrategy(ctx, b.StrategyKey, later)
+			if err != nil || p.SpecVersion != current.SpecVersion || p.CheckStatus != current.Check {
+				t.Fatalf("版本或体检不符 %+v %v", p, err)
+			}
+			if change != "budget" && p.Mode != store.SimFollowProposal {
+				t.Errorf("应降为审批，得到 %s", p.Mode)
+			}
+			if (change == "budget" || change == "strategy") && p.Status != "no_orders" {
+				t.Errorf("新额度不足一手，得到 %s", p.Status)
+			}
+		})
+	}
+}
+
+// 体检按方案实际用到的主行业和风险警示状态失效。仅改简称，以及另一类策略的输入变化，不拦自动模拟。
+func TestMultiFactorCheckSelectionChanges(t *testing.T) {
+	r, now, _ := simFollowFixture(t)
+	s, ctx := r.store, t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}, {Code: "600001", Kind: ds.KindStock}}, now))
+	var keys []string
+	for i, spec := range []backtest.MultiFactorSpec{{}, {ExcludeST: true}, {MaxPerIndustry: 1}, {ExcludeST: true, MaxPerIndustry: 1}} {
+		spec.From, spec.TopN, spec.Weights = "2026-01-01", 2, map[string]float64{"momentum": 100}
+		item, err := s.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: []string{"默认", "去 ST", "行业", "两项"}[i], Spec: spec}, now)
+		must(err)
+		keys = append(keys, MultiFactorKey(item.ID))
+	}
+	seed := func() {
+		for _, key := range keys {
+			seedCheck(t, r, key, now, CheckPass)
+		}
+	}
+	check := func(stage string, st, industry bool) {
+		t.Helper()
+		all, err := s.StrategyStats(ctx, keys)
+		must(err)
+		for i, key := range keys {
+			def, err := r.ResolveStrategy(ctx, key, now)
+			must(err)
+			want := (i&1 != 0 && st) || (i&2 != 0 && industry)
+			if len(all[key]) != 1 || all[key][0].CheckStale != want || (AutoSimBlock(def) != "") != want {
+				t.Errorf("%s，方案 %s，过期应为 %v，当前体检 %s", stage, key, want, def.Check)
+			}
+		}
+	}
+	seed()
+	must(s.SaveNames(ctx, map[string]string{"600000": "示例银行"}, now))
+	check("普通改名", false, false)
+	board := store.BoardSyncResult{Boards: []store.Board{{Code: "b", Name: "银行", Kind: store.BoardIndustry}},
+		SyncedBoards: []string{"b"}, Members: map[string][]string{"b": {"600000", "600001"}}, UpdatedAt: now.UnixMilli()}
+	must(s.ReplaceBoardSync(ctx, board))
+	check("同属一个行业", false, true)
+	seed()
+	must(s.ReplaceBoardSync(ctx, board))
+	check("重复同步同一行业", false, false)
+	must(s.SaveNames(ctx, map[string]string{"600000": "ST示例"}, now))
+	check("变为 ST", true, false)
+	seed()
+	must(s.SaveNames(ctx, map[string]string{"600000": "*ST示例"}, now))
+	check("仍为 ST", false, false)
+	must(s.SaveNames(ctx, map[string]string{"600000": "示例银行"}, now))
+	check("摘帽", true, false)
+}
+
+// 选股完成后才变 ST，体检也恰好重算通过。只比“通过”两个字会按旧名单买入。
+func TestMultiFactorSelectionChangesBeforeSubmit(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	completeMFDay(t, r, days[len(days)-1])
+	item, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "跳过 ST", Spec: backtest.MultiFactorSpec{
+		From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, ExcludeST: true}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := MultiFactorKey(item.ID)
+	seedCheck(t, r, key, now, CheckPass)
+	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "重核名单", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := r.SetSimBindings(ctx, account, []SimBindingInput{{StrategyKey: key, AllocPct: .5, Mode: store.SimFollowAuto}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := r.ResolveStrategy(ctx, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := r.strategyTargetOf(ctx, def, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := target.Targets[0].Code
+	if err := r.store.SaveNames(ctx, map[string]string{code: "ST示例"}, now); err != nil {
+		t.Fatal(err)
+	}
+	seedCheck(t, r, key, now, CheckPass)
+	if err := r.followBinding(ctx, bindings[0], def, target, target.Date, false, false, now); err != nil {
+		t.Fatal(err)
+	}
+	orders, err := r.store.SimOrders(ctx, account)
+	if err != nil || len(orders) != 3 {
+		t.Fatalf("重算后应买入 3 只股票，实际 %d %v", len(orders), err)
+	}
+	for _, o := range orders {
+		if o.Code == code {
+			t.Fatal("仍按旧体检时的名单买入了 ST")
+		}
 	}
 }

@@ -16,6 +16,7 @@ import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, preloadKlineRenderer } from './CloudTooltip'
 import {
   BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, indexPctOf, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
+  cloudReturnTarget, readCloudReturn, rememberCloud,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
 import { useCloudReady } from './useCloudReady'
@@ -53,13 +54,15 @@ function openScreenerWithIndustry(code: string) {
 
 export default function CloudPage() {
   const toast = useToast()
-  const [scope, setScope] = useState<CloudScopeKey>(readScope)
-  const [size, setSize] = useState<CloudSizeKey>(readSize)
+  const [back, setBack] = useState(() => readCloudReturn(history.state, resolveHash(location.hash).query))
+  const [focusRow, setFocusRow] = useState<string | null>(null)
+  const [scope, setScope] = useState<CloudScopeKey>(() => back?.scope ?? readScope())
+  const [size, setSize] = useState<CloudSizeKey>(() => back?.size ?? readSize())
   const [zoom, setZoom] = useState<string | null>(null)
-  const [band, setBand] = useState<number | null>(null)
+  const [band, setBand] = useState<number | null>(back?.band ?? null)
   const [tip, setTip] = useState<string | null>(null)
   const [pinned, setPinned] = useState(false)
-  const [sort, setSort] = useState<SortKey>('pct')
+  const [sort, setSort] = useState<SortKey>(back?.sort ?? 'pct')
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [flash, setFlash] = useState<{ code: string; key: number } | null>(null)
@@ -68,12 +71,27 @@ export default function CloudPage() {
   const hoverTimer = useRef(0)
   const tipBox = useRef<HTMLDivElement>(null)
   const pageRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<HTMLElement>(null)
   const mouse = useRef({ x: 0, y: 0 })
   const searchInput = useRef<HTMLInputElement>(null)
 
+  useEffect(() => { rememberCloud(history, null) }, [])
+  const cancelReturn = useCallback(() => {
+    setBack(null)
+    setFocusRow(null)
+  }, [])
+  const saveReturn = useCallback((opened: string) => {
+    rememberCloud(history, { scope, size, zoom, band, sort, pin: pinned ? tip : null, opened })
+  }, [scope, size, zoom, band, sort, pinned, tip])
+  const openWatch = useCallback((code: string) => {
+    saveReturn(code)
+    location.hash = watchHref(code)
+  }, [saveReturn])
+
   // 取数走 P1 的共享缓存（useQuery）：首页小图与云图页同 key 共用一份；交易时段 60 秒一次（与全市场扫描同频），还在扫描时 10 秒。
   const [pollMs, setPollMs] = useState<number | null>(null)
-  const cloudQ = useQuery<MarketCloud>(cloudQueryKey(scope, size), () => api.marketCloud(scope, size), { staleMs: 15_000, intervalMs: pollMs })
+  const queryKey = cloudQueryKey(scope, size)
+  const cloudQ = useQuery<MarketCloud>(queryKey, () => api.marketCloud(scope, size), { staleMs: 15_000, intervalMs: pollMs })
   // v4 P18（复评 P2-3）：第一次进云图时全图还没到，先用首页小图的数据（每个二级行业前 12 只）画出来，全图到了再换上。
   const placeholder = !cloudQ.data && scope === 'all' && size === 'mv' ? queryCache.get<MarketCloud>(cloudCompactKey()).data : undefined
   const partial = !cloudQ.data && !!placeholder?.available
@@ -84,7 +102,7 @@ export default function CloudPage() {
   const trading = data?.phase === 'trading'
   // 左栏指数涨跌：与首页同一个接口、同一个缓存 key（指数取不到时左栏用成分加权，不报错）。
   const homeQ = useQuery<HomeMarket>(HOME_MARKET_KEY, () => api.homeMarket(), { staleMs: 30_000, intervalMs: trading ? 60_000 : null })
-  const indices = homeQ.data?.indices ?? EMPTY_INDICES
+  const indices = data?.stale ? EMPTY_INDICES : homeQ.data?.indices ?? EMPTY_INDICES
 
   useEffect(() => { writeStorage(SCOPE_KEY, scope) }, [scope])
   useEffect(() => { writeStorage(SIZE_KEY, size) }, [size])
@@ -94,9 +112,26 @@ export default function CloudPage() {
   const indexPct = useMemo(() => indexPctOf(indices, data?.quoteDay), [indices, data?.quoteDay])
   const availableScopes = useMemo(() => (data?.scopes ?? []).filter((s) => s.available).map((s) => s.key), [data])
   const zoomGroup = zoom && decoded ? decoded.groups.find((g) => g.code === zoom) : undefined
-  useEffect(() => { if (zoom && decoded && !zoomGroup) setZoom(null) }, [zoom, decoded, zoomGroup])
+  useEffect(() => { if (zoom && decoded && !partial && !zoomGroup) setZoom(null) }, [zoom, decoded, partial, zoomGroup])
   const tipStock = tip && decoded ? decoded.stocks.get(tip) : undefined
-  useEffect(() => { if (tip && decoded && !tipStock) { setTip(null); setPinned(false) } }, [tip, decoded, tipStock])
+  useEffect(() => { if (tip && decoded && !partial && !tipStock) { setTip(null); setPinned(false) } }, [tip, decoded, partial, tipStock])
+
+  // 过期缓存会在挂载时重取，等这一轮结束再按代码定位，避免跨日把焦点交给旧榜。
+  useEffect(() => {
+    if (!back || queryCache.get(queryKey).fetching) return
+    const target = cloudReturnTarget(back, cloudQ.data, decoded)
+    if (!target) return
+    window.clearTimeout(hoverTimer.current)
+    // 不保存旧屏幕坐标。手机让行业标题露在底部浮窗上方，电脑靠右避开面包屑。
+    if (window.innerWidth < 1024) mapRef.current?.scrollIntoView({ block: 'start' })
+    if (target.pin) mouse.current = { x: window.innerWidth, y: mapRef.current?.getBoundingClientRect().top ?? 0 }
+    setZoom(target.zoom)
+    setTip(target.pin)
+    setPinned(!!target.pin)
+    setFocusRow(target.row)
+    if (target.flash) setFlash({ code: target.flash, key: Date.now() })
+    setBack(null)
+  }, [back, queryKey, cloudQ.data, cloudQ.updatedAt, error, decoded])
 
   const placeTip = useCallback(() => {
     const el = tipBox.current
@@ -150,20 +185,22 @@ export default function CloudPage() {
         setPinned(true)
         return
       }
-      location.hash = watchHref(hit.code)
+      openWatch(hit.code)
     } else if (hit.kind === 'group-head') {
       if (!zoom && hit.code !== 'other') setZoom(hit.code)
     } else if (hit.kind === 'sector-head' && hit.code !== 'other') {
       openScreenerWithIndustry(hit.code)
     }
-  }, [zoom])
+  }, [zoom, openWatch])
 
   const changeScope = useCallback((next: CloudScopeKey) => {
+    cancelReturn()
+    window.clearTimeout(hoverTimer.current)
     setScope(next)
     setZoom(null)
     setPinned(false)
     setTip(null)
-  }, [])
+  }, [cancelReturn])
 
   const scopeName = data?.scopes?.find((s) => s.key === scope)?.name ?? 'A股全图'
   const locate = useCallback((code: string) => {
@@ -187,11 +224,16 @@ export default function CloudPage() {
   useEffect(() => {
     const onHash = () => {
       const code = cloudCodeParam(resolveHash(location.hash).query)
-      if (code) setLinked({ code, key: Date.now() })
+      if (code) {
+        cancelReturn()
+        setPinned(false)
+        setTip(null)
+        setLinked({ code, key: Date.now() })
+      }
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [cancelReturn])
   useEffect(() => {
     // 等当前范围的数据到了再定位（换范围后旧数据不算）。首页小图的占位数据只有每个行业前 12 只，等全图到了再定位（v4 P18）。
     if (!linked || data?.scope !== scope || partial) return
@@ -219,9 +261,12 @@ export default function CloudPage() {
       // 焦点在本页的按钮、链接、展开项上时，空格与回车留给它们自己（键盘用户点左栏范围、表格视图、浮窗按钮）；
       // 顶栏导航链接不算（v7：从别的页点导航进来后焦点停在“云图”链接上，空格照样固定浮窗）。
       if (focusOwnsActivation(e.key, target, pageRef.current)) return
+      if (e.key === 'Tab') { cancelReturn(); return } // 已经自己移动焦点，迟到的榜单不能再抢回来。
+      if (back && e.key === 'Escape') { cancelReturn(); e.preventDefault(); return }
       const state: KeyState = { pinned, sort, size, scope, zoom, searching }
       const res = cloudKey(state, { key: e.key, shift: e.shiftKey, hasTarget: !!tip, available: availableScopes })
       if (!res) return
+      cancelReturn()
       e.preventDefault()
       const next = res.state
       if (next.pinned !== pinned) setPinned(next.pinned)
@@ -230,13 +275,13 @@ export default function CloudPage() {
       if (next.scope !== scope) changeScope(next.scope)
       if (next.zoom !== zoom) setZoom(next.zoom)
       if (next.searching !== searching) setSearching(next.searching)
-      if (res.effect === 'open-watch' && tip) location.hash = watchHref(tip)
+      if (res.effect === 'open-watch' && tip) openWatch(tip)
       if (res.effect === 'close-tooltip') setTip(null)
       if (res.effect === 'focus-search') window.setTimeout(() => searchInput.current?.focus(), 0)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pinned, sort, size, scope, zoom, searching, tip, availableScopes, changeScope])
+  }, [pinned, sort, size, scope, zoom, searching, tip, availableScopes, changeScope, openWatch, back, cancelReturn])
 
   const results = useMemo(() => (decoded && query ? searchStocks(decoded, query) : []), [decoded, query])
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -259,11 +304,12 @@ export default function CloudPage() {
 
   const title = zoomGroup ? headText(zoomGroup, true) : data?.scopes?.find((s) => s.key === scope)?.name ?? 'A股全图'
   return (
-    <div ref={pageRef} className="page cloud-page" data-ux-block="cloud" data-letter-hotkeys>
+    <div ref={pageRef} className="page cloud-page" data-ux-block="cloud" data-letter-hotkeys
+      onClickCapture={back || focusRow ? cancelReturn : undefined}>
       <CloudSidebar data={data} decoded={decoded} scope={scope} size={size} indexPct={indexPct}
         onScope={changeScope} onSize={setSize} onZoom={(g) => setZoom(g)} />
 
-      <section className="cloud-main" data-ux-block="cloud-map" aria-label="云图">
+      <section ref={mapRef} className="cloud-main" data-ux-block="cloud-map" aria-label="云图">
         <header className="cloud-main-head">
           {zoomGroup ? (
             <nav className="cloud-crumb" aria-label="面包屑">
@@ -302,12 +348,14 @@ export default function CloudPage() {
           </div>
         </header>
         {data?.note && <p className="cloud-banner" role="status">{data.note}</p>}
-        {data?.stale && <p className="cloud-banner" role="status">{data.staleReason}</p>}
+        {data?.stale && <p className="cloud-banner text-[var(--warn)]" role="status">{data.staleReason}</p>}
         {partial && <p className="cloud-banner" role="status" data-cloud-partial="true">先画出每个行业市值最大的 12 只，其余个股几秒内补上</p>}
 
         <div className="cloud-stage">
           {error && !data ? (
             <ErrorState error={error} title="云图加载失败" onRetry={() => void cloudQ.refetch()} />
+          ) : status?.kind === 'failed' ? (
+            <p className="cloud-state" role="status">{status.text}</p>
           ) : status?.kind === 'scanning' ? (
             <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}{waited && `，${waited}`}</span></div>
           ) : status?.kind === 'fix' ? (
@@ -338,13 +386,13 @@ export default function CloudPage() {
           {/* v5 W6（方案 6.9）：分档、停牌、斜纹的说明都在图例的 ⓘ 里。 */}
           <HelpTip helpKey="cloud-legend" label="云图图例" />
         </footer>
-        {decoded && <CloudTable data={decoded} zoom={zoom} />}
+        {decoded && <CloudTable data={decoded} zoom={zoom} onLeave={saveReturn} />}
       </section>
 
       {tip && decoded && (
         <div ref={tipBox} className={`cloud-tip-box ${pinned ? 'is-pinned' : ''}`}>
           <CloudTooltip data={decoded} code={tip} asOf={data?.asOf ?? ''} sort={sort} onSort={setSort} pinned={pinned} live={trading}
-            onOpen={(code) => { location.hash = watchHref(code) }}
+            onOpen={openWatch} focusRow={focusRow} onFocused={cancelReturn}
             onPin={() => setPinned((p) => !p)}
             onClose={() => { setPinned(false); setTip(null) }} />
         </div>
@@ -357,7 +405,7 @@ export default function CloudPage() {
  * 无障碍：给屏幕阅读器与 Tab 键用的表格视图（行业 / 子行业 / 个股 / 涨跌）。平时视觉隐藏，焦点进入时浮出。
  * 个股只在展开某个子行业时才渲染，DOM 里不放 5,000 行。
  */
-function CloudTable({ data, zoom }: { data: ReturnType<typeof decodeCloud>; zoom: string | null }) {
+function CloudTable({ data, zoom, onLeave }: { data: ReturnType<typeof decodeCloud>; zoom: string | null; onLeave: (code: string) => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const groups = zoom ? data.groups.filter((g) => g.code === zoom) : data.groups
   return (
@@ -379,7 +427,9 @@ function CloudTable({ data, zoom }: { data: ReturnType<typeof decodeCloud>; zoom
                     <tbody>
                       {s.stocks.map((st) => (
                         <tr key={st.code}>
-                          <td><a href={`#/watch/stock/${encodeURIComponent(st.code)}`}>{st.name} {st.code}</a></td>
+                          <td><a href={`#/watch/stock/${encodeURIComponent(st.code)}`} onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) onLeave(st.code)
+                          }}>{st.name} {st.code}</a></td>
                           <td>{pctText(st.pct)}</td>
                           <td>{st.price ?? '—'}</td>
                         </tr>

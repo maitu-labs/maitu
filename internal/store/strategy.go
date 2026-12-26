@@ -452,6 +452,8 @@ func (s *Store) MultiFactorMetas(ctx context.Context) (map[int64]MultiFactorMeta
 
 // SetMultiFactorOrigin 写入多因子方案的来源（新建 / 复制后调用），并留一版。
 func (s *Store) SetMultiFactorOrigin(ctx context.Context, item MultiFactorStrategy, source string, origin json.RawMessage, note string, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	if source == "" {
 		source = StrategySourceUser
 	}
@@ -552,6 +554,8 @@ func (s *Store) CreateThermoStrategy(ctx context.Context, name string, p engine.
 
 // UpdateThermoStrategy 改名或换一版参数：新参数另存一行 param_set，sid 的指针移过去并留一版；首页在用的仍是旧版本，不自动切换。
 func (s *Store) UpdateThermoStrategy(ctx context.Context, sid string, name *string, p *engine.Params, note string, now time.Time) (bool, error) {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	defer s.bumpData()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -585,6 +589,8 @@ func (s *Store) UpdateThermoStrategy(ctx context.Context, sid string, name *stri
 // DeleteThermoStrategy 删除温度计策略的身份；当前这一版参数不是生效方案、也没有别的策略指向时一并删除参数集。
 // 历史版本留在 strategy_version（只追加），旧参数集行保留。
 func (s *Store) DeleteThermoStrategy(ctx context.Context, sid string) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	defer s.bumpData()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -703,6 +709,8 @@ type StrategyStat struct {
 	Backtest    json.RawMessage `json:"backtest"`
 	Check       json.RawMessage `json:"check"`
 	ComputedAt  string          `json:"computedAt"`
+
+	SelectionVersion string `json:"-"` // 当前行业和 ST 名单，提交前与计算目标时比对
 }
 
 // 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
@@ -755,13 +763,9 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 	if len(keys) == 0 {
 		return nil
 	}
-	var dataVersion string
-	if slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, StrategyKeyMF) }) {
-		var err error
-		dataVersion, err = s.MultiFactorDataVersion(ctx)
-		if err != nil && !errors.Is(err, ErrMarketChanging) {
-			return err
-		}
+	versions, err := s.MultiFactorCheckVersions(ctx, keys...)
+	if err != nil && !errors.Is(err, ErrMarketChanging) {
+		return err
 	}
 	args := make([]any, len(keys))
 	for i, k := range keys {
@@ -795,7 +799,9 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		if strings.HasPrefix(st.Key, StrategyKeyMF) {
+			dataVersion := versions[st.Key]
 			history, _, _ := strings.Cut(dataVersion, "/")
+			_, st.SelectionVersion, _ = strings.Cut(history, "~")
 			var bt struct {
 				DataVersion     string
 				Available       bool
@@ -853,6 +859,8 @@ func (s *Store) IndexRowCount(ctx context.Context, code string) (int, error) {
 
 // SaveStrategyBacktestStat 写入回测摘要缓存（保留已有的体检结果，除非数据日期变了）。
 func (s *Store) SaveStrategyBacktestStat(ctx context.Context, key, specVersion, dataTo string, backtest json.RawMessage, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	if len(backtest) == 0 {
 		backtest = json.RawMessage("null")
 	}
@@ -865,6 +873,8 @@ func (s *Store) SaveStrategyBacktestStat(ctx context.Context, key, specVersion, 
 
 // SaveStrategyCheckStat 写入体检结果缓存（W4a 的体检接口算完后调用）。
 func (s *Store) SaveStrategyCheckStat(ctx context.Context, key, specVersion, dataTo string, check json.RawMessage, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	if len(check) == 0 {
 		check = json.RawMessage("null")
 	}
@@ -878,6 +888,8 @@ func (s *Store) SaveStrategyCheckStat(ctx context.Context, key, specVersion, dat
 // SaveStrategyStat 同时写入回测摘要与体检结果（卡片摘要任务按同一个数据日期一起算，v6-W4a）：
 // 数据日期前进后任务重算，两份结果一起更新，体检不会因为回测摘要刷新而丢失。
 func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo string, backtest, check json.RawMessage, now time.Time) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	if len(backtest) == 0 {
 		backtest = json.RawMessage("null")
 	}
@@ -894,6 +906,8 @@ func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo s
 // ClearStrategyStats 清空策略库的回测与体检缓存。缓存只在规格版本或数据日期变化时重算；
 // 改了历史数据但最新日期没变（例如清理指数日线里的非交易日行）时要调它，下次打开策略库按新数据重算。
 func (s *Store) ClearStrategyStats(ctx context.Context) error {
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `DELETE FROM strategy_stat`)
 	return err
 }

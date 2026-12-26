@@ -67,6 +67,7 @@ type Store struct {
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
 	tickPruneGen      atomic.Uint64
 	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
+	strategyEditMu    sync.Mutex // 策略更新与模拟提案的最后一次核对、提交互斥
 	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
 	cryptoSourceMu    sync.RWMutex
 	cryptoSources     []string
