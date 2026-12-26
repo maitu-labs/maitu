@@ -6,6 +6,13 @@ import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
 
+// 历史项指定的账户失效时等待重新选择，不能把委托表单切到另一户。
+export function portfolioAccount(accounts: readonly { id: number }[], state: { portfolioAccount?: number } | null, current = 0) {
+  const id = state?.portfolioAccount ?? current
+  if (accounts.some(a => a.id === id)) return id
+  return state?.portfolioAccount === undefined ? accounts[0]?.id ?? 0 : 0
+}
+
 export type PortfolioTab = 'holdings' | 'follow' | 'review'
 export type PortfolioSegment = PortfolioTab | 'plans'
 
@@ -209,7 +216,7 @@ export function newsMentionsFund(title: string, code: string, name = ''): boolea
  * v6.1 P2-4：funds 是持仓里的场内基金（ETF 等）。基金只收它自己的事件和标题里带它名称或代码的资讯，挂在它上面的大盘新闻
  * （“A 股收盘……”“两市成交额……”）不进；一条资讯同时关联持有的股票和基金时记在股票上。
  */
-export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3, funds: Iterable<string> = []): FeedItem[] {
+export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3, funds: Iterable<string> = [], accountId?: number): FeedItem[] {
   const today = bjDay(now.getTime())
   const newsFrom = recentTradingStart(now, newsDays)
   const heldSet = new Set(held)
@@ -234,7 +241,7 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
     push({
       id: `n:${n.id}`, type: 'news', date: bjDay(n.ts).slice(5), code, name: names[code] || n.names?.[code] || n.names?.[n.codes.find((c) => plainCode(c) === code) ?? ''] || '',
       tag: n.importance >= 3 ? '突发' : n.importance === 2 ? '重要' : '公告新闻', tone: n.importance >= 3 ? 'bad' : n.importance === 2 ? 'warn' : 'muted', title: n.title,
-      newsHref: `#/news/${encodeURIComponent(n.id)}?fromCode=${encodeURIComponent(code)}`,
+      newsHref: `#/news/${encodeURIComponent(n.id)}?fromCode=${encodeURIComponent(code)}${accountId === undefined ? '' : `&simAccount=${accountId}`}`,
     })
   }
   return out
@@ -334,19 +341,20 @@ export function basisTip(basis: LiveBasis | undefined): string {
 
 /**
  * /live 隔多久取一次（毫秒，null 不取）：交易时段 5 秒；收盘后到 15:06 仍 5 秒（收盘竞价的成交价可能晚几秒出来），
- * 之后每分钟一次，等当天日线入库；入库后不再取。盘前、休市日不取。
+ * 之后每分钟一次。daily 只说明已报价的持仓都用了日线，还有持仓待报价就继续取。盘前、休市日不取。
  */
-export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis } | null | undefined): number | null {
+export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis; waiting?: number } | null | undefined): number | null {
   if (ESTIMATED_PHASES.has(phase)) return 5000
-  if (phase !== 'closed' || live?.basis === 'daily') return null
+  if (phase !== 'closed' || (live?.basis === 'daily' && (live.waiting ?? 0) === 0)) return null
   const hm = /T(\d{2}:\d{2})/.exec(live?.asOf ?? '')?.[1] ?? ''
   return hm !== '' && hm < '15:06' ? 5000 : 60_000
 }
 
 /** 没有可用实时价、按收盘价计的原因（GET /live 的 rows[].reason）。 */
-export type AtCloseReason = 'missing' | 'suspect' | 'halted' | 'exrights'
-export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
+export type AtCloseReason = 'stale' | 'missing' | 'suspect' | 'halted' | 'exrights'
+export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { stale: '待报价', missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
 const AT_CLOSE_WHY: Record<AtCloseReason, string> = {
+  stale: '这只证券的报价还没更新到本交易日',
   missing: '这一刻取不到实时报价（行情源失败）',
   suspect: '行情源的价格偏离本地收盘过大，暂不采用',
   halted: '停牌，今天没有成交',

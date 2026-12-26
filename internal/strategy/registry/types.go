@@ -105,6 +105,7 @@ type Strategy struct {
 	Key         string           `json:"key"`
 	Kind        string           `json:"kind"`
 	KindLabel   string           `json:"kindLabel"`
+	PresetID    string           `json:"presetId,omitempty"` // 多因子仍按内置选股原条件、原排序运行
 	Source      string           `json:"source"`
 	Name        string           `json:"name"`
 	Summary     string           `json:"summary"`               // 服务端从 spec 确定性生成的一句白话

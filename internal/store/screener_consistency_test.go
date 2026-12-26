@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -200,6 +201,36 @@ func TestDailyVersionChanges(t *testing.T) {
 	}
 	if h != must(s.screenerHistoryVersion(ctx))(t) {
 		t.Error("日常同步不应使历史名单过期")
+	}
+}
+
+func TestMultiFactorHistoryPendingDuringVersionRead(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	// 卡住行情库的日历读取，让历史写入在版本查询途中登记。
+	s.duckRead.SetMaxOpenConns(1)
+	conn := must(s.duckRead.Conn(ctx))(t)
+	defer conn.Close()
+	before := s.duckRead.Stats().WaitCount
+	done := make(chan struct{})
+	var version string
+	var err error
+	go func() {
+		defer close(done)
+		version, err = s.MultiFactorDataVersion(ctx)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); s.duckRead.Stats().WaitCount == before; {
+		if time.Now().After(deadline) {
+			t.Fatal("未等到日历读取")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.SetSetting(ctx, pendingScreenerWrite+"test", "20200101"); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	<-done
+	if !errors.Is(err, ErrMarketChanging) || version != "" {
+		t.Fatalf("历史写入不能按近期写入复用旧体检: %q %v", version, err)
 	}
 }
 

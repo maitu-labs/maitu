@@ -225,13 +225,16 @@ func (s *Store) RepairBars(ctx context.Context, code string, mult map[string]flo
 		return nil
 	}
 	minDay := 0
+	changes := outcomeChanges{}
 	return s.writeMarketChanges(ctx, &minDay, func(tx *sql.Tx) error {
 		minDay = -1
 		for day, m := range mult {
-			if _, err := changedDays(ctx, tx, &minDay, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1 AND ?<>1 RETURNING d`, m, code, dateInt(day), m); err != nil {
+			if n, err := changedDays(ctx, tx, &minDay, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1 AND ?<>1 RETURNING d`, m, code, dateInt(day), m); err != nil {
 				return err
+			} else if n != 0 {
+				changes[code] = append(changes[code], day)
 			}
 		}
 		return upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: ext}), false, &minDay)
-	}, nil)
+	}, nil, changes)
 }

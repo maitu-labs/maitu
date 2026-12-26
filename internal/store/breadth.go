@@ -201,8 +201,7 @@ func (s *Store) SaveStockPack(ctx context.Context, source string, bars map[strin
 	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, ext, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
-const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source
-	WHERE (stock_bar.close IS DISTINCT FROM excluded.close OR stock_bar.mult IS DISTINCT FROM excluded.mult OR stock_bar.source IS DISTINCT FROM excluded.source)`
+const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
 
 // SaveStockBatch 在同一个 DuckDB 事务里写入日线（来源 → 代码 → 日线）与同一批拉取顺带记下的扩展字段
 // （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
@@ -262,6 +261,102 @@ func flattenStockBars(bars map[string][]ds.StockBar) ([]barRow, map[string]int) 
 	return flat, lastByCode
 }
 
+// RETURNING 只有新值。写前按主键取旧值，一次区分重复数据、只换来源与收盘价或乘数订正。
+func changedStockBars(ctx context.Context, tx *sql.Tx, source string, bars []barRow, day *int, changes outcomeChanges) ([][]any, error) {
+	var values [][]any
+	for part := range slices.Chunk(bars, 2000) {
+		type key struct {
+			code string
+			d    int
+		}
+		type previous struct {
+			close, mult float64
+			source      string
+		}
+		// 同一代码的输入在 flat 内连续。按代码和区间查，避免每批扫描全部历史。
+		lo, hi := part[0].d, part[0].d
+		var args []any
+		old := make(map[key]*previous, len(part))
+		for i, r := range part {
+			old[key{r.code, r.d}] = nil
+			if i == 0 || part[i-1].code != r.code {
+				args = append(args, r.code)
+			}
+			lo, hi = min(lo, r.d), max(hi, r.d)
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT code,d,close,mult,source FROM stock_bar WHERE code IN ("+placeholders(len(args))+") AND d BETWEEN ? AND ?", append(args, lo, hi)...)
+		if err != nil {
+			return nil, err
+		}
+		var k key
+		var prev previous
+		for rows.Next() {
+			if err := rows.Scan(&k.code, &k.d, &prev.close, &prev.mult, &prev.source); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if _, wanted := old[k]; wanted {
+				row := prev
+				old[k] = &row
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		var closes []any
+		for _, r := range part {
+			prev := old[key{r.code, r.d}]
+			if prev != nil && prev.close == r.close {
+				// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
+				if source == "tencent" && r.mult == 1 && prev.mult != 1 {
+					continue
+				}
+				if prev.mult == r.mult && prev.source == source {
+					continue
+				}
+			}
+			if prev == nil || prev.close != r.close || prev.mult != r.mult {
+				if *day < 0 || r.d < *day {
+					*day = r.d
+				}
+				if prev != nil && prev.close != r.close {
+					closes = append(closes, r.code, r.d)
+				} else if prev != nil {
+					changes[r.code] = append(changes[r.code], intDate(r.d))
+				}
+			}
+			values = append(values, []any{r.code, r.d, r.close, r.mult, source})
+		}
+		if len(closes) > 0 {
+			if err := recordCloseChanges(ctx, tx, closes, changes); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return values, nil
+}
+
+// 停牌时沿用前收。按订正前的日线找到下一个收盘日，只把此前沿用旧价的入场算进去。
+func recordCloseChanges(ctx context.Context, tx *sql.Tx, pairs []any, changes outcomeChanges) error {
+	values := strings.TrimSuffix(strings.Repeat("(?,?),", len(pairs)/2), ",")
+	rows, err := tx.QueryContext(ctx, `WITH edits(code,d) AS (VALUES `+values+`)
+		SELECT e.code,e.d,COALESCE((SELECT MIN(b.d) FROM stock_bar b WHERE b.code=e.code AND b.d>e.d),99991231)
+		FROM edits e`, pairs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var day, next int
+		if err := rows.Scan(&code, &day, &next); err != nil {
+			return err
+		}
+		changes[code] = append(changes[code], intDate(day)+"/"+intDate(next))
+	}
+	return rows.Err()
+}
+
 func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, cover map[string]BarCover, conflict string) error {
 	type sourceRows struct {
 		source string
@@ -294,26 +389,33 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	for _, r := range extRows {
 		minDay = min(minDay, r.d)
 	}
+	changes := outcomeChanges{}
 	return s.writeMarketChanges(ctx, &minDay, func(dtx *sql.Tx) error {
 		minDay = -1
 		// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
 		for _, b := range batches {
-			rows := make([][]any, len(b.flat))
-			for i, r := range b.flat {
-				rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
-			}
-			onConflict := conflict
 			if b.source == "tencent" {
 				if err := queueTencent(ctx, dtx, b.last); err != nil {
 					return err
 				}
-				// 腾讯回看近期行情常常不带除权标注，不能抹掉同一原价上已经核实的乘数。
-				if conflict == stockBarUpsert {
-					onConflict += ` AND NOT (excluded.mult=1 AND stock_bar.mult<>1 AND stock_bar.close=excluded.close)`
-				}
 			}
-			if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, onConflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
-				return err
+			const insert = `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `
+			if conflict == stockBarUpsert {
+				rows, err := changedStockBars(ctx, dtx, b.source, b.flat, &minDay, changes)
+				if err != nil {
+					return err
+				}
+				if err := bulkUpsert(ctx, dtx, insert, conflict, 5, rows, 600); err != nil {
+					return err
+				}
+			} else {
+				rows := make([][]any, len(b.flat))
+				for i, r := range b.flat {
+					rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
+				}
+				if err := bulkUpsert(ctx, dtx, insert, conflict+" RETURNING d", 5, rows, 600, &minDay); err != nil {
+					return err
+				}
 			}
 			first, last := b.flat[0].d, b.flat[0].d
 			for _, r := range b.flat {
@@ -330,7 +432,7 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 			err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last, cover))
 		}
 		return err
-	})
+	}, changes)
 }
 
 // advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。
@@ -374,6 +476,22 @@ func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastBy
 		}
 	}
 	return tx.Commit()
+}
+
+// StockBarAtOrBefore 返回当日或之前最近一根有效日线，供停牌时沿用前收。
+func (s *Store) StockBarAtOrBefore(ctx context.Context, code, date string) (ds.StockBar, bool, error) {
+	var b ds.StockBar
+	var d int
+	err := s.duckRead.QueryRowContext(ctx, `SELECT d, close, mult FROM stock_bar
+		WHERE code=? AND d<=? AND close>0 ORDER BY d DESC LIMIT 1`, code, dateInt(date)).Scan(&d, &b.Close, &b.Mult)
+	if err == sql.ErrNoRows {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	b.Date = intDate(d)
+	return b, true, nil
 }
 
 func (s *Store) StockBars(ctx context.Context, code, after string) ([]ds.StockBar, error) {

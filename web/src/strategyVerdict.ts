@@ -116,7 +116,7 @@ export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo &
   ai?: boolean
 }
 
-export type VerdictFacts = Pick<StrategyItem, 'kind' | 'source' | 'target' | 'backtest' | 'check' | 'live' | 'pending'> & Partial<Pick<StrategyItem, 'kindLabel'>> & StrategyPendingInfo
+export type VerdictFacts = Pick<StrategyItem, 'kind' | 'source' | 'target' | 'backtest' | 'check' | 'live' | 'pending' | 'presetId'> & Partial<Pick<StrategyItem, 'kindLabel'>> & StrategyPendingInfo
 
 type Gap = { rank: number; text: string; gap: string; todo: boolean }
 
@@ -137,6 +137,7 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
   const raw = item.check
   const check = raw?.status && raw.status !== 'none' && (!raw.dataTo || !bt.dataTo || raw.dataTo === bt.dataTo) ? raw : null
   return judgeBacktest({
+    inclusiveTie: item.kind === 'multifactor' && !!item.presetId,
     cagr: bt.cagr, benchCagr: bt.benchCagr, bench: benchText(item), kindLabel: item.kindLabel, from: bt.from, to: bt.to, split: bt.split || check?.backtest?.split,
     oosCagr: bt.oosCagr ?? check?.backtest?.oosCagr, oosBenchCagr: bt.oosBenchCagr ?? check?.backtest?.oosBenchCagr,
     maxDD: bt.maxDD, benchMaxDD: bt.benchMaxDD ?? check?.backtest?.benchMaxDD, trades: bt.trades, check,
@@ -238,7 +239,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
     const bad = first ? `，${join('但', first.gap)}${more > 0 ? `，另有 ${more} 条不满足` : ''}` : ''
     return make('reference', `少赚 ${points(diff)}，最大回撤小 ${points(ddCut)}${bad}`, '年化比基准低', checks)
   }
-  const head = diff < TIE ? `年化${join(`和${bench}`, '差不多')}` : `年化${join(`比${bench}`, `高 ${points(diff)}`)}`
+  const head = diff < TIE ? `年化${join(`和${bench}`, bt.inclusiveTie ? '持平' : '差不多')}` : `年化${join(`比${bench}`, `高 ${points(diff)}`)}`
   if (check?.status === 'unsupported' && gaps.length === 1 && ddCut != null && ddCut >= 0.01) {
     return make('reference', `最大回撤${join(`比${bench}`, `小 ${points(ddCut)}`)}，${first.gap}`, first.gap, checks, true)
   }

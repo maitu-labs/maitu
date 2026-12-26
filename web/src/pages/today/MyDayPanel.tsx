@@ -18,6 +18,7 @@ const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异�
 
 export function holdingNote(h: MyDay['holdings'] | undefined, short = false, missing = 0): string {
   if (!h) return ''
+  if (h.count > 0 && h.available && !missing && h.dayPnL == null) return '按收盘计'
   if (h.count > 0) return missing ? `${missing} 只待报价` : '等待报价'
   if (h.accounts) return short ? '空仓' : '模拟盘空仓'
   return short ? '无账户' : '没有模拟盘账户'
@@ -57,7 +58,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
     setShowQuiet(false)
   }
   const heading = past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'
-  const missing = all.filter((r) => r.group === 'hold' && r.dayPnL == null).length
+  const missing = h?.waiting || all.filter((r) => r.group === 'hold' && r.value == null).length
   const asOf = !data ? '' : past ? `${past} 收盘` : clockText(data.asOf, today)
   const tabs = data && mine > 0 ? (
     <div className="today-tabs" role="tablist" aria-label="我的：筛选" onKeyDown={(e) => onTabListKeyDown(e)}>
@@ -153,7 +154,7 @@ export function MyDayItem({ row, today, blankDay, showImpact }: { row: MyDayRowV
         {!showImpact && <span className="tag tag-muted">{row.group === 'hold' ? '持仓' : '自选'}</span>}
       </div>
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
-        ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
+        ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title={row.quoteNote === '报价待核' ? '各行情源给出的价格都偏离本地收盘过大，暂不显示' : '按上一个收盘价估值，不计入今日盈亏'}>{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
       <span className={`num mono ${tone}`}>{change.state === 'value' ? pctText(change.pct)
         : change.state === 'noTrade' ? <span className="text-[var(--ink-3)]" title={noTradeNote({ date: row.quoteTime?.slice(0, 10) ?? '', time: row.quoteTime ?? '' }, today).price}>{change.text}</span> : ''}</span>

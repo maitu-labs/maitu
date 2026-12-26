@@ -182,7 +182,7 @@ test('news page remembers the last category unless the address says otherwise', 
 test('news detail: no rule-summary box without AI, actions right under the title, related securities stream live', async () => {
   const { readFileSync } = await import('node:fs')
   const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
-  assert.match(page, /\{aiMode === 'ai' && <NewsAIDigest item=\{item\} ai=\{ai\} \/>\}/, '没开 AI 摘要时不渲染复读正文的规则摘要框')
+  assert.match(page, /\{aiMode === 'ai' && <NewsAIDigest simAccount=\{simAccount\} item=\{item\} ai=\{ai\} \/>\}/, '没开 AI 摘要时不渲染复读正文的规则摘要框')
   const title = page.indexOf('className="news-detail-title"')
   const ops = page.indexOf('data-news-ops=""')
   const body = page.indexOf('className="news-content"')

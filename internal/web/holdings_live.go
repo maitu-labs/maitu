@@ -130,7 +130,7 @@ type holdingsLiveRow struct {
 	PnLPct    *float64 `json:"pnlPct"`
 	Quoted    bool     `json:"quoted"`
 	Suspect   bool     `json:"suspect,omitempty"` // 报价待核（护栏拦下），按 quoted=false 处理
-	// Reason：quoted=false 时为什么按收盘价计：missing 暂无报价 | suspect 报价待核 | halted 停牌 | exrights 今日除权。
+	// Reason：quoted=false 时为什么按收盘价计：missing 暂无报价 | stale 跨日 | suspect 报价待核 | halted 停牌 | exrights 今日除权。
 	Reason    string `json:"reason,omitempty"`
 	QuoteTime string `json:"quoteTime,omitempty"`
 	// Daily：price 是已入库的当天日线收盘价（收盘后日线同步到这一只了），不是报价。
@@ -164,7 +164,7 @@ type holdingsLiveResponse struct {
 	Basis string  `json:"basis,omitempty"`
 	Day   string  `json:"day,omitempty"`
 	Cash  float64 `json:"cash"`
-	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余（rows[].reason 非空）按本地收盘价计入，今日盈亏记 0、不进 DayPnLPct 的分母。
+	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余按本地收盘价计入。缺报或报价跨日时，日盈亏合计和涨跌幅留空。
 	Equity    *float64          `json:"equity"`
 	Value     *float64          `json:"value"`
 	DayPnL    *float64          `json:"dayPnL"`
@@ -172,9 +172,10 @@ type holdingsLiveResponse struct {
 	PnL       *float64          `json:"pnl"`
 	PnLPct    *float64          `json:"pnlPct"`
 	Rows      []holdingsLiveRow `json:"rows"`
-	Missing   int               `json:"missing"` // 取不到报价的持仓数（按收盘价计入）
-	Suspect   []string          `json:"suspect"` // 被护栏拦下的代码（按收盘价计入）
-	AtClose   int               `json:"atClose"` // 按收盘价计的持仓数（暂无报价、报价待核、停牌、今日除权）
+	Missing   int               `json:"missing"`           // 取不到报价的持仓数（按收盘价计入）
+	Suspect   []string          `json:"suspect"`           // 被护栏拦下的代码（按收盘价计入）
+	Waiting   int               `json:"waiting,omitempty"` // 报价缺失或还停在其他交易日的持仓数
+	AtClose   int               `json:"atClose"`           // 按收盘价计的持仓数（暂无报价、报价待核、停牌、今日除权）
 	CloseDate string            `json:"closeDate"`
 	// NextMatchDate：现在提交的委托在哪一天按收盘价成交（今天之后的第一个交易日，按交易日历）。
 	NextMatchDate string `json:"nextMatchDate"`
@@ -232,7 +233,7 @@ func (s *Server) dailyMark(ctx context.Context, code string, preClose float64, n
 			preClose /= last.Mult
 		}
 	}
-	return holdingMark{Price: last.Close, PreClose: preClose}, true
+	return holdingMark{Price: last.Close, PreClose: preClose, Day: today, Time: today + " 15:00:00"}, true
 }
 
 // simOrdersPrint 是一个账户全部委托的指纹（编号、状态、数量），任何提交、撤单、撮合都会改变它。
@@ -296,9 +297,9 @@ func nextMatchDate(now time.Time, isOpen func(date string) bool) string {
 }
 
 // todaySnapshot 只在全市场扫描是今天的时才拿它兜底：开盘初某只没取到实时价时，不能拿上一交易日的扫描价
-// 把昨天的涨跌算成“今日盈亏”（今日页保持原样，不经过这里）。
+// 把昨天的涨跌算成“今日盈亏”。
 func todaySnapshot(snap *job.HomeMarketSnapshot, today string) *job.HomeMarketSnapshot {
-	if snap == nil || snap.Day != today {
+	if snap == nil || snap.Day != today || snap.QuoteDay != "" && snap.QuoteDay != today {
 		return nil
 	}
 	return snap
@@ -310,14 +311,16 @@ func todaySnapshot(snap *job.HomeMarketSnapshot, today string) *job.HomeMarketSn
 const exRightsDrop = 0.995
 
 // atCloseReason 判断一只持仓这一刻有没有可用的实时价；没有时返回按收盘价计的原因：
-// suspect 报价待核、halted 停牌（行情源标明停牌，或报价日期不是今天）、missing 暂无报价、exrights 今日除权。有可用实时价时返回 ""。
+// suspect 报价待核、halted 停牌、stale 报价日期不符、missing 暂无报价、exrights 今日除权。有可用实时价时返回 ""。
 func atCloseReason(mark holdingMark, q LiveQuote, quoted bool, ref holdingRef, today string) string {
 	switch {
+	case quoted && q.Halted:
+		return "halted"
+	case mark.Day != "" && mark.Day != today || quoted && q.Date != "" && q.Date != today:
+		return "stale"
 	case mark.Suspect:
 		return "suspect"
-	case quoted && (q.Halted || q.Date != "" && q.Date != today):
-		return "halted"
-	case !(mark.Price > 0) || !(mark.PreClose > 0):
+	case !(mark.Price > 0) || !(mark.PreClose > 0) || mark.Day == "" && q.Date == "":
 		return "missing"
 	case ref.Close > 0 && ref.Lag == 0 && mark.PreClose < ref.Close*exRightsDrop:
 		return "exrights"
@@ -370,6 +373,67 @@ func (s *Server) simLive(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// 同一轮持仓只认一个交易日。盘前和休市时今日页保留上个交易日的日期，持仓页直接显示回放收盘。
+type holdingSession struct {
+	now        time.Time
+	day        string
+	afterClose bool
+	snap       *job.HomeMarketSnapshot
+}
+
+func (s *Server) holdingSession(ctx context.Context, now time.Time, phase string, snap *job.HomeMarketSnapshot) holdingSession {
+	day := now.In(ds.Shanghai).Format(time.DateOnly)
+	if phase != "closed" && !estimatedPhases[phase] {
+		day, _ = s.store.PrevTradingDay(ctx, day)
+	}
+	snap = todaySnapshot(snap, day)
+	if snap != nil && (s.snapQuoteDay(snap) != day || phase == "closed" && minuteOfDay(snap.AsOf) < 15*60) {
+		snap = nil
+	}
+	return holdingSession{now, day, phase == "closed", snap}
+}
+
+// 停牌、除权和报价待核按回放收盘估值，不参与日盈亏。缺报或跨日时整组等待。
+func holdingWaiting(reason string) bool {
+	return reason == "missing" || reason == "stale"
+}
+
+// holdingPrice 同时供持仓页、今日页和推送使用。核对基准取模拟回放的收盘，不能用今天刚入库的价格代替昨收。
+func (s *Server) holdingPrice(ctx context.Context, session holdingSession, m mydaySec, q LiveQuote, quoted bool) (mark holdingMark, reason string, daily bool) {
+	ref := holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now)
+	if q.Date == "" && len(q.Time) >= 10 {
+		q.Date = q.Time[:10]
+	}
+	mark = markHolding(q, quoted, session.snap, m.Code, ref)
+	if session.afterClose {
+		pre := 0.0
+		if quoted && !mark.Suspect && q.Date == session.day {
+			pre = q.PreClose
+		}
+		if bar, ok := s.dailyMark(ctx, m.Code, pre, session.now); ok && dailyMarkSane(bar, ref) {
+			mark, q, quoted, daily = bar, LiveQuote{}, false, true
+		}
+	}
+	if mark.Day == "" {
+		mark.Day = q.Date
+		if session.snap != nil && mark.Time != "" && mark.Day == "" {
+			mark.Day = session.day
+		}
+	}
+	if mark.Day != "" && !strings.HasPrefix(mark.Time, mark.Day) {
+		mark.Time = mark.Day
+	}
+	if session.day != "" && session.day == m.CloseDate && m.Close > 0 {
+		// 回放已到报价日，现有股数已折算，不能再把当日收盘当作除权前的昨收。
+		ref.Close = 0
+		if mark.Price > 0 {
+			mark.Price = m.Close
+		}
+	}
+	reason = atCloseReason(mark, q, quoted, ref, session.day)
+	return mark, reason, daily
+}
+
 func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveResponse, error) {
 	now := s.now()
 	local := now.In(ds.Shanghai)
@@ -408,10 +472,7 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	}
 	quotes, qerr := s.liveQuotesFor(ctx, secs)
 	today := local.Format(time.DateOnly)
-	snap := todaySnapshot(s.home.market.Status().Snapshot, today)
-	if afterClose && snap != nil && minuteOfDay(snap.AsOf) < 15*60 {
-		snap = nil // 收盘后不拿盘中那一轮扫描的价当收盘价
-	}
+	session := s.holdingSession(ctx, now, st.Phase, s.home.market.Status().Snapshot)
 	cost := map[string]float64{}
 	for _, p := range v.State.Positions {
 		cost[p.Code] = p.Cost
@@ -422,21 +483,16 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	for i := range resp.Rows {
 		row := &resp.Rows[i]
 		q, quoted := quotes[row.Kind+":"+row.Code]
-		ref := holdingRefFor(row.Kind, row.Code, row.Close, row.CloseDate, now)
-		mark := markHolding(q, quoted, snap, row.Code, ref)
-		if afterClose {
-			pre := 0.0
-			if quoted && !mark.Suspect && q.Date == today {
-				pre = q.PreClose
-			}
-			if m, ok := s.dailyMark(ctx, row.Code, pre, now); ok && dailyMarkSane(m, ref) {
-				mark, q, quoted, row.Daily = m, LiveQuote{}, false, true // 有当天日线：不是停牌，也不再看报价是否待核
-			}
-		}
+		sec := mydaySec{Kind: row.Kind, Code: row.Code, Close: row.Close, CloseDate: row.CloseDate}
+		mark, reason, daily := s.holdingPrice(ctx, session, sec, q, quoted)
+		row.Daily = daily
 		c := cost[row.Code]
-		if reason := atCloseReason(mark, q, quoted, ref, today); reason != "" {
-			// 没有可用的实时价：按本地收盘价计入市值和总资产，今日盈亏记 0（Fable 评审 #153 第 1 条，方案 5.1 第 2 条已更正）
+		if reason != "" {
+			// 没有可用的实时价：按本地收盘价计入市值和总资产，不参加日盈亏计算。
 			row.Reason, row.Daily = reason, false
+			if holdingWaiting(reason) {
+				resp.Waiting++
+			}
 			switch reason {
 			case "suspect":
 				row.Suspect = true
@@ -456,7 +512,7 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 			continue
 		}
 		val, d, pv, _ := mark.amounts(row.Qty)
-		row.Quoted, row.QuoteTime, row.NoTrade = true, mark.Time, quoted && noTradeQuote(q)
+		row.Quoted, row.QuoteTime, row.NoTrade = true, mark.Time, !daily && quoted && noTradeQuote(q)
 		row.Price, row.PreClose, row.Pct = floatPtr(mark.Price), floatPtr(mark.PreClose), floatPtr(mark.Price/mark.PreClose-1)
 		row.Value, row.DayPnL, row.PnL = floatPtr(val), floatPtr(d), floatPtr(val-c)
 		if c > 0 {
@@ -499,6 +555,9 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	resp.Equity = floatPtr(v.State.Cash + value)
 	if prevValue > 0 {
 		resp.DayPnLPct = floatPtr(dayPnL / prevValue)
+	}
+	if resp.Waiting > 0 {
+		resp.DayPnL, resp.DayPnLPct = nil, nil
 	}
 	if costSum > 0 {
 		resp.PnLPct = floatPtr(pnl / costSum)

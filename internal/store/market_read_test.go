@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,6 +234,27 @@ func TestValuationCoverageAcrossYear(t *testing.T) {
 	}
 	if cov, err := s.ValuationCoverageAt(ctx, "2027-01-05"); err != nil || cov.Latest != "2026-12-30" {
 		t.Errorf("最后估值日 = %q err=%v，应为 2026-12-30", cov.Latest, err)
+	}
+}
+
+func TestCancelledMarketWriteReleasesRegistration(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	v := must(s.ScreenerBacktestVersion(ctx))(t)
+	for _, end := range []int{-1, 0} {
+		request, cancel := context.WithCancel(ctx)
+		day := 0
+		err := s.writeMarketChanges(request, &day, func(tx *sql.Tx) error {
+			day = end
+			cancel()
+			return nil
+		}, nil)
+		cancel()
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrTxDone) {
+			t.Fatal(err)
+		}
+		if got, err := s.ScreenerBacktestVersion(ctx); err != nil || got != v || s.AnalyticsVersionLost() {
+			t.Fatalf("回滚后版本应可用且不变：%s %v", got, err)
+		}
 	}
 }
 

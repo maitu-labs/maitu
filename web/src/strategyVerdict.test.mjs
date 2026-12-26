@@ -14,6 +14,20 @@ const level = (patch) => strategyVerdict(item(patch)).level
 const numbers = (text) => (text.replaceAll('沪深300', '').replace(/\d{4} 年( \d+ 月)?以来|另有 \d+ 条/g, '').match(/\d+(\.\d+)?/g) ?? []).length
 const state = (v, id) => v.checks.find((c) => c.id === id)?.state
 
+test('选股原方案保存到策略库后，年化差正负 0.1 个百分点仍算持平', () => {
+  const verdict = (cagr, presetId) => strategyVerdict(item({ kind: 'multifactor', presetId, backtest: bt({ cagr, maxDD: -0.45 }) }))
+  for (const value of [0.049, 0.051]) {
+    const v = verdict(value, 'big-value')
+    assert.match(v.text, /持平/)
+    assert.equal(state(v, 'full'), 'no')
+    assert.doesNotMatch(v.text, /[高低] 0\.1/)
+  }
+  assert.equal(verdict(0.04899, 'big-value').level, 'avoid')
+  assert.equal(verdict(0.05101, 'big-value').level, 'follow')
+  assert.equal(verdict(0.049).level, 'avoid')
+  assert.equal(verdict(0.051).level, 'follow')
+})
+
 test('每一条都满足才写“可以跟”，理由写年化差和回撤差', () => {
   const v = strategyVerdict(item())
   assert.deepEqual([v.level, v.label, v.text, v.gap], ['follow', '可以跟', '年化比一直拿着沪深300 高 3.0 个百分点，最大回撤小 25.0 个百分点', ''])

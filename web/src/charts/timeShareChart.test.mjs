@@ -32,8 +32,11 @@ test('五日和加密单日在手机宽度也放得下全部分钟槽', () => {
 
 test('量区间只挂看盘分时和五日，历史浮卡保留换日键；闲置时不常驻结果或画布', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-  assert.equal(read('../pages/watch/ChartPanel.tsx').match(/<TimeShareChart [^>]*allowRange=/g)?.length, 2)
-  assert.doesNotMatch(read('./DayMinuteCard.tsx'), /allowRange|MinuteRange/)
-  assert.match(read('./TimeShareChart.tsx'), /measure \? <MinuteRange[\s\S]*?: <StableLegend/)
+  const panel = read('../pages/watch/ChartPanel.tsx')
+  assert.equal(panel.match(/<TimeShareChart [^>]*range=/g)?.length, 2)
+  assert.match(panel, /period === 'ts' \|\| period === '5d'[\s\S]*?aria-pressed=\{rangeOn\}[\s\S]*?>量区间<\/button>/)
+  assert.doesNotMatch(read('./DayMinuteCard.tsx'), /<TimeShareChart [^>]*range=|MinuteRange/)
+  assert.match(read('./TimeShareChart.tsx'), /range && measure[\s\S]*?\? <MinuteRange[\s\S]*?: <StableLegend/)
+  assert.doesNotMatch(read('./TimeShareChart.tsx'), /点此量区间|w-range-start/)
   assert.doesNotMatch(read('./MinuteRange.tsx'), /api\.|useMinuteFeed|fetch\(/)
 })

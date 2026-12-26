@@ -169,7 +169,7 @@ export type SimLiveRow = {
   value: number | null; dayPnL: number | null; pnl: number | null; pnlPct: number | null
   quoted: boolean; suspect?: boolean; quoteTime?: string
   /** quoted=false 时为什么按收盘价计：暂无报价、报价待核、停牌、今日除权。value、pnl 按 close 计，dayPnL 为空。 */
-  reason?: 'missing' | 'suspect' | 'halted' | 'exrights'
+  reason?: 'missing' | 'suspect' | 'halted' | 'exrights' | 'stale'
   /** price 是已入库的当天日线收盘价（收盘后同步到这一只了）。 */
   daily?: boolean
   /** 当天还没有成交，price 就是昨收：涨跌写“无成交”，不写 0.00%。 */
@@ -190,6 +190,8 @@ export type SimLive = {
   equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
   rows: SimLiveRow[]
   missing: number; suspect: string[]
+  /** 缺少当日报价的持仓数，非零时不展示当日盈亏合计。 */
+  waiting?: number
   /** 按收盘价计入的持仓数（rows[].reason 非空）。 */
   atClose: number
   closeDate: string

@@ -270,6 +270,7 @@ export type StrategyLiveSummary = {
 export type StrategyItem = {
   key: string
   kind: StrategyKind
+  presetId?: string
   kindLabel: string
   source: StrategySource
   name: string

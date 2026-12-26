@@ -21,7 +21,7 @@ import { PortfolioSegment } from './PortfolioSegment'
 import { useUIModules } from '../../hooks/useUIModules'
 import { simParamsText } from './portfolioView'
 import { useJobFinished } from '../../hooks/useJobFinished'
-import { livePollMs, parsePortfolioTab, type PortfolioTab } from './portfolioModel'
+import { livePollMs, parsePortfolioTab, portfolioAccount, type PortfolioTab } from './portfolioModel'
 import { AssetStrip, HoldingsTable, type HoldingTrade } from './HoldingsTab'
 import TodayTodo from './TodayTodo'
 import SimQuickOrder, { parseSimQuery, type QuickOrderPrefill } from './SimQuickOrder'
@@ -92,7 +92,7 @@ export default function Sim() {
       const r = await api.simAccounts()
       setAccounts(r.accounts)
       setDefaults(r.defaults)
-      setSelected((cur) => (r.accounts.some((a) => a.id === cur) ? cur : r.accounts[0]?.id ?? 0))
+      setSelected(cur => portfolioAccount(r.accounts, history.state, cur))
     } catch (e) { setListError(e instanceof Error ? e.message : String(e)) }
   }, [])
   useEffect(() => { void loadList() }, [loadList])
@@ -177,12 +177,18 @@ export default function Sim() {
   const [adviceRequest, setAdviceRequest] = useState(() => parseSimQuery().action === 'rebalance')
   useEffect(() => {
     const onHash = () => {
+      if (resolveHash(location.hash).page !== 'sim') return
       setTab(currentTab())
+      if (accounts.length) setSelected(cur => portfolioAccount(accounts, history.state, cur))
       if (parseSimQuery().action === 'rebalance') setAdviceRequest(true)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [accounts])
+  useEffect(() => {
+    if (!selected || resolveHash(location.hash).page !== 'sim') return
+    try { history.replaceState({ ...history.state, portfolioAccount: selected }, '') } catch { /* 嵌入环境可能禁写历史 */ }
+  }, [selected, tab])
   useEffect(() => {
     if (!adviceRequest || !view) return
     setAdviceRequest(false)
@@ -199,7 +205,7 @@ export default function Sim() {
       {/* 页头：标题 + 分段 + 页面 ⓘ 在左；账户（名称 + 自己的 ⓘ + 起止日期）与“模拟调仓 ▾”“新建 ▾”在右，两个 ⓘ 不挨着。 */}
       <PageHeader title="持仓" page="sim" badge={segment}
         actions={accounts.length > 0 && <>
-          {!view && !creating && account && <AccountPick accounts={accounts} account={account} onSelect={setSelected} />}
+          {!view && !creating && accounts.length > 0 && <AccountPick accounts={accounts} account={account} onSelect={setSelected} />}
           {view && !creating && <AccountBar view={view} accounts={accounts} onSelect={(id) => { setCreating(false); setSelected(id) }} onRefresh={loadView} onDelete={remove} />}
           <RebalanceMenu disabled={!view} onPick={(mode) => { setCreating(false); setDrawer(mode) }} />
           <NewMenu disabled={creating} onAccount={() => setCreating(true)} />
@@ -359,12 +365,13 @@ function AccountMenu({ onRefresh, onDelete }: { onRefresh: () => void; onDelete:
   )
 }
 
-function AccountPick({ accounts, account, onSelect }: { accounts: SimAccount[]; account: SimAccount; onSelect: (id: number) => void }) {
-  if (accounts.length < 2) return <span className="ph-account-name">{account.name}</span>
+function AccountPick({ accounts, account, onSelect }: { accounts: SimAccount[]; account?: SimAccount; onSelect: (id: number) => void }) {
+  if (account && accounts.length < 2) return <span className="ph-account-name">{account.name}</span>
   return (
     <label className="inline-flex items-center gap-1">
       账户
-      <select aria-label="模拟账户" value={account.id} onChange={(e) => onSelect(Number(e.target.value))}>
+      <select aria-label="模拟账户" value={account?.id ?? 0} onChange={(e) => onSelect(Number(e.target.value))}>
+        {!account && <option value={0} disabled>原账户已失效，请重新选择</option>}
         {accounts.map((x) => <option key={x.id} value={x.id} title={`初始 ${money(x.cash)} · ${x.start} 起`}>{x.name}</option>)}
       </select>
     </label>

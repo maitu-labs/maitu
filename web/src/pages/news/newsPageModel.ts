@@ -1,4 +1,5 @@
 // V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
+import { simAccountFromQuery } from '../../quoteTargets.ts'
 import { bjClock, bjDateTime } from '../../fmt.ts'
 import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
 import { newsCodeKind, newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
@@ -8,7 +9,7 @@ export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
   { value: 0, label: '全部' }, { value: 1, label: '≥一般' }, { value: 2, label: '≥重要' }, { value: 3, label: '紧急' },
 ]
 
-export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string; fromCode?: string }
+export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string; fromCode?: string; simAccount?: number }
 
 /** v5 W7：资讯页的两个分段。日历标签的地址是 #/news?tab=calendar（原事件日历）。 */
 export type NewsTab = 'news' | 'calendar'
@@ -37,6 +38,7 @@ export function parseNewsRoute(rest: string[], query: string, hasMine: boolean):
     q: (params.get('q') ?? '').slice(0, 64),
     sources: (params.get('sources') ?? '').split(',').map(s => s.trim()).filter(Boolean),
     id: rest[0] ?? '',
+    ...(params.has('simAccount') ? { simAccount: simAccountFromQuery(params) } : {}),
     ...(rest[0] && /^\d{6}$/.test(fromCode) ? { fromCode } : {}),
   }
 }
@@ -46,6 +48,7 @@ export function newsRouteHash(state: NewsPageState): string {
   const params = new URLSearchParams()
   params.set('category', state.category)
   if (state.id && state.fromCode) params.set('fromCode', state.fromCode)
+  if (state.simAccount !== undefined) params.set('simAccount', String(state.simAccount))
   if (state.level) params.set('level', String(state.level))
   if (state.unread) params.set('unread', '1')
   if (state.q.trim()) params.set('q', state.q.trim())

@@ -19,10 +19,9 @@ import (
 func TestMyDayUnchangedByUSAndCrypto(t *testing.T) {
 	f := newHoldingsFixture(t)
 	ctx := t.Context()
-	now := time.Now()
-	f.srv.now = func() time.Time { return now }
-	f.quotes["600000"] = LiveQuote{Price: 10.8, PreClose: 10.2, Open: 10.3, Volume: 1e5, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
-	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Open: 4.06, Volume: 1e5, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	now := f.marketOpen()
+	f.quotes["600000"] = LiveQuote{Price: 10.8, PreClose: 10.2, Open: 10.3, Volume: 1e5, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 4.1, PreClose: 4.05, Open: 4.06, Volume: 1e5, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	if err := f.st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
 		t.Fatal(err)
 	}

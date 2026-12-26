@@ -43,7 +43,7 @@ import { IndexMembersCard, OtcFundCard, useIndexMembers } from './RightCards'
 import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { usCodeFromHash } from './usTarget'
-import { watchTarget, type WatchTarget as Target } from './watchTarget'
+import { watchTabHref, watchTarget, type WatchTarget as Target } from './watchTarget'
 import { AlertFocus } from './AlertFocus'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
@@ -200,6 +200,7 @@ function CNWatchPage() {
   const [watched, setWatched] = useState<RecentSec[] | null>(null)
   const [recent, setRecent] = useState(readRecentSecurities)
   const [tabs, setTabs] = useState<WatchTab[]>(readTabs)
+  const compareSources = useMemo(() => [...MAJOR_INDICES, ...tabs, ...(watched ?? [])], [tabs, watched])
   // 左栏分类：深链 #/watch?cat=fund&sub=otc 优先，其次上次停留的分类；都没有时按自选有无决定（见下方 cat）。
   const [catState, setCatState] = useState<WatchCat | null>(() => catFromQuery(resolveHash(location.hash).query)?.cat ?? parseWatchCat(readStorage(CAT_KEY)))
   // 切分类或深链分类后，待列表读到再打开第一只（评审 2.3“左右对不上”）。
@@ -609,7 +610,7 @@ function CNWatchPage() {
         {tabs.map((t) => {
           const on = !!sec && tabKey(t) === tabKey(sec)
           return (
-            <a key={tabKey(t)} className="wtab" href={hashHref(simQuoteHash(t, pinned))} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+            <a key={tabKey(t)} className="wtab" href={hashHref(watchTabHref(t, location.hash))} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
               {...middleClickClose(() => close(tabKey(t)))}>
               <TabName tab={t} /><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
               <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
@@ -662,7 +663,7 @@ function CNWatchPage() {
           <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} extraPending={!data && !dataError} watched={isWatched}
             onToggleWatch={toggleWatch} fills={fills.length} accountName={sim.accounts.length > 1 ? sim.view?.account.name : undefined} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
-          <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
+          <ChartPanel sec={sec} compareSources={compareSources} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
             overlay={target?.alertLog && <AlertFocus key={`${sec.kind}:${sec.code}:${target.alertLog}`} kind={sec.kind} code={sec.code} id={target.alertLog}
               rules={alertsQ.error ? undefined : alertsQ.data} reload={alertsQ.refetch} snap={snap} connected={stream === 'connected'} close={closeAlert} />}
             fills={fills} news={news} situations={situations} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}

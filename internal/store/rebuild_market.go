@@ -58,6 +58,8 @@ func ResetMarketProgress(ctx context.Context, path string) error {
 	for _, stmt := range []string{
 		reset,
 		"DELETE FROM strategy_stat",
+		// 个人库副本不含任何原行情，首次开库完成迁移后再作废派生收益，保留原信号。
+		`INSERT OR REPLACE INTO meta(key,value) VALUES('screener.pending.rebuild','0|rebuild')`,
 		"DELETE FROM preset_screen_step",
 		"DELETE FROM score_daily",
 		"DELETE FROM signal_event",
