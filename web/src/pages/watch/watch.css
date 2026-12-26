@@ -123,6 +123,13 @@
   .wchart-legend b { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }
   .wchart-legend .note { color: var(--ink-3); font-size: 11px; }
   .wchart-box { position: relative; flex: 1; min-height: 0; }
+  /* 从提醒进入时临时浮在图上，取数、切股和关闭时不占用图的高度。 */
+  .w-alert-anchor { position: relative; z-index: 5; flex: 0 0 0; }
+  .w-alert-focus { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 12px); padding: 3px 5px 3px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); box-shadow: var(--shadow-md); font-size: 12px; }
+  .w-alert-focus time, .w-alert-focus b { white-space: nowrap; }
+  .w-alert-focus time { color: var(--ink-2); }
+  .w-alert-focus span { overflow-wrap: anywhere; max-height: 4.5em; overflow-y: auto; }
+  .w-alert-focus button { flex: none; width: 26px; height: 26px; cursor: pointer; font-size: 18px; }
   .wchart-box > .canvas { position: absolute; inset: 0 4px 0 4px; }
   .wchart-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--ink-2); font-size: 12px; text-align: center; }
 

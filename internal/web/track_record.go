@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -156,6 +157,22 @@ func (s *Server) trackRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := ""
+	if kind == store.SignalStrategy {
+		if subject == "" {
+			writeErr(w, http.StatusBadRequest, "请指定策略")
+			return
+		}
+		def, err := job.ResolveStrategy(r.Context(), s.store, subject, s.now())
+		if errors.Is(err, job.ErrStrategyGone) {
+			writeErr(w, http.StatusNotFound, "策略不存在")
+			return
+		}
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		version = def.SpecVersion
+	}
 	if kind == store.SignalPosition || kind == store.SignalTiming {
 		p, err := s.store.ActiveParams(r.Context(), s.now())
 		if err != nil {
@@ -188,6 +205,19 @@ func trackVerdict(bt *trackBacktest, live job.TrackLive, sufficient bool) string
 			return verdictBeats
 		}
 		return verdictLags
+	}
+	if live.ExcessN != nil {
+		// 我的策略只看当前版本可比的超额，不能用绝对收益补位。
+		switch job.TrackLiveVerdict(live) {
+		case job.TrackLiveWin:
+			return verdictBeats
+		case job.TrackLiveLose:
+			return verdictLags
+		case job.TrackLiveTie:
+			return verdictTie
+		default:
+			return verdictInsufficient
+		}
 	}
 	if sufficient {
 		v := live.AvgExcess

@@ -3,6 +3,7 @@
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
 import { isStrategyUpdating, STRATEGY_UPDATING } from '../../../strategyStatus.ts'
+import { liveSamples, strategyComparison } from '../../../strategyLive.ts'
 import { strategyVerdict, VERDICT_RANK } from '../../../strategyVerdict.ts'
 
 /** 还没有结论时（新装、正在算）只摊开这 4 条核心内置，其余模板类内置折叠；有结论后按结论折叠，见 splitFolded。 */
@@ -158,14 +159,13 @@ export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | '
 }
 
 /** 上线一格（方案 2.2 第 11 条）：未跟踪 / 积累中 n/30 / 跑赢 / 跑输。 */
-export function liveText(live: StrategyLiveSummary): string {
+export function liveText(live: StrategyLiveSummary, kind?: string): string {
   if (live?.note) return live.note
   if (!live || !live.tracking) return '未跟踪'
-  const need = live.minSamples || 30
-  const matured = live.matured ?? 0
-  if (live.verdict === 'win' && matured >= need) return '跑赢'
-  if (live.verdict === 'lose' && matured >= need) return '跑输'
-  return `积累中 ${Math.min(matured, need)}/${need}`
+  const { split, progress, matured, need } = liveSamples(live)
+  const result = strategyComparison(live, kind)
+  if (split) return result ? `${progress} · ${result}` : progress
+  return result || (live.verdict === 'unknown' ? '暂无可比超额' : `积累中 ${matured}/${need}`)
 }
 
 export const USES_THERMO_TIP = '它读的是首页在用的那套温度计参数；换了那套参数，这条策略的结果会跟着变'

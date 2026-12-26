@@ -178,6 +178,14 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 		{Market: "US", Symbol: "QQQ", NameCN: "纳指100ETF", Type: "etf"}}, earnNow); err != nil {
 		t.Fatal(err)
 	}
+	calendarChecks := func() map[string]any {
+		t.Helper()
+		res := do(h, http.MethodGet, "/api/calendar/events", "", cookies, "")
+		return usDecode(t, res.Body.String())["checks"].(map[string]any)
+	}
+	if checks := calendarChecks(); len(checks) != 0 {
+		t.Fatalf("已装插件但没有美股自选时，不应显示美股检查：%v", checks)
+	}
 	for _, sym := range []string{"AAPL", "QQQ"} {
 		if err := st.WatchStock(ctx, store.SecUS, sym, earnNow); err != nil {
 			t.Fatal(err)
@@ -204,6 +212,9 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 	}
 
 	w = do(h, http.MethodGet, "/api/calendar/events", "", cookies, "")
+	if checks := calendarChecks(); len(checks) != 1 || checks["us"] == nil {
+		t.Fatalf("只有美股自选时应只显示美股检查：%v", checks)
+	}
 	var found map[string]any
 	for _, it := range usDecode(t, w.Body.String())["items"].([]any) {
 		if m := it.(map[string]any); m["kind"] == "us" {
@@ -256,6 +267,9 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 
 	// 插件卸载后：事件日历不再显示库里的美股旧行，财报日接口也什么都不给
 	ds.UnregisterMarket(f.Name())
+	if checks := calendarChecks(); len(checks) != 0 {
+		t.Fatalf("插件卸载后日历不应显示美股检查：%v", checks)
+	}
 	if w := do(h, http.MethodGet, "/api/calendar/events", "", cookies, ""); strings.Contains(w.Body.String(), `"AAPL"`) {
 		t.Fatalf("插件卸载后日历不应有美股：%s", w.Body)
 	}

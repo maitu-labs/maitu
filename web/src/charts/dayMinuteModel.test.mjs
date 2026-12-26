@@ -2,8 +2,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  baseAssetOf, bigNumber, cardPosition, minuteDayHeader, minuteDayNotes, minuteDayVolume, neighborDate, utcDaySlots, weekdayLabel,
+  baseAssetOf, bigNumber, cardPosition, minuteChartDays, minuteDayHeader, minuteDayNotes, minuteDayVolume, neighborDate, utcDaySlots, weekdayLabel,
 } from './dayMinuteModel.ts'
+
+test('指数分时排除校准与快照带来的伪均价，不改源数据、量柱和个股均价', () => {
+  const days = [{ date: '2026-12-25', preClose: 3583.72, points: [
+    { i: 0, price: 3557.74, avg: 3486.37, vol: 5486220000 },
+    { i: 1, price: 3558, avg: 3558, vol: 10000 },
+  ] }]
+  const result = minuteChartDays(days, true)
+  assert.deepEqual(result[0].points, days[0].points.map(p => ({ ...p, avg: 0 })))
+  assert.equal(days[0].points[0].avg, 3486.37)
+  assert.equal(minuteChartDays(days, false), days)
+})
 
 const cnDay = {
   market: 'cn', kind: 'stock', code: '600519', date: '2025-12-19', available: true, session: 'cn', source: 'tdx',

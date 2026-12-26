@@ -93,5 +93,14 @@
   }
 
   /* 复盘分段的交易记录：限高滚动。 */
-  .ph-orders-scroll { max-height: 520px; overflow: auto; }
+  .ph-orders-scroll { max-height: 520px; overflow: auto; container-type: inline-size; }
+  /* 宽表横向滚到操作列时，编辑区仍占可见的整行宽度。 */
+  .ph-review-detail {
+    position: sticky; left: var(--cell-px); width: min(100%, calc(100cqi - 2 * var(--cell-px) - 16px));
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start;
+    padding: 8px 0; white-space: normal;
+  }
+  @container (min-width: 720px) {
+    .ph-review-detail { grid-template-columns: minmax(290px, 2fr) minmax(0, 3fr); gap: 24px; }
+  }
 }

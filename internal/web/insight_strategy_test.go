@@ -243,3 +243,27 @@ func TestBreakdownUsesExecutionTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackOverviewStrategyComparableFacts(t *testing.T) {
+	n := 15
+	lv := trackOverviewLive{Recorded: 37, Matured: 30, HitN: 30, Hits: 21, ExcessN: &n, MinSamples: 30, Verdict: "collecting"}
+	for _, verdict := range []string{"collecting", "tie", "lose"} {
+		lv.Verdict = verdict
+		if verdict != "collecting" {
+			n = 30
+			lv.AvgExcess = f64(0)
+			if verdict == "lose" {
+				lv.AvgExcess = f64(-.01)
+			}
+		}
+		p := trackOverviewFacts(trackOverviewResponse{Horizon: 20, MinSamples: 30, Rows: []trackOverviewRow{
+			{Kind: "strategy", Label: "均线", Group: "strategy", Live: lv},
+		}}, "2026-12-26")
+		text := trackOverviewRule(p)
+		stratAssertCitesClean(t, text, p)
+		want := map[string]string{"collecting": "可比 15 次", "tie": "「均线」持平", "lose": "「均线」跑输"}[verdict]
+		if !strings.Contains(text, want) || strings.Contains(text, "「均线」跑赢") {
+			t.Fatal(text)
+		}
+	}
+}
