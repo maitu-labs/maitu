@@ -102,10 +102,11 @@ export type SimHoldingOwners = Record<string, SimHoldingOwner[]>
 export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
 /** 体检结论：none 为当前版本还没有体检；温度计为 unsupported（不拦自动模拟）。多因子 v7 起有 3 项体检，按结论拦。 */
 export type SimCheckStatus = 'updating' | 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
-/** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
+/** 策略的上线记录摘要（按当前版本统计，命中和超额分别计数）。 */
 export type SimStrategyLive = {
   tracking: boolean; since?: string; recorded: number; matured: number; estimated?: number; minSamples: number; firstDue?: string; horizon: number
-  hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'unknown'
+  note?: string; hitN: number; hits: number; excessN: number
+  hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'tie' | 'unknown'
 }
 /** 最近一次收盘评估的目标（权重相对资金上限）。 */
 export type SimTrackState = { date: string; specVersion: string; weight: number; targets: { Code: string; Kind: string; Weight: number }[] }

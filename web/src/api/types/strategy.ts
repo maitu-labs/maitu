@@ -2,7 +2,7 @@
 import type { RiskFreeMode } from './backtest.ts'
 import type { Num } from './common.ts'
 
-export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
+export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai' | 'strategy'
 export type TrackRecordVerdict = 'beats_baseline' | 'ties_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
@@ -37,7 +37,7 @@ export type TrackRecord = {
     picked?: number
     spec?: Partial<MultiFactorSpec>
   } | null
-  live: { note?: string; count: number; n: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
+  live: { note?: string; count: number; n: number; excessN?: number; hitN?: number; hits?: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
   sufficient: boolean
   verdict: TrackRecordVerdict
   minSamples: number
@@ -190,9 +190,9 @@ export type SignalBacktest = {
 export type SignalLive = {
   since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
   /** 有方向的到期次数与其中的命中次数。旧响应不含这两个字段。 */
-  hitN?: number; hits?: number
+  hitN?: number; hits?: number; excessN?: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
-  note?: string; observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
+  note?: string; observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'tie' | 'unknown' | 'none'
   hitOf?: string; excessOf?: string; maxDDOf?: string
 }
 /** 推送开关：master 是信号推送总开关（关着时这一行开着也不推）。 */
@@ -252,10 +252,14 @@ export type StrategyLiveSummary = {
   since?: string
   recorded?: number
   matured?: number
+  excessN?: number
+  hitN?: number
+  hits?: number
+  hitRate?: number | null
   minSamples?: number
   firstDue?: string
   avgExcess?: number | null
-  verdict?: 'collecting' | 'win' | 'lose' | 'none'
+  verdict?: 'collecting' | 'win' | 'lose' | 'none' | 'tie' | 'unknown'
 } | null
 export type StrategyItem = {
   key: string

@@ -28,12 +28,13 @@ const (
 	trackBtWinAll   = "回测跑赢的信号类数"
 	trackBtLoseAll  = "回测跑输的信号类数"
 	trackBtNoneAll  = "没有回测的信号类数"
-	trackLiveDone   = "上线以来到期样本已满的信号类数"
-	trackMinLabel   = "上线结论起算的到期样本"
+	trackLiveDone   = "上线以来已有结论的信号类数"
+	trackMinLabel   = "上线结论起算次数"
 	trackBtExcess   = "回测超额"
 	trackLvExcess   = "上线以来平均超额"
 	trackLvRecorded = "上线已记录"
 	trackLvMatured  = "上线已到期"
+	trackLvExcessN  = "上线可比次数"
 )
 
 func init() {
@@ -41,7 +42,7 @@ func init() {
 		return insight.Kind{
 			Name: "track_overview", Label: "信号表现解读", DailyLimit: InsightLimitBacktestNote, Refresh: 0,
 			Instruction: "解读这张信号表现表：回测（用过去的数据算）和上线以来（本机开始记录后的真实表现）分开说，不要把两者合成一个评级；" +
-				"先说回测跑赢、跑输各几类，再说上线以来哪些已经攒够到期样本、哪些还在积累；上线样本没攒够时不要下结论；不要评价现在该不该买卖。",
+				"先说回测跑赢、跑输各几类，再说上线以来哪些已经攒够到期样本、哪些还在积累；我的策略按可比次数判断，命中和超额分开统计，超额为零写持平；没有平均超额时不要下上线结论；不要评价现在该不该买卖。",
 			Subject: trackOverviewSubject,
 			Build:   s.trackOverviewPack,
 			Rule:    trackOverviewRule,
@@ -80,6 +81,10 @@ func (s *Server) trackOverviewPack(ctx context.Context, subject string) (*facts.
 	return trackOverviewFacts(data, s.now().In(ds.Shanghai).Format(time.DateOnly)), nil
 }
 
+func liveConclusive(lv trackOverviewLive) bool {
+	return lv.Verdict == job.TrackLiveWin || lv.Verdict == job.TrackLiveLose || lv.Verdict == job.TrackLiveTie
+}
+
 // trackOverviewFacts 把总表转成事实包（纯函数，单测覆盖）。回测和上线分开记，不放分档。
 func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 	p := facts.NewPack("track_overview", strconv.Itoa(data.Horizon))
@@ -99,7 +104,7 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 		default:
 			none++
 		}
-		if row.Live.Verdict == job.TrackLiveWin || row.Live.Verdict == job.TrackLiveLose {
+		if liveConclusive(row.Live) {
 			done++
 		}
 	}
@@ -108,7 +113,7 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 	p.Add(trackBtLoseAll, float64(lose), "类", asOf, src)
 	p.Add(trackBtNoneAll, float64(none), "类", asOf, src)
 	p.Add(trackLiveDone, float64(done), "类", asOf, src)
-	p.Add(trackMinLabel, float64(data.MinSamples), facts.UnitTimes, asOf, "满这么多次到期才给上线结论")
+	p.Add(trackMinLabel, float64(data.MinSamples), facts.UnitTimes, asOf, "我的策略按可比次数，其他信号按到期次数")
 	note := "看信号发出后 " + strconv.Itoa(data.Horizon) + " 个交易日的表现；回测是用过去的数据算的，上线是本机开始记录以来的真实表现，两者分开看"
 	if data.LiveSince != "" {
 		note += "；本机从 " + data.LiveSince + " 开始记录"
@@ -134,10 +139,20 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 			p.Add(name+trackSep+trackBtExcess+"（"+of+"）", pct2(*bt.AvgExcess), facts.UnitPP, asOf, "回测"+span)
 		}
 		lv := row.Live
-		if lv.Verdict == job.TrackLiveWin || lv.Verdict == job.TrackLiveLose {
-			if lv.AvgExcess != nil {
-				p.Add(name+trackSep+trackLvExcess, pct2(*lv.AvgExcess), facts.UnitPP, asOf, "上线以来："+lv.ExcessOf)
+		if lv.ExcessN != nil && lv.Recorded > 0 {
+			p.Add(name+trackSep+trackLvExcessN, float64(*lv.ExcessN), facts.UnitTimes, asOf, "能与基准比较的到期记录")
+			p.Add(name+trackSep+"命中判断次数", float64(lv.HitN), facts.UnitTimes, asOf, lv.HitOf)
+			p.Add(name+trackSep+"命中次数", float64(lv.Hits), facts.UnitTimes, asOf, "计入命中率的判断里，方向正确或跑赢基准的次数")
+			if lv.Note != "" {
+				p.Note(name + lv.Note)
 			}
+		}
+		if liveConclusive(lv) && lv.AvgExcess != nil {
+			v := pct2(*lv.AvgExcess)
+			if lv.ExcessN != nil {
+				v = *lv.AvgExcess * 100 // 先保留正负，不能把微小超额舍入为持平
+			}
+			p.Add(name+trackSep+trackLvExcess, v, facts.UnitPP, asOf, "上线以来："+lv.ExcessOf)
 		}
 		if lv.Recorded > 0 {
 			p.Add(name+trackSep+trackLvRecorded, float64(lv.Recorded), facts.UnitTimes, asOf, "信号日志（含未到期）")
@@ -148,11 +163,10 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 }
 
 type trackFactRow struct {
-	name                string
-	bt, live            *facts.Fact
-	btOf                string
-	recorded, matured   *facts.Fact
-	liveWin, liveLosing bool
+	name                          string
+	bt, live                      *facts.Fact
+	btOf                          string
+	recorded, matured, comparable *facts.Fact
 }
 
 // trackRows 从事实包里按“名称｜字段”还原每一行（规则模板只读事实包，不读接口）。
@@ -178,7 +192,8 @@ func trackRows(p *facts.Pack) ([]*trackFactRow, map[string]facts.Fact) {
 			row.bt, row.btOf = &f, strings.TrimSuffix(strings.TrimPrefix(field, trackBtExcess+"（"), "）")
 		case field == trackLvExcess:
 			row.live = &f
-			row.liveWin, row.liveLosing = f.Value >= 0, f.Value < 0
+		case field == trackLvExcessN:
+			row.comparable = &f
 		case field == trackLvRecorded:
 			row.recorded = &f
 		case field == trackLvMatured:
@@ -248,8 +263,17 @@ func trackOverviewRule(p *facts.Pack) string {
 	minN, okMin := plain[trackMinLabel]
 	done, okDone := plain[trackLiveDone]
 	live := "- 上线以来："
+	reading := "上线样本攒够之前，只有回测可看。"
 	if okMin {
-		live += "满 " + facts.Count(minN.Value) + " 次到期" + stratCite(minN) + "才给结论，"
+		unit := " 次到期"
+		for _, row := range rows {
+			if row.comparable != nil {
+				unit = " 次"
+				reading = "我的策略只算能与基准比较的次数，其他信号看到期次数。信号收益不等于账户成交损益，观察期可能重叠。"
+				break
+			}
+		}
+		live += "满 " + facts.Count(minN.Value) + unit + stratCite(minN) + "才给结论，"
 	}
 	if okDone && done.Value > 0 {
 		live += "目前攒够的有 " + facts.Count(done.Value) + " 类" + stratCite(done)
@@ -257,8 +281,10 @@ func trackOverviewRule(p *facts.Pack) string {
 		for _, row := range rows {
 			if row.live != nil {
 				word := "跑赢"
-				if row.liveLosing {
+				if row.live.Value < 0 {
 					word = "跑输"
+				} else if row.live.Value == 0 && row.comparable != nil {
+					word = "持平"
 				}
 				verdicts = append(verdicts, row.name+word+"（平均 "+stratPP(row.live.Value)+stratCite(*row.live)+"）")
 			}
@@ -271,6 +297,11 @@ func trackOverviewRule(p *facts.Pack) string {
 	}
 	var most *trackFactRow
 	for _, row := range rows {
+		if row.comparable != nil && row.matured != nil && row.comparable.Value < row.matured.Value {
+			live += "；" + row.name + "到期 " + facts.Count(row.matured.Value) + " 次" + stratCite(*row.matured) +
+				"，可比 " + facts.Count(row.comparable.Value) + " 次" + stratCite(*row.comparable)
+			continue
+		}
 		if row.recorded != nil && row.live == nil && (most == nil || row.recorded.Value > most.recorded.Value) {
 			most = row
 		}
@@ -282,7 +313,7 @@ func trackOverviewRule(p *facts.Pack) string {
 		}
 	}
 	lines = append(lines, live+"。")
-	lines = append(lines, "- 读法：回测是用过去的数据算的，上线是本机开始记录以来的真实表现；上线样本攒够之前，只有回测可看。")
+	lines = append(lines, "- 读法：回测是用过去的数据算的，上线是本机开始记录以来的真实表现。"+reading)
 	return strings.Join(lines, "\n")
 }
 

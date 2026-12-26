@@ -141,3 +141,11 @@ test('规则更新的旧摘要和体检统一提示重算', () => {
   assert.equal(strategyVerdict(strategy).text, pendingNote)
   assert.equal(pendingCheckText(strategy), pendingNote)
 })
+
+test('策略卡在到期数和可比数不同时写清分母，持平与缺数据分开', () => {
+  const live = { tracking: true, matured: 30, minSamples: 30, excessN: 15, verdict: 'collecting' }
+  assert.match(liveText(live), /到期 30 · 可比 15\/30/)
+  assert.match(liveText({ ...live, excessN: 30, avgExcess: 0, verdict: 'tie' }), /持平/)
+  assert.match(liveText({ ...live, excessN: 30, avgExcess: -.01, verdict: 'lose' }, 'rotation'), /跑输.*标的池等权/)
+  assert.equal(liveText({ ...live, note: '正在重算' }), '正在重算')
+})

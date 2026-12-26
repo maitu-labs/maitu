@@ -22,7 +22,7 @@ import (
 // v6-W3 信号表现（方案 4.6、6.4）：“策略 · 信号表现”页的总表，每类信号一行，回测和上线分成两段、各写各的结论：
 //
 //	backtest { available, from, to, unit, n, hitRate, avgExcess, maxDD, baseline, approx, verdict: win|lose|none }
-//	live     { since, recorded, matured, minSamples, firstDue, hitN, hits, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
+//	live     { since, recorded, matured, minSamples, firstDue, excessN, hitN, hits, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
 //
 // 不再合成分档。v5 的旧字段 tier、tierReason、counts（以及 liveCount、since、sufficient、verdict）保留了一个版本，
 // v6-W7 全局搜索确认没有页面、AI 工具和推送再读它们后删除。
@@ -68,6 +68,7 @@ type trackOverviewLive struct {
 	Matured    int      `json:"matured"`         // 已满前瞻期并评估
 	MinSamples int      `json:"minSamples"`
 	FirstDue   string   `json:"firstDue,omitempty"` // 最早一条记录的预计到期日（未来日历按工作日估算，界面写“约”）
+	ExcessN    *int     `json:"excessN,omitempty"`
 	HitN       int      `json:"hitN"`
 	Hits       int      `json:"hits"`
 	HitRate    *float64 `json:"hitRate"`
@@ -75,7 +76,7 @@ type trackOverviewLive struct {
 	MaxDD      *float64 `json:"maxDD"`
 	Observed   int      `json:"observed"`  // 择时：另有观察、警戒事件次数，不计入
 	Versioned  bool     `json:"versioned"` // 按当前参数版本统计（仓位、择时）
-	Verdict    string   `json:"verdict"`   // collecting | win | lose | none
+	Verdict    string   `json:"verdict"`   // collecting | win | lose | tie | unknown | none
 	HitOf      string   `json:"hitOf,omitempty"`
 	ExcessOf   string   `json:"excessOf,omitempty"`
 	MaxDDOf    string   `json:"maxDDOf,omitempty"`
@@ -294,7 +295,7 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind string) trackOverviewLive {
 	h := strconv.Itoa(horizon)
 	out := trackOverviewLive{Note: live.Note, Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
-		HitN: live.HitN, Hits: live.Hits, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
+		HitN: live.HitN, Hits: live.Hits, ExcessN: live.ExcessN, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
 		HitOf: "满 " + h + " 个交易日后方向对了的比例", MaxDDOf: "持有 " + h + " 个交易日内的最大回撤（平均）"}
 	switch kind {
 	case store.SignalPosition:
@@ -308,6 +309,7 @@ func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind st
 		out.ExcessOf = h + " 个交易日后相对沪深300（或所属行业）的超额（平均）"
 	}
 	if !sufficient {
+		out.HitRate = live.HitRate // 策略方向已满额时，即使可比超额不足也能看命中率
 		return out
 	}
 	// 只给和基准可比的超额：择时信号的方向化收益要先减去随机买入基线（TrackLiveAgainst），基线不可用时留空、结论 unknown。

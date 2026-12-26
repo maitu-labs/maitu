@@ -638,3 +638,39 @@ func TestStrategyOutcomeUsesWeightsAndFullBenchmark(t *testing.T) {
 		}
 	}
 }
+
+func TestStrategyLiveThresholdAndCorrection(t *testing.T) {
+	st, ctx, now := openTrackStore(t), t.Context(), time.Now()
+	const key = "cs:1"
+	add := func(i int, supersedes int64, excess *float64) int64 {
+		t.Helper()
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalStrategy, Subject: key, ParamsVersion: "v1",
+			EmittedAt: now, TradeDate: "2026-10-09", DedupKey: strconv.Itoa(i), Supersedes: supersedes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := true
+		if err := st.SaveSignalOutcomes(ctx, []store.SignalOutcome{{SignalID: id, Horizon: 20, Excess: excess, Hit: &hit}}, now); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check := func(n int, verdict string) {
+		t.Helper()
+		live, err := LiveStrategyRecord(ctx, st, nil, key, "v1", true, 20)
+		if err != nil || live.Matured != n || live.HitN != n || live.Hits != n || live.HitRate == nil || *live.HitRate != 1 || live.Verdict != verdict ||
+			(live.AvgExcess != nil) != (verdict == TrackLiveWin) {
+			t.Fatalf("want %s: %+v %v", verdict, live, err)
+		}
+	}
+	up, zero := .01, 0.
+	add(0, 0, nil)
+	for i := 1; i < 30; i++ {
+		add(i, 0, &up)
+	}
+	check(30, TrackLiveCollecting)
+	last := add(30, 0, &zero)
+	check(31, TrackLiveWin)
+	add(31, last, nil)
+	check(31, TrackLiveCollecting)
+}

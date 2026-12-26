@@ -4,6 +4,7 @@
 // 规则偏保守：“可以跟”要每一条都满足，缺数据也算不满足。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyCheckSummary, StrategyItem, StrategyPendingInfo } from './api/types'
+import { liveSamples } from './strategyLive.ts'
 import { isStrategyUpdating, STRATEGY_UPDATING } from './strategyStatus.ts'
 
 export type VerdictLevel = 'follow' | 'reference' | 'avoid' | 'none'
@@ -28,7 +29,7 @@ export const MIN_TRADES = 10
 
 /** 点结论看到的规则，和下面的判断逐条对应。 */
 export const VERDICT_RULES: readonly { level: VerdictLevel; text: string }[] = [
-  { level: 'follow', text: `全部满足才写：全程年化比基准高；全程赚钱，没用来定规则的那几年（例如 2021 年以来）也赚钱、也不输基准；最大回撤不比基准大；调仓满 ${MIN_TRADES} 次；回测满 ${MIN_YEARS} 年，其中那几年满 ${MIN_OOS_YEARS} 年；体检全部通过；上线满 30 次后没有跑输；AI 生成的还要上线跑赢。数据还没接上的，先不算满足。` },
+  { level: 'follow', text: `全部满足才写：全程年化比基准高；全程赚钱，没用来定规则的那几年（例如 2021 年以来）也赚钱、也不输基准；最大回撤不比基准大；调仓满 ${MIN_TRADES} 次；回测满 ${MIN_YEARS} 年，其中那几年满 ${MIN_OOS_YEARS} 年；体检全部通过；上线可比满 30 次后没有跑输；AI 生成的还要上线跑赢。数据还没接上的，先不算满足。` },
   { level: 'reference', text: '全程没有跑输基准，但有一条不满足，或数据还没接上；或者年化只比基准低 0.5 个百分点以内，而最大回撤至少小三分之一。' },
   { level: 'avoid', text: '全程年化比基准低，也没有稳到上面那种程度。' },
   { level: 'none', text: '回测或体检还没算出来。' },
@@ -110,7 +111,7 @@ export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo &
   check?: StrategyCheckSummary
   /** 体检正在后台算：先不给结论。 */
   checkPending?: boolean
-  live?: { matured?: number; minSamples?: number; verdict?: string } | null
+  live?: { matured?: number; excessN?: number; minSamples?: number; verdict?: string; note?: string } | null
   /** AI 看着这段历史写的规则。 */
   ai?: boolean
 }
@@ -205,16 +206,17 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
     add('check', '体检全部通过', 'no', headline || head, { rank: failed ? 5 : 8.5, text: why ? `${head}：${why}` : head, gap: head })
   }
 
-  const need = live?.minSamples || 30
-  const matured = live?.matured ?? 0
-  const settled = matured >= need ? live?.verdict : undefined
-  add('live', `上线满 ${need} 次后没有跑输`, settled === 'lose' ? 'no' : 'ok',
-    settled === 'lose' ? `上线 ${matured} 次，跑输基准` : settled === 'win' ? `上线 ${matured} 次，跑赢基准` : `上线样本 ${Math.min(matured, need)}/${need}，还少，先不计`,
+  const { need, progress, matured, verdict: settled } = liveSamples(live)
+  const result = settled === 'lose' ? '跑输基准' : settled === 'win' ? '跑赢基准' : settled === 'tie' ? '与基准持平' : '还少，先不计'
+  add('live', `上线${live?.excessN == null ? '' : '可比'}满 ${need} 次后没有跑输`, settled === 'lose' ? 'no' : 'ok',
+    live?.note || (live?.excessN != null ? `上线${progress}，${result}`
+      : settled ? `上线 ${matured} 次，${result}` : `上线样本 ${Math.min(matured, need)}/${need}，还少，先不计`),
     { rank: 1, text: '上线以来跑输基准', gap: '上线跑输基准' })
 
   // AI 写规则时已经看过这段历史，样本外不算没见过的数据；上线满次数且跑赢才算过关。
   if (bt.ai) {
-    add('ai', 'AI 生成的要上线跑赢', settled === 'win' ? 'ok' : 'no', settled === 'win' ? '上线已经跑赢基准' : 'AI 写规则时看过这段历史，回测好看不算数',
+    const won = live?.excessN != null && settled === 'win'
+    add('ai', 'AI 生成的要上线跑赢', won ? 'ok' : 'no', won ? '上线已经跑赢基准' : 'AI 写规则时看过这段历史，回测好看不算数',
       { rank: 11, text: 'AI 写规则时看过这段历史，要等上线成绩', gap: 'AI 生成、还没有上线成绩' })
   }
 

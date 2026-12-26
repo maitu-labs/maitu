@@ -226,3 +226,22 @@ test('选股持平和旧成绩失效时都不显示跑赢跑输', () => {
   assert.equal(backtestVerdictCell(r).text, '与沪深300 全收益（含分红）持平')
   assert.equal(liveCollectingCell(r, 20).text, '规则更新，正在重算')
 })
+
+test('我的策略按可比次数显示进度，命中单独计，满额零超额显示持平', () => {
+  const strategy = (patch) => row({ group: 'strategy', kind: 'strategy', live: live({
+    recorded: 38, matured: 30, excessN: 15, hitN: 30, hits: 18, hitRate: .6, excessOf: '转满仓只计方向', ...patch,
+  }) })
+  const partial = strategy({})
+  const cell = liveRecordCell(partial, 20)
+  assert.match(cell.text, /到期 30 · 可比 15\/30/)
+  assert.match(cell.tip, /命中 18\/30/)
+  assert.match(cell.tip, /转满仓/)
+  assert.match(liveCollectingCell(partial, 20).sub, /还差 15 .*可比/)
+  assert.equal(liveSettled(strategy({ verdict: 'win', excessN: 29 })), false)
+  assert.equal(liveCollectingCell(strategy({ note: '缺少数据', verdict: 'unknown' }), 20).text, '缺少数据')
+  const tied = strategy({ verdict: 'tie', matured: 32, excessN: 30, avgExcess: 0 })
+  assert.equal(liveSettled(tied), true)
+  assert.equal(liveVerdictCell(tied).text, '持平')
+  assert.match(liveExcessCell(tied).tip, /可比 30/)
+  assert.doesNotMatch(liveRecordCell(strategy({ matured: 15 }), 20).text, /可比/)
+})
