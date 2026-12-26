@@ -17,8 +17,8 @@ const MODE_TEXT: Record<string, string> = Object.fromEntries(BIND_MODES.map((m) 
 const STATUS_TEXT: Record<SimProposalV6['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
 const SOURCE_TEXT: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
 
-/** 上线超额的基线：轮动相对标的池等权，多因子相对沪深300，其余相对满仓持有标的。 */
-const LIVE_BASELINE: Record<string, string> = { rotation: '标的池等权', multifactor: '沪深300' }
+/** 上线超额的基线：轮动相对标的池等权，多因子相对沪深300 全收益，其余相对满仓持有标的。 */
+const LIVE_BASELINE: Record<string, string> = { rotation: '标的池等权', multifactor: '沪深300 全收益（含分红）' }
 
 /** 上线以来的一句话（不和回测数字同格）。 */
 export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: string }): string {

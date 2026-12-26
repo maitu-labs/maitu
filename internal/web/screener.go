@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
@@ -40,6 +39,7 @@ func (s *Server) invalidateScreenerCache() {
 	s.screenerCache.asOf = ""
 	s.screenerCache.builtAt = time.Time{}
 	s.screenerCache.mu.Unlock()
+	s.screenerHistory.drop()
 	// 清理持久化快照需要投研写锁，放在缓存锁之外，避免长写期间拖住所有读请求。
 	_ = s.store.ClearScreenerSnapshot(context.Background())
 }
@@ -126,6 +126,11 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	}
 	fillScreenerNames(ctx, s, matched)
 
+	v, err := s.store.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	rev, err := s.store.HS300CalendarRevision(ctx)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -134,11 +139,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	var backtest *store.ScreenerBacktestSummary
 	if asOfReq != "" && len(matched) > 0 {
 		btBegan := time.Now()
-		var route []string
-		if s.hub != nil {
-			route = s.hub.Route(ds.CNHS300Close)
-		}
-		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, matched, route); err == nil {
+		if bt, err := s.store.FillScreenerForwardReturns(ctx, asOf, res.ForwardDays, matched); err == nil {
 			backtest = bt
 		}
 		elapsedMs += time.Since(btBegan).Milliseconds()
@@ -160,7 +161,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response := map[string]any{
-		"calendarRevision":    rev,
+		"calendarRevision": rev, "backtestVersion": v,
 		"asOf":                asOf,
 		"universe":            len(rows),
 		"total":               total,

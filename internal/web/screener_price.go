@@ -120,6 +120,7 @@ type screenResult struct {
 	Universe      int                 // 筛选前的只数
 	Matched       []store.ScreenerRow
 	AsOf          string
+	ForwardDays   []int // 历史截面之后的交易日，nil 表示没取到
 	ElapsedMs     int64
 	Watched       int
 	IndustryCount int
@@ -198,7 +199,9 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	var err error
 	if asOf != "" {
 		began := time.Now()
-		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
+		var section historySection
+		section, err = s.loadScreenerHistory(ctx, asOf, refresh)
+		res.Rows, res.AsOf, res.ForwardDays = section.rows, section.asOf, section.days
 		res.ElapsedMs = time.Since(began).Milliseconds()
 	} else {
 		s.promoteWarmup()

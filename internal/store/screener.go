@@ -168,7 +168,6 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	out := make([]ScreenerRow, 0, len(metas))
 	for _, m := range metas {
 		buf := barsByCode[m.code]
-		n := len(buf)
 		row, ok := screenerBaseRow(m.code, m.kind, m.name, buf, asOfTime)
 		if !ok {
 			continue
@@ -180,44 +179,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 			row.DivYieldTTM = new(round4(100 * cash / row.Close))
 		}
 		if ea, ok := extByCode[m.code]; ok {
-			if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
-				v := math.Round(ea.amount.Float64/1e4*10) / 10
-				row.Amount = &v
-			}
-			// 换手率只在最后一根日线当天有成交量时算；估值日之后有过除权就不算（流通股本可能变了）。
-			if ea.volume.Float64 > 0 && ea.floatMV.Float64 > 0 && int(ea.amtD.Int64) == buf[n-1].d {
-				valD, shares := int(ea.valD.Int64), 0.0
-				for i := n - 1; i >= 0 && buf[i].d >= valD; i-- {
-					if buf[i].d == valD && buf[i].c > 0 {
-						shares = ea.floatMV.Float64 / buf[i].c
-					} else if math.Abs(buf[i].m-1) > 1e-6 {
-						break
-					}
-				}
-				if shares > 0 {
-					row.Turnover = new(math.Round(ea.volume.Float64/shares*1e4) / 100)
-				}
-			}
-			if ea.pe.Valid {
-				v := math.Round(ea.pe.Float64*100) / 100
-				row.PETTM = &v
-			}
-			if ea.pb.Valid {
-				v := math.Round(ea.pb.Float64*100) / 100
-				row.PB = &v
-			}
-			if ea.totalMV.Valid && ea.totalMV.Float64 > 0 {
-				v := math.Round(ea.totalMV.Float64/1e8*100) / 100
-				row.TotalMV = &v
-			}
-			if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
-				p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
-				row.PEPct5Y = &p
-			}
-			if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
-				p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
-				row.PBPct5Y = &p
-			}
+			ea.fill(&row, buf, asOfInt)
 		}
 		out = append(out, row)
 	}
@@ -344,6 +306,49 @@ type screenerExt struct {
 	floatMV, volume         sql.NullFloat64
 	valD, amtD              sql.NullInt64 // 估值、成交各自所在的交易日
 	peLE, peN, pbLE, pbN    int
+}
+
+// fill 把估值、成交和近 5 年分位填进这一行；buf 是 screenerBaseRow 用的同一段日线。单日截面与多期截面（screener_panel.go）共用。
+func (ea screenerExt) fill(row *ScreenerRow, buf []screenerBar, asOfInt int) {
+	n := len(buf)
+	if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
+		v := math.Round(ea.amount.Float64/1e4*10) / 10
+		row.Amount = &v
+	}
+	// 换手率只在最后一根日线当天有成交量时算；估值日之后有过除权就不算（流通股本可能变了）。
+	if ea.volume.Float64 > 0 && ea.floatMV.Float64 > 0 && int(ea.amtD.Int64) == buf[n-1].d {
+		valD, shares := int(ea.valD.Int64), 0.0
+		for i := n - 1; i >= 0 && buf[i].d >= valD; i-- {
+			if buf[i].d == valD && buf[i].c > 0 {
+				shares = ea.floatMV.Float64 / buf[i].c
+			} else if math.Abs(buf[i].m-1) > 1e-6 {
+				break
+			}
+		}
+		if shares > 0 {
+			row.Turnover = new(math.Round(ea.volume.Float64/shares*1e4) / 100)
+		}
+	}
+	if ea.pe.Valid {
+		v := math.Round(ea.pe.Float64*100) / 100
+		row.PETTM = &v
+	}
+	if ea.pb.Valid {
+		v := math.Round(ea.pb.Float64*100) / 100
+		row.PB = &v
+	}
+	if ea.totalMV.Valid && ea.totalMV.Float64 > 0 {
+		v := math.Round(ea.totalMV.Float64/1e8*100) / 100
+		row.TotalMV = &v
+	}
+	if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
+		p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
+		row.PEPct5Y = &p
+	}
+	if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
+		p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
+		row.PBPct5Y = &p
+	}
 }
 
 func (s *Store) screenerExts(ctx context.Context, codes []string, asOf int, withPct bool) (map[string]screenerExt, error) {

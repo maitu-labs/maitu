@@ -36,7 +36,7 @@ export function missingFactorSentence(factors: readonly Factor[]): string {
 }
 
 /** 因子强弱图：每个因子一根横条，长度是“前 20% 比后 20% 每年多赚多少”，向左表示反着用才有效。 */
-export function FactorSpreadChart({ bars }: { bars: readonly FactorSummary[] }) {
+export function FactorSpreadChart({ bars, focus }: { bars: readonly FactorSummary[]; focus?: string }) {
   const scale = Math.max(0.01, ...bars.map((b) => Math.abs(b.spreadAnnual)))
   return <figure className="m-0 grid gap-1.5" aria-label="各因子前 20% 与后 20% 股票的年化收益差">
     <figcaption className="muted text-xs">前 20% 比后 20% 年化多赚</figcaption>
@@ -45,7 +45,7 @@ export function FactorSpreadChart({ bars }: { bars: readonly FactorSummary[] }) 
       const positive = b.spreadAnnual >= 0
       const color = b.tier === 'reverse' ? 'var(--warn)' : b.tier === 'weak' ? 'var(--ink-3)' : 'var(--accent)'
       const hint = `${b.label}：Rank IC ${fmtNumber(b.rankIc, 3)} · ${b.months} 个月${b.hitMonths != null ? `（${b.hitMonths} 个月有效）` : ''} · 效果持续约 ${b.persistMonths} 个月`
-      return <div key={b.key} className="grid grid-cols-[3.5rem_minmax(0,1fr)_5.5rem_2.5rem] items-center gap-2 text-xs" title={hint}>
+      return <div key={b.key} aria-current={focus === b.key || undefined} data-factor={b.key} className="aria-[current=true]:bg-[var(--accent-soft)] rounded grid grid-cols-[3.5rem_minmax(0,1fr)_5.5rem_2.5rem] items-center gap-2 text-xs" title={hint}>
         <span className="truncate text-[var(--ink-2)]">{b.label}</span>
         <span className="relative h-3.5" aria-hidden="true">
           <span className="absolute inset-y-0 left-1/2 w-px bg-[var(--line-strong)]" />
@@ -59,7 +59,7 @@ export function FactorSpreadChart({ bars }: { bars: readonly FactorSummary[] }) 
 }
 
 /** 月度因子研究结果：先给一句话结论和强弱图，原始统计表折叠为“明细”；样本不足时写清缺什么 · 影响什么 · 怎么补 · 预计多久，并给一键回填。 */
-export default function FactorResearchPanel({ research }: { research: FactorResearchResp }) {
+export default function FactorResearchPanel({ research, focus }: { research: FactorResearchResp; focus?: string }) {
   const backfill = useFullMarketBackfill()
   const insufficient = factorResearchInsufficient(research)
   const readyFactors = research.factors.filter((f) => f.months > 0)
@@ -85,7 +85,7 @@ export default function FactorResearchPanel({ research }: { research: FactorRese
           {conclusion.detail && <p className="m-0 text-xs leading-5 text-[var(--ink-2)]">{conclusion.detail}</p>}
           <p className="muted m-0 text-xs leading-5">历史统计，不保证以后有效 · <a href="#/screener">去选股调高有效因子的权重</a></p>
         </div>
-        <FactorSpreadChart bars={conclusion.bars} />
+        <FactorSpreadChart bars={conclusion.bars} focus={focus} />
       </div>}
       <details className="group">
         <summary className="cursor-pointer px-4 py-2 text-xs text-[var(--ink-2)] hover:text-[var(--ink)]">明细：每个因子的 Rank IC、五分位收益与有效期</summary>

@@ -11,14 +11,14 @@ export type PortfolioAnalysis = {
   portfolio: PortfolioData
   elapsedMs: number
   result: {
-    from: string; to: string; dates: string[]; nav: number[]; benchNav: number[]; drawdown: number[]
-    stats: PfStats; bench: PfStats; beta: number | null; benchCorr: number | null
+    from: string; to: string; dates: string[]; nav: number[]; benchNav: number[]; benchGap?: string; drawdown: number[]
+    stats: PfStats; bench: PfStats | null; beta: number | null; benchCorr: number | null
     assets: (PfStats & { key: string; label: string; weight: number; endWeight: number; first: string; last: string; stale: boolean; contribution: number })[]
     corrKeys: string[]; corr: (number | null)[][]
-    years: { year: string; ret: number; bench: number; excess: number }[]
+    years: { year: string; ret: number; bench: Num; excess: Num }[]
     missing: string[]; note?: string
     rebalance?: string; rebalances?: number; costBps?: number; totalCost?: number; warnings?: string[]
-    dca?: { monthly: number; months: number; invested: number; finalValue: number; totalRet: number; benchValue: number; benchRet: number } | null
+    dca?: { monthly: number; months: number; invested: number; finalValue: number; totalRet: number; benchValue: Num; benchRet: Num } | null
   }
 }
 export type FrontierPoint = { vol: number; ret: number; sharpe: Num }

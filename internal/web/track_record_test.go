@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -170,5 +172,100 @@ func TestTimingPeakUsesSameBaselineForLiveAndBacktest(t *testing.T) {
 	live := job.TrackLiveAgainst(job.TrackLive{N: job.TrackMinSamples, AvgRet: f64(.01)}, f64(.02))
 	if reason != "" || bt == nil || !near(bt.Excess, -.01) || live.AvgExcess == nil || !near(bt.Excess, *live.AvgExcess) || timingOverviewStats(res, "", 20).Verdict != btLose {
 		t.Fatalf("bt=%+v reason=%s live=%+v", bt, reason, live)
+	}
+}
+
+func TestPresetTracksBatch(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	ctx := t.Context()
+	now := time.Now()
+	for i := range job.TrackMinSamples + 1 {
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: "ma200-up", EmittedAt: now,
+			TradeDate: "2026-12-01", DedupKey: "batch:" + strconv.Itoa(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < job.TrackMinSamples {
+			if err := st.SaveSignalOutcomes(ctx, []store.SignalOutcome{
+				{SignalID: id, Horizon: 20, EntryDate: "2026-12-01", ExitDate: "2026-12-25", Ret: 0.1, Excess: f64(0.01)},
+				{SignalID: id, Horizon: 5, EntryDate: "2026-12-01", ExitDate: "2026-12-08", Ret: -0.2},
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p, _ := screen.FindPreset("ma200-up")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
+	raw, _ := json.Marshal(job.PresetBacktest{DataVersion: testScreenerVersion(t, st), Preset: p.ID, Version: job.PresetBacktestVersion, Spec: &spec, From: spec.From, To: spec.To,
+		Warnings: []string{"缺前收"}, Rebalances: 37, Picked: 37, Eligible: 37, CAGR: 0.1, BenchCAGR: 0.08, ExcessCAGR: 0.02})
+	if err := st.SetSettings(ctx, map[string]string{
+		"track.backtest.screener.ma200-up": string(raw),
+		"track.backtest.screener.garp":     "{",
+		"track.backtest.screener.deep-pb":  `{"preset":"deep-pb","version":4,"eligible":37,"picked":37,"from":"2023-01-01"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/presets", "", ck, "")
+	var rows map[string]presetTrack
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); w.Code != http.StatusOK || err != nil || len(rows) != len(screen.Presets) {
+		t.Fatalf("batch: %d %s (%v)", w.Code, w.Body, err)
+	}
+	r := rows[p.ID]
+	if r.Status != "matched" || r.Backtest == nil || len(r.Backtest.Warnings) != 1 || r.Backtest.Warnings[0] != "缺前收" || r.Backtest.Excess != 0.02 || !r.Sufficient || r.Live.N != job.TrackMinSamples ||
+		r.Live.Count != job.TrackMinSamples+1 || r.Live.AvgExcess == nil || !near(*r.Live.AvgExcess, 0.01) || rows["garp"].Status != "error" ||
+		rows["deep-pb"].Backtest != nil || rows["deep-pb"].Status != "pending" || rows["etf-mom"].Status != "unsupported" || rows["big-value"].Live.Count != 0 {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func testScreenerVersion(t *testing.T, st *store.Store) string {
+	t.Helper()
+	v, err := st.ScreenerBacktestVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestPresetTie(t *testing.T) {
+	for _, x := range []float64{-0.001, -0.0005, 0, 0.0005, 0.05 - 0.049} {
+		if !presetTied(x) || trackVerdict(&trackBacktest{Kind: store.SignalScreener, Excess: x}, job.TrackLive{}, false) != verdictTie {
+			t.Fatalf("应算持平 %v", x)
+		}
+	}
+	if presetTied(-.00101) || presetTied(.00101) {
+		t.Fatal("不能扩大持平范围")
+	}
+}
+
+func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
+	_, st := newTestServerStore(t)
+	ctx := t.Context()
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-25", "2026-12-25")
+	b := job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st), From: spec.From, To: spec.To, ExcessCAGR: .001, Picked: 36, Eligible: 35}
+	if got := presetOverviewStats(&b); !got.Available || got.Verdict != btTie {
+		t.Fatal(got)
+	}
+	raw, _ := json.Marshal(b)
+	if err := st.SetSetting(ctx, "track.backtest.screener.big-value", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting(ctx, "screener.data_version", "10001"); err != nil {
+		t.Fatal(err)
+	}
+	one, err := job.CachedPresetBacktest(ctx, st, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := job.CachedPresetBacktests(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cur := range []*job.PresetBacktest{one, all[p.ID]} {
+		if ok, why := cur.Usable(); ok || why != job.StrategyUpdatingText {
+			t.Fatal(ok, why)
+		}
 	}
 }
