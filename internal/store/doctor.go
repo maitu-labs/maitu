@@ -193,7 +193,7 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 	case AnalyticalEngine == "duckdb":
 		return finish(DiagWarn, "SQLite 回退格式：DuckDB 版本下次启动时会先备份再自动转换")
 	default:
-		return finish(DiagFail, "DuckDB 格式：当前是纯 Go SQLite 回退版本（CGO_ENABLED=0），无法读取；请改用 DuckDB 版本或迁移数据")
+		return finish(DiagFail, "DuckDB 格式：当前是纯 Go SQLite 回退版本（CGO_ENABLED=0），无法读取。请继续用 DuckDB 版，或恢复转换前的整目录备份和当时的普通版，见 docs/deploy.md 第 3 节")
 	}
 }
 

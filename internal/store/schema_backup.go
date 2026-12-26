@@ -94,14 +94,62 @@ const (
 	retiredSuffix = ".old"
 )
 
-// retireSchemaBackup 把过时的副本和登记文件改名留底，上一次留的底被替换。先挪副本：断在中间时只剩登记文件，下次接着做。
+// retireSchemaBackup 先核对整个留底，再移走过时的副本和登记。只用硬链接发布，不能覆盖同名文件。
 func retireSchemaBackup(dst string) error {
-	for _, suffix := range []string{"", receiptSuffix} {
-		if err := os.Rename(dst+suffix, dst+retiredSuffix+suffix); err != nil && !os.IsNotExist(err) {
+	old, record := dst+retiredSuffix, dst+receiptSuffix
+	conflict := func(path string) error {
+		return fmt.Errorf("无法核实 %s 或对应的登记文件，请先把同名文件移到别处保存再启动", path)
+	}
+	src, err := os.Lstat(dst)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	prev, err := os.Lstat(old)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if src == nil {
+		// 上次只挪走了副本。必须用原登记核对留底，不能给陌生文件补登记。
+		if prev != nil && prev.Mode().IsRegular() {
+			receipt, err := backupReceipt(old, dst)
+			if err != nil {
+				return err
+			}
+			if matchBackupReceipt(record, receipt) == nil {
+				if err := writeBackupReceipt(old+receiptSuffix, receipt); err != nil {
+					return conflict(old)
+				}
+				return os.Remove(record)
+			}
+		}
+		// 只剩登记且对不上新副本或留底：不能凭登记格式就删掉它。
+		return conflict(record)
+	}
+	if prev != nil && !os.SameFile(src, prev) {
+		if err := checkBackupReceiptAs(old, dst); err != nil {
+			return conflict(old)
+		}
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		if err := os.Remove(old + receiptSuffix); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(old + receiptSuffix); !os.IsNotExist(err) {
+		return conflict(old)
+	}
+	if prev == nil || !os.SameFile(src, prev) {
+		if err := publishBackupFile(dst, old); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := os.Remove(dst); err != nil {
+		return err
+	}
+	if err := publishBackupFile(record, old+receiptSuffix); err != nil {
+		return err
+	}
+	return os.Remove(record)
 }
 
 func backupReceipt(path, dst string) (string, error) {
