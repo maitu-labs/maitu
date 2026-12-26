@@ -82,7 +82,7 @@ function NavPanel({ period, onRange }: { period: Period; onRange: (range: Review
   return (
     <section className="panel chart-panel" aria-label="净值与超额" data-ux-block="review-curve">
       <div className="panel-head flex-wrap gap-2">
-        <strong><HoverTip tip={`按${baseDate ? baseDate + ' 收盘总资产' : '开户资金'}计算；沪深300 为价格指数。滑块只缩放曲线。`}>净值与超额</HoverTip></strong>
+        <strong><HoverTip tip={`按${baseDate ? baseDate + ' 收盘总资产' : '开户资金'}计算。超额为账户收益率减去同期沪深300 价格指数收益率，不含指数分红。滑块只缩放曲线。`}>净值与超额</HoverTip></strong>
         <HelpTip helpKey="review-curve" label="净值与超额" />
         <div className="flex gap-1" role="group" aria-label="复盘区间">
           {(Object.keys(REVIEW_RANGES) as ReviewRange[]).map(k => <button key={k} type="button" aria-pressed={range === k}
