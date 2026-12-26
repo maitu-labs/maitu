@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { api, ApiError, type CalendarEvent, type NewsItem, type SimView } from '../../api'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
+import { hashHref } from '../../ui/stateViewsModel'
 import { pageHref } from '../../navigationModel'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from './simHoldings'
@@ -151,7 +152,7 @@ export default function TodayTodo({ view, matchDate, onChanged, onError }: { vie
                   <span className={`tag tag-${item.tone} shrink-0`}>{item.tag}</span>
                   <span className="min-w-0 flex-1">
                     <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={`#/watch/${item.kind || 'stock'}/${item.code}`} />
-                    <span className="line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{item.newsHref ? <a href={item.newsHref} className="hover:underline">{item.title}</a> : item.title}</span>
+                    <span className="line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{item.newsHref ? <a href={hashHref(item.newsHref)} className="hover:underline">{item.title}</a> : item.title}</span>
                   </span>
                 </li>
               )
