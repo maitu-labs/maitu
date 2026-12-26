@@ -258,6 +258,13 @@ test('basis badge and polling through the day', () => {
   assert.equal(livePollMs('holiday', live('10:00:00')), null)
 })
 
+test('收盘后甲已有日线、乙缺报时继续轮询，乙也补齐日线后停止', () => {
+  const partial = { asOf: '2026-12-22T16:00:00+08:00', basis: 'daily', waiting: 1 }
+  assert.equal(livePollMs('closed', partial), 60_000)
+  assert.equal(livePollMs('closed', { ...partial, basis: 'close', waiting: 0 }), 60_000, '乙只恢复了收盘报价')
+  assert.equal(livePollMs('closed', { ...partial, waiting: 0 }), null)
+})
+
 test('shown price: push first, the 5-second poll when the stream is down, nothing when suspect', () => {
   const push = { price: 93.88, preClose: 93.3, time: '2026-12-21 10:00:03' }
   const row = { price: 93.86, preClose: 93.3, quoted: true, quoteTime: '2026-12-21 10:00:00' }

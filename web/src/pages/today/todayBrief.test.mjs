@@ -28,3 +28,20 @@ test('brief shows its data time, and falls back to the market sentence when it c
   assert.doesNotMatch(opposite, /放量|data-brief-asof|AI 解读/)
   assert.match(opposite, /涨多跌少。/)
 })
+
+test('缺报时挡住缓存的持仓盈亏，即使市场摘要为空也不闪回旧金额', () => {
+  const render = (waiting, mode, fallback, label, amount = 800) => {
+    const initial = { kind: 'today_brief', subject: 'post', mode, headline: '模拟盘持仓 +800 元[F1]', points: [], facts: [{ id: 'F1', label, value: 800, unit: '元' }] }
+    const holdings = { count: 2, waiting, dayPnL: waiting ? null : amount, available: true }
+    return ReactDOMServer.renderToStaticMarkup(React.createElement(TodayBrief, { initial, holdings, phaseTitle: '盘后', fallback }))
+  }
+  for (const mode of ['ai', 'rule']) {
+    for (const label of ['模拟盘持仓今日盈亏', '模拟盘持仓上一交易日盈亏']) {
+      assert.match(render(0, mode, '', label), /800/)
+      assert.doesNotMatch(render(1, mode, '', label), /800/)
+      assert.match(render(1, mode, '', label), /1 只持仓待报价/)
+      assert.doesNotMatch(render(0, mode, '', label, 700), /800/)
+      assert.match(render(1, mode, '涨多跌少', label), /涨多跌少/)
+    }
+  }
+})

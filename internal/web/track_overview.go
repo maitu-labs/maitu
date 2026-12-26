@@ -331,10 +331,12 @@ func timingBaseRate(res backtest.Result, reason string, horizon int) *float64 {
 // 与前端 annualExcess 同样保留 9 位小数，±0.1 个百分点（含边界）算持平。
 func presetTied(v float64) bool { return math.Abs(math.Round(v*1e9)) <= 1e6 }
 
-func backtestVerdict(excess *float64) string {
+func backtestVerdict(excess *float64, originalPreset bool) string {
 	switch {
 	case excess == nil:
 		return btNone
+	case originalPreset && presetTied(*excess):
+		return btTie
 	case *excess >= 0:
 		return btWin
 	default:
@@ -363,7 +365,7 @@ func positionOverviewStats(res backtest.Result, reason string, horizon int) trac
 			out.N, out.HitRate = positionHitRate(st.Position, res.Close, horizon)
 		}
 	}
-	out.Verdict = backtestVerdict(out.AvgExcess)
+	out.Verdict = backtestVerdict(out.AvgExcess, false)
 	return out
 }
 
@@ -404,7 +406,7 @@ func timingOverviewStats(res backtest.Result, reason string, horizon int) trackO
 		ExcessOf: "正式底部、顶部信号之后 " + h + " 个交易日的方向化收益，减去任意一天买入的平均收益",
 		MaxDDOf:  "信号后 " + strconv.Itoa(res.Config.MAEWindow) + " 个交易日最大不利波动（中位数）"}
 	out.MaxDD = timingAdverseMedian(res.Signals)
-	out.Verdict = backtestVerdict(out.AvgExcess)
+	out.Verdict = backtestVerdict(out.AvgExcess, false)
 	return out
 }
 
@@ -446,10 +448,7 @@ func presetOverviewStats(cached *job.PresetBacktest) trackOverviewBacktest {
 		SampleOf: "回测区间里的调仓次数（每期选出前几只等权持有）",
 		ExcessOf: "组合年化收益减去沪深300 全收益（含分红）年化收益；按选股页条件和排序取前 10 只等权，每月调仓",
 		MaxDDOf:  "组合净值最大回撤"}
-	out.Verdict = backtestVerdict(out.AvgExcess)
-	if out.AvgExcess != nil && presetTied(*out.AvgExcess) {
-		out.Verdict = btTie
-	}
+	out.Verdict = backtestVerdict(out.AvgExcess, true)
 	return out
 }
 
@@ -566,7 +565,7 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			}
 			ex := *bt.CAGR - *bt.BenchCAGR
 			row.Backtest = trackOverviewBacktest{Available: true, From: bt.From, To: bt.To, Unit: "次", AvgExcess: &ex, MaxDD: bt.MaxDD,
-				Baseline: "标的买入持有", Annual: true, Verdict: backtestVerdict(&ex),
+				Baseline: "标的买入持有", Annual: true, Verdict: backtestVerdict(&ex, def.MF != nil && def.MF.PresetID != ""),
 				ExcessOf: "回测年化收益减去标的买入持有的年化收益", MaxDDOf: "回测全区间的最大回撤", SampleOf: "回测全区间完整买卖的轮数"}
 			if bt.Trades != nil {
 				row.Backtest.N = *bt.Trades
