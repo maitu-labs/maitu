@@ -12,7 +12,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-type calendarLine struct{ Code, Date, Text string }
+type calendarLine struct{ Key, Date, Text string }
 
 type calendarPayload struct {
 	notify.Message
@@ -72,7 +72,7 @@ func (p *Pusher) filterCalendar(ctx context.Context, row *store.NotifyDelivery, 
 	if err != nil || on != "on" {
 		return false, err
 	}
-	scope, _, err := eventScope(ctx, p.store, false)
+	schedule, err := calendarSchedule(ctx, p.store, now.In(ds.Shanghai))
 	if err != nil {
 		return false, err
 	}
@@ -83,10 +83,9 @@ func (p *Pusher) filterCalendar(ctx context.Context, row *store.NotifyDelivery, 
 	if len(v.Scope) != len(v.Lines) {
 		return false, nil
 	}
-	today := now.In(ds.Shanghai).Format(time.DateOnly)
 	lines := v.Lines[:0]
 	for i, k := range v.Scope {
-		if scope[k.Code] == store.SecStock && k.Date > today {
+		if current, ok := schedule[k.Key]; ok && current.Date == k.Date {
 			lines = append(lines, v.Lines[i])
 		}
 	}

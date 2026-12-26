@@ -28,7 +28,7 @@ func calendarFixture(t *testing.T) (*deliverEnv, *fakeEvents, *EventSyncer) {
 	if err := env.st.WatchStock(t.Context(), store.SecStock, "301295", env.now); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeEvents{data: map[events.Kind][]events.Event{events.KindLockup: {{Kind: events.KindLockup, Code: "301295", Name: "美硕科技", Date: "2026-12-28", Group: "首发", Title: "限售解禁（首发）"}}}}
+	f := &fakeEvents{data: map[events.Kind][]events.Event{events.KindLockup: {{Kind: events.KindLockup, Code: "301295", Name: "美硕科技", Date: "2026-12-28", Title: "限售解禁（首发）"}}}}
 	e := NewEventSyncer(env.st, f)
 	e.now = func() time.Time { return env.now }
 	e.BindReminders(env.p, nil)
@@ -98,22 +98,81 @@ func TestCalendarReminderBatchChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := f.data[events.KindLockup][0]
-	b, c := a, a
-	b.Date = "2026-12-25"
-	c.Group = "定增"
-	c.Title = "限售解禁（定增）"
-	f.data[events.KindLockup] = []events.Event{a, b, c}
+	b, c, far := a, a, a
+	b.Date, c.Title, far.Date = "2026-12-25", "限售解禁（定增）", "2027-01-22"
+	run := func(want int, rows ...events.Event) []string {
+		t.Helper()
+		f.data[events.KindLockup] = rows
+		if _, err := e.Sync(ctx, "", []events.Kind{events.KindLockup}); err != nil {
+			t.Fatal(err)
+		}
+		_, recent, err := e.Reminders(ctx)
+		if err != nil || len(recent) != want {
+			t.Fatalf("应有 %d 批，收到 %+v %v", want, recent, err)
+		}
+		env.now = env.now.Add(3 * time.Minute)
+		return recent[0].Lines
+	}
+	if lines := run(1, a, b, c, far); len(lines) != 3 || !strings.Contains(strings.Join(lines, " "), "定增") {
+		t.Fatal(lines)
+	}
+	run(1, a, c, far) // 撤下 25 日，远期同类批次不应被当成改期
+	b.Date = "2026-12-31"
+	run(1, a, b, c, far)
+	env.now = env.now.AddDate(0, 0, 4)
+	if lines := run(2, a, b, c, far); len(lines) != 1 || !strings.HasSuffix(lines[0], "（首发） 2026-12-31") {
+		t.Fatal(lines)
+	}
+}
+
+func TestCalendarReminderLegacy(t *testing.T) {
+	env, _, e := calendarFixture(t)
+	ctx := t.Context()
+	old := store.CorporateEvent{Kind: store.SecStock, Code: "301295", Type: "lockup", Source: store.CorporateEventSource, Date: "2026-12-28", Title: "美硕科技 限售解禁：首发，实际可流通 7140 万股（约 17 亿元）"}
+	if err := env.st.ImportCorporateEvents(ctx, []store.CorporateEvent{old}, env.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetReminders(ctx, true); err != nil {
+		t.Fatal(err)
+	}
 	e.runDaily(ctx)
 	_, recent, err := e.Reminders(ctx)
-	if err != nil || len(recent) != 1 || len(recent[0].Lines) != 3 || recent[0].Lines[1] == recent[0].Lines[2] || recent[0].Lines[0] == recent[0].Lines[1] {
-		t.Fatalf("批次重复 %+v", recent)
+	if err != nil || len(recent) != 1 || len(recent[0].Lines) != 1 || !strings.Contains(recent[0].Lines[0], "限售解禁（首发）") {
+		t.Fatal(recent, err)
 	}
-	env.now = env.now.AddDate(0, 0, 1)
-	f.data[events.KindLockup][1].Date = "2027-01-22"
+}
+
+func TestCalendarReminderStaleDelivery(t *testing.T) {
+	env, f, e := calendarFixture(t)
+	ctx := t.Context()
+	ch, id := env.channel(t, "重试", errHTTP500, errHTTP500, errHTTP500, errHTTP500)
+	a := f.data[events.KindLockup][0]
+	b := a
+	b.Title = "限售解禁（定增）"
+	f.data[events.KindLockup] = []events.Event{a, b}
+	if err := e.SetReminders(ctx, true); err != nil {
+		t.Fatal(err)
+	}
 	e.runDaily(ctx)
-	_, recent, err = e.Reminders(ctx)
-	if err != nil || len(recent) != 2 || len(recent[0].Lines) != 1 || !strings.Contains(recent[0].Lines[0], "改至 2027-01-22（原 2026-12-25）") {
-		t.Fatalf("原日当天改期 %+v", recent)
+	for _, wait := range []int{0, 10, 30, 60} {
+		env.now = env.now.Add(time.Duration(wait) * time.Second)
+		env.drain(t)
+	}
+	if env.record(t, ch).Attempts != 4 {
+		t.Fatal("未进入第四次重试")
+	}
+	env.now = env.now.Add(80 * time.Second)
+	f.data[events.KindLockup][0].Date = "2027-01-22"
+	if _, err := e.Sync(ctx, "", []events.Kind{events.KindLockup}); err != nil {
+		t.Fatal(err)
+	}
+	env.now = env.now.Add(40 * time.Second)
+	env.drain(t)
+	scripts.Lock()
+	defer scripts.Unlock()
+	got := scripts.got[id]
+	if len(got) != 1 || len(got[0].Lines) != 1 || !strings.Contains(got[0].Lines[0], "定增") {
+		t.Fatalf("只应保留未改期的一行 %+v", got)
 	}
 }
 

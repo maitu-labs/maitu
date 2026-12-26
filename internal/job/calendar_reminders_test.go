@@ -2,7 +2,6 @@ package job
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +9,6 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/store"
-	"market-thermometer/internal/store/storetest"
 )
 
 func TestCalendarReminderTradingDays(t *testing.T) {
@@ -30,33 +28,18 @@ func TestCalendarReminderTradingDays(t *testing.T) {
 
 func TestCalendarReminderDigest(t *testing.T) {
 	ctx := t.Context()
-	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "reminder.db"), store.Open)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	now := time.Date(2026, 12, 24, 10, 0, 0, 0, ds.Shanghai)
-	var month []store.CalendarDay
-	for d := 1; d <= 31; d++ {
-		date := time.Date(2026, 12, d, 0, 0, 0, 0, ds.Shanghai)
-		month = append(month, store.CalendarDay{Date: date.Format(time.DateOnly), Open: date.Weekday() != time.Saturday && date.Weekday() != time.Sunday})
-	}
-	if _, err = st.ApplyOfficialCalendar(ctx, month, "test", now); err != nil {
-		t.Fatal(err)
-	}
-	if err = st.WatchStock(ctx, store.SecStock, "301295", now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = st.SavePortfolio(ctx, store.Portfolio{Items: []store.PortfolioItem{{Kind: store.SecStock, Code: "301295"}, {Kind: store.SecStock, Code: "603004"}}}, now); err != nil {
+	env, fake, e := calendarFixture(t)
+	st, now := env.st, env.now
+	if _, err := st.SavePortfolio(ctx, store.Portfolio{Items: []store.PortfolioItem{{Kind: store.SecStock, Code: "301295"}, {Kind: store.SecStock, Code: "603004"}}}, now); err != nil {
 		t.Fatal(err)
 	}
 	rows := []events.Event{
-		{Kind: events.KindLockup, Name: "美硕科技", Code: "301295", Date: "2026-12-28", Title: "解禁"},
-		{Kind: events.KindLockup, Name: "鼎龙科技", Code: "603004", Date: "2026-12-28", Title: "解禁"},
-		{Kind: events.KindLockup, Name: "其他", Code: "000001", Date: "2026-12-28", Title: "解禁"},
+		{Kind: events.KindLockup, Name: "美硕科技", Code: "301295", Date: "2026-12-28", Title: "限售解禁（首发）"},
+		{Kind: events.KindLockup, Name: "鼎龙科技", Code: "603004", Date: "2026-12-28", Title: "限售解禁（首发）"},
+		{Kind: events.KindLockup, Name: "其他", Code: "000001", Date: "2026-12-28", Title: "限售解禁（首发）"},
 		{Kind: events.KindLockup, Name: "美硕科技", Code: "301295", Date: "2026-12-24", Title: "已到期"},
 	}
-	fake := &fakeEvents{data: map[events.Kind][]events.Event{events.KindLockup: rows}}
+	fake.data[events.KindLockup] = rows
 	var logs []CalendarDigest
 	run := func(want int, fail bool) {
 		t.Helper()
@@ -69,34 +52,24 @@ func TestCalendarReminderDigest(t *testing.T) {
 		}
 	}
 	run(0, false)
-	e := NewEventSyncer(st, fake)
-	e.now = func() time.Time { return now }
 	e.BindReminders(nil, func(d CalendarDigest) { logs = append(logs, d) })
-	if err = e.SetReminders(ctx, true); err != nil {
+	if err := e.SetReminders(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	run(1, false)
 	if len(logs[0].Lines) != 2 || !strings.Contains(strings.Join(logs[0].Lines, " "), "美硕科技 301295") || !logs[0].At.Equal(now) {
 		t.Fatal(logs)
 	}
-	rows[0].Title = "元数据变动"
+	rows[0].Title = "限售解禁：预计新增流通 1,785 万股（占原流通 5%）（首发）"
 	run(1, false)
 	rows[0].Date = "2026-12-31"
 	fake.fail = map[events.Kind]error{events.KindLockup: errors.New("半页")}
 	run(1, true)
 	fake.fail = nil
-	run(2, false)
-	run(2, false)
-	if len(logs[1].Lines) != 1 || !strings.Contains(logs[1].Lines[0], "改至 2026-12-31（原 2026-12-28）") {
-		t.Fatal(logs)
-	}
-	on, recent, err := e.Reminders(ctx)
-	if err != nil || !on || len(recent) != 2 {
-		t.Fatal(on, recent, err)
-	}
-	if err = e.SetReminders(ctx, false); err != nil {
+	run(1, false)
+	if err := e.SetReminders(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	rows[0].Date = "2026-12-25"
-	run(2, false)
+	run(1, false)
 }
