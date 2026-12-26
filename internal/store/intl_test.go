@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -193,6 +194,28 @@ func TestNewsCodesNeverContainUSSymbols(t *testing.T) {
 	for _, c := range got {
 		if IsIntlSymbol(c) {
 			t.Fatalf("%s 不应同时是美股代码", c)
+		}
+	}
+}
+
+func TestIntlLastTwoBarsBounded(t *testing.T) {
+	st := openBoardsStore(t)
+	ctx := t.Context()
+	var bars []IntlBar
+	for i := range 300 {
+		bars = append(bars, IntlBar{Date: time.Date(2025, 1, 1+i*2, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), Close: 100 + float64(i)})
+	}
+	if _, err := st.UpsertIntlBars(ctx, "US", "AAA", "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	for _, date := range []string{"2024-12-31", "2025-01-01", "2025-01-04", bars[250].Date, ""} {
+		full, err := st.IntlBars(ctx, "US", "AAA", "", date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.IntlLastTwoBars(ctx, "US", "AAA", date)
+		if err != nil || len(got) > 2 || !slices.Equal(got, full[max(0, len(full)-2):]) {
+			t.Fatalf("%s: read %d / %d bars, err=%v", date, len(got), len(full), err)
 		}
 	}
 }

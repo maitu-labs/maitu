@@ -23,7 +23,7 @@ type IndexWarmup struct {
 
 func NewIndexWarmup(r *Runner, radar func(context.Context) error) *IndexWarmup {
 	load := func(ctx context.Context, code, from, to string, refresh bool) ([]ds.IndexDailyBar, error) {
-		return r.loadStrategyIndex(ctx, code, from, to, refresh, false)
+		return r.loadStrategyIndex(ctx, code, from, to, refresh, indexWarmup)
 	}
 	return &IndexWarmup{runner: r, radar: radar, load: load, dates: make(chan string, 1), radarQ: make(chan struct{}, 1)}
 }

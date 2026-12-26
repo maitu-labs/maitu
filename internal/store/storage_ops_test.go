@@ -86,7 +86,7 @@ func TestThreeDBSplitStorageAndParquet(t *testing.T) {
 	if err != nil || gotAsOf != cutDate || len(snapRows) == 0 {
 		t.Fatalf("BuildScreenerSnapshotAt: asOf=%s len=%d err=%v", gotAsOf, len(snapRows), err)
 	}
-	bt, err := st.FillScreenerForwardReturns(ctx, gotAsOf, snapRows, nil)
+	bt, err := st.FillScreenerForwardReturns(ctx, gotAsOf, nil, snapRows)
 	if err != nil || len(bt.Horizons) != 3 || bt.Horizons[0].Sample == 0 {
 		t.Fatalf("FillScreenerForwardReturns: %+v err=%v", bt, err)
 	}

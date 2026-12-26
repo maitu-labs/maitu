@@ -61,6 +61,7 @@ import type {
   Metric,
   ModelHealth,
   TrackRecord,
+  PresetTrack,
   TrackRecordKind,
   NotifyChannel,
   NotifyDelivery,
@@ -336,6 +337,7 @@ export const api = {
   cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
   overview: () => request<Overview>('GET', '/api/overview'),
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
+  presetTracks: () => request<Record<string, PresetTrack>>('GET', '/api/track-record/presets'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
@@ -403,24 +405,24 @@ export const api = {
   alertWatchStatuses: () => requestList<AlertWatchStatus>('/api/alerts/watch-status'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),
   deletePriceAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/${id}`),
-  priceAlertLogs: (limit = 50) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`),
+  priceAlertLogs: (limit = 50, signal?: AbortSignal) => requestList<PriceAlertLog>(`/api/alerts/logs?limit=${limit}`, signal),
   compositeAlerts: () => requestList<CompositeAlert>('/api/alerts/composite'),
   saveCompositeAlert: (data: Omit<CompositeAlert, 'id' | 'createdAt' | 'lastTriggeredAt'>, id?: number) => request<CompositeAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/composite/${id}` : '/api/alerts/composite', data),
   deleteCompositeAlert: (id: number) => request<{ ok: boolean }>('DELETE', `/api/alerts/composite/${id}`),
   eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; syncAvailable?: boolean; items: CalendarEvent[] }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
   /** V15：只看指定持仓的公司事件（不含预测市场），codes 为空时返回空列表。 */
-  holdingEvents: (codes: string[]) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`),
+  holdingEvents: (codes: string[], signal?: AbortSignal) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`, undefined, signal),
   syncCorporateEvents: (scope: 'watchlist' | 'market', kinds?: string[]) => request<EventSyncReport>('POST', '/api/events/sync', { scope, ...(kinds?.length ? { kinds } : {}) }),
   importCorporateEvents: (csv: string) => request<{ imported: number }>('POST', '/api/calendar/import', csv, undefined, { 'Content-Type': 'text/csv' }),
   industryAttribution: (portfolio?: number) => request<IndustryAttribution>('GET', `/api/industry/attribution${portfolio ? `?portfolio=${portfolio}` : ''}`),
-  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean }) => {
+  securitySeries: (kind: string, code: string, opts?: { before?: string; refresh?: boolean; from?: string; local?: boolean; signal?: AbortSignal }) => {
     const q = new URLSearchParams()
     if (opts?.before) q.set('before', opts.before)
     if (opts?.refresh) q.set('refresh', '1')
     if (opts?.from) q.set('from', opts.from)
     if (opts?.local) q.set('local', '1')
     const qs = q.toString()
-    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`)
+    return request<SecuritySeries>('GET', `/api/securities/${kind}/${encodeURIComponent(code)}/series${qs ? `?${qs}` : ''}`, undefined, opts?.signal)
   },
   news: (opts: NewsQueryOptions = {}, signal?: AbortSignal) =>
     requestList<NewsItem>(`/api/news?${newsQuery(opts)}`, signal),
@@ -430,7 +432,7 @@ export const api = {
   newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
   newsQuotes: (codes: string[], signal?: AbortSignal) =>
     request<Record<string, { price: number; changePct: number; trading: boolean; time: string; halted?: boolean; noTrade?: boolean }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
-  securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
+  securityNews: (kind: string, code: string, limit = 100, signal?: AbortSignal) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`, signal),
   /** 批量取一次报价（最多 160 只），keys 为 kind:code，指数带市场前缀（index:sh000300）。 */
   quotesBatch: (keys: string[]) => requestList<LiveQuote>(`/api/quotes?keys=${encodeURIComponent(keys.join(','))}`),
   securityQuote: (kind: string, code: string) =>
@@ -462,8 +464,8 @@ export const api = {
     request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}&costBps=${costBps}`, { weights }),
   advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
-  screener: (params: Record<string, string>) =>
-    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  screener: (params: Record<string, string>, signal?: AbortSignal) =>
+    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`, undefined, signal),
   boards: (kind: 'industry' | 'concept' | '' = '') => request<{ items: BoardWithCount[] }>('GET', `/api/boards${kind ? `?kind=${kind}` : ''}`),
   screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
   saveScreenerPreset: (name: string, filtersJson: string) =>
@@ -489,9 +491,9 @@ export const api = {
   watchStocks: (items: Pick<ScreenerRow, 'kind' | 'code'>[]) => request<{ added: number }>('POST', '/api/stocks/watch/bulk', items),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
   unwatchStock: (kind: string, code: string) => request<{ ok: boolean }>('DELETE', `/api/stocks/watch/${encodeURIComponent(kind)}/${encodeURIComponent(code)}`),
-  securityFills: (kind: string, code: string) =>
+  securityFills: (kind: string, code: string, signal?: AbortSignal) =>
     requestList<{ id: number; accountId: number; accountName: string; side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; amount: number; note?: string }>(
-      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/fills`,
+      `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/fills`, signal,
     ),
   pmEventMarkers: (slug: string, signal?: AbortSignal) =>
     request<{
@@ -504,6 +506,7 @@ export const api = {
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
   /** run 是页面给这次回测起的编号，排队时凭它查 multiFactorWait。 */
+  multiFactorBenchmark: () => request<{ from?: string; to?: string; message?: string }>('GET', '/api/multifactor/benchmark'),
   multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal, run = '') => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', `/api/multifactor/backtest?run=${encodeURIComponent(run)}`, spec, signal),
   /** 这次回测是不是还在排队：queuedBehind 是前面在算什么，没有在排队时为空。 */
   multiFactorWait: (run: string) => request<{ queuedBehind: string; waitedSec: number }>('GET', `/api/multifactor/backtest/wait?run=${encodeURIComponent(run)}`),
@@ -628,7 +631,7 @@ export const api = {
   pmSim: () => request<{ accounts: PMAccountView[]; readOnly: boolean; globalHalt: boolean; defaults: PMSimParams }>('GET', '/api/pm/sim'),
   pmSimCreate: (name: string, cash: number, params?: PMSimParams) => request<{ id: number }>('POST', '/api/pm/sim/accounts', { name, cash, params }),
   pmSimAccount: (id: number) => request<PMAccountView & { readOnly: boolean }>('GET', `/api/pm/sim/accounts/${id}`),
-  pmSimParams: (id: number, p: PMSimParams) => request<{ ok: boolean }>('PUT', `/api/pm/sim/accounts/${id}/params`, p),
+  pmSimParams: (id: number, p: Partial<PMSimParams>) => request<{ ok: boolean; params: PMSimParams }>('PATCH', `/api/pm/sim/accounts/${id}/params`, p),
   pmSimDelete: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pm/sim/accounts/${id}`),
   pmSimOrder: (o: PMOrderReq) => request<PMOrder>('POST', '/api/pm/sim/orders', o),
   pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),

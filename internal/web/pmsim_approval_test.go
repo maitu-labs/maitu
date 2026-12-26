@@ -99,7 +99,7 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	params := `{"maxOrderUsd":12,"maxDailyUsd":500,"maxMarketUsd":100,"maxAssetUsd":150}`
 	for _, syncer := range []*job.PMSyncer{pm, nil} {
 		s.opt.PM = syncer
-		for _, req := range []struct{ method, path, body string }{{http.MethodPut, path + "/params", params}, {http.MethodDelete, path, ""}} {
+		for _, req := range []struct{ method, path, body string }{{http.MethodPut, path + "/params", params}, {http.MethodPatch, path + "/params", params}, {http.MethodDelete, path, ""}} {
 			w = do(h, req.method, req.path, req.body, cookies, origin)
 			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "只读") {
 				t.Errorf("offline %s %d: %s", req.method, w.Code, w.Body)
@@ -118,6 +118,40 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	}
 	if w = do(h, http.MethodPut, path+"/params", params, cookies, origin); w.Code != http.StatusOK {
 		t.Fatalf("online update %d: %s", w.Code, w.Body)
+	}
+	// 旧 PUT 仍全量覆盖，但不能改变熔断。新页面只用 PATCH，恢复旧服务时也不会误写限额。
+	for _, tc := range []struct {
+		method, body       string
+		status             int
+		halted             bool
+		maxOrder, maxAsset float64
+	}{
+		{http.MethodPut, `{"maxOrderUsd":25,"maxDailyUsd":500,"maxMarketUsd":100,"halted":true}`, 409, false, 12, 150},
+		{http.MethodPut, `{"maxOrderUsd":25}`, 400, false, 12, 150},
+		{http.MethodPatch, `{"halted":true}`, 200, true, 12, 150},
+		{http.MethodPut, params, 409, true, 12, 150},
+		{http.MethodPatch, `{"maxOrderUsd":25,"maxDailyUsd":500,"maxMarketUsd":100}`, 200, true, 25, 150},
+		{http.MethodPatch, `{"maxDailyUsd":10,"halted":false}`, 400, true, 25, 150},
+		{http.MethodPatch, `{"maxAssetUsd":0}`, 200, true, 25, 0},
+		{http.MethodPatch, `{"halted":false}`, 200, false, 25, 0},
+		{http.MethodPut, params, 200, false, 12, 150},
+		{http.MethodPut, `{"maxOrderUsd":25,"maxDailyUsd":500,"maxMarketUsd":100}`, 200, false, 25, 0},
+	} {
+		w = do(h, tc.method, path+"/params", tc.body, cookies, origin)
+		a, err := st.PMSimAccountByID(ctx, account.ID)
+		want := pmsim.Params{MaxOrderUSD: tc.maxOrder, MaxMarketUSD: 100, MaxDailyUSD: 500, MaxAssetUSD: tc.maxAsset, Halted: tc.halted}
+		if err != nil || w.Code != tc.status || a.Params != want {
+			t.Fatalf("%s %s: HTTP %d, got %+v, want %+v (%v)", tc.method, tc.body, w.Code, a.Params, want, err)
+		}
+		if tc.status == http.StatusConflict && !strings.Contains(w.Body.String(), "刷新页面") {
+			t.Fatalf("旧页面需要刷新提示: %s", w.Body)
+		}
+		if tc.method == http.MethodPatch && tc.status == http.StatusOK {
+			var out struct{ Params pmsim.Params }
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Params != want {
+				t.Fatalf("PATCH 应返回合并后的参数: %s", w.Body)
+			}
+		}
 	}
 	event.Closed = true
 	event.Markets[0].Winner, event.Markets[0].Closed = 0, true

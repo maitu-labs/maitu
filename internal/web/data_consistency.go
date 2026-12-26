@@ -444,7 +444,10 @@ func (s *Server) amountConsistency(ctx context.Context) job.HealthDomain {
 		in.Prev = s.stockAmountOn(ctx, a.PrevDay)
 	}
 	if a.Final {
-		basis := job.PrevTradingDate(a.DataDay)
+		basis, err := s.store.PrevTradingDay(ctx, a.DataDay)
+		if err != nil {
+			return amountDomain(&a, in)
+		}
 		if counts, err := s.store.StockDayCounts(ctx, a.DataDay, basis); err == nil {
 			in.DataRows, in.BasisRows = counts[a.DataDay], counts[basis]
 		}
@@ -651,7 +654,7 @@ func (s *Server) probeIntradayCounts(ctx context.Context, now time.Time) []intra
 	var out []intradayCount
 	local := now.In(ds.Shanghai)
 	isOpen := func(date string) bool {
-		open, err := s.store.IsTradingDay(ctx, date)
+		open, err := s.store.IsTradingDayReadOnly(ctx, date)
 		return err == nil && open
 	}
 	if s.intraday != nil && cnIntradayProbeAllowed(local, isOpen) {

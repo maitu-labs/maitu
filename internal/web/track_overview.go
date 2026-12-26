@@ -22,7 +22,7 @@ import (
 // v6-W3 信号表现（方案 4.6、6.4）：“策略 · 信号表现”页的总表，每类信号一行，回测和上线分成两段、各写各的结论：
 //
 //	backtest { available, from, to, unit, n, hitRate, avgExcess, maxDD, baseline, approx, verdict: win|lose|none }
-//	live     { since, recorded, matured, minSamples, firstDue, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
+//	live     { since, recorded, matured, minSamples, firstDue, hitN, hits, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
 //
 // 不再合成分档。v5 的旧字段 tier、tierReason、counts（以及 liveCount、since、sufficient、verdict）保留了一个版本，
 // v6-W7 全局搜索确认没有页面、AI 工具和推送再读它们后删除。
@@ -32,6 +32,7 @@ import (
 
 // 回测结论。
 const (
+	btTie  = "tie"
 	btWin  = "win"
 	btLose = "lose"
 	btNone = "none"
@@ -49,7 +50,7 @@ type trackOverviewBacktest struct {
 	MaxDD     *float64 `json:"maxDD"`
 	Baseline  string   `json:"baseline,omitempty"` // 对比谁：买入持有 / 只看估值 / 随机买入 / 沪深300
 	Annual    bool     `json:"annual"`             // 超额是年化差（仓位、选股）；否则是前瞻期内的平均超额（择时）
-	Approx    bool     `json:"approx"`             // 近似回测（选股方案用最接近的单因子近似）
+	Approx    bool     `json:"approx"`             // 旧版近似回测标志，原列排序的方案为 false
 	Verdict   string   `json:"verdict"`            // win | lose | none
 	SampleOf  string   `json:"sampleOf,omitempty"`
 	HitOf     string   `json:"hitOf,omitempty"`
@@ -58,14 +59,17 @@ type trackOverviewBacktest struct {
 	Note      string   `json:"note,omitempty"` // 没有回测时的白话原因
 }
 
-// trackOverviewLive 是一行的上线段。到期样本不足 minSamples 时比率为 nil，只给记录数与到期数。
+// trackOverviewLive 是一行的上线段。到期样本不足 minSamples 时比率为 nil，只给次数。
 type trackOverviewLive struct {
+	Note       string   `json:"note,omitempty"`
 	Estimated  int      `json:"estimated,omitempty"`
 	Since      string   `json:"since,omitempty"` // 计入样本的最早一条记录的交易日
 	Recorded   int      `json:"recorded"`        // 已记录（含未到期）
 	Matured    int      `json:"matured"`         // 已满前瞻期并评估
 	MinSamples int      `json:"minSamples"`
 	FirstDue   string   `json:"firstDue,omitempty"` // 最早一条记录的预计到期日（未来日历按工作日估算，界面写“约”）
+	HitN       int      `json:"hitN"`
+	Hits       int      `json:"hits"`
 	HitRate    *float64 `json:"hitRate"`
 	AvgExcess  *float64 `json:"avgExcess"` // 平均超额；没有超额的信号（择时）是方向化平均收益，见 excessOf
 	MaxDD      *float64 `json:"maxDD"`
@@ -213,13 +217,17 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	}
 
 	// 选股方案：每个支持回测的内置方案一行。
+	summaries, err := job.CachedPresetBacktests(ctx, s.store)
+	if err != nil {
+		return trackOverviewResponse{}, err
+	}
 	for _, preset := range screen.Presets {
 		if preset.Factor == "" {
 			continue
 		}
 		row := trackOverviewRow{Kind: store.SignalScreener, Subject: preset.ID, Label: preset.Label, Group: "screener",
 			Desc: "每天收盘后按这个方案选出的前几只"}
-		row.Backtest = s.presetOverviewStats(ctx, preset)
+		row.Backtest = presetOverviewStats(summaries[preset.ID])
 		if err := s.fillTrackLive(ctx, cal, &row, "", horizon, nil); err != nil {
 			return trackOverviewResponse{}, err
 		}
@@ -285,13 +293,15 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 
 func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind string) trackOverviewLive {
 	h := strconv.Itoa(horizon)
-	out := trackOverviewLive{Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
-		Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
+	out := trackOverviewLive{Note: live.Note, Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
+		HitN: live.HitN, Hits: live.Hits, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
 		HitOf: "满 " + h + " 个交易日后方向对了的比例", MaxDDOf: "持有 " + h + " 个交易日内的最大回撤（平均）"}
 	switch kind {
 	case store.SignalPosition:
 		out.HitOf = "建议仓位高于 / 低于 50% 时，之后 " + h + " 个交易日沪深300 同向的比例"
 		out.ExcessOf = "按建议仓位持有 " + h + " 个交易日的收益，减去满仓沪深300 的收益（平均）"
+	case store.SignalScreener:
+		out.ExcessOf = h + " 个交易日后相对" + backtest.MultiFactorBenchmark + "的平均超额"
 	case store.SignalTiming:
 		out.ExcessOf = "正式底部、顶部信号之后 " + h + " 个交易日的方向化收益，减去任意一天买入的平均收益（和回测同一个随机买入基线）"
 	default:
@@ -315,6 +325,9 @@ func timingBaseRate(res backtest.Result, reason string, horizon int) *float64 {
 	}
 	return nil
 }
+
+// 与前端 annualExcess 同样保留 9 位小数，±0.1 个百分点（含边界）算持平。
+func presetTied(v float64) bool { return math.Abs(math.Round(v*1e9)) <= 1e6 }
 
 func backtestVerdict(excess *float64) string {
 	switch {
@@ -421,21 +434,20 @@ func median(xs []float64) float64 {
 	return (ys[n/2-1] + ys[n/2]) / 2
 }
 
-func (s *Server) presetOverviewStats(ctx context.Context, preset screen.Preset) trackOverviewBacktest {
-	cached, err := job.CachedPresetBacktest(ctx, s.store, preset.ID)
-	if err != nil {
-		cached = nil
-	}
+func presetOverviewStats(cached *job.PresetBacktest) trackOverviewBacktest {
 	// 与 /api/track-record 同一判断：没算过、失败、从头到尾空仓的结果都不当回测成绩。
 	if ok, reason := cached.Usable(); !ok {
 		return trackOverviewBacktest{Verdict: btNone, Note: reason}
 	}
-	out := trackOverviewBacktest{Available: true, From: cached.From, To: cached.To, Unit: "期", N: cached.Rebalances, Baseline: "沪深300",
-		Annual: true, Approx: true, AvgExcess: floatOrNil(cached.ExcessCAGR), MaxDD: floatOrNil(cached.MaxDD),
+	out := trackOverviewBacktest{Available: true, From: cached.From, To: cached.To, Unit: "期", N: cached.Rebalances, Baseline: backtest.MultiFactorBenchmark,
+		Annual: true, AvgExcess: floatOrNil(cached.ExcessCAGR), MaxDD: floatOrNil(cached.MaxDD),
 		SampleOf: "回测区间里的调仓次数（每期选出前几只等权持有）",
-		ExcessOf: "组合年化收益减去沪深300 年化收益；近似回测：用最接近这个方案的单因子打分选股",
+		ExcessOf: "组合年化收益减去沪深300 全收益（含分红）年化收益；按选股页条件和排序取前 10 只等权，每月调仓",
 		MaxDDOf:  "组合净值最大回撤"}
 	out.Verdict = backtestVerdict(out.AvgExcess)
+	if out.AvgExcess != nil && presetTied(*out.AvgExcess) {
+		out.Verdict = btTie
+	}
 	return out
 }
 
@@ -566,8 +578,20 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			row.Live.HitOf = "之后 " + h + " 个交易日跑赢标的池等权的比例"
 			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
 		case registry.KindMultiFactor:
-			row.Live.HitOf = "之后 " + h + " 个交易日跑赢沪深300 的比例"
-			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
+			if row.Backtest.Available {
+				row.Backtest.Baseline = backtest.MultiFactorBenchmark
+				row.Backtest.ExcessOf = "组合年化收益减去" + backtest.MultiFactorBenchmark + "年化收益"
+			} else if len(stats[key]) == 0 {
+				current, err := s.store.CurrentStrategyStats(ctx, map[string]string{key: def.SpecVersion})
+				if err != nil {
+					return nil, err
+				}
+				if current[key].Outdated {
+					row.Backtest.Note = job.StrategyUpdatingText
+				}
+			}
+			row.Live.HitOf = "之后 " + h + " 个交易日跑赢" + backtest.MultiFactorBenchmark + "的比例"
+			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去沪深300 全收益（含分红）的收益（平均）"
 		default:
 			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）；转满仓的信号超额恒为 0，不计入超额，只计命中率"
 		}

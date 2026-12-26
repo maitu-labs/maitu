@@ -28,7 +28,8 @@ sleep 5; sudo cat data/setup-token
 | 等多久 | 能用什么 |
 |---|---|
 | 几分钟 | 市场温度、估值、仓位建议、看盘、搜索、云图 |
-| 几十分钟到几小时，后台进行 | 全市场选股、市场广度、因子研究。几千只证券要逐只取历史日线，快慢主要看网络；可以暂停，重启后接着来 |
+| 半小时多一点，后台进行 | 全市场选股先能用：先取每只股票最近一年多的日线，可以按涨跌、均线、成交额、市值、市盈率筛（近 5 年估值分位、股息率和综合排名要等完整历史） |
+| 再等一两个小时到几个小时，后台进行 | 选股的近 5 年估值分位、历史截面、市场广度、因子研究、回测。几千只证券要逐只取完整的历史日线，快慢主要看网络；可以暂停，重启后接着来 |
 
 **8080 被别的程序占用了？** 先运行 `docker rm maitu`，再把命令里的 `-p 127.0.0.1:8080:8080` 改成 `-p 127.0.0.1:8090:8080`，之后打开 <http://127.0.0.1:8090>。
 
@@ -49,12 +50,21 @@ sleep 5; sudo cat data/setup-token
 <details>
 <summary><b>不用 Docker：直接运行单个程序文件</b></summary>
 
-从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以 Linux 为例，ARM 机器把 `linux_amd64` 换成 `linux_arm64`：
+从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以下示例用于有来源证明的正式版，需先登录 GitHub CLI（`gh`）。在空目录放好同一版的两个下载文件，按实际版本修改 `version`。Linux ARM 机器把 `linux_amd64` 换成 `linux_arm64`。校验和能发现文件损坏，来源证明还会核对仓库、main 发布工作流和版本对应的提交。老版本没有证明，无法完成这一步。
 
 ```bash
-sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf mt_*_linux_amd64.tar.gz
-./mt serve
+(
+  set -eu
+  version=v1.0.2
+  archive="mt_${version}_linux_amd64.tar.gz"
+  repo=maitu-labs/maitu
+  sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
+  test -n "$sha"
+  awk -v f="$archive" '$2 == f { print }' SHA256SUMS.txt | sha256sum -c -
+  gh attestation verify "$archive" --repo "$repo" --signer-workflow "$repo/.github/workflows/build-release.yml" --source-ref refs/heads/main --source-digest "$sha"
+  tar -xzf "$archive"
+  ./mt serve
+)
 ```
 
 浏览器打开 <http://127.0.0.1:8080>。在本机直接访问不需要初始化令牌。数据存在当前目录的 `data/` 里。
@@ -76,7 +86,8 @@ tar -xzf mt_*_linux_amd64.tar.gz
 | 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
 | 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
 | 升级 | 先 `docker compose stop` 并备份 `data`，再 `docker compose pull && docker compose up -d` |
-| 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 忘了登录口令 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 恢复备份 | 按[部署说明第 3 节](docs/deploy.md#3-数据备份)操作 |
 | 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
 </details>
@@ -145,25 +156,18 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 ## 升级与备份
 
-升级时程序会自动转换数据，**之后旧版本可能拒绝打开这份数据**，所以先备份。在快速开始建的 `maitu` 目录里：
+数据结构升级前，程序会自动备份个人数据（自选、策略、模拟盘、设置等），保留最近两份。[找回个人数据](docs/deploy.md#找回升级前的个人数据)时要用空目录。**想保留行情或退回旧版本，仍须先停机备份整个目录。** 在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
-docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)" &&  # 需要完整备份时执行
+docker rm maitu &&
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-要恢复时，把第二行的目录名换成你的备份：
+用 DuckDB 版的，把两处 `latest` 换成 `latest-duckdb`，否则会切错引擎。改过端口、挂载、环境变量的，最后一行换成自己当初的命令。中途报错会停住，数据还在 `data` 里；旧容器还没删的，运行 `docker start maitu` 就能恢复。
 
-```bash
-docker stop maitu && sudo mv data data-old
-sudo cp -a data-backup-20260101-0930 data
-docker start maitu
-```
-
-确认没问题后再删 `data-old`。如果是升级后想退回旧版本，恢复之后还要用旧版本的镜像（例如 `:v1.0.0`）重建容器，否则新版本一启动又会转换一次。
-
-备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、每天自动备份见[部署说明](docs/deploy.md)。
+备份里有你的 AI 密钥和机器人地址，转存前先加密。恢复整个目录和退回旧版本见[部署说明](docs/deploy.md#3-数据备份)。
 
 ## 接入外部 AI 工具（MCP）
 

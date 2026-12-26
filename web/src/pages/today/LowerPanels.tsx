@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { api } from '../../api'
 import type { HomeBreadth, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
+import { useLatest } from '../../hooks/useLatest'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
@@ -24,27 +25,32 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
  * 中栏云图下面的“涨跌榜”（方案 6.1：默认折叠）：标题行写涨停、跌停、炸板率（来自市场带同一份家数）；
- * 点开后是前 8 名（名称 + 代码），可切换涨幅 / 跌幅 / 量比 / 换手。折叠时不轮询；首次展开用首页第二个 bundle 已取到的涨幅榜。
+ * 点开后是前 8 名（名称 + 代码），可切换涨幅 / 跌幅 / 量比 / 换手。展开时才取榜单，折叠时不轮询。
  */
-export function RankPanel({ breadth, live, initial }: { breadth: HomeBreadth | undefined; live: boolean; initial?: TdxTopBoardResp }) {
+export function RankPanel({ breadth, live }: { breadth: HomeBreadth | undefined; live: boolean }) {
   const [open, setOpen] = useState(false)
   const [type, setType] = useState<(typeof RANKS)[number]['type']>('rise')
-  const [data, setData] = useState<TdxTopBoardResp | null>(initial ?? null)
-  const primed = useRef(!!initial)
+  const [board, setBoard] = useState<TdxTopBoardResp | null>(null)
+  const data = board?.type === type ? board : null
   const [error, setError] = useState('')
+  const latest = useLatest()
   const load = useCallback(async () => {
+    // 首次展开时也可能马上切榜，旧请求不能盖掉当前榜单。
+    const req = latest.start()
     try {
-      setData(await api.tdxTopBoard(type, 8))
+      const next = await api.tdxTopBoard(type, 8, req.signal)
+      if (!req.current()) return
+      setBoard(next)
       setError('')
     } catch (e) {
-      setError(errText(e))
+      if (req.current()) setError(errText(e))
     }
-  }, [type])
+  }, [latest, type])
   useEffect(() => {
     if (!open) return
-    if (primed.current) { primed.current = false; return }
     void load()
-  }, [load, open])
+    return latest.cancel
+  }, [latest, load, open])
   useVisibilityPoll(() => load(), open && live ? 30_000 : null, { key: type })
   const unit = RANKS.find((r) => r.type === type)?.unit
   const items = data?.available ? data.items : []

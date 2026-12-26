@@ -168,107 +168,18 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	out := make([]ScreenerRow, 0, len(metas))
 	for _, m := range metas {
 		buf := barsByCode[m.code]
-		n := len(buf)
-		if n == 0 {
+		row, ok := screenerBaseRow(m.code, m.kind, m.name, buf, asOfTime)
+		if !ok {
 			continue
 		}
-		hfq := make([]float64, n)
-		for i := range n {
-			b := buf[i]
-			if i == 0 {
-				hfq[i] = b.c
-			} else {
-				prevC := buf[i-1].c
-				if prevC > 0 && b.m > 0 {
-					hfq[i] = hfq[i-1] * b.c * b.m / prevC
-				} else {
-					hfq[i] = hfq[i-1]
-				}
-			}
-		}
-		// 跳过在截面日之前已长期停牌/退市（离截面日超过 45 个自然日无日线）的标的；
-		// 按真实日历天数计算，避免 20250102-20241231 这类跨年整数相减误杀。
-		if staleDays(asOfTime, buf[n-1].d) > screenerMaxStaleDays {
-			continue
-		}
-		row := ScreenerRow{Code: m.code, Kind: m.kind, Name: m.name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
 		if f, ok := fundamentals[m.code]; ok {
 			row.ROE, row.ProfitYoY, row.DebtRatio, row.DivYieldTTM = f.ROE, f.ProfitYoY, f.DebtRatio, f.DivYieldTTM
 		}
 		if cash := actions.CashTTM(m.code, asOf); cash > 0 && row.Close > 0 {
 			row.DivYieldTTM = new(round4(100 * cash / row.Close))
 		}
-		lastH := hfq[n-1]
-		if n > 1 && hfq[n-2] > 0 {
-			row.Ret1 = new(round4(lastH/hfq[n-2] - 1))
-		}
-		if n > 20 && hfq[n-1-20] > 0 {
-			v := round4(lastH/hfq[n-1-20] - 1)
-			row.Ret20 = &v
-			sum, squares := 0.0, 0.0
-			for i := n - 20; i < n; i++ {
-				daily := hfq[i]/hfq[i-1] - 1
-				sum += daily
-				squares += daily * daily
-			}
-			row.Vol20 = new(round4(math.Sqrt(max(0, squares/20-(sum/20)*(sum/20))*242) * 100))
-		}
-		if n > 60 && hfq[n-1-60] > 0 {
-			v := round4(lastH/hfq[n-1-60] - 1)
-			row.Ret60 = &v
-		}
-		if n >= 200 {
-			sum := 0.0
-			for i := n - 200; i < n; i++ {
-				sum += hfq[i]
-			}
-			ma200 := sum / 200
-			if ma200 > 0 {
-				ab := lastH > ma200
-				dist := round4(lastH/ma200 - 1)
-				row.AboveMA200 = &ab
-				row.DistMA200 = &dist
-			}
-		}
 		if ea, ok := extByCode[m.code]; ok {
-			if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
-				v := math.Round(ea.amount.Float64/1e4*10) / 10
-				row.Amount = &v
-			}
-			// 换手率只在最后一根日线当天有成交量时算；估值日之后有过除权就不算（流通股本可能变了）。
-			if ea.volume.Float64 > 0 && ea.floatMV.Float64 > 0 && int(ea.amtD.Int64) == buf[n-1].d {
-				valD, shares := int(ea.valD.Int64), 0.0
-				for i := n - 1; i >= 0 && buf[i].d >= valD; i-- {
-					if buf[i].d == valD && buf[i].c > 0 {
-						shares = ea.floatMV.Float64 / buf[i].c
-					} else if math.Abs(buf[i].m-1) > 1e-6 {
-						break
-					}
-				}
-				if shares > 0 {
-					row.Turnover = new(math.Round(ea.volume.Float64/shares*1e4) / 100)
-				}
-			}
-			if ea.pe.Valid {
-				v := math.Round(ea.pe.Float64*100) / 100
-				row.PETTM = &v
-			}
-			if ea.pb.Valid {
-				v := math.Round(ea.pb.Float64*100) / 100
-				row.PB = &v
-			}
-			if ea.totalMV.Valid && ea.totalMV.Float64 > 0 {
-				v := math.Round(ea.totalMV.Float64/1e8*100) / 100
-				row.TotalMV = &v
-			}
-			if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
-				p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
-				row.PEPct5Y = &p
-			}
-			if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
-				p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
-				row.PBPct5Y = &p
-			}
+			ea.fill(&row, buf, asOfInt)
 		}
 		out = append(out, row)
 	}
@@ -276,6 +187,69 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil
+}
+
+// screenerBaseRow 由一只证券截至截面日的最近若干根日线（升序）算出只依赖日线的那部分：收盘、链式复权后的
+// 涨跌、波动与 200 日均线。没有日线、或在截面日之前已长期停牌的返回 ok=false。
+// 正式快照和新装时的选股预备（screener_prep.go）共用这一段，两边同一只股票的这些列逐项相同。
+func screenerBaseRow(code, kind, name string, buf []screenerBar, asOfTime time.Time) (row ScreenerRow, ok bool) {
+	n := len(buf)
+	if n == 0 {
+		return row, false
+	}
+	hfq := make([]float64, n)
+	for i := range n {
+		b := buf[i]
+		if i == 0 {
+			hfq[i] = b.c
+		} else {
+			prevC := buf[i-1].c
+			if prevC > 0 && b.m > 0 {
+				hfq[i] = hfq[i-1] * b.c * b.m / prevC
+			} else {
+				hfq[i] = hfq[i-1]
+			}
+		}
+	}
+	// 跳过在截面日之前已长期停牌/退市（离截面日超过 45 个自然日无日线）的标的；
+	// 按真实日历天数计算，避免 20250102-20241231 这类跨年整数相减误杀。
+	if staleDays(asOfTime, buf[n-1].d) > screenerMaxStaleDays {
+		return row, false
+	}
+	row = ScreenerRow{Code: code, Kind: kind, Name: name, Date: intDate(buf[n-1].d), Close: buf[n-1].c}
+	lastH := hfq[n-1]
+	if n > 1 && hfq[n-2] > 0 {
+		row.Ret1 = new(round4(lastH/hfq[n-2] - 1))
+	}
+	if n > 20 && hfq[n-1-20] > 0 {
+		v := round4(lastH/hfq[n-1-20] - 1)
+		row.Ret20 = &v
+		sum, squares := 0.0, 0.0
+		for i := n - 20; i < n; i++ {
+			daily := hfq[i]/hfq[i-1] - 1
+			sum += daily
+			squares += daily * daily
+		}
+		row.Vol20 = new(round4(math.Sqrt(max(0, squares/20-(sum/20)*(sum/20))*242) * 100))
+	}
+	if n > 60 && hfq[n-1-60] > 0 {
+		v := round4(lastH/hfq[n-1-60] - 1)
+		row.Ret60 = &v
+	}
+	if n >= 200 {
+		sum := 0.0
+		for i := n - 200; i < n; i++ {
+			sum += hfq[i]
+		}
+		ma200 := sum / 200
+		if ma200 > 0 {
+			ab := lastH > ma200
+			dist := round4(lastH/ma200 - 1)
+			row.AboveMA200 = &ab
+			row.DistMA200 = &dist
+		}
+	}
+	return row, true
 }
 
 // maxBarDay 返回 stock_bar 里不晚于 upTo 的最大交易日；没有时为 0。
@@ -332,6 +306,49 @@ type screenerExt struct {
 	floatMV, volume         sql.NullFloat64
 	valD, amtD              sql.NullInt64 // 估值、成交各自所在的交易日
 	peLE, peN, pbLE, pbN    int
+}
+
+// fill 把估值、成交和近 5 年分位填进这一行；buf 是 screenerBaseRow 用的同一段日线。单日截面与多期截面（screener_panel.go）共用。
+func (ea screenerExt) fill(row *ScreenerRow, buf []screenerBar, asOfInt int) {
+	n := len(buf)
+	if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
+		v := math.Round(ea.amount.Float64/1e4*10) / 10
+		row.Amount = &v
+	}
+	// 换手率只在最后一根日线当天有成交量时算；估值日之后有过除权就不算（流通股本可能变了）。
+	if ea.volume.Float64 > 0 && ea.floatMV.Float64 > 0 && int(ea.amtD.Int64) == buf[n-1].d {
+		valD, shares := int(ea.valD.Int64), 0.0
+		for i := n - 1; i >= 0 && buf[i].d >= valD; i-- {
+			if buf[i].d == valD && buf[i].c > 0 {
+				shares = ea.floatMV.Float64 / buf[i].c
+			} else if math.Abs(buf[i].m-1) > 1e-6 {
+				break
+			}
+		}
+		if shares > 0 {
+			row.Turnover = new(math.Round(ea.volume.Float64/shares*1e4) / 100)
+		}
+	}
+	if ea.pe.Valid {
+		v := math.Round(ea.pe.Float64*100) / 100
+		row.PETTM = &v
+	}
+	if ea.pb.Valid {
+		v := math.Round(ea.pb.Float64*100) / 100
+		row.PB = &v
+	}
+	if ea.totalMV.Valid && ea.totalMV.Float64 > 0 {
+		v := math.Round(ea.totalMV.Float64/1e8*100) / 100
+		row.TotalMV = &v
+	}
+	if ea.pe.Valid && ea.pe.Float64 > 0 && ea.peN >= 60 {
+		p := math.Round(float64(ea.peLE)/float64(ea.peN)*1000) / 10
+		row.PEPct5Y = &p
+	}
+	if ea.pb.Valid && ea.pb.Float64 > 0 && ea.pbN >= 60 {
+		p := math.Round(float64(ea.pbLE)/float64(ea.pbN)*1000) / 10
+		row.PBPct5Y = &p
+	}
 }
 
 func (s *Store) screenerExts(ctx context.Context, codes []string, asOf int, withPct bool) (map[string]screenerExt, error) {
@@ -404,7 +421,7 @@ func (s *Store) screenerExtsSQL(ctx context.Context, asOf int) (map[string]scree
 
 func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
 	var asOf sql.NullString
-	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
 		return nil, "", false, err
 	}
 	version, err := s.screenerDataVersion(ctx)
@@ -487,7 +504,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 	}
 	defer tx.Rollback()
 	// 只保留一份完整快照。同日重算也可能缩小或替换股票池。
-	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`); err != nil {
 		return err
 	}
 	if err := bulkUpsert(ctx, tx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES `,
@@ -500,7 +517,7 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error
 func (s *Store) ClearScreenerSnapshot(ctx context.Context) error {
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot`)
+	_, err := s.duck.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of NOT LIKE 'prep:%'`)
 	return err
 }
 

@@ -84,15 +84,16 @@ type SignalRecord struct {
 
 // SignalOutcome 是一条信号在某个前瞻期（交易日数）的表现。收益为小数。
 type SignalOutcome struct {
-	EqualEstimate bool // 缺少原始目标权重的策略按等权估算
-	SignalID      int64
-	Horizon       int
-	EntryDate     string
-	ExitDate      string
-	Ret           float64  // 按信号方向 / 仓位折算后的收益
-	Excess        *float64 // 相对沪深300 的超额；标的就是沪深300 的方向信号没有超额
-	Hit           *bool    // 方向是否命中；没有方向的信号为 nil
-	MaxDD         float64  // 期间最大回撤（≤0）
+	MissingTotalReturn bool // 缺少中证全收益实值，保留待重算标记，不参与汇总
+	EqualEstimate      bool // 缺少原始目标权重的策略按等权估算
+	SignalID           int64
+	Horizon            int
+	EntryDate          string
+	ExitDate           string
+	Ret                float64  // 按信号方向 / 仓位折算后的收益
+	Excess             *float64 // 选股与多因子对照沪深300 全收益；标的就是沪深300 的方向信号没有超额
+	Hit                *bool    // 方向是否命中；没有方向的信号为 nil
+	MaxDD              float64  // 期间最大回撤（≤0）
 }
 
 func (s *Store) migrateSignalLog() error {
@@ -100,7 +101,10 @@ func (s *Store) migrateSignalLog() error {
 		return err
 	}
 	// 旧策略结果没有计算口径，保留到重新评估完成，期间不参与汇总。
-	return s.addColumnIfMissing("signal_outcome", "equal_estimate", "INTEGER")
+	if err := s.addColumnIfMissing("signal_outcome", "equal_estimate", "INTEGER"); err != nil {
+		return err
+	}
+	return s.addColumnIfMissing("signal_outcome", "tr_ready", "INTEGER")
 }
 
 var errSignalInvalid = errors.New("signal_log: kind、subject、trade_date、dedup_key 不能为空")
@@ -138,8 +142,8 @@ func (s *Store) AppendSignal(ctx context.Context, rec SignalRecord) (id int64, i
 	return id, err == nil, err
 }
 
-// 只重评轮动、多因子，保留单标的择时及其他无关结果。
-const currentOutcome = `(s.kind!='strategy' OR o.equal_estimate IS NOT NULL OR COALESCE(json_extract(s.payload,'$.kind'),'') NOT IN ('rotation','multifactor'))`
+// tr_ready 为空是旧结果，0 表示缺中证全收益，1 表示新口径。只对选股与多因子要求全收益。
+const currentOutcome = `((COALESCE(o.tr_ready,0)=1 OR (s.kind!='screener' AND (s.kind!='strategy' OR COALESCE(json_extract(s.payload,'$.kind'),'')!='multifactor'))) AND (s.kind!='strategy' OR o.equal_estimate IS NOT NULL OR COALESCE(json_extract(s.payload,'$.kind'),'') NOT IN ('rotation','multifactor')))`
 
 const signalActive = `NOT EXISTS (SELECT 1 FROM signal_log c WHERE c.supersedes = s.id)`
 
@@ -159,13 +163,13 @@ func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
 const signalColumns = `s.id,s.kind,s.subject,s.emitted_at,s.trade_date,s.params_version,s.source,s.dedup_key,s.supersedes,s.payload`
 
 // PendingSignals 返回 emitted_at ≥ since、id > afterID 的上线信号中还缺少某些前瞻期结果的记录（按 id 升序，最多 limit 条；
-// 被修正替代的旧记录不再评估，未升级口径的策略结果不受起始时间限制）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
+// 被修正替代的旧记录不再评估，未升级口径的选股或策略结果不受起始时间限制）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
 func (s *Store) PendingSignals(ctx context.Context, horizons int, since time.Time, afterID int64, limit int) ([]SignalRecord, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
 	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
-		WHERE s.source=? AND (s.emitted_at>=? OR (s.kind='strategy' AND EXISTS
+		WHERE s.source=? AND (s.emitted_at>=? OR (s.kind IN ('strategy','screener') AND EXISTS
           (SELECT 1 FROM signal_outcome o WHERE o.signal_id=s.id AND NOT `+currentOutcome+`))) AND s.id>? AND `+signalActive+`
 		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id AND `+currentOutcome+`) < ?
 		ORDER BY s.id LIMIT ?`, SignalSourceLive, ts(since), afterID, horizons, limit)
@@ -243,9 +247,9 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at,equal_estimate)
-		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
-		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at, equal_estimate=excluded.equal_estimate`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at,equal_estimate,tr_ready)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
+		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at, equal_estimate=excluded.equal_estimate,tr_ready=excluded.tr_ready`)
 	if err != nil {
 		return err
 	}
@@ -261,7 +265,7 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 				hit = 1
 			}
 		}
-		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now), o.EqualEstimate); err != nil {
+		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now), o.EqualEstimate, !o.MissingTotalReturn); err != nil {
 			return err
 		}
 	}
@@ -270,15 +274,17 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 
 // SignalStats 是某类信号在某个前瞻期的上线战绩汇总（只统计 source=live、未被修正替代的记录）。
 type SignalStats struct {
-	Estimated int      // 本期限内按等权估算的到期样本数
-	Count     int      // 已累计的信号次数（含尚未到期的）
-	Since     string   // 最早一条的交易日；没有记录时为空
-	N         int      // 该前瞻期已到期、已评估的次数
-	AvgRet    *float64 // 平均收益
-	AvgExcess *float64 // 平均超额（只统计有超额的信号）
-	HitRate   *float64 // 方向命中率（只统计有方向的信号）
-	HitN      int      // 参与命中率统计的次数
-	MaxDD     *float64 // 平均期间最大回撤
+	Recomputing, MissingTotalReturn int
+	Estimated                       int      // 本期限内按等权估算的到期样本数
+	Count                           int      // 已累计的信号次数（含尚未到期的）
+	Since                           string   // 最早一条的交易日；没有记录时为空
+	N                               int      // 该前瞻期已到期、已评估的次数
+	AvgRet                          *float64 // 平均收益
+	AvgExcess                       *float64 // 平均超额（只统计有超额的信号）
+	HitRate                         *float64 // 方向命中率（只统计有方向的信号）
+	HitN                            int      // 参与命中率统计的次数
+	Hits                            int      // 其中方向命中的次数
+	MaxDD                           *float64 // 平均期间最大回撤
 }
 
 // SignalStats 汇总上线战绩。subject 为空表示该类别全部标的；version 非空时只统计该参数版本发出的信号。

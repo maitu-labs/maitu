@@ -73,3 +73,10 @@ test('v5 W9: column abbreviations explain themselves on hover; the long paragrap
   assert.doesNotMatch(markup, /IR：Rank IC 的稳定程度，越高越稳。换手：/, '明细上方不再常驻一段说明')
   assert.match(markup, /data-help-key|help-tip-btn/, '面板标题旁有 ⓘ')
 })
+
+test('从选股方案跳转时只强调对应研究因子', () => {
+  const factors = ['momentum', 'lowVol'].map((key) => ({ ...zeroFactor(key, key), months: 30, rankIc: 0.05, ir: 0.5 }))
+  const markup = html(h(FactorResearchPanel, { research: { ...base, sufficient: true, factors }, focus: 'momentum' }))
+  assert.match(markup, /aria-current="true" data-factor="momentum"/)
+  assert.doesNotMatch(markup, /aria-current="true" data-factor="lowVol"/)
+})

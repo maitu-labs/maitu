@@ -11,9 +11,12 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
@@ -118,6 +121,8 @@ type mydayBase struct {
 }
 
 type mydayCache struct {
+	flight   singleflight.Group
+	gen      uint64 // 每次失效都换代，旧计算可以返回给原请求，但不能覆盖新缓存。
 	mu       sync.Mutex
 	resp     *mydayResponse
 	at       time.Time
@@ -151,6 +156,7 @@ type volumeDrift struct {
 // invalidateBase：每日同步写入新日线后，下一次重新读日线基准（否则收盘当天读到的基准缺当天这根）。
 func (c *mydayCache) invalidateBase(string) {
 	c.mu.Lock()
+	c.gen++
 	c.base, c.baseDay, c.resp = nil, "", nil
 	c.sims = nil // 新日线写入后持仓的收盘价变了
 	c.mu.Unlock()
@@ -158,6 +164,7 @@ func (c *mydayCache) invalidateBase(string) {
 
 func (c *mydayCache) invalidate() {
 	c.mu.Lock()
+	c.gen++
 	c.resp = nil
 	c.mu.Unlock()
 }
@@ -173,6 +180,7 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 		c.mu.Unlock()
 		return mine, cash, accounts
 	}
+	gen := c.gen
 	c.mu.Unlock()
 	byKey := map[string]*mydaySec{}
 	var order []string
@@ -224,13 +232,15 @@ func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, int) {
 		mine = append(mine, *byKey[k])
 	}
 	c.mu.Lock()
-	c.mine, c.cash, c.accounts, c.mineAt = mine, cash, accounts, s.now()
+	if c.gen == gen && ctx.Err() == nil {
+		c.mine, c.cash, c.accounts, c.mineAt = mine, cash, accounts, s.now()
+	}
 	c.mu.Unlock()
 	return mine, cash, accounts
 }
 
 // mydayBaseFor 读取均线与成交额基准（每个交易日算一次）。
-func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec) map[string]mydayBase {
+func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec, gen uint64) map[string]mydayBase {
 	c := &s.home.myday
 	day := s.now().In(ds.Shanghai).Format(time.DateOnly)
 	c.mu.Lock()
@@ -284,7 +294,9 @@ func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec) map[string]m
 		out[m.Code] = b
 	}
 	c.mu.Lock()
-	c.base, c.baseDay = out, day
+	if c.gen == gen && ctx.Err() == nil {
+		c.base, c.baseDay = out, day
+	}
 	c.mu.Unlock()
 	return out
 }
@@ -343,28 +355,52 @@ func (s *Server) mydayProposals(ctx context.Context) ([]mydayProposal, error) {
 	return out, nil
 }
 
-func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
-	c := &s.home.myday
+func (c *mydayCache) cached(now time.Time) (*mydayResponse, uint64) {
 	ttl := time.Minute
-	if isCNTradingSession(s.now()) {
+	if isCNTradingSession(now) {
 		ttl = 10 * time.Second
 	}
 	c.mu.Lock()
-	if c.resp != nil && s.now().Sub(c.at) < ttl {
-		resp := c.resp
-		c.mu.Unlock()
+	defer c.mu.Unlock()
+	if c.resp != nil && now.Sub(c.at) < ttl {
+		return c.resp, c.gen
+	}
+	return nil, c.gen
+}
+
+// 首页、今日一句话和超时后的单项请求共用同一代计算。每个调用者独立取消，待处理提案仍在返回前现查。
+func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
+	c := &s.home.myday
+	resp, gen := c.cached(s.now())
+	if resp != nil {
 		return resp, nil
 	}
-	c.mu.Unlock()
+	return sharedLoad(ctx, s, &c.flight, strconv.FormatUint(gen, 10), 2*time.Minute, func(ctx context.Context) (*mydayResponse, error) {
+		// 第一次检查与进入共享计算之间，上一轮可能已完成。
+		if hit, _ := c.cached(s.now()); hit != nil {
+			return hit, nil
+		}
+		out := s.buildMyDay(ctx, gen)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.gen == gen {
+			c.resp, c.at = out, s.now()
+		}
+		c.mu.Unlock()
+		return out, nil
+	})
+}
 
+func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 	now := s.now()
 	local := now.In(ds.Shanghai)
 	mine, cash, accounts := s.loadMine(ctx)
 	resp := &mydayResponse{AsOf: local.Format(time.RFC3339), Counts: map[string]int{}, Rows: []mydayRow{}, Sources: map[string]any{}}
 	if len(mine) == 0 {
 		resp.Holdings = mydayHoldings{Note: "还没有模拟盘持仓"}
-		s.storeMyDay(resp)
-		return resp, nil
+		return resp
 	}
 	secs := make([]store.Security, 0, len(mine))
 	codes := make([]string, 0, len(mine))
@@ -374,8 +410,13 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		codes = append(codes, m.Code)
 		mineCodes[m.Code] = true
 	}
+	// 本地日线基准不依赖实时价格，取报价时就能读，合成各行前再汇合。
+	var base map[string]mydayBase
+	var wg sync.WaitGroup
+	wg.Go(func() { base = s.mydayBaseFor(ctx, mine, gen) })
 	names := s.secNames(ctx, secs)
 	quotes, qerr := s.liveQuotesFor(ctx, secs)
+	wg.Wait()
 	if qerr != nil {
 		resp.Sources["quotes"] = map[string]any{"available": false, "reason": "实时报价暂时取不到，涨跌用最近一轮全市场扫描"}
 	}
@@ -383,7 +424,6 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	if st := s.home.market.Status(); st.Snapshot != nil {
 		snap = st.Snapshot
 	}
-	base := s.mydayBaseFor(ctx, mine)
 	industryOf := s.mydayIndustries(ctx, snap)
 	funds := map[string]string{}
 	for _, m := range mine {
@@ -470,7 +510,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	}
 	resp.Counts["mine"] = len(mine)
 	if !vmode.Intraday && !vmode.Warmup {
-		s.recordVolumePrint(vmode.Closed, closedRatios, local)
+		s.recordVolumePrint(vmode.Closed, closedRatios, local, gen)
 	}
 	sortMyDayRows(resp.Rows)
 	h := mydayHoldings{Accounts: accounts, Count: held}
@@ -506,15 +546,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 			}
 		}
 	}
-	s.storeMyDay(resp)
-	return resp, nil
-}
-
-func (s *Server) storeMyDay(resp *mydayResponse) {
-	c := &s.home.myday
-	c.mu.Lock()
-	c.resp, c.at = resp, s.now()
-	c.mu.Unlock()
+	return resp
 }
 
 func floatPtr(x float64) *float64 {
@@ -960,10 +992,13 @@ func volumeReasonText(ratio float64, detail string) []mydayReason {
 }
 
 // recordVolumePrint 记下休市时段的放量倍数；同一个已收盘交易日里倍数变化超过 2% 记为“随时钟漂移”（最多留 20 条）。
-func (s *Server) recordVolumePrint(day string, ratios map[string]float64, local time.Time) {
+func (s *Server) recordVolumePrint(day string, ratios map[string]float64, local time.Time, gen uint64) {
 	c := &s.home.myday
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gen != gen {
+		return
+	}
 	fp := &c.volFP
 	if fp.day != day {
 		*fp = mydayVolumePrint{day: day, ratios: map[string]float64{}}

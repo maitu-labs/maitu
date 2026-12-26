@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -414,6 +415,28 @@ func (r *resolvedStrategy) statFresh(date string) bool {
 		(!r.autoBound() || r.env.Kind == registry.KindThermo || len(r.env.Check) > 0)
 }
 
+// 即使行情末日没变，补齐全收益后也要重做之前缺对照的多因子摘要和体检。
+func (s *Server) totalReturnUpdated(ctx context.Context) {
+	s.invalidateDataHealth()
+	items, _, err := s.loadStrategies(ctx)
+	if err != nil {
+		log.Printf("补齐对照后读取多因子策略失败：%v", err)
+		return
+	}
+	date, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		log.Printf("补齐对照后读取行情日期失败：%v", err)
+		return
+	}
+	var jobs []strategyStatJob
+	for _, it := range items {
+		if it.mf != nil {
+			jobs = append(jobs, strategyStatJob{key: it.env.Key, specVersion: it.env.SpecVersion, dataDate: date, kind: it.env.Kind, auto: it.autoBound(), afterTR: true})
+		}
+	}
+	s.enqueueStrategyStats(jobs)
+}
+
 // 自动模拟在收盘时必须有有效体检，升级后不能依赖用户打开策略库才重算。
 func (s *Server) refreshAutoStrategyStats(ctx context.Context) {
 	bindings, err := s.store.AllSimBindings(ctx)
@@ -471,10 +494,36 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 				if bt.DataTo == "" {
 					bt.DataTo = st.DataTo
 				}
-				r.env.Backtest = &bt
+				// 旧版大盘择时摘要缺少同次回测的基准回撤。样本不足的结果无需重算。
+				if r.env.Kind == registry.KindThermo && bt.Available && bt.BenchMaxDD == nil {
+					st.Outdated = true
+				} else {
+					r.env.Backtest = &bt
+				}
+				if spec := r.customSpec(); spec != nil && spec.Benchmark != "" {
+					// 旧版失败摘要没有基准字段。提前入库的行情也须等市场定稿才能用于回测。
+					if len(bt.IndexRows) == 0 {
+						r.env.Backtest = nil
+					}
+					computed, _ := time.Parse(time.RFC3339, bt.ComputedAt)
+					for code := range bt.IndexRows {
+						prev := job.StrategyFinalDate(code, computed)
+						if (spec.To == "" || spec.To > prev) && prev < job.StrategyFinalDate(code, s.now()) {
+							r.env.Backtest = nil
+							break
+						}
+					}
+				}
 			}
-			if string(st.Check) != "null" && len(st.Check) > 0 {
+			if !st.Outdated && string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
+			}
+		}
+		if r.mf != nil && (r.env.Backtest == nil || !r.env.Backtest.Available) {
+			if msg := s.runner.TotalReturnProgress().For(r.mf.Spec.From, r.mf.Spec.To); msg != "" {
+				r.env.Backtest = nil
+				r.env.Pending, r.env.PendingNote = true, msg
+				continue
 			}
 		}
 		if enqueue && !r.statFresh(dataDate) {
@@ -1200,6 +1249,7 @@ type strategyStatJob struct {
 	key, specVersion, dataDate, kind string
 	auto                             bool
 	retries                          int
+	afterTR                          bool
 }
 
 // slow 报告这条任务是不是慢的那一类（多因子：每期要读全市场截面）。
@@ -1223,7 +1273,13 @@ func orderStrategyStatJobs(jobs []strategyStatJob) {
 	})
 }
 
-func (j strategyStatJob) id() string { return j.key + "|" + j.specVersion + "|" + j.dataDate }
+func (j strategyStatJob) id() string {
+	id := j.key + "|" + j.specVersion + "|" + j.dataDate
+	if j.afterTR {
+		return id + "|tr"
+	} // 缺数据时已排队退避的任务不能挡住这次补算
+	return id
+}
 
 type strategyStatQueue struct {
 	mu      sync.Mutex
@@ -1377,6 +1433,25 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 		s.enqueueStrategyStats([]strategyStatJob{j})
 		return false
 	}
+	// 在回测前记录本地覆盖。计算中途补齐时，本轮结果在下次读取即失效。
+	var indexRows map[string]int
+	if spec := it.customSpec(); spec != nil && spec.Benchmark != "" {
+		indexRows = map[string]int{spec.Benchmark: 0}
+		if spec.Target.Kind == "index" || spec.Target.Kind == "" {
+			code := spec.Target.Code
+			if code == "" {
+				code = "000300"
+			}
+			indexRows[code] = 0
+		}
+		for code := range indexRows {
+			n, err := s.store.IndexRowCount(ctx, code)
+			if err != nil {
+				return true
+			}
+			indexRows[code] = n
+		}
+	}
 	var summary registry.BacktestSummary
 	var check json.RawMessage
 	if it.env.Kind == registry.KindMultiFactor {
@@ -1395,6 +1470,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
 	}
+	summary.IndexRows = indexRows
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
 	b, _ := json.Marshal(summary)
 	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。
@@ -1539,7 +1615,30 @@ func (s *Server) strategyBacktestSummary(ctx context.Context, it *resolvedStrate
 
 // ---- compare ----
 
+type thermoHistory func(engine.Params) (strategy.Result, error)
+
+// 同一份对比请求内，已保存参数和数据代次相同的策略共用打分和信号。
+// 请求结束即释放，费用、执行滞后、区间与策略线仍分别交给回测处理。
+func shareThermoHistory(generation func() uint64, run thermoHistory) thermoHistory {
+	type key struct {
+		params engine.Params
+		gen    uint64
+	}
+	var histories sync.Map
+	return func(p engine.Params) (strategy.Result, error) {
+		load := sync.OnceValues(func() (strategy.Result, error) { return run(p) })
+		k := key{p, generation()}
+		fn, _ := histories.LoadOrStore(k, load)
+		history, err := fn.(func() (strategy.Result, error))()
+		if err != nil {
+			histories.Delete(k)
+		}
+		return history, err
+	}
+}
+
 type compareOverrides struct {
+	history  thermoHistory
 	From, To string
 	CostBps  *float64
 	ExecLag  *int
@@ -1614,14 +1713,19 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 			return out, err
 		}
 		out.curve.Dates, out.curve.Equity = res.Dates, res.Equity
-		out.bench = registry.Curve{Name: "沪深300", Dates: res.Dates, Equity: res.Bench}
+		out.bench = registry.Curve{Name: backtest.MultiFactorBenchmark, Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, *it.params)
+		var history strategy.Result
+		var err error
+		if ov.history != nil {
+			history, err = ov.history(*it.params)
+		} else {
+			history, _, err = job.Run(ctx, s.store, s.hub, market.CN, *it.params)
+		}
 		if err != nil {
 			return out, err
 		}
-		_, events := engine.RunSignals(days, it.params.SignalRules())
 		cfg := backtest.DefaultConfig()
 		cfg.CostBps, cfg.ExecLag, cfg.Position = thermoStatCostBps, thermoStatExecLag, it.params.Position
 		if ov.From != "" {
@@ -1634,7 +1738,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		if ov.ExecLag != nil {
 			cfg.ExecLag = *ov.ExecLag
 		}
-		res := backtest.Run(days, events, cfg)
+		res := backtest.Run(history.Days, history.Events, cfg)
 		for _, st := range res.Strategies {
 			switch st.Name {
 			case it.line:
@@ -1726,6 +1830,11 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	const tooSlow = "回测超时，请缩短区间或减少对比的策略"
 	ov := compareOverrides{From: req.From, To: req.To, CostBps: req.CostBps, ExecLag: req.ExecLag}
+	hub := s.hub.Snapshot()
+	ov.history = shareThermoHistory(s.store.DataGeneration, func(p engine.Params) (strategy.Result, error) {
+		history, _, err := job.Run(ctx, s.store, hub, market.CN, p)
+		return history, err
+	})
 	runs := make([]strategyRun, len(targets))
 	var wg sync.WaitGroup
 	for i, it := range targets {
@@ -1764,11 +1873,14 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	benchLabel := "第一条策略的标的买入持有"
+	if bench != nil && bench.Name == backtest.MultiFactorBenchmark {
+		benchLabel = bench.Name
+	}
 	if req.Benchmark != "" {
-		bench, benchLabel = nil, benchDef.Name
+		bench, benchLabel = nil, benchDef.Name+"（不含分红）"
 		bars, err := s.runner.LoadStrategyIndex(r.Context(), benchDef.Code, req.From, req.To, false)
 		if err == nil && len(bars) > 1 {
-			b := registry.Curve{Key: benchDef.Code, Name: benchDef.Name, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
+			b := registry.Curve{Key: benchDef.Code, Name: benchLabel, Dates: make([]string, len(bars)), Equity: make([]float64, len(bars))}
 			for i, bar := range bars {
 				b.Dates[i], b.Equity[i] = bar.Date, bar.Close
 			}

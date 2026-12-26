@@ -67,6 +67,8 @@ type Runner struct {
 	indexFallback       func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	globalIndexFallback func(context.Context, ds.GlobalMarketDef, time.Time, time.Time) (string, []ds.IndexDailyBar, error)
 	strategyIndexLoads  singleflight.Group
+	tr                  totalReturnSync
+	mfResults           mfResultCache // 多因子回测结果（multifactor_cache.go）
 
 	// life 管理进程级后台 goroutine 与任务：begin 登记、finish 释放，Shutdown 取消并等待。
 	// 零值 Runner（测试）为 nil，退化为不跟踪。
@@ -96,6 +98,9 @@ type Runner struct {
 	finBlockMu    sync.Mutex
 	finBlockUntil time.Time
 	finBlockWhy   string
+
+	// prep：选股预备这一轮在内存里的进度（见 screener_prep.go）；只有初始化的预备阶段读写。
+	prep *screenerPrepRun
 
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex
@@ -169,6 +174,8 @@ func NewRunner(st *store.Store, hub *ds.Hub, mkt market.Market, backfillStart ti
 		store: st, mkt: mkt, now: time.Now, life: NewLifecycle(),
 		peFallback: ds.FetchHS300PEFallback, indexFallback: ds.FetchIndexDailyFallback,
 	}
+	r.tr.wake = make(chan struct{}, 1)
+	r.tr.changed = make(chan struct{}, 1)
 	r.ConfigureRuntime(hub, backfillStart, nil, nil, 1, false, nil)
 	r.globalIndexFallback = r.fetchGlobalStrategyIndex
 	return r
@@ -288,7 +295,11 @@ func (r *Runner) RunSyncCore(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.runSync(ctx, id, false, true), nil
+	st := r.runSync(ctx, id, false, true)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return st, fmt.Errorf("核心同步超时：%w", ctx.Err())
+	}
+	return st, nil
 }
 
 func syncKind(full bool) string {
@@ -438,6 +449,12 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 	}
 	fetch := func(m ds.Metric) error {
 		r.update(func(s *Status) { s.Current = m.Name })
+		if m.ID == ds.CNHS300TRClose && r.hasTotalReturnSource(ctx) {
+			// 历史补齐不能抢占极速打分预算。调度开启时交给同一个后台任务。
+			err := r.syncCoreTotalReturn(ctx, mode)
+			r.update(func(s *Status) { s.Done++ })
+			return err
+		}
 		from, err := hs300From, hs300FromErr
 		if from.IsZero() || (m.ID != ds.CNHS300Close && m.ID != ds.CNHS300PE) {
 			from, err = r.metricFrom(ctx, m.ID, full)
@@ -606,7 +623,14 @@ func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	}
 	finished := r.now()
 	if r.jobContext.Err() != nil {
-		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		switch {
+		case errors.Is(r.jobContext.Err(), context.DeadlineExceeded):
+			state, detail = "failed", "任务执行超时，已提交的数据可继续使用"
+		case r.life.Closing():
+			state, detail = "canceled", "服务正在关闭，已提交的数据可继续使用"
+		default:
+			state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		}
 		appendJobLog(r.cur, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
 	}
 	if err := r.store.JobFinish(context.Background(), id, state, detail, finished); err != nil {
@@ -703,7 +727,8 @@ func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) 
 		return
 	}
 	last, err := r.store.LastDate(ctx, m.ID)
-	expected := expectedTradingDate(r.now())
+	day, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(r.now()))
+	expected, _ := r.store.PrevTradingDay(ctx, day.AddDate(0, 0, 1).Format(time.DateOnly))
 	if err != nil || last == "" || expected == "" || last >= expected {
 		return
 	}

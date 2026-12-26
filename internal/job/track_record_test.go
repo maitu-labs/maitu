@@ -144,7 +144,7 @@ func TestEvaluateStockSuspensionDelistAndPending(t *testing.T) {
 
 func TestEvaluateScreenerBasketAndUnusualDirection(t *testing.T) {
 	bench := benchSeries(100, 100, 100, 100, 101, 102, 103)
-	in := trackInput{cal: trackCal, bench: bench, stocks: map[string]trackSeries{
+	in := trackInput{cal: trackCal, bench: bench, totalReturn: map[string]float64{trackCal[1]: 100, trackCal[3]: 102}, stocks: map[string]trackSeries{
 		"600001": {dates: trackCal, px: []float64{10, 10, 9, 11, 11, 11, 11}},
 		"600002": {dates: trackCal, px: []float64{20, 20, 20, 22, 22, 22, 22}},
 	}}
@@ -160,8 +160,13 @@ func TestEvaluateScreenerBasketAndUnusualDirection(t *testing.T) {
 	}
 	o := got[0]
 	// 入场 11-05：等权篮子 11-06 为 (0.9+1)/2=0.95，11-09 为 (1.1+1.1)/2=1.1；999999 没有本地行情不计入
-	if !near(o.Ret, 0.1) || !near(*o.Excess, 0.1) || !*o.Hit || !near(o.MaxDD, -0.05) {
+	if !near(o.Ret, 0.1) || !near(*o.Excess, 0.08) || !*o.Hit || !near(o.MaxDD, -0.05) {
 		t.Fatalf("basket = %+v", o)
+	}
+	delete(in.totalReturn, trackCal[3])
+	missing := evaluateSignal(rec, spec, in, []int{2}, nil)
+	if len(missing) != 1 || !missing[0].MissingTotalReturn || missing[0].Excess != nil {
+		t.Fatalf("缺全收益不应回落到价格指数 %+v", missing)
 	}
 	// 偏空异动：股价上涨即未命中，超额按方向折算
 	un := store.SignalRecord{Kind: store.SignalUnusual, Subject: "600002", EmittedAt: shAt("2026-11-05", "10:00"), Payload: json.RawMessage(`{"dir":-1}`)}
@@ -367,6 +372,10 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 
 // 回测从头到尾一只股票都没选出（全市场日线回填期间常见）时，不能当成“年化 0%、跑输沪深300”展示。
 func TestPresetBacktestUsable(t *testing.T) {
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := PresetBacktestSpec(p, "2023-12-01", "2026-12-09")
+	old := spec
+	old.ExcludeST = true
 	cases := []struct {
 		name   string
 		b      *PresetBacktest
@@ -374,14 +383,15 @@ func TestPresetBacktestUsable(t *testing.T) {
 		reason string
 	}{
 		{"missing", nil, false, "回测在后台计算中"},
-		{"old calendar", &PresetBacktest{Version: 3, From: "2023-12-19", To: "2026-12-18", Picked: 37, Eligible: 37}, false, "后台正在重算"},
-		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "后台正在重算"},
+		{"old calendar", &PresetBacktest{Version: 3, From: "2023-12-19", To: "2026-12-18", Picked: 37, Eligible: 37}, false, "规则更新，正在重算"},
+		{"old version", &PresetBacktest{From: "2023-12-01", Picked: 30}, false, "规则更新，正在重算"},
 		{"failed", &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"超时"}}, false, "回测没有算出结果：超时"},
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
 		// 每期都选出了股票，但候选不够持股数的 2 倍：排序没有意义，与多因子回测页同一规则判为样本不足
 		{"too few eligible periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: 5, Version: PresetBacktestVersion}, false, "37 次调仓里只有 5 次符合条件的股票够 20 只"},
-		{"just enough", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
-		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
+		{"extra ST filter", &PresetBacktest{Preset: p.ID, Spec: &old, From: "2023-12-01", To: "2026-12-09", Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, false, "口径不同"},
+		{"just enough", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
+		{"ok", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
 	}
 	for _, c := range cases {
 		ok, reason := c.b.Usable()
@@ -602,7 +612,7 @@ func TestPresetBacktestBackoff(t *testing.T) {
 }
 
 func TestStrategyOutcomeUsesWeightsAndFullBenchmark(t *testing.T) {
-	in := trackInput{cal: trackCal[:3], bench: benchSeries(100, 98, 90), stocks: map[string]trackSeries{
+	in := trackInput{cal: trackCal[:3], bench: benchSeries(100, 98, 90), totalReturn: map[string]float64{trackCal[0]: 100, trackCal[2]: 91}, stocks: map[string]trackSeries{
 		"510300": benchSeries(100, 90, 110), "510500": benchSeries(100, 100, 80), "159915": benchSeries(100, 101, 100),
 	}}
 	for _, tt := range []struct {
@@ -612,9 +622,9 @@ func TestStrategyOutcomeUsesWeightsAndFullBenchmark(t *testing.T) {
 	}{
 		{`{"kind":"rotation","weight":1,"codes":["510300","510500"],"targets":[{"code":"510500","weight":0.2},{"code":"510300","weight":0.8}],"pool":["159915"]}`, .04, .04, -.08, false},
 		{`{"kind":"rotation","weight":0,"codes":["600000"],"targets":[],"pool":["510500"]}`, 0, .20, 0, false},
-		{`{"kind":"multifactor","weight":0.5,"codes":["510300","510500"],"targets":[{"code":"510300","weight":0.4},{"code":"510500","weight":0.1}]}`, .02, .12, -.04, false},
-		{`{"kind":"multifactor","weight":1,"codes":["510300","510500"]}`, -.05, .05, -.05, true},
-		{`{"kind":"multifactor","weight":0,"codes":["510300"]}`, 0, .10, 0, false},
+		{`{"kind":"multifactor","weight":0.5,"codes":["510300","510500"],"targets":[{"code":"510300","weight":0.4},{"code":"510500","weight":0.1}]}`, .02, .11, -.04, false},
+		{`{"kind":"multifactor","weight":1,"codes":["510300","510500"]}`, -.05, .04, -.05, true},
+		{`{"kind":"multifactor","weight":0,"codes":["510300"]}`, 0, .09, 0, false},
 	} {
 		spec, ok := specOf(store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(tt.payload)})
 		if !ok {

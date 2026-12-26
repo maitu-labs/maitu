@@ -34,21 +34,27 @@ If you installed with [Docker Compose](docker-compose.yml), the container is not
 
 ## Back up, upgrade and restore
 
-Run these in the `maitu` directory. An upgrade may convert your data, and older versions may then refuse to open it, so back up first.
+Before it changes the data structure, Maitu backs up your personal data (watchlists, strategies, simulated accounts, settings) and keeps the two latest copies. To keep market data or to return to an older version, you still need to stop Maitu and back up the whole directory. Run these in the `maitu` directory:
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
-docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)" &&  # full backup
+docker rm maitu &&
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-To restore, use the name of your own backup in the second line:
+For the DuckDB build, change both `latest` tags to `latest-duckdb`, or you will switch engines. If you changed the port, mounts or environment variables, use your own command as the last line. If a step fails, the rest is skipped and your data stays in `data`. If the old container still exists, `docker start maitu` brings it back.
+
+To restore, first make sure there is no `data-old` left from last time, then use the name of your own backup in the third line:
 
 ```bash
-docker stop maitu && sudo mv data data-old
-sudo cp -a data-backup-20260101-0930 data
+docker stop maitu &&
+sudo mv -T data data-old &&
+sudo cp -a data-backup-20260101-0930 data &&
 docker start maitu
 ```
+
+To return to an older version, replace the last line with `docker rm maitu`, then run your `docker run` command with the image version you used when you made the backup. Delete `data-old` only after you have checked the result.
 
 With Docker Compose, upgrade with `docker compose pull && docker compose up -d` after the backup.
 

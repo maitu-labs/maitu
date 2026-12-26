@@ -62,7 +62,7 @@ test('仓位和依据只有同一版参数才放在一起；对不上、读不�
 const strategy = (over = {}) => ({
   key: 'builtin:thermo-valuation', kind: 'thermo', kindLabel: '大盘择时', source: 'builtin', name: '估值档持仓', summary: '便宜满仓', target: { kind: 'index', code: '000300', name: '沪深300' },
   specVersion: 'v', uses: ['thermo'], editable: false, copyable: true, homeable: true, hidden: false, home: true, homeStale: false, origin: null, bindings: [],
-  backtest: { available: true, from: '2014-01-02', to: '2026-12-25', split: '2021-01-01', cagr: 0.0593, benchCagr: 0.0406, oosCagr: -0.0137, oosBenchCagr: -0.0489, maxDD: -0.297, trades: 6, turnover: 0.46, benchmark: '沪深300 买入持有', dataTo: '2026-12-25' },
+  backtest: { available: true, from: '2014-01-02', to: '2026-12-25', split: '2021-01-01', cagr: 0.0593, benchCagr: 0.0406, oosCagr: -0.0137, oosBenchCagr: -0.0489, maxDD: -0.297, benchMaxDD: -0.45, trades: 6, turnover: 0.46, benchmark: '沪深300 买入持有', dataTo: '2026-12-25' },
   check: { status: 'unsupported', dataTo: '2026-12-25' }, live: { tracking: true, recorded: 0, matured: 0, minSamples: 30, verdict: 'collecting' }, ...over,
 })
 const overview = { last: { date: '2026-12-25', tS: 30.6, tier: 'cheap', v: 14.3, erp: 0.0611, t: [27, 72, 10, 6] }, position: { weight: 1, base: 1, overlay: 0, tier: 'cheap', rule: 'valuation' }, params: { weights: [1, 1, 1, 1] } }
@@ -71,7 +71,7 @@ const said = (markup, block) => new RegExp(`${block}[^>]*>\\s*<b[^>]*>([^<]*)</b
 
 test('仓位建议的依据和策略库卡片一字不差，不再写“上线 0/30”', () => {
   const cardActions = { onCopy() {}, onHide() {}, onDelete() {}, onActivate() {}, onBind() {} }
-  for (const item of [strategy(), strategy({ backtest: null, pending: true }), strategy({ backtest: { ...strategy().backtest, cagr: 0.01 } })]) {
+  for (const item of [strategy(), strategy({ backtest: { ...strategy().backtest, benchMaxDD: undefined } }), strategy({ backtest: null, pending: true }), strategy({ backtest: { ...strategy().backtest, cagr: 0.01 } })]) {
     const verdict = strategyVerdict(item)
     const home = panel({ strategy: item })
     assert.deepEqual(said(home, 'advice-verdict'), [verdict.label, verdict.text])
