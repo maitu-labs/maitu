@@ -17,6 +17,8 @@ import { isBeijingShare } from '../../dailySource'
 import { beijingDate } from '../../tdxView'
 import { mergeTail, recoverTail } from '../../kline/recoverTail'
 import { useBarFeed, useMinuteFeed } from './feeds'
+import { MinuteCompare } from './MinuteCompare'
+import type { SecRef } from './watchModel'
 import {
   aggregateDaily, applyBarEvent, closeOnlyFlags, dailyBasis, dailyCaption, dailySnapshot, minuteBuffer, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
   type BarEvent, type DailyRow, type LiveBar, type FiveDay,
@@ -51,7 +53,7 @@ function useIdleDay(sec: Sec): string {
   return snap && noTrade(snap) ? snap.date : ''
 }
 
-function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
+function TimeSharePanel({ sec, levels, sources }: { sec: Sec; levels: PriceLevel[]; sources: SecRef[] }) {
   const { state, error, loading } = useMinuteFeed(sec.kind, sec.ecode, true)
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
   const date = state?.date || snap?.date || ''
@@ -63,7 +65,10 @@ function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
-  return <TimeShareChart key={date} allowRange={{ synthetic: state?.synthetic }} days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
+  return <TimeShareChart key={date} allowRange={{
+    synthetic: state?.synthetic,
+    compare: range => <MinuteCompare sec={sec} sources={sources} day={days[0]} range={range} snapTime={snap?.time ?? ''} synthetic={!!state?.synthetic} />,
+  }} days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
     volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
@@ -330,6 +335,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
 // ---------------- 周期栏 + 图表 ----------------
 
 export function ChartPanel(props: {
+  compareSources: SecRef[]
   overlay?: React.ReactNode
   sec: Sec
   realtime: boolean
@@ -399,7 +405,7 @@ export function ChartPanel(props: {
   }, [hasTs, onPeriod])
   const loadDay = useCallback((date: string, signal: AbortSignal) => api.securityMinuteDay(sec.kind, sec.ecode, date, signal), [sec.kind, sec.ecode])
   let body: React.ReactNode
-  if (period === 'ts') body = <TimeSharePanel key={sec.ecode} sec={sec} levels={decision} />
+  if (period === 'ts') body = <TimeSharePanel key={sec.ecode} sec={sec} levels={decision} sources={props.compareSources} />
   else if (period === '5d') body = <FiveDayPanel key={sec.ecode} sec={sec} daily={data} levels={decision} />
   else if (isMinutePeriod(period)) body = <MinuteKlinePanel key={`${sec.ecode}:${period}`} sec={sec} period={period} technical={technical} levels={decision} />
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>

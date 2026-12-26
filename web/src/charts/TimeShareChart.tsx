@@ -19,12 +19,12 @@ import { extent, priceAxisTexts, volumeAxisTexts, widestNumber, widestStepped } 
 import { reserveAxisWidth } from '../kline/axisWidth'
 import { StableLegend, Widest } from '../kline/StableLegend'
 import { frameCommitter } from '../kline/hoverCommit'
-import { MinuteRange } from './MinuteRange'
+import { MinuteRange, type RangeOptions } from './MinuteRange'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
 
 type Props = {
-  allowRange?: { synthetic?: boolean }
+  allowRange?: RangeOptions
   /** 一天（分时）或多天（五日）；按日期升序。 */
   days: TsDay[]
   /** 涨跌幅与昨收虚线的基准（分时为昨收；五日为第一天的昨收）。 */
@@ -335,7 +335,7 @@ export default function TimeShareChart({ allowRange, days, basePreClose, digits,
   const icon = <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
   return (
     <div className={`wchart ${className}`.trim()}>
-      {measure ? <MinuteRange {...measure} days={days} digits={digits} volume={volume} synthetic={allowRange?.synthetic} slotLabel={slotLabel} close={() => setMeasure(null)} />
+      {measure ? <MinuteRange {...measure} {...allowRange} days={days} digits={digits} volume={volume} slotLabel={slotLabel} close={() => setMeasure(null)} />
         : <StableLegend rowClassName="wchart-legend" sizer={<>
         <b><Widest options={widest.labels} /></b>
         <span><i />价格 <b>{widest.price ?? '等待成交'}</b></span>

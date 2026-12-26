@@ -1,18 +1,22 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { IChartApi, Logical } from 'lightweight-charts'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { SESSION_MINUTES } from '../pages/watch/liveModel'
-import { measureMinutes, minuteLabel, pickMinute, type MinuteSelection } from './minuteRange'
+import { measureMinutes, minuteLabel, pickMinute, type MeasuredRange, type MinuteSelection } from './minuteRange'
 import type { TsDay, TsVolume } from './TimeShareChart'
 
-type Props = {
+export type RangeOptions = {
+  synthetic?: boolean
+  compare?: (range: MeasuredRange | null) => ReactNode
+}
+
+type Props = RangeOptions & {
   chart: IChartApi
   host: HTMLElement
   days: TsDay[]
   digits: number
   volume: TsVolume
-  synthetic?: boolean
   slotLabel?: (t: number) => string | null
   close: () => void
 }
@@ -20,7 +24,7 @@ type Props = {
 const signed = (x: number, digits: number) => (x > 0 ? '+' : '') + x.toFixed(digits)
 const clamp = (i: number) => Math.max(0, Math.min(SESSION_MINUTES - 1, i))
 
-export function MinuteRange({ chart, host, days, digits, volume, synthetic, slotLabel, close }: Props) {
+export function MinuteRange({ chart, host, days, digits, volume, synthetic, compare, slotLabel, close }: Props) {
   const [selection, setSelection] = useState<MinuteSelection | null>(null)
   const [cursor, setCursor] = useState(days.at(-1)?.points[0]?.i ?? 0)
   const [warning, setWarning] = useState('')
@@ -101,6 +105,7 @@ export function MinuteRange({ chart, host, days, digits, volume, synthetic, slot
             (range.volume * volume.scale).toLocaleString('zh-CN', { maximumFractionDigits: 4 }) + ' ' + volume.unit}</span>
         </>}
       </div>
+      {b != null && compare?.(warning ? null : range ?? null)}
       {createPortal(
         <div ref={plot} tabIndex={0} role="group" aria-label="点击分时图选择起点和终点" className="w-range-plot"
           style={bounds} onClick={e => {
