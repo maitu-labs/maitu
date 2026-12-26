@@ -103,9 +103,53 @@ func TestListedFundCache(t *testing.T) {
 		}
 	}
 	if calls.Load() != 3 {
-		t.Fatal("应按日更新并缓存失败", calls.Load())
+		t.Fatal("落后的净值应复查，失败时应冷却", calls.Load())
 	}
 	if watched, err := st.WatchedFunds(t.Context()); err != nil || len(watched) != 0 {
 		t.Fatal(watched, err)
 	}
+}
+
+func TestListedFundRefreshAfterClose(t *testing.T) {
+	_, st := newTestServerStore(t)
+	var now time.Time
+	s := &Server{store: st, now: func() time.Time { return now }}
+	published := "2026-12-24"
+	calls := 0
+	fetch := func(context.Context, string) (ds.ListedUnit, error) {
+		calls++
+		if published == "" {
+			return ds.ListedUnit{}, errors.New("断网")
+		}
+		return ds.ListedUnit{Date: published, NAV: 1.8087}, nil
+	}
+	check := func(at string, wantCalls int, wantDate string) {
+		t.Helper()
+		var err error
+		now, err = time.ParseInLocation("2006-01-02 15:04", at, ds.Shanghai)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.listedUnit(t.Context(), "159655", fetch)
+		if err != nil || calls != wantCalls || c.Failed != (wantDate == "") || !c.Failed && c.Date != wantDate {
+			t.Fatalf("%s: 想要 %d 次请求、净值日 %q，实际 %d 次，%+v %v", at, wantCalls, wantDate, calls, c, err)
+		}
+	}
+	check("2026-12-25 09:00", 1, "2026-12-24")
+	check("2026-12-25 15:29", 1, "2026-12-24") // 本地日线还未定稿
+	check("2026-12-25 15:30", 2, "2026-12-24")
+	published = "2026-12-25"
+	check("2026-12-25 18:29", 2, "2026-12-24")
+	check("2026-12-25 18:30", 3, "2026-12-25") // 当晚发布，不必等到次日
+	check("2026-12-26 12:00", 3, "2026-12-25")
+	check("2026-12-28 10:00", 3, "2026-12-25")
+	check("2026-12-28 23:55", 4, "2026-12-25") // 跨境净值更晚
+	check("2026-12-29 02:54", 4, "2026-12-25")
+	published = "2026-12-28"
+	check("2026-12-29 02:55", 5, "2026-12-28")
+	published = ""
+	check("2026-12-29 23:55", 6, "")
+	check("2026-12-30 00:04", 6, "")
+	published = "2026-12-29"
+	check("2026-12-30 00:05", 7, "2026-12-29")
 }
