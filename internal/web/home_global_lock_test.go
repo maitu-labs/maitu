@@ -80,7 +80,7 @@ func TestMyDayUnchangedByUSAndCrypto(t *testing.T) {
 	if len(reasons) < 2 || reasons[0]["kind"] != "alert" {
 		t.Fatalf("600000 应有告警和大涨两个原因：%v", reasons)
 	}
-	want("告警原因", reasons[0], "kind sev text time tone")
+	want("告警原因", reasons[0], "href kind sev text time tone")
 
 	// 加进美股自选、财报、告警和加密告警
 	for _, code := range []string{"AAPL", "NVDA"} {

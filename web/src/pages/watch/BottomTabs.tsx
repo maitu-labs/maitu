@@ -52,7 +52,36 @@ function retOver(close: number[], n: number): number | null {
   return len > n && close[len - 1 - n] > 0 ? close[len - 1] / close[len - 1 - n] - 1 : null
 }
 
-function OverviewTab({ sec, data, fills }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[] }) {
+function FillList({ fills, unit }: { fills: Fill[]; unit: string }) {
+  return <ul className="wlist">{fills.map((f, i) => <li key={i}><span className="t">{f.fillDate}</span>{f.accountName} <span className={f.side === 'buy' ? 'up' : 'down'}>{f.side === 'buy' ? '买入' : '卖出'}</span> {f.qty.toLocaleString('zh-CN')} {unit} @ {f.fillPrice.toFixed(3)}</li>)}</ul>
+}
+
+/** 保留跨户查询入口，只供查阅，不参与图上标记、成本或委托。 */
+function AllFills({ kind, code }: { kind: string; code: string }) {
+  const [open, setOpen] = useState(false)
+  const [fills, setFills] = useState<Fill[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setFailed(false)
+    setFills(null)
+    api.securityFills(kind, code, signal).then((rows) => { if (!signal.aborted) setFills([...rows].reverse()) },
+      () => { if (!signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [kind, code, open])
+  return (
+    <div className="wpad pt-0">
+      <button type="button" className="btn btn-ghost" aria-expanded={open} onClick={() => setOpen(!open)}>全部账户成交（跨户）{open ? ' ▴' : ' ▾'}</button>
+      {open && (failed ? <p className="muted">暂时读不到跨户成交</p> : !fills ? <p role="status">正在读取…</p>
+        : !fills.length ? <p className="muted">暂无成交</p>
+          : <>{fills.length === 200 && <p className="muted">仅含最早的 200 笔成交</p>}<FillList fills={fills} unit={kind === 'fund' ? '份' : '股'} /></>)}
+    </div>
+  )
+}
+
+function OverviewTab({ sec, data, fills, multiAccount }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; multiAccount: boolean }) {
   const snap = useQuoteSnap(sec.kind === 'ofund' ? null : quoteKey(sec.kind, engineCode(sec.kind, sec.code)))
   if (!data || !data.dates.length) {
     if (sec.kind === 'stock' && isBeijingShare(sec.code)) return <MissingBlock className="m-3" reason={<NoBeijingDaily />} action={null} />
@@ -93,10 +122,11 @@ function OverviewTab({ sec, data, fills }: { sec: { kind: string; code: string; 
       <div className="wkv wpad">{rows.filter((r) => r[1]).map(([k, v, t]) => <div key={k}><span className="k">{k}</span><span className={`v ${t}`}>{v}</span></div>)}</div>
       {fills.length > 0 && (
         <div className="wpad pt-0">
-          <div className="muted mb-1">模拟盘成交（已标在日 K 上）</div>
-          <ul className="wlist">{fills.slice(0, 8).map((f, i) => <li key={i}><span className="t">{f.fillDate}</span>{f.accountName} <span className={f.side === 'buy' ? 'up' : 'down'}>{f.side === 'buy' ? '买入' : '卖出'}</span> {f.qty.toLocaleString('zh-CN')} 股 @ {f.fillPrice.toFixed(3)}</li>)}</ul>
+          <div className="muted mb-1">当前账户成交{fills.length > 8 && ' · 最近 8 笔'}（已标在日 K 上）</div>
+          <FillList fills={fills.slice(0, 8)} unit={sec.kind === 'fund' ? '份' : '股'} />
         </div>
       )}
+      {multiAccount && (sec.kind === 'stock' || sec.kind === 'fund') && <AllFills key={`${sec.kind}:${sec.code}`} kind={sec.kind} code={sec.code} />}
     </div>
   )
 }
@@ -148,8 +178,8 @@ function FinanceSection({ code }: { code: string }) {
 function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
   const [alertState, setAlertState] = useState(initialAlerts)
-  const feed = useMemo(() => createWatchAlerts(api.priceAlertLogs, setAlertState), [])
   const kind = sec?.kind ?? '', code = sec?.code ?? ''
+  const feed = useMemo(() => createWatchAlerts((limit, signal) => api.securityAlertLogs(kind, code, limit, signal), setAlertState), [kind, code])
   const supported = kind === 'stock' || kind === 'fund'
   useEffect(() => {
     setEvents(null)
@@ -159,12 +189,11 @@ function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
     api.holdingEvents([code], signal).then((r) => { if (!signal.aborted) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (!signal.aborted) setEvents([]) })
     return () => controller.abort()
   }, [supported, code])
-  // 全局日志只在资讯事件打开期间复用。推流或重连补回新告警时重新取最近 50 条。
+  // 推流或重连补回新告警时重取本股的最近记录。
   const { recent } = useAlertFeed()
   const connected = useStreamStatus() === 'connected'
   const enabled = open && supported
   useEffect(() => feed.open(enabled), [enabled, recent, feed])
-  useEffect(() => { if (enabled) feed.retryFailed() }, [enabled, kind, code, feed])
   useVisibilityPoll(feed.refresh, alertPollMs(enabled, alertState.status, connected))
   const alerts = alertsForSecurity(alertState.logs ?? [], kind, code)
   return { events, alerts, alertState, retry: feed.retryFailed }
@@ -180,7 +209,7 @@ export function EventsSection({ events, alerts, alertState, retry }: ReturnType<
   const todayAlerts = alerts.filter((a) => new Date(a.triggeredAt + 8 * 3600_000).toISOString().slice(0, 10) === today)
   const eventCount = todays.length ? `今天有 ${todays.length} 个公司事件` : '今天没有公司事件'
   const concl = todayAlerts.length
-    ? `${eventCount}，触发 ${todayAlerts.length} 次价格告警`
+    ? todayAlerts.length > 10 ? `${eventCount}，价格告警仅列最近 10 条` : `${eventCount}，触发 ${todayAlerts.length} 次价格告警`
     : alertState.status === 'ready' && !todays.length
       ? `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件` : ''}`
       : eventCount
@@ -196,7 +225,7 @@ export function EventsSection({ events, alerts, alertState, retry }: ReturnType<
       </p>
       <ul className="wlist">
         {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
-        {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
+        {todayAlerts.slice(0, 10).map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
         {upcoming.map((e) => <li key={`u${e.id}`}><span className="t">{eventDate(e)}</span>{e.title}</li>)}
       </ul>
     </section>
@@ -313,6 +342,7 @@ export type BottomPanelProps = {
   sec: { kind: string; code: string; name: string } | null
   data: SecuritySeries | null
   fills: Fill[]
+  multiAccount: boolean
   news: NewsItem[]
   focusNews: string
   valuation: ValuationModel | null
@@ -350,7 +380,7 @@ export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body:
     case 'research': body = <QuoteResearchExt code={sec.code} keys={['reports', 'qa', 'lhb']} />; break
     case 'notes': body = <div className="wpad"><NotesBox target={`${sec.kind}:${sec.code}`} label={`${sec.name || sec.code} ${sec.code}`} /></div>; break
     case 'track': body = <TrackTab code={sec.code} />; break
-    default: body = <OverviewTab sec={sec} data={props.data} fills={props.fills} />
+    default: body = <OverviewTab sec={sec} data={props.data} fills={props.fills} multiAccount={props.multiAccount} />
   }
   const label = tabs.find((t) => t.key === active)?.label ?? ''
   const bar = (

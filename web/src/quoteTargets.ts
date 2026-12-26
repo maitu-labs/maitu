@@ -1,4 +1,4 @@
-import { pageHref } from './navigationModel.ts'
+import { pageHref, resolveHash } from './navigationModel.ts'
 
 export type RecentSec = { kind: string; code: string; name: string }
 
@@ -26,6 +26,17 @@ export function isUSTarget(kind: string, code: string) {
 
 export function quoteHash({ kind, code }: Pick<RecentSec, 'kind' | 'code'>) {
   return pageHref('quote', { kind, code })
+}
+
+export function simQuoteHash(sec: Pick<RecentSec, 'kind' | 'code'>, id?: number) {
+  return quoteHash(sec) + (id === undefined ? '' : `&simAccount=${id}`)
+}
+
+/** 没指定才沿用上次选择。非法或重复的参数用 0 表示，必须重新选户。 */
+export function simAccountFromHash(hash: string): number | undefined {
+  const ids = new URLSearchParams(resolveHash(hash).query).getAll('simAccount')
+  if (!ids.length) return undefined
+  return ids.length === 1 && /^[1-9]\d*$/.test(ids[0]) && Number.isSafeInteger(Number(ids[0])) ? Number(ids[0]) : 0
 }
 
 export function readRecentSecurities(): RecentSec[] {

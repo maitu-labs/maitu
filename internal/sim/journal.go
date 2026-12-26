@@ -17,25 +17,43 @@ type JournalGroup struct {
 }
 
 type JournalStats struct {
-	Tags   []JournalGroup `json:"tags"`
-	Holds  []JournalGroup `json:"holds"`
-	Months []JournalGroup `json:"months"`
+	Tags   []JournalGroup        `json:"tags"`
+	Holds  []JournalGroup        `json:"holds"`
+	Months []JournalGroup        `json:"months"`
+	Sales  map[int64]JournalSale `json:"sales,omitempty"`
+}
+
+type JournalSale struct {
+	PnL      float64      `json:"pnl"`
+	HoldDays float64      `json:"holdDays"`
+	Move     *JournalMove `json:"move,omitempty"`
+}
+
+// JournalMove 只比较卖出日与之后第五个市场交易日的收盘，不参与账户回放。
+type JournalMove struct {
+	Days  int      `json:"days"`
+	To    string   `json:"to,omitempty"`
+	Stock *float64 `json:"stock,omitempty"`
+	Bench *float64 `json:"bench,omitempty"`
+	Note  string   `json:"note,omitempty"`
 }
 
 type journalAccumulator struct {
 	tags, months map[string]*JournalGroup
 	holds        []JournalGroup
+	sales        map[int64]JournalSale
 }
 
 // TradeJournal replays settled fills only, using the same fees and cost basis as the account.
 func TradeJournal(in Input) JournalStats {
 	in.Orders = slices.DeleteFunc(slices.Clone(in.Orders), func(o Order) bool { return o.Status != StatusFilled })
 	journal := journalAccumulator{
-		tags: map[string]*JournalGroup{}, months: map[string]*JournalGroup{},
+		sales: map[int64]JournalSale{},
+		tags:  map[string]*JournalGroup{}, months: map[string]*JournalGroup{},
 		holds: []JournalGroup{{Label: "1–5 日"}, {Label: "6–20 日"}, {Label: "21–60 日"}, {Label: ">60 日"}},
 	}
 	replay(in, &journal)
-	return JournalStats{Tags: journalGroups(journal.tags), Holds: journal.holds, Months: journalGroups(journal.months)}
+	return JournalStats{Tags: journalGroups(journal.tags), Holds: journal.holds, Months: journalGroups(journal.months), Sales: journal.sales}
 }
 
 func (j *journalAccumulator) record(o *Order, sale bool, holdDays, pnl float64) {
@@ -47,6 +65,7 @@ func (j *journalAccumulator) record(o *Order, sale bool, holdDays, pnl float64) 
 	if !sale {
 		return
 	}
+	j.sales[o.ID] = JournalSale{PnL: pnl, HoldDays: holdDays}
 	// 成交日是 YYYY-MM-DD，按成交自然月确认已实现盈亏。
 	if len(o.FillDate) >= len("2006-01") {
 		month := o.FillDate[:len("2006-01")]

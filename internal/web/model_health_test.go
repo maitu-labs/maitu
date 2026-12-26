@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +92,33 @@ func TestModelHealthShortHistoryReturnsInsufficient(t *testing.T) {
 	}
 	if got.Sufficient || got.Status != "insufficient" || !strings.Contains(got.Reason, "交易日") {
 		t.Fatalf("short history should be insufficient: %+v", got)
+	}
+}
+
+type healthWriter struct {
+	*httptest.ResponseRecorder
+	onHeader func()
+}
+
+func (w healthWriter) WriteHeader(code int) {
+	w.ResponseRecorder.WriteHeader(code)
+	w.onHeader()
+}
+
+// 先不让第一份响应发完，模拟两个窗口同时打开估值页。短历史不会写入 24 小时缓存。
+func TestModelHealthOverlappingColdRequests(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	points := []ds.Point{{Date: "2026-12-18", Value: 4000}}
+	if _, err := st.UpsertPoints(t.Context(), ds.CNHS300Close, "csindex", points, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	first, second := httptest.NewRecorder(), httptest.NewRecorder()
+	request := func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/model/health", nil) }
+	s.modelHealth(healthWriter{first, func() { s.modelHealth(second, request()) }}, request())
+	for _, resp := range []*httptest.ResponseRecorder{first, second} {
+		var got modelHealthResponse
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &got) != nil || got.Status != "insufficient" {
+			t.Fatalf("overlapping requests: %d %s", resp.Code, resp.Body)
+		}
 	}
 }

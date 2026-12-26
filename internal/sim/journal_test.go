@@ -2,9 +2,33 @@ package sim
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 )
+
+func TestJournalTwoSalesSameDay(t *testing.T) {
+	in := Input{
+		Cash: 10000, Calendar: []string{"2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"},
+		Orders: []Order{
+			{ID: 1, Code: "000333", Side: Buy, Status: StatusFilled, FillDate: "2026-12-10", Qty: 100, Amount: 1000, Fee: 5},
+			{ID: 2, Code: "000333", Side: Buy, Status: StatusFilled, FillDate: "2026-12-11", Qty: 300, Amount: 3300, Fee: 5},
+			{ID: 3, Code: "000333", Side: Sell, Status: StatusFilled, FillDate: "2026-12-15", Qty: 150, Amount: 1650, Fee: 5},
+			{ID: 4, Code: "000333", Side: Sell, Status: StatusFilled, FillDate: "2026-12-15", Qty: 250, Amount: 2500, Fee: 5},
+			{ID: 5, Code: "000333", Side: Sell, Status: StatusCanceled, Qty: 100},
+		},
+	}
+	_, state := Replay(in)
+	sales := TradeJournal(in).Sales
+	if len(sales) != 2 || sales[3].HoldDays != 2.25 || sales[4].HoldDays != 2.25 {
+		t.Fatalf("同日卖出要分开，按股数加权持有天数：%+v", sales)
+	}
+	// 平均成本含买费 (1005+3305)/400，卖出各扣 5 元。
+	if math.Abs(sales[3].PnL-28.75) > 1e-8 || math.Abs(sales[4].PnL+198.75) > 1e-8 ||
+		math.Abs(sales[3].PnL+sales[4].PnL-state.Realized) > 1e-8 {
+		t.Fatalf("逐笔净额与账户不符：%+v，账户 %v", sales, state.Realized)
+	}
+}
 
 func TestTradeJournalUsesSettledFillsAndHoldBoundaries(t *testing.T) {
 	var calendar []string
