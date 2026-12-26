@@ -1056,12 +1056,20 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, ok, err := s.savedMultiFactorCheck(ctx, saved)
+		if unavailable, blocked := err.(checkUnavailable); blocked {
+			writeErr(w, http.StatusConflict, unavailable.Error())
+			return
+		}
 		if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
 		if !ok {
-			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "reason": errMultiFactorCheckSync.Error()})
+			state, reason := s.multiFactorCheckState(saved)
+			if bt := saved.env.Backtest; bt != nil && !saved.env.Pending && bt.CheckError != "" {
+				reason = bt.CheckError + "，已重新排队"
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "state": state, "reason": reason})
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
@@ -1070,7 +1078,8 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 			SpecVersion string `json:"specVersion"`
 			Persisted   bool   `json:"persisted"`
 			ElapsedMs   int64  `json:"elapsedMs"`
-		}{res, saved.env.Key, saved.env.SpecVersion, true, time.Since(start).Milliseconds()})
+			DataTo      string `json:"dataTo"`
+		}{res, saved.env.Key, saved.env.SpecVersion, true, time.Since(start).Milliseconds(), saved.env.Backtest.DataTo})
 		return
 	}
 	res, status, err := s.runStrategyCheck(ctx, kind, spec, opts)
@@ -1112,16 +1121,17 @@ func (s *Server) saveStrategyCheck(ctx context.Context, it *resolvedStrategy, re
 	if err != nil {
 		return err
 	}
-	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, s.checkStatJSON(res, dataDate), s.now())
+	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, s.checkStatJSON(res, dataDate, ""), s.now())
 }
 
 // checkStatJSON 是落库的体检结果：CheckResult 加数据日期与计算时间。
-func (s *Server) checkStatJSON(res backtest.CheckResult, dataDate string) json.RawMessage {
+func (s *Server) checkStatJSON(res backtest.CheckResult, dataDate, version string) json.RawMessage {
 	b, _ := json.Marshal(struct {
 		backtest.CheckResult
-		DataTo     string `json:"dataTo"`
-		ComputedAt string `json:"computedAt"`
-	}{res, dataDate, s.now().UTC().Format(time.RFC3339)})
+		DataVersion string `json:"dataVersion,omitempty"`
+		DataTo      string `json:"dataTo"`
+		ComputedAt  string `json:"computedAt"`
+	}{res, version, dataDate, s.now().UTC().Format(time.RFC3339)})
 	return b
 }
 
@@ -1145,7 +1155,7 @@ func (s *Server) strategyStatCheck(ctx context.Context, it *resolvedStrategy, da
 		}
 		return nil
 	}
-	return s.checkStatJSON(res, dataDate)
+	return s.checkStatJSON(res, dataDate, "")
 }
 
 // checkInputStatus 标记“请求本身不对”的错误（回 400 并直接给出原因）；其余错误回 400 并按 writeInternal 脱敏。

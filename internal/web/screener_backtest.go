@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
 )
 
 // v4 P11：选股结果表上方的“这组条件过去 3 年回测”（方案 7.5）。
@@ -280,7 +281,6 @@ func sbtSummarize(res backtest.MultiFactorResult, spec backtest.MultiFactorSpec,
 	if spec.Screen != nil && spec.Screen.UsesCurrentState() {
 		out.Note += "。行业、板块与自选只有当前名单，历史上按当前名单筛选，含后视信息"
 	}
-	need := sbtTopN * backtest.MFUniverseMultiple
 	switch {
 	case out.From == "":
 		out.Reason = "回测没有算出结果"
@@ -289,14 +289,9 @@ func sbtSummarize(res backtest.MultiFactorResult, spec backtest.MultiFactorSpec,
 		}
 	case picked == 0:
 		out.Reason = "回测期内一只股票也没选出（条件太严，或估值、财报的历史数据还不全）"
-	case eligible < backtest.MFMinPeriods:
-		out.Reason = strconv.Itoa(out.Rebalances) + " 次调仓里只有 " + strconv.Itoa(eligible) + " 次符合条件的股票够 " + strconv.Itoa(need) +
-			" 只（持股数的 2 倍），不到 " + strconv.Itoa(backtest.MFMinPeriods) + " 次，样本不够给出年化"
-		if largest < need {
-			out.Reason += "。这组条件每期最多只有 " + strconv.Itoa(largest) + " 只候选，可以放宽条件，或在多因子回测里把持股数调小再看"
-		}
 	default:
-		out.Usable = true
+		out.Reason = backtest.MultiFactorSampleReason(spec.TopN, eligible, largest, len(res.Dates))
+		out.Usable = out.Reason == ""
 	}
 	return out
 }
@@ -419,7 +414,23 @@ func (s *Server) screenerBacktestStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
+	to, err := job.BacktestMarketDay(r.Context(), s.store, spec)
+	if err != nil {
+		if errors.Is(err, store.ErrMarketFilling) {
+			writeErr(w, http.StatusConflict, err.Error())
+		} else {
+			writeInternal(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	if to != "" && to != spec.To {
+		spec, ranking, _, _ = sbtSpec(req, to)
+	}
 	v, err := s.store.ScreenerBacktestVersion(r.Context())
+	if errors.Is(err, store.ErrMarketChanging) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

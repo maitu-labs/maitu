@@ -107,8 +107,9 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 	if err := ValidateStockBars(item.Code, bars); err != nil {
 		return 0, 0, err
 	}
-	fixed, skipped := 0, 0
-	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	fixed, skipped, day := 0, 0, 0
+	err := s.writeMarketChanges(ctx, &day, func(tx *sql.Tx) error {
+		day = -1
 		res, err := tx.ExecContext(ctx, `DELETE FROM market_meta WHERE key=? AND value=?`, multPending+item.Code, item.stamp)
 		if err != nil {
 			return err
@@ -157,20 +158,20 @@ func (s *Store) ApplyMultipliers(ctx context.Context, item MultiplierCheck, bars
 				skipped++
 			} else {
 				fixed++
+				if d := dateInt(b.Date); day < 0 || d < day {
+					day = d
+				}
 			}
 		}
 		if fixed > 0 {
 			_, err = tx.ExecContext(ctx, `INSERT INTO market_meta(key,value) VALUES(?,1) ON CONFLICT(key) DO NOTHING`, multDirty)
 		}
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return 0, 0, err
 	}
-	if fixed > 0 {
-		err = s.bumpScreenerDataVersion(ctx, 0)
-	}
-	return fixed, skipped, err
+	return fixed, skipped, nil
 }
 
 func (s *Store) MultipliersRebuilt(ctx context.Context) error {

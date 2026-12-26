@@ -102,6 +102,14 @@ test('US risk rows use dollars and single-share lots', () => {
   assert.deepEqual(unit, { money: '美元', lot: 1 })
   assert.deepEqual(riskUnit('CNY'), { money: '元', lot: 100 })
   const rows = riskRows(us, 2, unit)
+  assert.deepEqual(rows.filter(r => r.alert).map(r => r.alert), [
+    { threshold: 183, op: 'lte' }, { threshold: 194.25, op: 'gte' }, { threshold: 201, op: 'gte' },
+  ])
+  const cheap = riskRows({ ...us, stop: 0.7532, target1: Infinity, target2: -1 }, 2, unit)
+  assert.equal(cheap[1].alert.threshold, 0.7532)
+  assert.match(cheap[1].value, /^0\.7532/)
+  assert.equal(cheap.filter(r => r.alert).length, 1)
+  assert.ok(riskRows(us).every(r => !r.alert))
   assert.equal(rows[5].value, '22 股')
   assert.match(rows[5].hint, /约亏 99 美元/)
   assert.equal(riskRows({ ...us, shares: 0 }, 2, unit)[5].value, '不够 1 股')
@@ -114,6 +122,14 @@ test('US risk rows use dollars and single-share lots', () => {
     scoreStatus: 'pending', scoreStatusText: '评分尚未经回测验证，仅作描述', pending: false, stale: false,
     reading: { candle: {}, score: { total: 60, factors: [], complete: true } }, facts: [], notes: [], lines: ['阳线'] }
   const html = ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { data, plan: null, kind: 'us' }))
+  const actionHTML = (fields) => ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, {
+    data: { ...data, tradable: true, ...fields }, plan: null, kind: 'us', onAlert() {},
+  }))
+  assert.equal(actionHTML({}).match(/aria-label="按[^"]+设价格告警/g)?.length, 3)
+  for (const fields of [{ stale: true }, { currency: 'CNY' }, { tradable: false }]) {
+    assert.doesNotMatch(actionHTML(fields), /设价格告警/)
+  }
+  assert.doesNotMatch(html, /设价格告警/)
   assert.match(html, /10,000 美元/)
   assert.match(html, /riskMap\.accountUsd/)
   assert.match(html, /没有涨跌停/)

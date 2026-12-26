@@ -551,6 +551,10 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			if st.SpecVersion != def.SpecVersion || string(st.Backtest) == "null" || json.Unmarshal(st.Backtest, &bt) != nil {
 				continue
 			}
+			if st.Stale {
+				row.Backtest.Note = "行情已更新，打开策略库后会重新计算"
+				break
+			}
 			if !bt.Available || bt.CAGR == nil || bt.BenchCAGR == nil {
 				row.Backtest.Note = "历史数据不够，算不出回测"
 				if bt.Reason != "" {
@@ -579,6 +583,7 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			row.Live.ExcessOf = "按目标权重持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
 		case registry.KindMultiFactor:
 			if row.Backtest.Available {
+				row.Backtest.Unit, row.Backtest.SampleOf = "期", "回测区间里的调仓期数"
 				row.Backtest.Baseline = backtest.MultiFactorBenchmark
 				row.Backtest.ExcessOf = "组合年化收益减去" + backtest.MultiFactorBenchmark + "年化收益"
 			} else if len(stats[key]) == 0 {

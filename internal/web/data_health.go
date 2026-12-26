@@ -521,50 +521,36 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 	action := "sync.cn-indices"
 	if global {
 		d = job.HealthDomain{Domain: job.HealthDomainGlobal, Label: "海外与宏观指数", Group: job.HealthGroupOther,
-			Expected: job.GlobalIndexExpected(now), Affects: []string{"全球市场走势"}, Note: indexHealthNote}
+			Affects: []string{"全球市场走势"}, Note: "美股按交易日历，其余按各自数据源的最近收盘日"}
 		action = "sync.global-indices"
 	}
 	dates, err := s.store.LatestIndexDates(ctx)
 	if err != nil {
 		return readFailure(d.Domain, d.Label, d.Group, err)
 	}
-	total, covered, current := 0, 0, 0
-	var lagging []string
-	for _, def := range ds.StrategyIndices() {
-		if (def.Global != nil) != global {
-			continue
-		}
-		total++
-		last := dates[def.Code]
-		if def.Code == "000300" {
-			// 沪深300 的指数日线是 index_bar 与核心指标“沪深300 收盘价”合并读（见 job.loadStrategyIndex 的 withLegacyHS300Closes），
-			// 合并后已到最新时不再补 index_bar，所以 index_bar 里的 000300 会停在核心指标落后的那天。按合并后的最新日期算，
-			// 与数据新鲜度（data_freshness.go）同一口径（v5 终审 P2-10：此前只在 index_bar 没有 000300 时才看核心指标）。
-			core, _ := s.store.LastDate(ctx, ds.CNHS300Close)
-			last = max(last, core)
-		}
-		if last != "" {
-			covered++
-			d.Latest = max(d.Latest, last)
-		}
-		if last != "" && last >= d.Expected {
-			current++
-		} else if last == "" {
-			lagging = append(lagging, def.Name+"（没有日线）")
-		} else {
-			lagging = append(lagging, def.Name+"（停在 "+last+"）")
-		}
+	if !global {
+		// 沪深 300 同时读指数日线和核心指标，两处取最新日期。
+		core, _ := s.store.LastDate(ctx, ds.CNHS300Close)
+		dates["000300"] = max(dates["000300"], core)
 	}
-	d.Coverage = job.Ratio(current, total)
+	f := s.indexFreshness(ctx, now, dates, global, expected)
+	d.Latest, d.Expected, d.Detail = f.Latest, f.Expected, f.Detail
+	d.Coverage = job.Ratio(f.Current, f.Total)
 	switch {
-	case total == 0:
+	case f.Total == 0:
 		d.Status = job.HealthDisabled
-	case covered == 0:
+	case f.Covered == 0:
 		d.Status, d.Detail = job.HealthMissing, "还没有指数日线"
-	case current == 0:
-		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("%d 个指数的日线都停在 %s 之前", covered, d.Expected)
-	case current < total:
-		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个指数已更新到 %s；落后：%s", current, total, d.Expected, laggingSummary(lagging, 3))
+	case f.Current == 0:
+		d.Status = job.HealthStale
+		if !global {
+			d.Detail = fmt.Sprintf("%d 个指数的日线都停在 %s 之前", f.Covered, d.Expected)
+		}
+	case f.Current < f.Total:
+		d.Status = job.HealthPartial
+		if !global {
+			d.Detail = fmt.Sprintf("%d / %d 个指数已更新到 %s；落后：%s", f.Current, f.Total, d.Expected, laggingSummary(f.Lagging, 3))
+		}
 	default:
 		d.Status = job.HealthOK
 	}

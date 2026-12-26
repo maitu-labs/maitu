@@ -129,7 +129,8 @@ func TestScreenerBacktestSummaryGates(t *testing.T) {
 		}
 		return out
 	}
-	res := backtest.MultiFactorResult{Spec: spec, Dates: []string{"2023-12-11", "2026-12-11"}, Rebalances: reb(36, 50, true)}
+	res := backtest.MultiFactorResult{Spec: spec, Dates: make([]string, 750), Rebalances: reb(36, 50, true)}
+	res.Dates[0], res.Dates[749] = "2023-12-11", "2026-12-11"
 	res.Summary.CAGR = 0.08
 	if s := sbtSummarize(res, spec, "按「股息率」因子"); !s.Usable || s.Eligible != 36 || !strings.Contains(s.Note, "股息率") {
 		t.Fatalf("%+v", s)
@@ -153,6 +154,33 @@ func TestScreenerBacktestEndpointNeedsMarketData(t *testing.T) {
 	}
 	if w := do(h, http.MethodGet, "/api/screener/backtest/nope", "", cookies, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("%d", w.Code)
+	}
+}
+
+func TestScreenerBacktestRejectsPartialMarket(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	for i := range 5000 {
+		code := strconv.Itoa(600000 + i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		if i < 4000 {
+			bars[code] = []ds.StockBar{{Date: "2026-12-25", Close: 10, Mult: 1}}
+		}
+	}
+	if err := st.UpsertStockList(ctx, list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	s.screenerBTQueue().running = "busy"
+	defer screenerBTQueues.Delete(s)
+	w := httptest.NewRecorder()
+	s.screenerBacktestStart(w, httptest.NewRequest(http.MethodPost, "/api/screener/backtest", strings.NewReader("{}")))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "全市场日线") {
+		t.Fatalf("仅 4000/5000，三年回测不应排队：%d %s", w.Code, w.Body)
 	}
 }
 
@@ -192,6 +220,13 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	if start() != old {
 		t.Fatal("同一修订号应复用任务")
 	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	if start() != old {
+		t.Fatal("原值重复写入应复用任务")
+	}
+	bars["600000"][0].Close++
 	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
 		t.Fatal(err)
 	}

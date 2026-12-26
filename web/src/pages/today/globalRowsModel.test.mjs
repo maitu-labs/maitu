@@ -40,8 +40,17 @@ test('v8 G7 P2-8：吸底标题写最要紧的一只和原因，其余写名字'
 
 test('v8-G6：点进对应页面；信号亮着时到那个交易所的永续', () => {
   assert.equal(globalRowHref(row({ code: 'BRK.B' })), '#/us?code=BRK.B')
-  assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT' }), '#/markets/crypto?symbol=BTCUSDT')
+  assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT' }), '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot')
   assert.equal(globalRowHref({ kind: 'crypto', code: 'BTCUSDT', venue: 'okx' }), '#/markets/crypto?symbol=BTCUSDT&venue=okx&market=perp')
+})
+
+test('同一币种的价格告警回默认现货，过热和冰点分别跳到触发的交易所', () => {
+  const btc = { kind: 'crypto', code: 'BTCUSDT', venue: 'okx' }
+  const spot = '#/markets/crypto?symbol=BTCUSDT&venue=auto&market=spot'
+  assert.equal(globalRowHref(btc, { kind: 'alert', market: 'spot' }), spot)
+  assert.equal(globalRowHref(btc, { kind: 'move' }), spot)
+  assert.equal(globalRowHref(btc, { kind: 'signal', venue: 'binance' }), '#/markets/crypto?symbol=BTCUSDT&venue=binance&market=perp')
+  assert.equal(globalRowHref(btc, { kind: 'alert' }), '', '复合规则没有单一市场')
 })
 
 test('v8-G6：价格与涨跌——指数不带 $，拿不到为空串（不写“—”和 0）', () => {
@@ -69,4 +78,11 @@ test('v8-G6：普通请求、不订推流，不引别的页面区；“持仓”
   assert.doesNotMatch(src, /from '\.\.\/(?:us|watch|cloud|news|portfolio)\//)
   const panel = readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8')
   assert.match(panel, /tab !== 'hold' && <GlobalRows \/>/)
+})
+
+test('加密行不把第三个信号折进通用详情，原因链接在整行覆盖层上面', () => {
+  const view = readFileSync(new URL('./GlobalRows.tsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('./today.css', import.meta.url), 'utf8')
+  assert.match(view, /row.kind === 'crypto' \? row.reasons : row.reasons.slice/)
+  assert.match(css, /\.myday-global \.reasons > a[^{]*\{[^}]*position: relative;[^}]*z-index: 1;/)
 })

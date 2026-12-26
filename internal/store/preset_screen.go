@@ -48,6 +48,9 @@ func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f scre
 	if err != nil || len(m.saved) == 0 || dateInt(date) >= screenerHistoryBefore(time.Now()) {
 		return nil, false, err
 	}
+	if now, err := m.s.screenerHistoryVersion(ctx); err != nil || now == "" || now != m.version {
+		return nil, false, err
+	}
 	keys, known := make([]string, len(m.saved)), false
 	for i, other := range m.saved {
 		if keys[i], err = screenStepKey(other); err != nil {

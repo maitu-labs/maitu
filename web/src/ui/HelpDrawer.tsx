@@ -73,6 +73,14 @@ export type HelpDrawerProps = {
  * `{open && <HelpDrawer page="overview" onClose={() => setOpen(false)} />}`
  */
 export function HelpDrawer({ page, title = '这页怎么用', children, onClose }: HelpDrawerProps) {
+  return <Drawer title={title} helpPage={page ?? ''} onClose={onClose} closeLabel="关闭帮助">
+    {children ?? (page ? <PageHelpBody page={page} /> : null)}
+  </Drawer>
+}
+
+export function Drawer({ title, children, helpPage, onClose, closeLabel }: {
+  title: ReactNode; children: ReactNode; helpPage?: string; onClose: () => void; closeLabel: string
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const mounted = useRef(false)
   const titleId = useId()
@@ -101,18 +109,18 @@ export function HelpDrawer({ page, title = '这页怎么用', children, onClose 
   }
 
   return (
-    <dialog ref={dialogRef} className="mt-drawer" aria-modal="true" aria-labelledby={titleId} data-help-drawer={page ?? ''}
+    <dialog ref={dialogRef} className="mt-drawer" aria-modal="true" aria-labelledby={titleId} data-help-drawer={helpPage}
       onCancel={cancelHandler(onClose)}
       onClose={(event) => { if (mounted.current && !event.currentTarget.open) onClose() }}
       onMouseDown={(event) => { if (isBackdropEvent(event)) onClose() }}
       onKeyDown={onKeyDown}>
       <div className="mt-drawer-panel">
         <header className="mt-drawer-head">
-          <CircleHelp size={16} aria-hidden="true" className="shrink-0 text-[var(--ink-3)]" />
+          {helpPage !== undefined && <CircleHelp size={16} aria-hidden="true" className="shrink-0 text-[var(--ink-3)]" />}
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="mt-drawer-close" aria-label="关闭帮助" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+          <button type="button" className="mt-drawer-close" aria-label={closeLabel} onClick={onClose}><X size={16} aria-hidden="true" /></button>
         </header>
-        <div className="mt-drawer-body">{children ?? (page ? <PageHelpBody page={page} /> : null)}</div>
+        <div className="mt-drawer-body">{children}</div>
       </div>
     </dialog>
   )

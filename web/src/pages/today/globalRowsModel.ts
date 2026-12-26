@@ -1,6 +1,6 @@
 // v8-G6：首页“我的”里“美股 · 加密”那一组的纯逻辑（node --test 见 globalRowsModel.test.mjs）。
 // 哪些算有情况、原因文字、价格口径都由服务端给（internal/web/home_global.go），这里只管折叠、链接和格式，不算行情。
-import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
+import type { HomeGlobal, HomeGlobalReason, HomeGlobalRow } from '../../api/types'
 import { fmtPairPrice, pairLabel, splitPair } from '../../cryptoListModel.ts'
 import type { Market } from '../../marketPalette'
 import { pageHref } from '../../navigationModel.ts'
@@ -42,10 +42,12 @@ export function globalHeadText({ us, crypto }: { us: HomeGlobalRow[]; crypto: Ho
   return `${globalNames([top])[0]}${reason ? `：${reason}` : ''}${rest.length ? `；${rest.join('、')}` : ''}`
 }
 
-/** 点进去的页面：美股页选中这只；加密页选中这个交易对，信号亮着时直接到那个交易所的永续。 */
-export function globalRowHref(row: Pick<HomeGlobalRow, 'kind' | 'code' | 'venue'>): string {
+/** 名称和详情优先打开亮灯的永续。原因各自跳转，不能让默认现货告警跟着永续走。 */
+export function globalRowHref(row: Pick<HomeGlobalRow, 'kind' | 'code' | 'venue'>, reason?: HomeGlobalReason): string {
   if (row.kind === 'us') return pageHref('us', { code: row.code })
-  return pageHref('crypto', row.venue ? { symbol: row.code, venue: row.venue, market: 'perp' } : { symbol: row.code })
+  if (reason?.kind === 'alert' && reason.market !== 'spot') return ''
+  const venue = !reason ? row.venue : reason.kind === 'signal' ? reason.venue ?? row.venue : undefined
+  return pageHref('crypto', { symbol: row.code, venue: venue || 'auto', market: venue ? 'perp' : 'spot' })
 }
 
 /** 价格：美股个股、ETF 带 $，指数是点数；不到 1 美元 4 位小数。拿不到时为空串，那一格不渲染。 */
