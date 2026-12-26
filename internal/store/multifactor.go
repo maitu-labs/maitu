@@ -30,6 +30,7 @@ type MultiFactorSource struct {
 	toD     int
 	once    sync.Once
 	err     error
+	version string            // init 读数据之前的历史版本：分红、财报读进来就一直用，逐期结果按它存取
 	meta    map[string]mfMeta // 股票（含已退市）→ 简称、行业
 	primary map[string]Board  // 股票 → 当前通达信主行业（选股筛选的行业条件与行业内分位用）
 	action  *CorpActions
@@ -41,7 +42,12 @@ type MultiFactorSource struct {
 	block   map[int][]crossRow  // 当前这一块决策日的截面
 	exp     map[float64]float64 // DuckDB 算过的 exp
 	funds   map[string][]fundRow
+	// 计划里的决策日按筛选条件选出的代码（screenPlanned），一次算完、逐期取用
+	screened map[screenStep][]string
 }
+
+// screenStep 是一个决策日和一组筛选条件（screenStepKey）。
+type screenStep struct{ date, filter string }
 
 type mfMeta struct {
 	name, industry string
@@ -57,6 +63,9 @@ func (s *Store) MultiFactorSource(from, to string) *MultiFactorSource {
 
 func (m *MultiFactorSource) init(ctx context.Context) error {
 	m.once.Do(func() {
+		if m.version, m.err = m.s.screenerHistoryVersion(ctx); m.err != nil {
+			return
+		}
 		m.meta = map[string]mfMeta{}
 		rows, err := m.s.db.QueryContext(ctx, `SELECT l.code, COALESCE(n.name, '') FROM stock_list l
 			LEFT JOIN security_name n ON n.code=l.code WHERE l.kind='stock'`)
@@ -173,6 +182,15 @@ func (m *MultiFactorSource) fundamentalLookup(ctx context.Context, date string) 
 		}
 		return func(code string) (ds.Fundamental, bool) { f, ok := at[code]; return f, ok }, nil
 	}
+	funds, err := m.fundamentalTable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(code string) (ds.Fundamental, bool) { return fundamentalAt(code, funds[code], date) }, nil
+}
+
+// fundamentalTable 返回读进内存的整张财报表（只读一次）。
+func (m *MultiFactorSource) fundamentalTable(ctx context.Context) (map[string][]fundRow, error) {
 	m.panelMu.Lock()
 	defer m.panelMu.Unlock()
 	if m.funds == nil {
@@ -182,8 +200,7 @@ func (m *MultiFactorSource) fundamentalLookup(ctx context.Context, date string) 
 		}
 		m.funds = funds
 	}
-	funds := m.funds
-	return func(code string) (ds.Fundamental, bool) { return fundamentalAt(code, funds[code], date) }, nil
+	return m.funds, nil
 }
 
 // crossRow 是一只证券在决策日的行情与估值（p20 / p60 是 20 / 60 个交易日前的复权价）。
@@ -272,33 +289,21 @@ func (m *MultiFactorSource) screenCodes(ctx context.Context, date string, f scre
 		return nil, err
 	}
 	f.Kind = "stock"
+	key, err := screenStepKey(f)
+	if err != nil {
+		return nil, err
+	}
+	m.panelMu.Lock()
+	codes, ok := m.screened[screenStep{date, key}]
+	m.panelMu.Unlock()
+	if ok {
+		return codes, nil
+	}
 	if codes, ok, err := m.savedScreen(ctx, date, f); ok || err != nil {
 		return codes, err
 	}
-	var watched map[string]bool
-	if f.Watched {
-		list, err := m.s.StockWatched(ctx)
-		if err != nil {
-			return nil, err
-		}
-		watched = make(map[string]bool, len(list))
-		for _, w := range list {
-			watched[w.Kind+":"+w.Code] = true
-		}
-	}
-	matcher, err := m.s.NewScreenerMatcher(ctx, f, watched)
-	if err != nil {
-		return nil, err
-	}
-	rows, asOf, err := m.s.buildScreenerSnapshot(ctx, date, f.PEPctMax != nil || f.PBPctMax != nil)
-	if err != nil {
-		return nil, err
-	}
-	if asOf > date {
-		return nil, errors.New("选股截面晚于决策日")
-	}
-	matched, _ := matcher.Apply(rows, m.primary)
-	return orderedCodes(matched, f), nil
+	out, err := m.screenPlanned(ctx, date, []screen.Filter{f}, []string{key})
+	return out[screenStep{date, key}], err
 }
 
 // Bars 返回指定股票在 [from, to] 的不复权日线与除权乘数。
