@@ -7,6 +7,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy/registry"
 )
 
 func TestSeriesSufficiency(t *testing.T) {
@@ -63,5 +64,23 @@ func TestEmbeddedSufficiencyKeepsResultFieldsFlat(t *testing.T) {
 	}
 	if v["sufficient"] != false || !strings.Contains(v["reason"].(string), "母组合只有 1 个交易日") || v["rebalances"] != float64(3) {
 		t.Fatalf("json = %s", b)
+	}
+}
+
+func TestMultiFactorSameSampleEverywhere(t *testing.T) {
+	for _, tc := range []struct {
+		days, universe int
+		enough         bool
+	}{{260, 19, false}, {249, 20, false}, {250, 20, true}} {
+		res := mfResult(10, 12, tc.universe, tc.days)
+		res.Dates[0], res.Dates[tc.days-1] = "2024-01-02", "2025-01-03"
+		for i := range res.Rebalances {
+			res.Rebalances[i].Picks = []backtest.MFPick{{Code: "600001"}}
+		}
+		s := sbtSummarize(res, res.Spec, "")
+		b := registry.FromMultiFactorResult(res, "")
+		if b.Available != tc.enough || s.Usable != tc.enough || multiFactorSufficiency(res).Sufficient != tc.enough || !tc.enough && (b.Reason == "" || b.CAGR != nil) {
+			t.Errorf("样本 %+v，选股 %+v，策略 %+v", tc, s, b)
+		}
 	}
 }

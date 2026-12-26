@@ -159,7 +159,7 @@ import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudS
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
 import type { RiskSettings, SecurityReadbar } from './types' // K 线读盘与风险地图
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
-import type { HomeBundle, OvernightContext } from './types'
+import type { HomeBundle, OvernightContext, OvernightComparison } from './types'
 import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
 
 export class ApiError extends Error {
@@ -506,7 +506,7 @@ export const api = {
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
   /** run 是页面给这次回测起的编号，排队时凭它查 multiFactorWait。 */
-  multiFactorBenchmark: () => request<{ from?: string; to?: string; message?: string }>('GET', '/api/multifactor/benchmark'),
+  multiFactorBenchmark: (input: MultiFactorSpec | ScreenerBacktestRequest) => request<{ from?: string; to?: string; screener?: string; fullDay?: string; gaps?: [string, string][]; message?: string }>('GET', `/api/multifactor/benchmark?${'filters' in input ? 'screener' : 'spec'}=${encodeURIComponent(JSON.stringify(input))}`),
   multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal, run = '') => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', `/api/multifactor/backtest?run=${encodeURIComponent(run)}`, spec, signal),
   /** 这次回测是不是还在排队：queuedBehind 是前面在算什么，没有在排队时为空。 */
   multiFactorWait: (run: string) => request<{ queuedBehind: string; waitedSec: number }>('GET', `/api/multifactor/backtest/wait?run=${encodeURIComponent(run)}`),
@@ -665,6 +665,8 @@ export const api = {
   // ---- v4 P8：首页首屏一次取齐；仓位卡只要近 60 个交易日 ----
   homeBundle: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle', undefined, signal),
   overnightContext: (recent: boolean, signal?: AbortSignal) => request<OvernightContext>('GET', recent ? '/api/home/overnight-context?recent=1' : '/api/home/overnight-context', undefined, signal),
+  overnightOpen: (params: { recent: string; date: string; side: string; group: string; page: string }, signal?: AbortSignal) =>
+    request<OvernightComparison>('GET', '/api/home/overnight-open?' + new URLSearchParams(params), undefined, signal),
   homeBundleLower: (signal?: AbortSignal) => request<HomeBundle>('GET', '/api/home/bundle?part=lower', undefined, signal),
   overviewRecent: (days = 60) => request<Overview>('GET', `/api/overview?recent=${days}`),
   // ---- v4 P14：上手清单（服务端进度、自动打勾）、“新功能”已读版本、粘贴代码加自选的预览 ----
@@ -743,6 +745,7 @@ export function strategySpecBody(kind: import('./types').StrategyKind, spec: unk
 export const strategyApi = {
   list: (hidden = false, signal?: AbortSignal) =>
     request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
+  checkState: (key: string, signal?: AbortSignal) => request<{ state: 'queued' | 'running' | 'done' | 'failed'; reason: string; check: import('./types').StrategyCheckSummary; specVersion: string }>('GET', strategyPath(key) + '?check=1', undefined, signal),
   get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
   /** 首页在用的那条；没有对应的策略时 404。 */
   home: (signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', '/api/strategies/home', undefined, signal),

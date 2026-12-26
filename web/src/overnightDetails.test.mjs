@@ -11,7 +11,7 @@ const facts = (fields) => renderToStaticMarkup(React.createElement(OvernightFact
 test('只在点击后挂载抽屉，今日和研究共用入口', () => {
   for (const recent of [true, false]) {
     const html = renderToStaticMarkup(React.createElement(OvernightDetails, { recent }))
-    assert.match(html, recent ? /上次开盘前/ : /看隔夜详情/)
+    assert.match(html, recent ? /上次开盘前/ : /看我的 A 股/)
     assert.doesNotMatch(html, /dialog class=|正在读取/)
   }
 })
