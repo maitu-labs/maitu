@@ -186,3 +186,31 @@ func TestOldDeliveryErrorURLsMasked(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarReminderTransaction(t *testing.T) {
+	st, ctx := openTemp(t), t.Context()
+	if _, err := st.db.Exec(`CREATE TRIGGER reject_channel BEFORE INSERT ON notify_delivery WHEN NEW.channel_id=2 BEGIN SELECT RAISE(ABORT,'reject'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rows := []NotifyDelivery{{Key: "calendar:batch:1", ChannelID: 1, Status: DeliveryPending}, {Key: "calendar:batch:1", ChannelID: 2, Status: DeliveryPending}}
+	if err := st.SaveCalendarDeliveries(ctx, "test.calendar", "sent", rows); err == nil {
+		t.Fatal("第二个渠道拒写应回滚")
+	}
+	if v, err := st.Setting(ctx, "test.calendar"); err != nil || v != "" {
+		t.Fatal(v, err)
+	}
+	if got, err := st.RecentDeliveries(ctx, 10, time.Time{}); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := st.db.Exec("DROP TRIGGER reject_channel"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := st.SaveCalendarDeliveries(ctx, "test.calendar", "sent", rows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := st.RecentDeliveries(ctx, 10, time.Time{}); err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+}

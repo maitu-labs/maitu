@@ -83,3 +83,11 @@ test('外壳接了 notify_failed 事件；设置页显示发送记录', () => {
   assert.match(read('./PriceAlerts.tsx'), /notify_failed/)
   assert.match(read('./settings/NotifyGroup.tsx'), /data-setting-key="notify\.log"/)
 })
+
+test('消息中心保留每批日历提醒的完整更正内容', () => {
+  const view = readFileSync(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(view, /calendar\.map\(\(batch, index\) => <details/)
+  assert.match(view, /open=\{index === 0\}/)
+  assert.match(view, /batch\.lines\.map\(/)
+  assert.doesNotMatch(view, /latest\.lines\.slice/)
+})

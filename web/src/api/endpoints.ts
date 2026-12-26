@@ -417,6 +417,8 @@ export const api = {
   eventCalendar: (from?: string, to?: string) => request<{ from: string; to: string; source: string; fallback: string; syncAvailable?: boolean; items: CalendarEvent[]; checks: import('./types').EventChecks }>('GET', `/api/calendar/events${from && to ? `?from=${Math.floor(new Date(from).getTime() / 1000)}&to=${Math.floor(new Date(to).getTime() / 1000)}` : ''}`),
   /** V15：只看指定持仓的公司事件（不含预测市场），codes 为空时返回空列表。 */
   holdingEvents: (codes: string[], signal?: AbortSignal) => request<{ from: string; to: string; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }>('GET', `/api/calendar/events?codes=${encodeURIComponent(codes.join(','))}`, undefined, signal),
+  calendarReminders: () => request<import('./types').CalendarReminders>('GET', '/api/calendar/reminders'),
+  setCalendarReminders: (enabled: boolean) => request<import('./types').CalendarReminders>('PUT', '/api/calendar/reminders', { enabled }),
   syncCorporateEvents: (scope: 'watchlist' | 'market', kinds?: string[]) => request<EventSyncReport>('POST', '/api/events/sync', { scope, ...(kinds?.length ? { kinds } : {}) }),
   importCorporateEvents: (csv: string) => request<{ imported: number }>('POST', '/api/calendar/import', csv, undefined, { 'Content-Type': 'text/csv' }),
   industryAttribution: (portfolio?: number) => request<IndustryAttribution>('GET', `/api/industry/attribution${portfolio ? `?portfolio=${portfolio}` : ''}`),

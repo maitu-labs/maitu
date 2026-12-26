@@ -210,3 +210,21 @@ func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 	}
 	return at.String, nil
 }
+
+// ReminderLockups 读已同步的解禁，排除 CSV，不额外查询各股分红。
+func (s *Store) ReminderLockups(ctx context.Context, from, to string) ([]CorporateEvent, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title FROM corporate_event WHERE source=? AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ? AND ?`, CorporateEventSource, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CorporateEvent
+	for rows.Next() {
+		var ev CorporateEvent
+		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}

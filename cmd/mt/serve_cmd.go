@@ -340,7 +340,9 @@ func cmdServe(args []string) error {
 	a.startServeTDXBoards(*schedule)
 	a.startServeCalendar(*schedule)
 	if *schedule {
-		a.runner.Go(eventSyncer.Run) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
+		a.runner.Go(eventSyncer.Run)
+	} else {
+		a.runner.Go(eventSyncer.RecheckReminders)
 	}
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {

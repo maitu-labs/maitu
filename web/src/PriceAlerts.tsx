@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoSymbolsResp, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CalendarDigest, type CompositeAlert, type CompositeCondition, type CompositeMetric, type CryptoSymbolsResp, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
 import { queryCache } from './hooks/useQuery'
 import { PRICE_ALERTS_KEY } from './kline/alertLevels'
@@ -516,6 +516,7 @@ type AlertFeed = {
   unread: number
   /** 最近一条触发记录（列表里还没刷新到时补在最前）。 */
   recent?: PriceAlertLog
+  calendar?: CalendarDigest
   watchStatuses: Record<string, AlertWatchStatus>
 }
 
@@ -555,6 +556,12 @@ function bumpUnread(current: AlertFeed): number {
  */
 export function AlertsTab() {
   const feed = useAlertFeed()
+  const [calendar, setCalendar] = useState<CalendarDigest[]>([])
+  useEffect(() => {
+    let active = true
+    void api.calendarReminders().then(result => { if (active) setCalendar(result.recent ?? []) }, () => {})
+    return () => { active = false }
+  }, [feed.calendar])
   const [editor, setEditor] = useState<EditorRequest | null>(null)
   const [version, setVersion] = useState(0)
   useEffect(() => {
@@ -563,6 +570,13 @@ export function AlertsTab() {
   }, [])
   const closeEditor = useCallback(() => { setEditor(null); setVersion((value) => value + 1) }, [])
   return <div className="grid gap-3 p-3" data-ux-block="alerts-tab">
+    {calendar.length > 0 && <section className="panel grid gap-2 p-3 text-xs" aria-label="日历提醒">
+      <div className="flex justify-between"><strong>日历提醒</strong><a href="#/news?tab=calendar">打开日历</a></div>
+      {calendar.map((batch, index) => <details key={batch.at} open={index === 0}>
+        <summary className="cursor-pointer">{batch.at.slice(5, 16).replace('T', ' ')} · {batch.lines.length} 项</summary>
+        {batch.lines.map((line, i) => <div className="mt-1 break-words" key={i}>{line}</div>)}
+      </details>)}
+    </section>}
     <AlertManager key={version} compact onOpenEditor={setEditor} onClose={() => {}} recent={feed.recent} watchStatuses={Object.values(feed.watchStatuses)} />
     {editor && <ErrorBoundary resetKey="alert-dialog" onClose={closeEditor}>
       <AlertDialog onClose={closeEditor} startWithForm={!editor.section} editRule={editor.edit} initialSection={editor.section} recent={feed.recent} />
@@ -621,11 +635,15 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       for (const entry of missed.slice(-3)) announce(entry, false)
     }, () => {})
   }
-  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus; notify_failed: unknown }>('alerts', {
+  useLiveStream<{ calendar_reminder: CalendarDigest; alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus; notify_failed: unknown }>('alerts', {
     alert_triggered: (entry) => {
       lastLogId.current = Math.max(lastLogId.current, entry.id)
       updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
       announce(entry, true)
+    },
+    calendar_reminder: (calendar) => {
+      updateAlertFeed(current => ({ ...current, calendar, unread: bumpUnread(current) }))
+      toast.info(`日历提醒 · ${calendar.lines.length} 项`, { action: { label: '查看日历', onClick: () => { location.hash = '#/news?tab=calendar' } } })
     },
     notify_failed: () => checkPushFailures(true),
     alert_watch_paused: (status) => {
