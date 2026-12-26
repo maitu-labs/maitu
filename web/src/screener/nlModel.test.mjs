@@ -112,8 +112,10 @@ test('conditions fall into the groups; ranges count once', () => {
 test('backtest request mirrors the screener conditions and has a stable key', () => {
   const f = { ...SCREENER_INIT, divYieldMin: '3', industry: '881389', watched: true, sort: 'divYieldTtm' }
   const req = backtestRequest(f)
-  assert.deepEqual(req, { filters: { kind: 'stock', mvMin: '50', divYieldMin: '3', industry: '881389', watched: '1' }, sort: 'divYieldTtm' })
+  assert.deepEqual(req, { filters: { kind: 'stock', mvMin: '50', divYieldMin: '3', industry: '881389', watched: '1' }, sort: 'divYieldTtm', desc: '1' })
+  assert.notEqual(backtestKey(req, 1), backtestKey({ ...req, desc: '0' }, 1))
   assert.notEqual(backtestKey(req, 0), backtestKey(req, 1))
+  assert.notEqual(backtestKey(req, 1, 'v1'), backtestKey(req, 1, 'v2'))
   assert.equal(backtestKey(req, 1), backtestKey(backtestRequest({ ...f, limit: 500, page: 3 }), 1))
   assert.notEqual(backtestKey(req, 1), backtestKey(backtestRequest({ ...f, divYieldMin: '4' }), 1))
   const ranked = backtestRequest({ ...f, factorWeights: { value: 40, quality: 60 } })

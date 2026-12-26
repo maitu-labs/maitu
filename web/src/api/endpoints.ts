@@ -61,6 +61,7 @@ import type {
   Metric,
   ModelHealth,
   TrackRecord,
+  PresetTrack,
   TrackRecordKind,
   NotifyChannel,
   NotifyDelivery,
@@ -336,6 +337,7 @@ export const api = {
   cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
   overview: () => request<Overview>('GET', '/api/overview'),
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
+  presetTracks: () => request<Record<string, PresetTrack>>('GET', '/api/track-record/presets'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
@@ -462,8 +464,8 @@ export const api = {
     request<PortfolioAnalysis>('POST', `/api/portfolios/${id}/analysis?rebalance=${encodeURIComponent(rebalance)}&dca=${dca}&costBps=${costBps}`, { weights }),
   advancedPortfolio: (id: number, maxWeight: number) => request<PortfolioAdvanced>('GET', `/api/portfolios/${id}/advanced?maxWeight=${maxWeight}`),
   syncFundamentals: (from = '') => request<JobStatus>('POST', '/api/screener/sync-fundamentals', { from }),
-  screener: (params: Record<string, string>) =>
-    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`),
+  screener: (params: Record<string, string>, signal?: AbortSignal) =>
+    request<ScreenerResp>('GET', `/api/screener?${new URLSearchParams(params).toString()}`, undefined, signal),
   boards: (kind: 'industry' | 'concept' | '' = '') => request<{ items: BoardWithCount[] }>('GET', `/api/boards${kind ? `?kind=${kind}` : ''}`),
   screenerPresets: () => request<{ items: ScreenerPreset[] }>('GET', '/api/screener/presets'),
   saveScreenerPreset: (name: string, filtersJson: string) =>
@@ -504,6 +506,7 @@ export const api = {
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
   /** run 是页面给这次回测起的编号，排队时凭它查 multiFactorWait。 */
+  multiFactorBenchmark: () => request<{ from?: string; to?: string; message?: string }>('GET', '/api/multifactor/benchmark'),
   multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal, run = '') => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', `/api/multifactor/backtest?run=${encodeURIComponent(run)}`, spec, signal),
   /** 这次回测是不是还在排队：queuedBehind 是前面在算什么，没有在排队时为空。 */
   multiFactorWait: (run: string) => request<{ queuedBehind: string; waitedSec: number }>('GET', `/api/multifactor/backtest/wait?run=${encodeURIComponent(run)}`),

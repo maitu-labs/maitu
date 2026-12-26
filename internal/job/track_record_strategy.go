@@ -14,7 +14,7 @@ import (
 // v6-W1b 我的策略的上线记录（方案 4.6 第 7 条）：跟踪中的策略（绑了模拟盘，含“只记录”），每个交易日收盘后
 // 目标仓位发生变化时记一条 strategy 信号（方向、目标仓位、spec_version）。评估复用现有框架，按新的目标仓位持有标的；
 // 超额的基线：条件择时、大盘择时相对满仓持有标的自身（与策略库“相对标的买入持有”同一口径），
-// 轮动相对标的池等权、多因子相对沪深300。现金收益为零，基准不随仓位缩放。
+// 轮动相对标的池等权、多因子相对沪深300 全收益。现金收益为零，基准不随仓位缩放。
 // 第一次看到某个版本时只记下当时的目标作基线，不记信号；改了策略（spec_version 变了）从新版本重新起算，旧版本的记录保留。
 
 // TrackDefaultHorizon 是策略库卡片和“策略跟踪”分段上展示上线记录的期限（交易日）。
@@ -109,7 +109,7 @@ func RecordStrategySignal(ctx context.Context, st *store.Store, def StrategyDef,
 		"weight": next.Weight, "prevWeight": prev.Weight, "side": side, "codes": codes, "targets": next.Targets, "prevTargets": prev.Targets,
 		"name": def.Name, "kind": def.Kind, "specVersion": def.SpecVersion,
 	}
-	// 评估的基线（见 specOf）：轮动相对标的池等权，多因子相对沪深300，其余相对满仓持有标的自身。
+	// 评估的基线（见 specOf）：轮动相对标的池等权，多因子相对沪深300 全收益，其余相对满仓持有标的自身。
 	if def.Kind == registry.KindRotation && def.Custom != nil && def.Custom.Rotation != nil {
 		payload["pool"] = slices.Clone(def.Custom.Rotation.Universe)
 	}
@@ -120,6 +120,7 @@ func RecordStrategySignal(ctx context.Context, st *store.Store, def StrategyDef,
 
 // StrategyLive 是策略的上线记录摘要（/api/strategies 的 live、“策略跟踪”分段每行的上线表现）。
 type StrategyLive struct {
+	Note       string   `json:"note,omitempty"`
 	Estimated  int      `json:"estimated,omitempty"`
 	Tracking   bool     `json:"tracking"` // 有没有绑在模拟盘上（含“只记录”）
 	Since      string   `json:"since,omitempty"`
@@ -141,7 +142,7 @@ func LiveStrategyRecord(ctx context.Context, st *store.Store, cal *TrackCalendar
 		return StrategyLive{}, err
 	}
 	out := StrategyLive{Estimated: live.Estimated, Tracking: tracking, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: TrackMinSamples,
-		Horizon: horizon, HitRate: live.HitRate, AvgExcess: live.AvgExcess, Verdict: TrackLiveVerdict(live)}
+		Note: live.Note, Horizon: horizon, HitRate: live.HitRate, AvgExcess: live.AvgExcess, Verdict: TrackLiveVerdict(live)}
 	if !tracking && live.Count == 0 {
 		out.Verdict = TrackLiveNone
 	}

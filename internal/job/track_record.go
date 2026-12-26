@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -319,6 +320,7 @@ func adjustedSeries(bars []ds.StockBar) trackSeries {
 
 // trackSpec 是一条信号的评估方式。
 type trackSpec struct {
+	totalReturn   bool               // 选股和多因子只用中证全收益实值
 	weights       map[string]float64 // 轮动、多因子的绝对目标权重，空 map 表示现金
 	equalEstimate bool               // 缺少权重的历史信号
 	codes         []string           // 空表示标的就是沪深300
@@ -379,6 +381,7 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		}
 		if p.Kind == "rotation" || p.Kind == "multifactor" {
 			spec, ok := portfolioTrackSpec(*p.Weight, p.Targets, p.Codes)
+			spec.totalReturn = p.Kind == "multifactor"
 			if p.Kind == "rotation" {
 				for _, code := range p.Pool {
 					if isAShareCode(code) {
@@ -411,7 +414,7 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		if len(codes) == 0 {
 			return trackSpec{}, false
 		}
-		return trackSpec{codes: codes, exposure: 1, directional: true, excess: true}, true
+		return trackSpec{codes: codes, exposure: 1, directional: true, excess: true, totalReturn: true}, true
 	case store.SignalUnusual:
 		if !isAShareCode(rec.Subject) {
 			return trackSpec{}, false
@@ -445,10 +448,11 @@ func entryIndex(cal []string, emitted time.Time) int {
 
 // trackInput 是评估所需的行情。
 type trackInput struct {
-	cal      []string               // 沪深300 交易日历（升序）
-	bench    trackSeries            // 沪深300 收盘
-	stocks   map[string]trackSeries // 个股复权价
-	delisted map[string]bool
+	totalReturn map[string]float64
+	cal         []string               // 沪深300 交易日历（升序）
+	bench       trackSeries            // 沪深300 收盘
+	stocks      map[string]trackSeries // 个股复权价
+	delisted    map[string]bool
 }
 
 // evaluateSignal 计算一条信号在各前瞻期的表现；未到期或数据不足的期限不返回。
@@ -553,6 +557,15 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 	}
 	bx, _ := in.bench.asOf(exit)
 	benchRet := bx/b0 - 1
+	missingTR := false
+	if spec.totalReturn {
+		start, end := in.totalReturn[entry], in.totalReturn[exit]
+		missingTR = !(start > 0 && end > 0)
+		if !missingTR {
+			benchRet = end/start - 1
+		}
+
+	}
 	if len(spec.benchCodes) > 0 {
 		// 行业基准（等权成分）；成分期末行情没到齐时等一等，过了陈旧期仍凑不齐就退回沪深300。
 		if legs, ok := basketLegs(spec.benchCodes, true, in, e, x); ok {
@@ -570,6 +583,8 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 
 	o := store.SignalOutcome{EqualEstimate: spec.equalEstimate, EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
+	case missingTR:
+		o.MissingTotalReturn = true // 保留真实组合收益和回撤，不把缺基准误记成零超额
 	case spec.vsSubject:
 		// 目标是满仓时，按满仓持有标的的收益和基线一模一样，超额恒为 0：不计入平均超额（只计命中率），免得把平均值拉向 0。
 		if spec.exposure < 1-1e-9 {
@@ -716,6 +731,12 @@ func evaluateBatch(ctx context.Context, st *store.Store, hub *ds.Hub, pending []
 	if err != nil {
 		return 0, err
 	}
+	if slices.ContainsFunc(specs, func(s trackSpec) bool { return s.totalReturn }) {
+		in.totalReturn, err = totalReturnCloses(ctx, st, shiftDate(minDate, -30), "")
+		if err != nil {
+			return 0, err
+		}
+	}
 	done, err := st.EvaluatedHorizons(ctx, ids)
 	if err != nil {
 		return 0, err
@@ -785,6 +806,7 @@ func shiftDate(date string, days int) string {
 
 // TrackLive 是上线后的真实跟踪战绩。样本不足 TrackMinSamples 时比率为 nil，只给次数。
 type TrackLive struct {
+	Note      string   `json:"note,omitempty"`
 	Estimated int      `json:"estimated,omitempty"`
 	Count     int      `json:"count"` // 已累计次数（含未到期）
 	N         int      `json:"n"`     // 该期限已到期、已评估的次数
@@ -818,7 +840,7 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	if err != nil {
 		return TrackLive{}, false, err
 	}
-	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, HitN: stats.HitN, Hits: stats.Hits, Since: stats.Since, Horizon: horizon}
+	live, sufficient := LiveFromStats(stats, horizon)
 	if stats.Count > 0 {
 		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
 			return TrackLive{}, false, err
@@ -831,14 +853,25 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		}
 		live.Observed = max(0, all.Count-stats.Count)
 	}
-	sufficient := stats.N >= TrackMinSamples
+	return live, sufficient, nil
+}
+
+// LiveFromStats 单条和批量徽章共用到期样本门槛。
+func LiveFromStats(stats store.SignalStats, horizon int) (TrackLive, bool) {
+	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, HitN: stats.HitN, Hits: stats.Hits, Since: stats.Since, Horizon: horizon}
+	if stats.MissingTotalReturn > 0 {
+		live.Note = "缺少沪深300 全收益（含分红）的中证实值"
+	} else if stats.Recomputing > 0 {
+		live.Note = StrategyUpdatingText
+	}
+	sufficient := stats.N >= TrackMinSamples && live.Note == ""
 	if sufficient {
 		live.AvgRet, live.AvgExcess, live.MaxDD = stats.AvgRet, stats.AvgExcess, stats.MaxDD
 		if stats.HitN >= TrackMinSamples {
 			live.HitRate = stats.HitRate
 		}
 	}
-	return live, sufficient, nil
+	return live, sufficient
 }
 
 // TimingExcess 以无条件买入为基线。顶部信号只反转标的收益的方向。
@@ -867,6 +900,9 @@ const (
 // TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（unknown）；没有超额为 unknown
 // （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
 func TrackLiveVerdict(live TrackLive) string {
+	if live.Note != "" {
+		return TrackLiveUnknown
+	}
 	switch {
 	case live.N < TrackMinSamples:
 		return TrackLiveCollecting

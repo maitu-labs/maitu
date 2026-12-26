@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { contributionNote, attributionGap } from './portfolioView.ts'
+import { contributionNote, attributionGap, benchmarkGapNote } from './portfolioView.ts'
+
+test('全收益对照有缺口时说明缺失日期', () => {
+  assert.equal(benchmarkGapNote(), '')
+  assert.match(benchmarkGapNote('2024-01-03'), /沪深300 全收益（含分红）缺少 2024-01-03.*暂不显示对照和超额/)
+})
 
 test('contributionNote 区分买入持有与再平衡口径', () => {
   assert.match(contributionNote({ rebalances: 0 }), /买入持有/)

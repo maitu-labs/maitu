@@ -45,6 +45,10 @@ function finite(x: number | null | undefined): x is number {
 function minus(a: number, b: number): number {
   return Math.round((a - b) * 1e9) / 1e9
 }
+/** 和结论共用同一舍入精度和跑赢门槛。 */
+export function annualExcess(cagr: number, benchCagr: number): number {
+  return minus(cagr, benchCagr)
+}
 function pct(x: number): string {
   const s = Math.abs(x * 100).toFixed(1)
   return Number(s) === 0 ? '0.0%' : `${x > 0 ? '+' : '−'}${s}%`
@@ -92,6 +96,8 @@ export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo &
   bench: string
   /** 哪一类策略，例如“大盘择时”；写“……还没接上”时用。 */
   kindLabel?: string
+  /** 选股方案将正负 0.1 个百分点两个端点也算作持平。 */
+  inclusiveTie?: boolean
   from?: string
   to?: string
   /** 样本外从哪天开始。 */
@@ -143,7 +149,8 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   const { bench, split, live } = bt
   const check = bt.check ?? null
   const waiting = !check && !!bt.checkPending
-  const diff = minus(bt.cagr, bt.benchCagr)
+  const delta = annualExcess(bt.cagr, bt.benchCagr)
+  const diff = bt.inclusiveTie && Math.abs(delta) <= TIE ? 0 : delta
   const oos = bt.oosCagr
   const oosBench = bt.oosBenchCagr
   const since = sinceText(split)

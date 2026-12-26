@@ -25,13 +25,18 @@
   /* 左侧分组 + 右侧内容 */
   .settings-layout { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 28px; align-items: start; }
   .settings-nav { position: sticky; top: 64px; display: flex; flex-direction: column; gap: 2px; }
+  .settings-nav [role="tablist"] { display: flex; flex-direction: column; gap: 2px; }
   .settings-nav button {
     display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
     background: transparent; color: var(--ink-2); font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer;
   }
   .settings-nav button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
-  .settings-nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+  .settings-nav button[aria-selected="true"],
+  .settings-nav .settings-more.on { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
   .settings-nav button svg { flex: none; width: 16px; height: 16px; }
+  .settings-nav .settings-more .settings-more-arrow { width: 14px; height: 14px; margin-left: auto; transition: transform 0.14s ease; }
+  .settings-nav .settings-more[aria-expanded="true"] .settings-more-arrow { transform: rotate(90deg); }
+  #settings-more-tabs button { padding-left: 22px; }
   .settings-content { display: grid; gap: 22px; min-width: 0; max-width: 880px; }
   .settings-content > .settings-group-intro h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--ink); }
   .settings-content > .settings-group-intro p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
@@ -72,7 +77,12 @@
   @media (max-width: 767px) {
     .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .settings-nav { position: static; flex-direction: row; gap: 4px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+    .settings-nav [role="tablist"] { flex: none; flex-direction: row; gap: 4px; }
     .settings-nav button { flex: none; height: 32px; }
+    #settings-more-tabs button { padding-left: 10px; }
+    /* 一排放得下常用 4 组和“更多”：只留文字和展开箭头 */
+    .settings-nav button svg:not(.settings-more-arrow) { display: none; }
+    .settings-nav .settings-more { gap: 2px; }
     .settings-page .audit-list > li { grid-template-columns: minmax(0, 1fr); }
     .settings-page .audit-list details { grid-column: 1; }
   }

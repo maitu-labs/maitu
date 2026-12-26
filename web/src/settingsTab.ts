@@ -1,12 +1,21 @@
 // WP-5 U1：设置页分组与 hash（#/system/settings?tab=…，旧 #/settings?tab=… 仍可用）的双向映射，纯函数供 node --test 直接导入。
-// v4 P7（方案 7.10）：左侧九个分组；V16 的四组旧名与更早的 tab 名都作为别名保留，书签与站内旧链接照常可用。
+// v4 P7（方案 7.10）：九个分组，v11 P5 起常用 4 组在前、其余收进“更多”；V16 的四组旧名与更早的 tab 名都作为别名保留，书签与站内旧链接照常可用。
 // ?item=<设置项键> 打开分组后滚动到那一行并高亮（设置搜索与 ⌘K 的设置项都用它，见 settings/settingsIndex.ts）。
 import { pageHref, resolveHash } from './navigationModel.ts'
 
 export type SettingsTab = 'general' | 'notify' | 'data' | 'network' | 'ai' | 'modules' | 'storage' | 'security' | 'audit'
 
-// 通知放第一个：它也是打开设置时的默认分组（最常改）。
-export const SETTINGS_TABS: readonly SettingsTab[] = ['notify', 'general', 'data', 'network', 'ai', 'modules', 'storage', 'security', 'audit']
+// 常用 4 组。通知放第一个：它也是打开设置时的默认分组（最常改）。
+export const SETTINGS_COMMON_TABS: readonly SettingsTab[] = ['notify', 'data', 'ai', 'modules']
+
+/** 收进“更多”的分组；从别的页面、⌘K 或设置搜索跳到这里时“更多”自动展开。 */
+export const SETTINGS_MORE_TABS: readonly SettingsTab[] = ['general', 'network', 'storage', 'security', 'audit']
+
+export const SETTINGS_TABS: readonly SettingsTab[] = [...SETTINGS_COMMON_TABS, ...SETTINGS_MORE_TABS]
+
+export function isMoreSettingsTab(tab: SettingsTab): boolean {
+  return SETTINGS_MORE_TABS.includes(tab)
+}
 
 /** 打开设置页、没有 ?tab= 时显示的分组：最常改的“通知”（资讯阈值、推送开关），从顶栏进来少点一次。 */
 export const DEFAULT_SETTINGS_TAB: SettingsTab = 'notify'

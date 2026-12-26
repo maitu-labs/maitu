@@ -45,9 +45,9 @@ export function percentOf(done: number, total: number): number {
   return Math.max(0, Math.min(100, Math.floor((done / total) * 100)))
 }
 
-/** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
+/** 有进度条的阶段：选股预备、全市场日线（只）与行业分类（个行业）。 */
 export function initHasProgress(phase: InitPhase): boolean {
-  return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
+  return (phase.key === 'prep' || phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
 }
 
 /** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
@@ -79,8 +79,20 @@ export function initNow(status: InitStatus): string {
   return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
 }
 
+/**
+ * 初始化还在进行、选股预备已经发布：进度里加一句“选股已经可以用了”。初始化结束后不再提示（进度本身也收起）；
+ * 预备被放弃（skipped）时不提示。
+ */
+export function initScreenerReady(status: InitStatus): boolean {
+  return (status.state === 'running' || status.state === 'paused') && status.phases.some((p) => p.key === 'prep' && p.state === 'done')
+}
+
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
+  if (phase.key === 'prep' && phase.total && phase.state === 'running') {
+    const eta = formatDuration(status.etaSec)
+    return `已取最近日线 ${phase.done ?? 0} / ${phase.total} 只${eta ? ` · 预计还需${eta}` : ''}`
+  }
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
     const eta = formatDuration(status.etaSec)
     return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`

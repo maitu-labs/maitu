@@ -1,7 +1,9 @@
 package screen
 
 import (
+	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -21,6 +23,24 @@ func TestPresetIDsMatchScreenerPage(t *testing.T) {
 	for _, m := range regexp.MustCompile(`id: '([^']+)', name: '([^']+)'`).FindAllSubmatch(block[1], -1) {
 		web = append(web, string(m[1]))
 		webNames = append(webNames, string(m[2]))
+	}
+	// 前端覆盖默认值（空串清空条件），后端的筛选、排序列与方向都必须逐项相同。
+	patches := regexp.MustCompile(`patch: \{([^}]+)\}`).FindAllSubmatch(block[1], -1)
+	if len(patches) != len(Presets) {
+		t.Fatal("未找到全部内置方案条件")
+	}
+	for i, patch := range patches {
+		q := url.Values{"kind": {"stock"}, "mvMin": {"50"}, "sort": {"mv"}, "desc": {"1"}}
+		for _, pair := range regexp.MustCompile(`(\w+): '([^']*)'`).FindAllSubmatch(patch[1], -1) {
+			if len(pair[2]) == 0 {
+				q.Del(string(pair[1]))
+			} else {
+				q.Set(string(pair[1]), string(pair[2]))
+			}
+		}
+		if !reflect.DeepEqual(q, Presets[i].Query) {
+			t.Errorf("%s 页面 %v / 回测 %v", Presets[i].ID, q, Presets[i].Query)
+		}
 	}
 	var ours, names []string
 	for _, p := range Presets {
