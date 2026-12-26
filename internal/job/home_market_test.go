@@ -124,6 +124,62 @@ func TestHomeMarketScanPagesUntilShortPage(t *testing.T) {
 	}
 }
 
+func TestHomeMarketRetryWithoutSnapshot(t *testing.T) {
+	ctx := t.Context()
+	h := NewHomeMarket(nil)
+	h.logf = func(string, ...any) {}
+	now := time.Date(2026, 12, 26, 9, 30, 0, 0, ds.Shanghai)
+	h.now = func() time.Time { return now }
+	h.SetNewClient(func() tdx.MarketScanClient { return &fakeScanClient{failAt: 1} })
+	for _, seconds := range []int{30, 60, 120, 240, 300, 300} {
+		h.ScanNow(ctx)
+		delay := time.Duration(seconds) * time.Second
+		want := now.Add(delay)
+		if !h.Status().NextRetry.Equal(want) || h.due(ctx) || h.nextWake() != min(h.every, delay) {
+			t.Fatalf("重试应在 %v，状态 %+v", want, h.Status())
+		}
+		now = want.Add(-time.Second)
+		if h.due(ctx) || h.nextWake() != time.Second {
+			t.Fatal("重复请求不应提前或延迟重试")
+		}
+		now = want
+		if !h.due(ctx) {
+			t.Fatal("到点应当重试")
+		}
+	}
+	h.SetNewClient(func() tdx.MarketScanClient {
+		return &fakeScanClient{pages: [][]tdx.ListQuote{fullPage(tdx.MarketSH, 0)[:5]}}
+	})
+	h.ScanNow(ctx)
+	if st := h.Status(); st.Snapshot == nil || !st.NextRetry.IsZero() || h.backoff != 0 || h.nextWake() != h.every {
+		t.Fatalf("成功后应清除重试状态：%+v", st)
+	}
+}
+
+func TestHomeMarketRetryWithRestoredSnapshotOrDuringTrading(t *testing.T) {
+	ctx := t.Context()
+	h := NewHomeMarket(nil)
+	h.logf = func(string, ...any) {}
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, ds.Shanghai)
+	h.now = func() time.Time { return now }
+	h.SetNewClient(func() tdx.MarketScanClient { return &fakeScanClient{failAt: 1} })
+	h.restored = &HomeMarketSnapshot{}
+	h.ScanNow(ctx)
+	now = now.Add(time.Minute)
+	if !h.Status().NextRetry.IsZero() || h.due(ctx) {
+		t.Fatal("已有磁盘快照时维持休市扫描频率")
+	}
+	h.restored = nil
+	now = now.AddDate(0, 0, -1)
+	for _, delay := range []time.Duration{30 * time.Second, time.Minute, time.Minute} {
+		h.ScanNow(ctx)
+		if !h.Status().NextRetry.Equal(now.Add(delay)) {
+			t.Fatalf("盘中重试间隔应为 %v", delay)
+		}
+		now = now.Add(delay)
+	}
+}
+
 func TestHomeMarketDue(t *testing.T) {
 	h := NewHomeMarket(nil)
 	at := func(s string) time.Time {

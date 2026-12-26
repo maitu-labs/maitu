@@ -20,10 +20,12 @@ import { extent, priceAxisTexts, volumeAxisTexts, widestNumber, widestStepped } 
 import { reserveAxisWidth } from '../kline/axisWidth'
 import { StableLegend, Widest } from '../kline/StableLegend'
 import { frameCommitter } from '../kline/hoverCommit'
+import { MinuteRange, type RangeOptions } from './MinuteRange'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
 
 type Props = {
+  range?: RangeOptions
   /** 一天（分时）或多天（五日）；按日期升序。 */
   days: TsDay[]
   isIndex?: boolean
@@ -98,9 +100,10 @@ function buildSlots(days: TsDay[], session: TsSession): Slot[] {
 
 const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
 
-export default function TimeShareChart({ days: rawDays, isIndex = false, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
+export default function TimeShareChart({ range, days: rawDays, isIndex = false, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
   const days = useMemo(() => minuteChartDays(rawDays, isIndex), [rawDays, isIndex])
   const priceLabel = isIndex ? '点位' : '价格'
+  const [measure, setMeasure] = useState<{ chart: IChartApi; host: HTMLElement; theme: string } | null>(null)
   const tzRef = useRef(session.tz)
   tzRef.current = session.tz
   const box = useRef<HTMLDivElement>(null)
@@ -310,6 +313,17 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
     priceRef.current?.applyOptions({})
   }, [slotLabel])
 
+  const measuring = !!range
+  useEffect(() => {
+    const chart = chartRef.current, host = box.current
+    if (!measuring || !chart || !host) { setMeasure(null); return }
+    chart.clearCrosshairPosition()
+    hoverRef.current = null
+    setHover(null)
+    setLegend(legendRef.current(null))
+    setMeasure({ chart, host, theme })
+  }, [measuring, theme, digits])
+
   // 3. v7-W7：持仓成本线、价格告警线（与数据更新分开；图表重建后重画）。超出价格区间的在主图边缘画箭头标签。
   const levelsKey = JSON.stringify(levels ?? [])
   useEffect(() => {
@@ -331,10 +345,11 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
   const base = basePreClose
   const baseName = days.length > 1 ? '基准' : '昨收'
   const widest = useMemo(() => widestTexts(days, basePreClose, digits, volume.scale, session, slotLabel), [days, basePreClose, digits, volume.scale, session, slotLabel])
-  const boxOn = !!hover && legend?.price !== undefined
+  const boxOn = !range && !!hover && legend?.price !== undefined
   return (
     <div className={`wchart ${className}`.trim()}>
-      <StableLegend rowClassName="wchart-legend" sizer={<>
+      {range && measure?.theme === theme ? <MinuteRange {...measure} {...range} days={days} digits={digits} volume={volume} slotLabel={slotLabel} />
+        : <StableLegend rowClassName="wchart-legend" sizer={<>
         <b><Widest options={widest.labels} /></b>
         <span><i />{priceLabel} <b>{widest.price ?? '等待成交'}</b></span>
         {widest.pct && <span><Widest options={widest.pct} /></span>}
@@ -355,7 +370,7 @@ export default function TimeShareChart({ days: rawDays, isIndex = false, basePre
         <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅，左轴是${priceLabel}，虚线是${baseName}。${isIndex ? '指数不画均价线。' : ''}`} className="no-underline text-[var(--ink-3)]">
           <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
         </HoverTip>
-      </StableLegend>
+      </StableLegend>}
       <div className="wchart-box">
         <div ref={box} className="canvas" role="img" aria-label={isIndex ? `指数分时图，点位、昨收虚线${volume.label === '成交额' ? '与成交额' : ''}，悬停查看明细` : '分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细'} />
         {boxOn && hover && legend?.price !== undefined && (

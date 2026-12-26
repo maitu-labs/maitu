@@ -635,3 +635,65 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		}
 	})
 }
+
+// 甲和丙收盘时都等同一策略。乙后来才绑定，丙解绑后又重新绑定，都不能借甲的等待记录自动下单。
+func TestFollowHoldOnlyOriginalBindings(t *testing.T) {
+	e := followHoldFixture(t)
+	ctx, r := t.Context(), e.r
+	key := CustomStrategyKey(e.thermo)
+	seedCheck(t, r, key, e.clock, CheckPass)
+	bind := func(account int64, on bool) {
+		t.Helper()
+		var in []SimBindingInput
+		if on {
+			in = []SimBindingInput{{StrategyKey: key, AllocPct: .5, Mode: store.SimFollowAuto}}
+		}
+		if _, err := r.SetSimBindings(ctx, account, in, e.clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def, err := r.ResolveStrategy(ctx, key, e.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveJSON(ctx, trackStateKey(key), TrackState{Date: "2026-11-30", SpecVersion: def.SpecVersion}); err != nil {
+		t.Fatal(err)
+	}
+	original := newAccount(t, r, e.clock, "同时等待", 100000)
+	bind(original, true)
+	rebound := newAccount(t, r, e.clock, "换绑", 100000)
+	bind(rebound, true)
+	r.followSimAccounts(ctx, e.clock)
+	e.clock = at("2026-12-01", "17:55")
+	later := newAccount(t, r, e.clock, "收盘后新绑", 100000)
+	bind(later, true)
+	bind(rebound, false)
+	bind(rebound, true)
+	r.resumeHeldFollows(ctx, "2026-12-01", e.clock) // 仍然缺数据，不应扩充等待名单。
+	for _, id := range []int64{later, rebound} {
+		view, err := r.SimBindingsView(ctx, id, e.clock)
+		if err != nil || len(view) != 1 || view[0].Hold != nil {
+			t.Errorf("新绑定不应显示别人的等待原因，账户 %d，错误 %v", id, err)
+		}
+	}
+	e.clock = at("2026-12-01", "18:05")
+	e.fillBreadth(t)
+	r.RecheckHeldFollows(ctx)
+	if orders, err := r.store.SimOrders(ctx, original); err != nil || len(orders) != 1 {
+		t.Fatalf("原自动绑定只补一次，得到 %d 笔 %v", len(orders), err)
+	}
+	if live, _, err := LiveTrackRecord(ctx, r.store, store.SignalStrategy, key, def.SpecVersion, 20); err != nil || live.Count != 1 {
+		t.Fatalf("同策略两个账户应只记一次信号 %+v %v", live, err)
+	}
+	if got := e.proposals(t)[key+"@2026-12-01"]; len(got) != 1 {
+		t.Fatalf("原绑定应只补一份提案，得到 %d 份", len(got))
+	}
+	for _, id := range []int64{later, rebound} {
+		if got, err := r.store.SimOrders(ctx, id); err != nil || len(got) != 0 {
+			t.Errorf("新绑定不应参加补评，账户 %d 有委托 %+v %v", id, got, err)
+		}
+		if got, err := r.store.SimProposals(ctx, id); err != nil || len(got) != 0 {
+			t.Errorf("账户 %d 意外生成 %d 份提案 %v", id, len(got), err)
+		}
+	}
+}

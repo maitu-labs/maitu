@@ -3,7 +3,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const { autoSimBlockReason, bindBlockReason, bindTargetNote, bindingOrderSummary, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
-const { bindingLiveText, bindingCheckTag, bindingPreviewKey, finishPreview } = await import('../pages/portfolio/SimFollow.tsx')
+const { bindingLiveText, bindingCheckTag, bindingPreviewKey, finishPreview, proposalDifference } = await import('../pages/portfolio/SimFollow.tsx')
+
+test('只比较同策略同日待确认的原提案，显示预算和每只证券的试算差额', () => {
+  const buy = { code: '510300', side: 'buy', qty: 74800 }
+  const proposal = { mode: 'proposal', status: 'pending', signalDate: '2026-12-25', strategyKey: 'a', plan: { orders: [buy], budget: 299137.60 } }
+  const pv = { date: proposal.signalDate, strategyKey: 'a', names: { '510300': '沪深300ETF' }, plan: { orders: [{ ...buy, qty: 74900 }], budget: 299535 } }
+  const diff = preview => proposalDifference(proposal, preview)
+  assert.match(diff(pv), /预算增加 397.40 元，沪深300ETF 510300 多买 100 股。确认的是原提案/)
+  assert.equal(buy.qty, 74800)
+  for (const other of [undefined, '', '失败', { ...pv, strategyKey: 'b' }, { ...pv, date: '2026-12-24' }, { ...pv, plan: proposal.plan }]) assert.equal(diff(other), '')
+  assert.equal(proposalDifference({ ...proposal, status: 'submitted' }, pv), '')
+  assert.match(diff({ ...pv, plan: { orders: [], budget: 299100 } }), /预算减少 37.60 元，沪深300ETF 510300 少买 74,800 股/)
+  const otherSide = diff({ ...pv, plan: { orders: [{ ...buy, side: 'sell' }] } })
+  assert.match(otherSide, /少买 74,800 股.*多卖 74,800 股/)
+  assert.doesNotMatch(otherSide, /预算/)
+})
 
 test('已有跟踪回填额度和方式，账户空余与单策略可调上限分开计算', async () => {
   const { bindingDefaults } = await import('./BindStrategyDialog.tsx')

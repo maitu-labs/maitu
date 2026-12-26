@@ -6,6 +6,13 @@ import { readFileSync } from 'node:fs'
 
 const src = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
+test('窄幅收益归因轴和矮回撤轴减少刻度并保留零点', () => {
+  const review = src('./pages/portfolio/ReviewTab.tsx')
+  const mf = src('./pages/strategy/backtest/MultiFactorBacktest.tsx')
+  assert.match(review, /xAxis: \{\s*type: 'value', splitNumber: 2, scale: false,\s*axisLabel: \{[^}]+hideOverlap: true/)
+  assert.match(mf, /gridIndex: 1, max: 0, splitNumber: 2,[\s\S]*?hideOverlap: true, showMaxLabel: true/)
+})
+
 test('选股：方案是一行标签，每个标签只挂一个紧凑战绩徽章；结果表带 screener-result 标记且排在条件区之后、紧跟方案', () => {
   const s = src('./pages/screener/Screener.tsx')
   const presetBlock = src('./pages/screener/PresetBar.tsx')

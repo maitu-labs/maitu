@@ -314,6 +314,8 @@ func TestFormalMarketStandaloneValuationResumesHeldFollow(t *testing.T) {
 			must(r.store.SaveJSON(ctx, followHoldKey(k), followHold{Date: days[len(days)-2], SpecVersion: def.SpecVersion}))
 		}
 	}
+	// 同一份策略也可能被另一个账户在收盘后才绑定。
+	inputs = append(inputs, SimBindingInput{StrategyKey: key, AllocPct: 0.1, Mode: store.SimFollowProposal})
 	_, err = r.SetSimBindings(ctx, other, inputs, now)
 	must(err)
 	for range 2 {

@@ -450,6 +450,8 @@ func (s *Store) SaveMultiFactorStrategy(ctx context.Context, item MultiFactorStr
 		}
 		return s.MultiFactorStrategy(ctx, item.ID)
 	}
+	s.strategyEditMu.Lock()
+	defer s.strategyEditMu.Unlock()
 	r, err := s.db.ExecContext(ctx, `UPDATE multifactor_strategy SET name=?, spec_json=?, updated_at=? WHERE id=?`, item.Name, string(js), ts(now), item.ID)
 	if err != nil {
 		return item, err
