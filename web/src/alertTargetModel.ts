@@ -113,8 +113,11 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
 }
 
 /** 告警标的的站内地址：A 股、场内 ETF 去看盘页，加密去加密行情页，美股去美股页（v8-G4）。代码不合法时返回空串（不渲染成链接）。 */
-export function alertTargetHref(kind: string, code: string): string {
-  if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
+export function alertTargetHref(kind: string, code: string, logId?: number): string {
+  if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) {
+    const href = quoteHash({ kind, code })
+    return logId && Number.isSafeInteger(logId) && logId > 0 ? `${href}&alertLog=${logId}` : href
+  }
   if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
   if (kind === 'us' && US_CODE.test(code)) return pageHref('us', { code }) // 与 pages/us/usPageRoute.usPageHref 同一写法
   return ''

@@ -234,7 +234,7 @@ function logDetail(item: PriceAlertLog): string {
 
 /** 触发记录一行：整行是一个链接，进该证券的看盘页（加密进加密行情页）；代码不合法时是纯文字。 */
 function AlertLogRow({ item }: { item: PriceAlertLog }) {
-  const href = alertTargetHref(item.kind, item.code)
+  const href = alertTargetHref(item.kind, item.code, item.id)
   const body = <>
     <span className="min-w-0">
       {item.kind === 'crypto' && (!item.name || item.name === item.code)
@@ -552,7 +552,7 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   // 外壳先把推送渠道状态读进共享缓存（首屏由 bootstrap 预置），打开设告警弹窗时提示立即出现，不会晚一拍。
   useNotifyStatus()
   const announce = (entry: PriceAlertLog, live: boolean) => {
-    const href = alertTargetHref(entry.kind, entry.code)
+    const href = alertTargetHref(entry.kind, entry.code, entry.id)
     toast.info(entry.message, href ? { action: { label: alertJumpLabel(entry.kind), onClick: () => { location.hash = href } }, durationMs: 8000 } : undefined)
     // 断线重连后补拉的旧触发只在站内提示，不弹系统通知。
     if (!live) return

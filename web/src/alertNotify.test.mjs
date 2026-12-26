@@ -27,7 +27,8 @@ test('alert trigger toast carries a jump button; live triggers also go to system
 
 test('alert trigger uses W3 alertTargetHref; no second copy of the jump rule', () => {
   const src = readFileSync(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
-  assert.match(src, /const href = alertTargetHref\(entry\.kind, entry\.code\)/)
+  assert.match(src, /const href = alertTargetHref\(entry\.kind, entry\.code, entry\.id\)/)
+  assert.match(src, /alertTargetHref\(item\.kind, item\.code, item\.id\)/)
   const mod = readFileSync(new URL('./alertNotify.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(mod, /export function alertWatchHref/)
 })

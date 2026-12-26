@@ -42,6 +42,7 @@ import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { usCodeFromHash } from './usTarget'
 import { watchTarget, type WatchTarget as Target } from './watchTarget'
+import { AlertFocus } from './AlertFocus'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, lastValued, LIST_TOPIC_CAP, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { duePolls, pickFeed, POLL_BATCH, POLL_MS } from './watchFeed'
@@ -589,6 +590,12 @@ function CNWatchPage() {
   const [alertAt, setAlertAt] = useState<{ price: number; op: 'gte' | 'lte' } | null>(null)
   useEffect(() => { setAlertAt(null) }, [sec?.kind, sec?.code])
   const stream = useStreamStatus()
+  const closeAlert = () => {
+    const params = new URLSearchParams(resolveHash(location.hash).query)
+    params.delete('alertLog')
+    history.replaceState(history.state, '', `${location.hash.split('?')[0]}?${params}`)
+    setTarget(fromHash())
+  }
 
   const price = snap?.price ?? extra.lastClose?.close ?? 0
   const tradable = !!sec && (sec.kind === 'stock' || sec.kind === 'fund')
@@ -654,6 +661,8 @@ function CNWatchPage() {
             onToggleWatch={toggleWatch} fills={fills.length} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
           <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
+            overlay={target?.alertLog && <AlertFocus key={`${sec.kind}:${sec.code}:${target.alertLog}`} kind={sec.kind} code={sec.code} id={target.alertLog}
+              rules={alertsQ.error ? undefined : alertsQ.data} reload={alertsQ.refetch} snap={snap} connected={stream === 'connected'} close={closeAlert} />}
             fills={fills} news={news} situations={situations} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
             onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} cost={cost} alerts={alertsQ.data ?? null} />
         </>
