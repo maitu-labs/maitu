@@ -15,7 +15,7 @@ import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerHitText, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, screenerQuery, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
-import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, restoredPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
 import { PresetBar } from './PresetBar'
@@ -103,7 +103,7 @@ export default function Screener() {
   const live = price.mode === 'live'
   const [f, setF] = useState<FilterState>(restored.filter)
   const [benchmark, setBenchmark] = useState('')
-  const [activePreset, setActivePreset] = useState<string>(restored.preset)
+  const [activePreset, setActivePreset] = useState(() => restoredPreset(restored.preset, restored.filter))
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -524,7 +524,7 @@ export default function Screener() {
       )}
 
       <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
-        <PresetBar active={activePreset} apply={applyPreset} onBenchmark={(message) => {
+        <PresetBar result={result} active={activePreset} apply={applyPreset} onBenchmark={(message) => {
           if (benchmark && !message) run(f)
           setBenchmark(message)
         }} />

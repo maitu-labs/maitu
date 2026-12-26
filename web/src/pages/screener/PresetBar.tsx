@@ -1,30 +1,33 @@
 import { useState } from 'react'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { ChevronDown } from 'lucide-react'
-import { api, type PresetTrack } from '../../api'
+import { api, type PresetTrack, type ScreenerResp } from '../../api'
 import { pageHref } from '../../navigationModel'
 import { multiFactorHref } from '../../multiFactor'
 import type { ScreenerFilter } from '../../screenerFilters'
 import { TIE } from '../../strategyVerdict'
 import { HelpTip } from '../../ui/HelpTip'
-import { factorNames, rankPresets } from './presetRanking'
+import { factorNames, presetVersion, rankPresets } from './presetRanking'
 
-type Props = { active: string; onBenchmark: (message: string) => void; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
+type Props = { result: ScreenerResp | null; active: string; onBenchmark: (message: string) => void; apply: (id: string, patch: Partial<ScreenerFilter>) => void }
 
-export function PresetBar({ active, apply, onBenchmark }: Props) {
-  const [records, setRecords] = useState<Record<string, PresetTrack>>()
+export function PresetBar({ result, active, apply, onBenchmark }: Props) {
+  // 用上一次列表响应的版本，切换条件时不重拉。同日补数也要立刻撤掉旧卡片的复算入口。
+  const version = presetVersion(result)
+  const [snapshot, setSnapshot] = useState<{ version: string; records: Record<string, PresetTrack> }>()
+  const records = snapshot?.version === version ? snapshot.records : undefined
   const [open, setOpen] = useState<boolean>()
   const { winners, more, empty, refresh } = rankPresets(records ?? {})
   useVisibilityPoll(async ({ active: visible }) => {
     try {
       const data = await api.presetTracks()
       if (!visible()) return
-      setRecords(data)
+      setSnapshot({ version, records: data })
       onBenchmark(Object.values(data).find((r) => r.benchmark)?.benchmark ?? '')
     } catch {
-      if (visible()) setRecords((old) => old ?? {})
+      if (visible()) setSnapshot(old => old?.version === version ? old : { version, records: {} })
     }
-  }, !records || refresh ? 10_000 : null, { immediate: true })
+  }, !records || refresh ? 10_000 : null, { immediate: true, key: version })
   const expanded = open ?? (!!records && more.some(({ p }) => p.id === active))
   const entry = ({ p, period, result, label, factors, tip, excess, replay }: typeof winners[number]) => (
     <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={active === p.id ? '' : undefined} className="screener-preset">

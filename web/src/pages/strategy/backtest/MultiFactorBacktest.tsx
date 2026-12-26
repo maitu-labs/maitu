@@ -236,7 +236,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
         <>
           <BacktestConclusion conclusion={backtestConclusion({
             subject: edit.subject, from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
-            base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
+            base: { label: '沪深300 全收益（含分红）', cagr: result.summary.benchCAGR }, inclusiveTie: !!preset, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
             remedy={`${backfill.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}

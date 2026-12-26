@@ -2,6 +2,8 @@
 // 例：“「分层持仓」近 13 年（2014–2026）年化 +3.6%，比只看估值少 2.6 个百分点，最大回撤 −23.8%。”
 // 数据不足（后端 sufficient:false）时不给结论，交给“数据不足”提示，不能让一句话把失真的数字说成结论。
 
+import { annualExcess, TIE } from './strategyVerdict.ts'
+
 export type ConclusionBase = { label: string; cagr: number | null | undefined }
 
 export type ConclusionInput = {
@@ -15,13 +17,13 @@ export type ConclusionInput = {
   base?: ConclusionBase | null
   /** 后端判定样本不足时为 true。 */
   insufficient?: boolean
+  /** 选股原方案沿用卡片口径，正负 0.1 个百分点也算持平。 */
+  inclusiveTie?: boolean
 }
 
 export type Conclusion = { text: string; tone: 'beat' | 'lag' | 'neutral' }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-/** 差距小于这个值（年化 0.1 个百分点）算“差不多”。 */
-const TIE = 0.001
 
 function finite(x: number | null | undefined): x is number {
   return x != null && Number.isFinite(x)
@@ -54,8 +56,8 @@ export function backtestConclusion(input: ConclusionInput): Conclusion | null {
   const dd = finite(input.maxDD) ? `，最大回撤 ${signed(input.maxDD)}` : ''
   const base = input.base
   if (!base || !finite(base.cagr)) return { text: `${head}${dd}。`, tone: 'neutral' }
-  const diff = input.cagr - base.cagr
-  if (Math.abs(diff) < TIE) return { text: `${head}，和${base.label}差不多${dd}。`, tone: 'neutral' }
+  const diff = input.inclusiveTie ? annualExcess(input.cagr, base.cagr) : input.cagr - base.cagr
+  if (input.inclusiveTie ? Math.abs(diff) <= TIE : Math.abs(diff) < TIE) return { text: `${head}，和${base.label}差不多${dd}。`, tone: 'neutral' }
   const points = `${Math.abs(diff * 100).toFixed(1)} 个百分点`
   return diff > 0
     ? { text: `${head}，比${base.label}多 ${points}${dd}。`, tone: 'beat' }

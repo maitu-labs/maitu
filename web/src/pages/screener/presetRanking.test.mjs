@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { rankPresets } from './presetRanking.ts'
+import { presetVersion, rankPresets } from './presetRanking.ts'
 import { PRESETS } from '../../screenerPresets.ts'
+import { backtestConclusion } from '../../backtestConclusion.ts'
 
 const record = (id, excess, n = 0) => ({
   status: 'matched', subject: id, live: { count: 24, n }, minSamples: 30,
@@ -53,6 +54,24 @@ test('正负 0.1 个百分点及以内都持平，警告随回测展示', () => 
     assert.match(view.tip, /历史 ST/)
     assert.doesNotMatch(view.tip, /跑输|跑赢/)
   }
+})
+
+test('复算沿用卡片的年化差舍入和正负 0.1 个百分点的含边界判断', () => {
+  for (const delta of [-0.0011, -0.0010000001, -0.001, 0, 0.001, 0.0010000001, 0.0011]) {
+    const row = record('garp', delta)
+    const { winners, more } = rankPresets({ garp: row })
+    const card = [...winners, ...more].find(v => v.p.id === 'garp')
+    const conclusion = backtestConclusion({ cagr: row.backtest.strategy.cagr, base: row.backtest.baseline, inclusiveTie: true })
+    assert.equal(conclusion.tone, card.result.includes('持平') ? 'neutral' : delta > 0 ? 'beat' : 'lag', String(delta))
+  }
+})
+
+test('同一天行情补数或日历订正都让旧方案失效，筛选条件变化不重复取卡片', () => {
+  const result = { asOf: '2026-12-25', backtestVersion: 'a', calendarRevision: 4 }
+  const key = presetVersion(result)
+  assert.equal(presetVersion({ ...result, filters: { industry: '880301' } }), key)
+  assert.notEqual(presetVersion({ ...result, backtestVersion: 'b' }), key)
+  assert.notEqual(presetVersion({ ...result, calendarRevision: 5 }), key)
 })
 
 test('对照补齐和回测重算期间只刷新批量结果，完成后停止', () => {

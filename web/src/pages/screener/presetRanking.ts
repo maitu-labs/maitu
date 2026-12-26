@@ -1,4 +1,4 @@
-import type { PresetTrack } from '../../api/types'
+import type { PresetTrack, ScreenerResp } from '../../api/types'
 import { PRESETS, type ScreenerPresetDef } from '../../screenerPresets.ts'
 import { annualExcess, judgeBacktest, TIE, VERDICT_LABEL } from '../../strategyVerdict.ts'
 import { compactLiveView, trackRecordView } from '../../ui/trackRecordModel.ts'
@@ -42,6 +42,10 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   const view = trackRecordView(record, now)
   return { ...base, replay: view.replay, excess, label: verdict.label, result: `回测年化${comparison}${suffix}`,
     tip: [p.desc, verdict.text, view.title].join('\n') }
+}
+
+export function presetVersion(result: Pick<ScreenerResp, 'backtestVersion' | 'calendarRevision'> | null) {
+  return JSON.stringify([result?.backtestVersion, result?.calendarRevision])
 }
 
 export function rankPresets(records: Record<string, PresetTrack>, now = new Date()) {
