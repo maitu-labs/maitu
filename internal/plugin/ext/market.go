@@ -408,7 +408,11 @@ func (s *marketSource) IntradayBars(ctx context.Context, market, symbol, period 
 		Bars []ds.IntradayBar `json:"bars"`
 	}
 	params := map[string]any{"market": market, "symbol": symbol, "period": period, "from": fromMs, "to": toMs}
-	if err := s.call(ctx, market, ds.MarketCapIntraday, "bars.intraday", params, &res); err != nil {
+	call := s.call
+	if market == "US" {
+		call = s.callIsolated // 分钟线限流不能连带冷却报价和日 K。
+	}
+	if err := call(ctx, market, ds.MarketCapIntraday, "bars.intraday", params, &res); err != nil {
 		return nil, err
 	}
 	if len(res.Bars) > maxIntradayBars {

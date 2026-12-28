@@ -76,6 +76,8 @@ func TestHelperV8Process(t *testing.T) {
 			ok(map[string]any{"protocolVersion": 2, "capabilities": caps, "markets": []string{"US"}})
 		case "calls":
 			ok(map[string]any{"calls": calls})
+		case "bars.daily":
+			ok(map[string]any{"bars": []any{map[string]any{"date": "2026-12-17", "o": 100, "h": 101, "l": 99, "c": 100}}})
 		case "quotes.snapshot":
 			var items []map[string]any
 			for _, sym := range params.Symbols {
@@ -616,5 +618,25 @@ func TestMarketV8SchemaFieldsMatchStructs(t *testing.T) {
 		if !slices.Equal(got, []string{"failed", "items", "none", "pending"}) {
 			t.Errorf("%s 顶层字段 %v", def, got)
 		}
+	}
+}
+
+func TestUSIntradayRateLimitIsolated(t *testing.T) {
+	p, s := v8Plugin(t, "us_minute_rl", allCaps(), map[string]string{"fail": fmt.Sprintf("bars.intraday:%d", CodeRateLimited)})
+	ctx := t.Context()
+	for i := range 2 {
+		_, err := s.IntradayBars(ctx, "US", "AAPL", "1m", 1797454801000, 1797454861000)
+		if !errors.Is(err, ErrRateLimited) || (i == 0 && RetryAfter(err) != 600*time.Second) {
+			t.Fatalf("分时应保留真实限流：%v", err)
+		}
+	}
+	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); err != nil {
+		t.Errorf("分时限流不应影响报价：%v", err)
+	}
+	if bars, err := s.DailyBars(ctx, "US", "AAPL", "2026-12-17", "2026-12-17", "none"); err != nil || len(bars) != 1 {
+		t.Errorf("分时限流不应影响日线：%v %v", bars, err)
+	}
+	if n := pluginCalls(t, p); n != 3 {
+		t.Fatalf("应各发一次分时、报价和日 K 请求：%d", n)
 	}
 }
