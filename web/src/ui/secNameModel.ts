@@ -37,7 +37,7 @@ export function splitSecPrefix(name: string): { prefix: string; name: string } {
   return rest ? { prefix: m[1], name: rest } : { prefix: '', name }
 }
 
-/** 体验评审约定的市场标记（docs/ux-review/README.md 第 6 节“v5 标记约定”）：a（A 股、ETF、基金）、us、crypto。 */
+/** 体验评审约定的市场标记（tools/ux-review/README.md 第 6 节“v5 标记约定”）：a（A 股、ETF、基金）、us、crypto。 */
 export type SecMarket = 'a' | 'us' | 'crypto'
 
 /** 证券类别 → 市场标记：us、crypto 原样，其余（stock、fund、index、otc…）都算 A 股。 */

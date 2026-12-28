@@ -264,7 +264,7 @@ stocks:
 
 ## 6. 升级与降级
 
-**升级**。先按第 3 节备份整个数据目录，并记下现在的版本号。检查 Compose 的 `image` 使用原引擎，普通版用 `:latest`，DuckDB 版用 `:latest-duckdb`。保留原端口、挂载和环境变量，再执行下面的命令。
+**升级**。先按第 3 节备份整个数据目录，并记下现在的版本号和完整镜像引用。从 v1.0.x 升级时，如果 Compose 的 `image` 还指向旧仓库，请改用 `ghcr.io/maitu-labs/maitu`。升级前后应保持同一引擎，普通版用 `:latest`，DuckDB 版用 `:latest-duckdb`。保留原端口、挂载和环境变量，再执行下面的命令。
 
 ```bash
 docker compose pull && docker compose up -d
@@ -287,7 +287,7 @@ docker compose pull && docker compose up -d
 **看到“这份数据已经被更新版本的程序升级过”时**，两个办法选一个：
 
 1. 换回更新的版本。数据没有被动过，换回去就能用。
-2. 一定要用旧版本：停服务，把整个数据目录换成**升级前**的备份，再启动旧版本。升级之后新增的数据会丢。
+2. 一定要用旧版本：停服务，把整个数据目录换成**升级前**的备份，再用升级前记下的完整镜像引用启动旧版本。迁移前的镜像仍在原仓库，不能把旧 digest 拼到新地址上。升级之后新增的数据会丢。
 
 用 `deploy/` 脚本部署的机器，主动降级按这个顺序做（`--no-start` 不能省，否则新版本会先启动，把刚恢复的库又升级一遍）：
 
@@ -385,15 +385,14 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 | Workflow | 触发 | 作用 |
 |---|---|---|
 | `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，所有 PR 只构建和冒烟，不推送 |
-| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；在 main 上手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；在 main 上手动指定 digest | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
 
 - 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
-- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`（兼容旧写法 `<ref>`），`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`（兼容旧写法 `<ref>`），`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 7.2 节），不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于开发版 DuckDB 镜像；nightly 只推 `:nightly`，不出 DuckDB 版。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 - 部署成功后，`deploy.yml` 把测试机当前和上一个版本标为 `:test-server`、`:test-server-previous`，清理时据此保留。在服务器上手工执行 `deploy.sh` 或 `restore.sh` 不会更新这两个标签。
-- 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，回滚到那些版本时按上表在“镜像地址”里选旧地址。
 
 ### 7.2 镜像清理、漏洞检查与依赖更新
 

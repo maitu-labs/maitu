@@ -44,7 +44,7 @@ export type PanelProps = {
   /** 正文容器的 class；不传时正文直接放在 section 里。 */
   bodyClassName?: string
   'aria-label'?: string
-  /** 体验评审脚本定位区块用的标记（docs/ux-review/README.md 第 6 节）。 */
+  /** 体验评审脚本定位区块用的标记（tools/ux-review/README.md 第 6 节）。 */
   'data-ux-block'?: string
   /**
    * v4 P3：帮助注册表的键（通常与 data-ux-block 相同）。传了就在标题右侧常显 14px 淡灰 ⓘ（v5 D2b），悬停或点开看“这块是什么、

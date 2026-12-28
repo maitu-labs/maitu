@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// v4 P0：首屏性能测量（方案 10.1、10.4，场景 S18）。用法见 docs/ux-review/README.md 第 7 节。
+// v4 P0：首屏性能测量（方案 10.1、10.4，场景 S18）。用法见 tools/ux-review/README.md 第 7 节。
 //
 // 口径（决策 D6）：公网域名、已登录、P75。冷上下文（每轮新建浏览器上下文，无 HTTP 缓存）与热上下文
 // （同一上下文先把每页走一遍预热，再测）各 PERF_ROUNDS 轮，每轮按页面交替，减少时段偏差。
@@ -160,7 +160,7 @@ async function main() {
   const env = process.env
   const missing = missingAuthEnv(env)
   if (missing.length) {
-    console.error(`缺少环境变量 ${missing.join('、')}（见 docs/ux-review/README.md 第 7 节）`)
+    console.error(`缺少环境变量 ${missing.join('、')}（见 tools/ux-review/README.md 第 7 节）`)
     process.exit(2)
   }
   const require = createRequire(join(resolve(env.PLAYWRIGHT_DIR), 'package.json'))

@@ -21,7 +21,7 @@ push main → image.yml（原生构建 arm64/amd64 → 冒烟 → GHCR :main、:
 | `deploy.sh` | `/srv/mt/deploy.sh` | `deploy.sh <ghcr.io/…@sha256:…>`，部署 + 自动回滚 |
 | `backup.sh` | `/srv/mt/backup.sh` | `backup.sh [daily\|predeploy]`，冷备 + zstd 压缩 |
 | `restore.sh` | `/srv/mt/restore.sh` | `restore.sh <归档> [--no-start]` |
-| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只允许部署本项目镜像（新旧两个地址）的 digest |
+| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只允许部署本项目镜像的 digest |
 | `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 05:30（Asia/Shanghai）备份 |
 
 除 `env.example` 和 `systemd/` 外，上表的文件都打进了 DuckDB 镜像的 `/app/deploy`，**首次放置之后不用再手动更新**：`deploy.sh` 部署成功后会从新镜像里取出并替换服务器副本（见“二、部署”）。
@@ -95,7 +95,7 @@ push main → image.yml（原生构建 arm64/amd64 → 冒烟 → GHCR :main、:
    command="/srv/mt/deploy-wrapper.sh",restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… mt-deploy@github-actions
    ```
 
-   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行下列命令（单个空格分隔，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`，其他地址一律拒绝）：
+   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行下列命令（单个空格分隔，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，其他地址一律拒绝）：
 
    | SSH 命令 | 实际执行 |
    |---|---|
@@ -118,7 +118,7 @@ push main → image.yml（原生构建 arm64/amd64 → 冒烟 → GHCR :main、:
 ## 二、部署
 
 - **自动**：合入 main → image.yml 成功 → deploy.yml 部署该次构建的 manifest digest。
-- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，选择 main，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。镜像包不随仓库转移，回滚到迁移前的版本时，“镜像地址”选 `ghcr.io/mistquay/market-thermometer`。
+- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，选择 main，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。只接受本仓库镜像的 digest。
 - **手动（服务器）**：
 
   ```bash
@@ -147,7 +147,7 @@ push main → image.yml（原生构建 arm64/amd64 → 冒烟 → GHCR :main、:
 - 同步失败**不影响已经成功的部署**：退出码仍是 0，输出和 `history.log` 里记一条 `warn: script sync failed`。
 - 镜像里没有 `/app/deploy`（本功能之前的镜像、CGO=0 的 `:nightly` / `:latest`）时保持现有脚本不变。回滚到这类旧 digest 不会把脚本退回旧版。
 
-> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本项目两个 GHCR 地址（新地址和迁移前的旧地址）的 digest，部署密钥只在 GitHub Secrets 里。手动部署只选已核实来源的 digest。
+> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本仓库镜像的 digest，部署密钥只在 GitHub Secrets 里。手动部署只选已核实来源的 digest。
 
 **旧服务器第一次启用**（WP-4 时放置的脚本还没有同步功能，也不认识 `deploy <ref>` 格式）：按“一、3”把 `deploy/` 下的文件再 `install` 一遍即可（`.env` 不用动），之后由部署自动保持最新。
 

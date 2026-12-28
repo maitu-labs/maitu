@@ -2,7 +2,7 @@
 // U1–U13 与全站普查 CENSUS（v5 W0，方案 7.1 节）的操作脚本；V1–V14（v6 W0）在 scenarios-v6.mjs。
 // v6 W0 重写了 S5、S9、U7（目标页面被 v6 换掉），更新了 S6、U6 对战绩徽章文字的判断与 S10 的旧入口。
 // 每个场景只通过 h（run.mjs 里的 Session）操作页面：goto / click / shot / check / firstScreen / note / find。
-// 定位优先用 data-ux-block 标记（新界面约定，见 docs/ux-review/README.md 第 6 节），其次按现有界面的文字兜底，
+// 定位优先用 data-ux-block 标记（新界面约定，见 tools/ux-review/README.md 第 6 节），其次按现有界面的文字兜底，
 // 因此同一份脚本既能评审当前 main，也能评审 V7/V8 之后的新界面。
 // 默认只读：不下模拟单、不点修复与同步按钮、不改配置；需要写入的步骤只在 UX_ALLOW_WRITE=1 时执行。
 

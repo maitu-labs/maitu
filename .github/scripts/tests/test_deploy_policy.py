@@ -41,6 +41,13 @@ class DeployPolicyTest(unittest.TestCase):
                     self.assertNotRegex(expr, r"(?i)\bsecrets\b")
                 self.assertNotRegex(source, r"(?i)\bsecrets\s*[.\[]|\bDEPLOY_")
 
+    def test_deploy_uses_only_the_current_repository(self):
+        deploy = (WORKFLOWS / "deploy.yml").read_text()
+        self.assertNotIn("inputs.image", deploy)
+        self.assertNotIn("mistquay/market-thermometer", deploy)
+        self.assertIn('image="ghcr.io/${GITHUB_REPOSITORY,,}"', deploy)
+        self.assertIn('ref="$image@$digest"', deploy)
+
     def test_pr_smoke_has_no_write_permission(self):
         image = (WORKFLOWS / "image.yml").read_text()
         smoke, publish = image.split("\n  publish:\n")

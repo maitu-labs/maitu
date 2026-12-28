@@ -60,6 +60,6 @@ export default function USPage() {
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)
   }, [])
-  // data-ux-block=us-page：v5 自动检查的标记约定（docs/ux-review/README.md 第 6 节）。
+  // data-ux-block=us-page：v5 自动检查的标记约定（tools/ux-review/README.md 第 6 节）。
   return <USView code={code} />
 }

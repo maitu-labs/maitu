@@ -4,7 +4,7 @@
 // 接着按现状入口观测（例如持仓页高度、禁用词、S3a 的卖单数），场景不失败退出。
 // 写入步骤（隐藏、复制、保存、设为首页在用、提交委托、绑定）只在 UX_ALLOW_WRITE=1 时做，且只在临时实例上用。
 // 调仓预览（不带 confirm）和本地规则解析不写库，脚本会直接调；模型接口只在 UX_AI_STUB=1（实例指向回放桩）时调。
-// 标记约定见 docs/ux-review/README.md 第 8c 节。
+// 标记约定见 tools/ux-review/README.md 第 8c 节。
 
 import { readFileSync, readdirSync } from 'node:fs'
 import { V6_BASELINE, V6_FORBIDDEN, formatFIds } from './checks.mjs'

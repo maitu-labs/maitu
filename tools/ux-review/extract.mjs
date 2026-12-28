@@ -568,7 +568,7 @@ export function extractTopBar() {
 
 /**
  * v6 W0（方案 7.2 节）：来源标签、禁用词用的可见文本、策略卡、面板候选、调仓预览与整页高度。
- * 判定在 checks.mjs 的 runV6Checks；口径见 docs/ux-review/README.md 第 8c 节。
+ * 判定在 checks.mjs 的 runV6Checks；口径见 tools/ux-review/README.md 第 8c 节。
  * 在页面里执行（page.evaluate），所以不能引用外部变量。
  */
 export function extractV6(args) {

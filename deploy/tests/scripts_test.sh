@@ -44,16 +44,16 @@ run_wrapper() {
 	echo $?
 }
 
-# 放行：新旧两个地址、每种写法都核对传给 sudo 的参数
-for ref in "$good" "$old"; do
-	check "合法 digest 退出码 [$ref]" 0 "$(run_wrapper "$ref")"
-	check "合法 digest 原样传给 sudo [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
-	check "deploy <ref> 退出码 [$ref]" 0 "$(run_wrapper "deploy $ref")"
-	check "deploy <ref> 只把 ref 传给 deploy.sh [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+# 两种命令写法都只放行当前仓库的 digest。
+for cmd in "$good" "deploy $good"; do
+	check "合法命令退出码 [$cmd]" 0 "$(run_wrapper "$cmd")"
+	check "只把 ref 传给 deploy.sh [$cmd]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
 done
 
 # 拒绝
 rejects=(
+	"$old"
+	"deploy $old"
 	""
 	"ghcr.io/someone/market-thermometer@$digest"
 	"ghcr.io/maitu-labs/market-thermometer@$digest"
@@ -83,25 +83,24 @@ rejects=(
 	"DEPLOY $good"
 	"deploy ghcr.io/someone/market-thermometer@$digest"
 )
-# 两个放行地址各自的畸形写法：标签、短 digest、大写、首尾空格、拼接命令、换行、相近的仓库名和域名
-for repo in maitu-labs/maitu mistquay/market-thermometer; do
-	rejects+=(
-		"ghcr.io/$repo:main"
-		"ghcr.io/$repo:sha-1234567"
-		"ghcr.io/$repo@sha256:abc"
-		"ghcr.io/$repo@sha256:$(printf 'A%.0s' {1..64})"
-		"ghcr.io/$repo@$digest "
-		" ghcr.io/$repo@$digest"
-		"ghcr.io/$repo@$digest; id"
-		"ghcr.io/$repo@$digest && id"
-		"ghcr.io/$repo@$digest"$'\n'"id"
-		"ghcr.io/$repo@${digest}0"
-		"ghcr.io/$repo-evil@$digest"
-		"docker.io/$repo@$digest"
-		"ghcrXio/$repo@$digest"
-		"deploy ghcr.io/$repo:main"
-	)
-done
+# 拒绝标签、短 digest、大写、首尾空格、拼接命令、换行、相近的仓库名和域名。
+repo=maitu-labs/maitu
+rejects+=(
+	"ghcr.io/$repo:main"
+	"ghcr.io/$repo:sha-1234567"
+	"ghcr.io/$repo@sha256:abc"
+	"ghcr.io/$repo@sha256:$(printf 'A%.0s' {1..64})"
+	"ghcr.io/$repo@$digest "
+	" ghcr.io/$repo@$digest"
+	"ghcr.io/$repo@$digest; id"
+	"ghcr.io/$repo@$digest && id"
+	"ghcr.io/$repo@$digest"$'\n'"id"
+	"ghcr.io/$repo@${digest}0"
+	"ghcr.io/$repo-evil@$digest"
+	"docker.io/$repo@$digest"
+	"ghcrXio/$repo@$digest"
+	"deploy ghcr.io/$repo:main"
+)
 for r in "${rejects[@]}"; do
 	check "拒绝 [${r//$'\n'/\\n}]" 64 "$(run_wrapper "$r")"
 	check "拒绝 [${r//$'\n'/\\n}] 未调用 sudo" "no" "$([[ -e "$FAKE_SUDO_LOG" ]] && echo yes || echo no)"
@@ -113,7 +112,7 @@ rm -f "$FAKE_SUDO_LOG"
 check "无 SSH_ORIGINAL_COMMAND" 64 "$?"
 
 # 各脚本参数校验
-for args in "" "ghcr.io/mistquay/market-thermometer:main" "ghcr.io/mistquay/market-thermometer@sha256:abc" "$good extra"; do
+for args in "" "ghcr.io/maitu-labs/maitu:main" "ghcr.io/maitu-labs/maitu@sha256:abc" "$good extra"; do
 	# shellcheck disable=SC2086  # 故意按空格拆分成多个参数
 	bash "$here/deploy.sh" $args >/dev/null 2>&1
 	check "deploy.sh 拒绝 [$args]" 64 "$?"
