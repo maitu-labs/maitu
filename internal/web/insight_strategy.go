@@ -28,6 +28,7 @@ const (
 	trackBtWinAll   = "回测跑赢的信号类数"
 	trackBtLoseAll  = "回测跑输的信号类数"
 	trackBtNoneAll  = "没有回测的信号类数"
+	trackBtUpdating = "回测正在更新"
 	trackLiveDone   = "上线以来已有结论的信号类数"
 	trackMinLabel   = "上线结论起算次数"
 	trackBtExcess   = "回测超额"
@@ -94,12 +95,14 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 		p.Empty, p.Reason = true, "还没有可统计的信号"
 		return p
 	}
-	var win, lose, none, done int
+	var win, lose, none, updating, done int
 	for _, row := range data.Rows {
-		switch row.Backtest.Verdict {
-		case btWin:
+		switch {
+		case row.Backtest.Updating:
+			updating++
+		case row.Backtest.Verdict == btWin:
 			win++
-		case btLose:
+		case row.Backtest.Verdict == btLose:
 			lose++
 		default:
 			none++
@@ -112,6 +115,9 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 	p.Add(trackBtWinAll, float64(win), "类", asOf, src)
 	p.Add(trackBtLoseAll, float64(lose), "类", asOf, src)
 	p.Add(trackBtNoneAll, float64(none), "类", asOf, src)
+	if updating > 0 {
+		p.Add(trackBtUpdating, float64(updating), "类", asOf, src)
+	}
 	p.Add(trackLiveDone, float64(done), "类", asOf, src)
 	p.Add(trackMinLabel, float64(data.MinSamples), facts.UnitTimes, asOf, "我的策略按可比次数，其他信号按到期次数")
 	note := "看信号发出后 " + strconv.Itoa(data.Horizon) + " 个交易日的表现；回测是用过去的数据算的，上线是本机开始记录以来的真实表现，两者分开看"
@@ -124,7 +130,9 @@ func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 	p.Note(note)
 	for _, row := range data.Rows {
 		name := "「" + row.Label + "」"
-		if bt := row.Backtest; bt.Available && bt.AvgExcess != nil {
+		if bt := row.Backtest; bt.Updating {
+			p.Note(name + trackBtUpdating)
+		} else if bt.Available && bt.AvgExcess != nil {
 			span := ""
 			if bt.From != "" && bt.To != "" {
 				span = "，" + bt.From + " 至 " + bt.To
@@ -216,7 +224,7 @@ func trackOverviewRule(p *facts.Pack) string {
 	}
 	head := "结论：" + facts.Count(all.Value) + " 类信号" + stratCite(all) + "里"
 	var parts []string
-	for _, item := range []struct{ label, text string }{{trackBtWinAll, "回测跑赢"}, {trackBtLoseAll, "回测跑输"}, {trackBtNoneAll, "没有回测"}} {
+	for _, item := range []struct{ label, text string }{{trackBtWinAll, "回测跑赢"}, {trackBtLoseAll, "回测跑输"}, {trackBtNoneAll, "没有回测"}, {trackBtUpdating, trackBtUpdating}} {
 		if f, ok := plain[item.label]; ok && f.Value > 0 {
 			parts = append(parts, item.text+" "+facts.Count(f.Value)+" 类"+stratCite(f))
 		}
@@ -255,7 +263,7 @@ func trackOverviewRule(p *facts.Pack) string {
 	if len(lag) > 0 {
 		lines = append(lines, "- 回测跑输的："+name(lag)+"。")
 	}
-	if len(beat) == 0 && len(lag) == 0 {
+	if len(beat) == 0 && len(lag) == 0 && plain[trackBtUpdating].Value == 0 {
 		lines = append(lines, "- 回测：历史数据还没补齐，或这些信号没有历史回放，暂时没有回测可看。")
 	}
 
