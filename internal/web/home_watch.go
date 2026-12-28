@@ -96,9 +96,10 @@ func screenerCodes(raw json.RawMessage) []string {
 	return p.Codes
 }
 
-func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip) {
+func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip, bool) {
 	var ready []watchPreset
 	var skipped []watchSkip
+	var anyUpdating bool
 	for _, p := range screen.Presets {
 		if p.Factor == "" {
 			continue // ETF 方案没有截面回测，不进“值得关注”
@@ -108,12 +109,17 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip) 
 			cached = nil
 		}
 		cached, updating := cached.ForDisplay()
+		anyUpdating = anyUpdating || updating // 上次跑输而被排除的方案，更新后也可能入选
 		if ok, reason := cached.Usable(); !ok {
 			skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: "样本不足：" + reason})
 			continue
 		}
 		if cached.ExcessCAGR < 0 {
-			skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: fmt.Sprintf("回测年化跑输沪深300 %.1f 个百分点", -cached.ExcessCAGR*100)})
+			reason := fmt.Sprintf("回测年化跑输沪深300 %.1f 个百分点", -cached.ExcessCAGR*100)
+			if updating {
+				reason = "回测正在更新"
+			}
+			skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: reason})
 			continue
 		}
 		tr := watchTrack{ExcessCAGR: cached.ExcessCAGR, CAGR: cached.CAGR, MaxDD: cached.MaxDD, From: cached.From, To: cached.To, Rebalances: cached.Rebalances, Updating: updating}
@@ -147,18 +153,21 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip) 
 		}
 		ready = append(ready, wp)
 	}
-	return ready, skipped
+	return ready, skipped, anyUpdating
 }
 
 // homeWatchworthy GET /api/home/watchworthy
 func (s *Server) homeWatchworthy(w http.ResponseWriter, r *http.Request) {
 	s.startHome()
 	ctx := r.Context()
-	presets, skipped := s.watchPresets(ctx)
-	payload := map[string]any{"items": []watchItem{}, "skipped": skipped, "minSamples": job.TrackMinSamples}
+	presets, skipped, updating := s.watchPresets(ctx)
+	payload := map[string]any{"items": []watchItem{}, "skipped": skipped, "minSamples": job.TrackMinSamples, "updating": updating}
 	if len(presets) == 0 {
 		payload["sufficient"] = false
 		payload["reason"] = "选股方案的历史战绩还没算出来，或都跑输基准，暂不推荐（样本不足的不推荐）"
+		if updating {
+			payload["reason"] = "选股方案回测正在更新，暂时没有候选"
+		}
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}

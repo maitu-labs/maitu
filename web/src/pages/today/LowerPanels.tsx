@@ -162,7 +162,7 @@ export function WatchList({ initial }: { initial?: Watchworthy }) {
   useEffect(() => { if (!primed) void load() }, [load, primed])
   const skipped = data?.skipped ?? []
   const groups = data?.sufficient ? watchGroups(data.items) : []
-  useVisibilityPoll(load, groups.some(g => g.items[0].track.updating) && 60_000)
+  useVisibilityPoll(load, data?.updating && 60_000)
   return (
     <div data-ux-block="watchworthy" aria-label="值得关注">
       {!data ? (error ? <MissingBlock className="m-3" reason={`值得关注加载失败：${error}`} action={{ label: '重试', onClick: () => void load() }} /> : <LoadingState inline label="正在读取候选…" className="px-4 py-4" />)

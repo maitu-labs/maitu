@@ -93,9 +93,17 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 		From: spec.From, To: spec.To, Days: 750, Picked: 37, Rebalances: 37, Eligible: 37})
 	must(err)
 	must(st.SetSetting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+p.ID, string(raw)))
+	must(st.SaveStockExt(ctx, ext)) // 正式截面先到，指数还停在前一天
+	_, err = st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: spec.To, Value: 9}}, now)
+	must(err)
+	_, err = st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: spec.To, Value: 9}}, now)
+	must(err)
+	must(tr.refreshPresetBacktests(ctx))
+	if rows, err := st.SettingsByPrefix(ctx, settingTrackBacktestPre); err != nil || len(rows) != 1 || rows[settingTrackBacktestPre+store.SignalScreener+"."+p.ID] != string(raw) {
+		t.Fatalf("指数晚到时不应发布新版 %v %v", rows, err)
+	}
 	_, err = st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: day, Value: 10}}, now)
 	must(err)
-	must(st.SaveStockExt(ctx, ext)) // 实际数据已齐，不再等初始化状态变化
 	must(tr.refreshPresetBacktests(ctx))
 	cached, err := CachedPresetBacktest(ctx, st, p.ID)
 	must(err)

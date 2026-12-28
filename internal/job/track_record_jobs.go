@@ -370,6 +370,11 @@ func (b *PresetBacktest) ForDisplay() (summary *PresetBacktest, updating bool) {
 	return b, false
 }
 
+// 指数收盘晚到时，旧版可能把提前结束的回测存成目标日的成绩。纯失败记录没有区间。
+func (b *PresetBacktest) incomplete() bool {
+	return b.From != "" && b.Spec != nil && b.To != b.Spec.To
+}
+
 func (b *PresetBacktest) checked(ctx context.Context, st *store.Store, version string, counts map[[2]string]int) (*PresetBacktest, error) {
 	// 旧摘要的版本尾部还带有全收益行数和抓取时间。
 	v, _, _ := strings.Cut(b.DataVersion, "|")
@@ -379,7 +384,7 @@ func (b *PresetBacktest) checked(ctx context.Context, st *store.Store, version s
 	if err := b.fillDays(ctx, st, counts); err != nil {
 		return nil, err
 	}
-	if v == version {
+	if v == version && !b.incomplete() {
 		return b, nil
 	}
 	if b.From != "" && !b.MatchesPreset() {
@@ -416,7 +421,7 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 // presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
 // 口径版本过旧、或计算后有日线的股票数又增加了 10% 以上（全市场日线回填期间算的），立即重算。
 func presetBacktestFresh(cached *PresetBacktest, last string, withBars int, now time.Time) bool {
-	if cached == nil || cached.Version < PresetBacktestVersion || withBars*10 > cached.Universe*11 {
+	if cached == nil || cached.Version < PresetBacktestVersion || cached.incomplete() || withBars*10 > cached.Universe*11 {
 		return false
 	}
 	if cached.Preset != "" && cached.From != "" && !cached.MatchesPreset() {
@@ -481,7 +486,10 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if presetBacktestFresh(cached, to, stats.WithBars, now) {
 			continue
 		}
-		// 指数或部分股票已到新一天，正式截面还停在旧日。不要把旧区间重发成新版。
+		// 指数和正式截面都要到目标日，不能把旧区间重发成新版。
+		if closeDay < to {
+			continue
+		}
 		last, _ := cached.ForDisplay()
 		haveResult, _ := last.Usable()
 		if haveResult && (to < last.To || to < max(closeDay, stats.Last)) {
@@ -507,6 +515,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		var res backtest.MultiFactorResult
 		if err == nil {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
+			if err == nil && (len(res.Dates) == 0 || res.Dates[len(res.Dates)-1] != to) {
+				continue // 最终以实际回测区间为准，等下一轮重算
+			}
 		}
 		if errors.Is(err, store.ErrMarketChanging) || errors.Is(err, store.ErrMarketFilling) {
 			return nil

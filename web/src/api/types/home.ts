@@ -63,7 +63,7 @@ export type WatchworthyItem = {
   code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; updating?: boolean; rebalances: number; liveN: number; liveExcess: number | null }
 }
-export type Watchworthy = { sufficient: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }
+export type Watchworthy = { sufficient: boolean; updating?: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }
 
 // ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
 /** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */

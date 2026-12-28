@@ -168,10 +168,11 @@ export default function StrategyHome() {
     signalApi.overview(h).then(setData, (e: Error) => setError(e.message))
   }, [])
   useEffect(() => { load(horizon) }, [load, horizon])
+  const updating = data?.rows.filter(row => row.backtest.updating).map(row => row.key).join(',')
   useVisibilityPoll(async ({ active }) => {
     const next = await signalApi.overview(horizon)
     if (active()) setData(next)
-  }, data?.rows.some(row => row.backtest.updating) && 60_000, { key: horizon })
+  }, updating ? 60_000 : null, { key: horizon })
 
   const onPush = useCallback((row: SignalRow, enabled: boolean) => {
     setPushError('')
@@ -219,7 +220,7 @@ export default function StrategyHome() {
       </Panel>
 
       {/* 没配模型时是规则摘要（基于两段结构，不提分档）；数字走 EvidenceText。 */}
-      <AIInsightCard kind="track_overview" subject={String(horizon)} title="AI 解读这张表" ruleTitle="这张表说明了什么" />
+      {data && <AIInsightCard key={updating} kind="track_overview" subject={String(horizon)} title="AI 解读这张表" ruleTitle="这张表说明了什么" />}
 
       <Signals collapsed />
     </div>
