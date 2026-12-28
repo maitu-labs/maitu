@@ -336,6 +336,36 @@ func (s *Store) IntlActions(ctx context.Context, market, symbol string) ([]IntlA
 	return out, rows.Err()
 }
 
+// IntlPreviousCloses 批量取指定交易日的不复权收盘。报价当日有拆股、分红的证券不返回，
+// 不能拿除权前的原价当作当天的比较基准。symbols 为一批报价中的代码。
+func (s *Store) IntlPreviousCloses(ctx context.Context, market, prev, date string, symbols []string) (map[string]float64, error) {
+	out := make(map[string]float64, len(symbols))
+	if len(symbols) == 0 {
+		return out, nil
+	}
+	args := []any{date, market, prev}
+	for _, sym := range symbols {
+		args = append(args, sym)
+	}
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.symbol,b.close FROM intl_bar b
+		LEFT JOIN intl_action a ON a.market=b.market AND a.symbol=b.symbol AND a.ex_date=?
+		WHERE b.market=? AND b.d=? AND a.symbol IS NULL AND b.symbol IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(symbols)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sym string
+		var closePrice float64
+		if err := rows.Scan(&sym, &closePrice); err != nil {
+			return nil, err
+		}
+		out[sym] = closePrice
+	}
+	return out, rows.Err()
+}
+
 // IntlLastBarDate 返回一只证券本地日线的最后日期（交易所当地日期）；没有日线时返回空串。
 func (s *Store) IntlLastBarDate(ctx context.Context, market, symbol string) (string, error) {
 	var d sql.NullString

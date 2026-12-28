@@ -616,6 +616,51 @@ func TestUSIndexPrevCloseFromLocalBars(t *testing.T) {
 	}
 }
 
+func TestUSPrevCloseSwitchSource(t *testing.T) {
+	now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	u, src, st := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	const date = "2026-12-28"
+	for _, sym := range []string{"TSM", "AAPL", "QQQ"} {
+		if _, err := st.UpsertIntlBars(ctx, USMarketID, sym, "test", []store.IntlBar{{Date: "2026-12-24", Close: 348.11}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for sym, a := range map[string]store.IntlAction{
+		"TSM":  {ExDate: "2026-12-23", CashDiv: 1},
+		"QQQ":  {ExDate: date, CashDiv: 1},
+		"AAPL": {ExDate: date, SplitRatio: 4},
+	} {
+		if _, err := st.UpsertIntlActions(ctx, USMarketID, sym, "test", []store.IntlAction{a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src.items = map[string]ds.Quote{}
+	for sym, prev := range map[string]float64{"TSM": 348.22, "AAPL": 87, "QQQ": 347.11, "JPM": 311} {
+		src.items[sym] = ds.Quote{Symbol: sym, Source: "yahoo", Price: 343.19, PrevClose: prev, TS: now.UnixMilli(), Session: "regular"}
+	}
+	one, _, err := u.Quotes(ctx, []string{"TSM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(15 * time.Second)
+	q := src.items["TSM"]
+	q.Source, q.PrevClose = "tencent", 348.11
+	src.items["TSM"] = q
+	batch, _, err := u.Quotes(ctx, []string{"TSM", "QQQ", "AAPL", "JPM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := one["TSM"], batch["TSM"]
+	if a.Source == b.Source || a.PrevClose != 348.11 || a.PrevClose != b.PrevClose || a.Pct != b.Pct || math.Abs(a.Change+4.92) > 1e-8 {
+		t.Fatalf("换源前后昨收与涨跌应一致：%+v %+v", a, b)
+	}
+	if batch["AAPL"].PrevClose != 87 || batch["QQQ"].PrevClose != 347.11 || batch["JPM"].PrevClose != 311 {
+		t.Fatalf("拆股、除息、缺日线应保留源昨收：%+v", batch)
+	}
+}
+
 // 收盘后 10 分钟内仍取全部在看的股票：页面一直开着才会从“盘中”变成“已收盘”，之后只给新主题补首帧。
 func TestUSQuotePollingAfterClose(t *testing.T) {
 	et := time.FixedZone("EST", -5*3600)

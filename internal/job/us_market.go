@@ -296,8 +296,9 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 		hint = max(hint, snap.PollHintSec)
 		fixed := make([]USQuote, len(snap.Items))
 		for i, q := range snap.Items {
-			fixed[i] = u.fixIndexPrevClose(ctx, usQuoteFrom(q))
+			fixed[i] = usQuoteFrom(q)
 		}
+		u.fixPrevCloses(ctx, fixed)
 		u.mu.Lock()
 		for i, q := range snap.Items {
 			uq := fixed[i]
@@ -319,28 +320,60 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 	return out, hint, nil
 }
 
-// fixIndexPrevClose 核对核心指数的昨收：Yahoo 的分钟接口有时给的是再前一天的收盘（2026-12-23 标普500 给了 12-21 的，
-// +0.82% 显示成 +0.40%）。本地有报价日期的上一个开市日（按交易日历）那根已定稿的日线，而且和报价给的昨收对不上时，
-// 换成本地收盘并重算涨跌。本地落后、缺那一天、日历对不上时不能确认，保留原值。个股和 ETF 有拆股、除权，不在这里改。
-func (u *USMarket) fixIndexPrevClose(ctx context.Context, q USQuote) USQuote {
-	if !(q.PrevClose > 0) || !slices.Contains(USOvernightIndices, q.Symbol) || !u.Day(ctx, q.Date).Open {
-		return q
+// 单只与批量可能来自不同源。在写入公共报价缓存前按美东报价日统一昨收，
+// 让看盘、推流、列表、告警使用相同的涨跌幅。不同代码的最后一笔成交可能不在同一天。
+func (u *USMarket) fixPrevCloses(ctx context.Context, quotes []USQuote) {
+	if u.st == nil {
+		return
 	}
-	d, err := time.Parse(time.DateOnly, q.Date)
-	if err != nil {
-		return q
+	byDate := make(map[string][]string)
+	for _, q := range quotes {
+		byDate[q.Date] = append(byDate[q.Date], q.Symbol)
 	}
-	prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
-	if prev > market.USMeta.LatestFinalDate(u.now()) {
-		return q
-	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	bars, err := u.st.IntlBars(qctx, USMarketID, q.Symbol, prev, prev)
-	if err != nil || len(bars) != 1 || !(bars[0].Close > 0) || math.Abs(q.PrevClose/bars[0].Close-1) <= usPrevCloseTolerance {
-		return q
+	final := market.USMeta.LatestFinalDate(u.now())
+	for date, symbols := range byDate {
+		d, err := time.Parse(time.DateOnly, date)
+		if err != nil || !u.Day(ctx, date).Open {
+			continue
+		}
+		prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
+		if prev > final || !u.Day(ctx, prev).Open {
+			continue
+		}
+		closes, err := u.st.IntlPreviousCloses(ctx, USMarketID, prev, date, symbols)
+		if err != nil {
+			continue
+		}
+		for i, q := range quotes {
+			closePrice := closes[q.Symbol]
+			if q.Date != date || !(closePrice > 0) {
+				continue
+			}
+			if slices.Contains(USOvernightIndices, q.Symbol) {
+				if !(q.PrevClose > 0) || math.Abs(q.PrevClose/closePrice-1) <= usPrevCloseTolerance {
+					continue
+				}
+			} else if _, pending := q.PendingSplitRatio(closePrice); pending {
+				// 公司行动可能要到收盘才落库，保留日 K 推算当日拆股所需的基准。
+				continue
+			}
+			quotes[i] = q.withPrevClose(closePrice)
+		}
 	}
-	return q.withPrevClose(bars[0].Close)
+}
+
+// PendingSplitRatio 调用方先确认上一交易日。相差超过 10% 时沿用盘中拆股推算规则。
+func (q USQuote) PendingSplitRatio(lastClose float64) (float64, bool) {
+	if !(q.PrevClose > 0) || !(lastClose > 0) {
+		return 0, false
+	}
+	r := lastClose / q.PrevClose
+	if r > 1.1 || r < 0.9 {
+		return r, true
+	}
+	return 0, false
 }
 
 // ErrUSNotInstalled 表示没有安装提供美股数据的插件。
