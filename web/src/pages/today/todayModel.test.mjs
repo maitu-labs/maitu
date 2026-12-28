@@ -7,6 +7,19 @@ import {
 
 const breadth = (over = {}) => ({ total: 5336, up: 3308, flat: 196, down: 1832, halted: 0, limitUp: 68, limitDown: 7, broken: 15, amountSH: 3e11, amountSZ: 3.284e11, amountBJ: 1e9, ...over })
 
+test('今日摘要在首轮扫描失败、重试、成功时刷新，不必等快照时间变化', async () => {
+  const { briefScanKey } = await import('./todayModel.ts')
+  for (const market of [{ sufficient: false }, { sufficient: true, restored: true, asOf: 'yesterday' }]) {
+    const scanning = briefScanKey({ ...market, scanning: true })
+    const failed = briefScanKey({ ...market, scanFailed: true })
+    assert.notEqual(failed, scanning)
+    assert.notEqual(failed, briefScanKey(market))
+    assert.notEqual(failed, briefScanKey({ ...market, scanFailed: true, scanning: true }))
+    assert.notEqual(scanning, briefScanKey({ sufficient: true, asOf: 'today' }))
+  }
+  assert.equal(briefScanKey({ sufficient: true, asOf: 'today', scanning: true }), 'today')
+})
+
 test('today phase: initialization first, then the market clock', () => {
   assert.equal(todayPhase({ phase: 'open' }, true), 'init')
   assert.equal(todayPhase({ phase: 'auction' }, false), 'pre')

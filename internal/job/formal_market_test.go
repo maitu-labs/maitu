@@ -24,7 +24,10 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	ctx := t.Context()
 	now := shAt("2026-12-25", "20:00")
 	day := latestFinalTradingDay(ctx, st, now)
-	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	hub, err := ds.NewHub(ds.Env{}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tr := NewTrackRecorder(NewRunner(st, hub, market.CN, now.AddDate(-3, 0, 0)))
 	tr.now = func() time.Time { return now }
 	must := func(err error) {
@@ -104,7 +107,13 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	}
 	_, err = st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: day, Value: 10}}, now)
 	must(err)
+	// 缺当日全收益时，有旧成绩的方案保留成绩，其他方案写失败记录，两种都不能报告完成。
+	var logs strings.Builder
+	tr.logf = func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) }
 	must(tr.refreshPresetBacktests(ctx))
+	if !strings.Contains(logs.String(), p.ID+" 回测失败") || !strings.Contains(logs.String(), "ma200-up 回测失败") || strings.Contains(logs.String(), "回测完成") {
+		t.Fatalf("新日缺全收益时的日志：%s", logs.String())
+	}
 	cached, err := CachedPresetBacktest(ctx, st, p.ID)
 	must(err)
 	if ok, _ := cached.Usable(); ok || presetBacktestFresh(cached, day, len(list), now) {
