@@ -181,6 +181,12 @@ func (s *Store) screenerHistoryVersion(ctx context.Context) (string, error) {
 // 时改它，升级后已存的快照自动作废、按新口径重算，不用等下一次数据同步。
 const screenerAlgoVersion = "a5" // 看盘和选股统一估值窗口、同值计数和最低样本数
 
+// CurrentScreenerAlgo 在行情写入、暂时读不到新版本号时也能核对上次回测的计算口径。
+func CurrentScreenerAlgo(version string) bool {
+	_, algo, _ := strings.Cut(version, "+")
+	return algo == screenerAlgoVersion
+}
+
 func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 	return s.screenerVersion(ctx, screenerDataVersionKey)
 }

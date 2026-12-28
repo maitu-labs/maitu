@@ -63,6 +63,18 @@ for (const p of CENSUS_PAGES) {
   }
 }
 cases.push(
+  { key: 'signals-updating', hash: '#/strategy/signals',
+    selector: '[data-row="screener:big-value"] td:has-text("37 期 · 正在更新"):has-text("截至 2026-12-25")',
+    async setup(page) {
+      await page.route('**/api/track-record/overview?*', async route => {
+        const response = await route.fetch()
+        const data = await response.json()
+        const row = data.rows.find(r => r.key === 'screener:big-value')
+        row.backtest = { available: true, updating: true, from: '2023-12-25', to: '2026-12-25', n: 37, unit: '期',
+          annual: true, avgExcess: 0.02, verdict: 'win', baseline: '沪深300 全收益（含分红）' }
+        return route.fulfill({ response, json: data })
+      })
+    } },
   { key: 'today-restore', hash: '#/today', selector: '[aria-label="初始化进度"] button:has-text("暂停")',
     async setup(page) {
       // 只模拟缺失指标和操作回执，避免在共享的巡检库中启动全量联网取数。

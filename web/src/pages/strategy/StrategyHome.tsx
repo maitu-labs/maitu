@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useId, useState, type ReactN
 import { BellOff, BellRing } from 'lucide-react'
 import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import Signals from './Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
 import { ChannelHint } from '../../ui/ChannelHint'
@@ -167,6 +168,10 @@ export default function StrategyHome() {
     signalApi.overview(h).then(setData, (e: Error) => setError(e.message))
   }, [])
   useEffect(() => { load(horizon) }, [load, horizon])
+  useVisibilityPoll(async ({ active }) => {
+    const next = await signalApi.overview(horizon)
+    if (active()) setData(next)
+  }, data?.rows.some(row => row.backtest.updating) && 60_000, { key: horizon })
 
   const onPush = useCallback((row: SignalRow, enabled: boolean) => {
     setPushError('')

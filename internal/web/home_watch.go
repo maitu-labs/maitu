@@ -25,6 +25,7 @@ type watchTrack struct {
 	From       string   `json:"from"`
 	To         string   `json:"to"`
 	Rebalances int      `json:"rebalances"`
+	Updating   bool     `json:"updating,omitempty"`
 	LiveN      int      `json:"liveN"`
 	LiveExcess *float64 `json:"liveExcess"`
 }
@@ -106,6 +107,7 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip) 
 		if err != nil {
 			cached = nil
 		}
+		cached, updating := cached.ForDisplay()
 		if ok, reason := cached.Usable(); !ok {
 			skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: "样本不足：" + reason})
 			continue
@@ -114,7 +116,7 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip) 
 			skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: fmt.Sprintf("回测年化跑输沪深300 %.1f 个百分点", -cached.ExcessCAGR*100)})
 			continue
 		}
-		tr := watchTrack{ExcessCAGR: cached.ExcessCAGR, CAGR: cached.CAGR, MaxDD: cached.MaxDD, From: cached.From, To: cached.To, Rebalances: cached.Rebalances}
+		tr := watchTrack{ExcessCAGR: cached.ExcessCAGR, CAGR: cached.CAGR, MaxDD: cached.MaxDD, From: cached.From, To: cached.To, Rebalances: cached.Rebalances, Updating: updating}
 		if stats, err := s.store.SignalStats(ctx, store.SignalScreener, p.ID, "", 20); err == nil {
 			tr.LiveN = stats.N
 			if stats.N >= job.TrackMinSamples {
