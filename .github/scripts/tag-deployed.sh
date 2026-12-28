@@ -16,8 +16,8 @@ digest_of() {
 }
 
 if [[ "$ref" != "$image@sha256:"* ]]; then
-	echo "部署的是迁移前的旧地址，不在本仓库的镜像包里，不打标签"
-	exit 0
+	echo "::error::部署引用与本仓库的镜像地址不匹配" >&2
+	exit 1
 fi
 
 current="$(digest_of "$image:test-server" 2>"$err")" || {

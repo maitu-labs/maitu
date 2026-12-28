@@ -156,5 +156,17 @@ printf '#!/bin/sh\necho evil\n' >"$sbx/image/evil.sh"
 check "白名单外文件不影响同步" 0 "$(run_sync)"
 check "白名单外文件不落地" no "$([[ -e "$sbx/home/evil.sh" ]] && echo yes || echo no)"
 
+# 9. 主机残留旧预览文件，新镜像只有现用的六个文件。同步应升级 wrapper，不依赖也不清理旧文件。
+new_home
+new_image
+for f in preview.sh compose.preview.yaml; do
+	printf 'retired\n' >"$sbx/home/$f"
+done
+check "移除预览文件后仍可同步" 0 "$(run_sync)"
+check "更新主实例 wrapper" 0 "$(cmp -s "$here/deploy-wrapper.sh" "$sbx/home/deploy-wrapper.sh"; echo $?)"
+for f in preview.sh compose.preview.yaml; do
+	check "保留主机上的 $f" retired "$(cat "$sbx/home/$f")"
+done
+
 printf 'sync_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

@@ -3,18 +3,15 @@
 #   command="/srv/mt/deploy-wrapper.sh",restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… mt-deploy
 # 客户端传来的命令行（SSH_ORIGINAL_COMMAND）只接受以下格式（单个空格分隔，无多余字符），其余一律拒绝：
 #   deploy <ref>                 部署主实例（等价的旧写法：只传 <ref>，保留给旧版 deploy.yml 与手动执行）
-# 其中 <ref> 必须是本项目镜像的 digest 引用 <镜像地址>@sha256:<64 位十六进制>，镜像地址只认下面两个（写死，不接受任何其他仓库）：
-#   ghcr.io/maitu-labs/maitu                迁移后的地址
-#   ghcr.io/mistquay/market-thermometer     迁移前的旧地址，过渡期保留（回滚到迁移前的版本要用），稳定后删掉
+# <ref> 只接受 ghcr.io/maitu-labs/maitu@sha256:<64 位小写十六进制>。
 # 通过校验后，以 sudo 调用 root 所有、部署用户不可写的
 # /srv/mt/deploy.sh（sudoers 只放行这一个脚本）。
 set -euo pipefail
 export LC_ALL=C
 
 readonly DEPLOY_SCRIPT="/srv/mt/deploy.sh"
-readonly REF='ghcr\.io/(maitu-labs/maitu|mistquay/market-thermometer)@sha256:[0-9a-f]{64}'
+readonly REF='ghcr\.io/maitu-labs/maitu@sha256:[0-9a-f]{64}'
 
-# REF 自带一个分组，排在外层 ($REF) 之后，所以下面取的 BASH_REMATCH 序号不受影响。
 req="${SSH_ORIGINAL_COMMAND-}"
 args=()
 if [[ "$req" =~ ^($REF)$ ]]; then
@@ -23,7 +20,7 @@ elif [[ "$req" =~ ^deploy\ ($REF)$ ]]; then
 	args=("${BASH_REMATCH[1]}")
 else
 	logger -t mt-deploy "rejected deploy request" 2>/dev/null || true
-	echo "deploy-wrapper: 只接受 deploy <ref>，<ref> 为 ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>（或迁移前的 ghcr.io/mistquay/market-thermometer@sha256:…）" >&2
+	echo "deploy-wrapper: 只接受 deploy <ref>，<ref> 为 ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>" >&2
 	exit 64
 fi
 
