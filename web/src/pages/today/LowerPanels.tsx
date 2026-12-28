@@ -162,6 +162,7 @@ export function WatchList({ initial }: { initial?: Watchworthy }) {
   useEffect(() => { if (!primed) void load() }, [load, primed])
   const skipped = data?.skipped ?? []
   const groups = data?.sufficient ? watchGroups(data.items) : []
+  useVisibilityPoll(load, data?.updating && 60_000)
   return (
     <div data-ux-block="watchworthy" aria-label="值得关注">
       {!data ? (error ? <MissingBlock className="m-3" reason={`值得关注加载失败：${error}`} action={{ label: '重试', onClick: () => void load() }} /> : <LoadingState inline label="正在读取候选…" className="px-4 py-4" />)
@@ -174,8 +175,11 @@ export function WatchList({ initial }: { initial?: Watchworthy }) {
               <span className="truncate">{g.label}</span>
               <span className="mt-track-chip border-[var(--line-strong)] text-[var(--ink-2)]" title={watchTrackText(g.items[0])} data-ux-block="track-record" data-compact="">{watchTrackShort(g.items[0])}</span>
             </div>
+            {g.items[0].track.updating && <div className="flex flex-wrap gap-x-2 px-3 text-xs text-[var(--ink-3)]">
+              <span>名单 {g.items[0].tradeDate}</span><span>回测截至 {g.items[0].track.to}，正在更新</span>
+            </div>}
             <ul className="today-mini">{g.items.map((it) => (
-              <li key={it.code} title={`收盘日 ${it.tradeDate} · ${it.newEntry ? '今天新入选' : `方案前 ${it.rank} 名`}`}>
+              <li key={it.code} title={`收盘日 ${it.tradeDate} · ${it.newEntry ? '当日新入选' : `方案前 ${it.rank} 名`}`}>
                 <SecName code={it.code} name={it.name} href={quoteHash({ kind: 'stock', code: it.code })} />
                 <span className={`mono text-right ${toneOf(it.pct)}`}>{pctText(it.pct)}</span>
               </li>
