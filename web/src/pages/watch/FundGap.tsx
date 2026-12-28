@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { api } from '../../api'
-import { useQuery } from '../../hooks/useQuery'
+import { queryCache, useQuery } from '../../hooks/useQuery'
 import { useNow } from '../../hooks/quoteStore'
 import { safeExternalURL } from '../../newsLogic'
 import { Modal } from '../../ui/Modal'
-import { fundGapKey, fundGapPct, fundGapText, fundNoticeURL } from './watchModel'
+import { fundGapKey, fundGapPct, fundGapText, fundNoticeURL, needsFundGapCheck } from './watchModel'
 
 // 仅展开深市基金时加载。公告慢或未命中时保留净值和原文入口，不推断交易状态。
 function RecentNotice({ code, day }: { code: string; day: string }) {
@@ -29,12 +29,22 @@ export function FundGap({ code, range52, lastDate }: { code: string; range52: st
   const now = useNow(60_000)
   const local = new Date(now + 8 * 3600_000).toISOString()
   const day = local.slice(0, 10) + (local.slice(11, 16) >= '15:30' ? ':close' : '')
-  const { data, loading } = useQuery(ready || open ? fundGapKey(code, day, lastDate) : null,
-    () => api.fundCloseGap(code), { staleMs: 600_000 })
+  const key = ready || open ? fundGapKey(code, day, lastDate) : null
+  const load = () => api.fundCloseGap(code)
+  const { data, loading } = useQuery(key, load, { staleMs: 600_000 })
   const item = data?.code === code ? data : undefined
+  const checked = useRef('')
+  const show = () => {
+    setOpen(true)
+    // 一直停在报价页时 useQuery 不会重新挂载。只补查过期的旧净值，复用同一笔在途请求。
+    const today = local.slice(0, 10)
+    if (!key || !needsFundGapCheck(today, item, checked.current, Date.now())) return
+    checked.current = today
+    void queryCache.fetch(key, load).catch(() => { checked.current = '' })
+  }
   const text = fundGapText(code, item)
   return <>
-    <button type="button" className="fund-gap" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}>
+    <button type="button" className="fund-gap" onClick={show} aria-haspopup="dialog" aria-expanded={open}>
       <span>{text}</span><ChevronDown size={12} aria-hidden />
     </button>
     {open && <Modal title="历史收盘差" description={`${item?.name ?? '场内基金'} · ${code}`} onClose={() => setOpen(false)}>

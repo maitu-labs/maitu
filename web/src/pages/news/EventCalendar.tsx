@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { CircleHelp, RefreshCw } from 'lucide-react'
 import { api, type CalendarEvent, type EventChecks, type EventSyncReport } from '../../api'
 import { calendarChecks } from './calendarChecks'
 import { SYNC_SCOPES, eventDateText, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from '../../eventCalendarView'
@@ -8,6 +8,7 @@ import { SecName } from '../../ui/SecName'
 import { eventQuoteHref, RECENT_DAYS, recentPastEvents } from '../../eventCalendarRecent'
 import { Panel } from '../../ui/Panel'
 import { HelpTip } from '../../ui/HelpTip'
+import { HoverTip } from '../../ui/Term'
 import { ErrorState } from '../../ui/StateViews'
 import './news.css'
 
@@ -28,6 +29,7 @@ export default function EventCalendar() {
   const [busy, setBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [reminders, setReminders] = useState<boolean>()
+  const reminderTip = useId()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!syncAvailable) return
@@ -104,9 +106,16 @@ export default function EventCalendar() {
           {SYNC_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
         <button type="button" className="btn btn-primary" disabled={syncing} onClick={() => void sync()}><RefreshCw size={14} className={syncing ? 'animate-spin' : undefined} />{syncing ? '同步中…' : '同步最新事件'}</button>
-        <label className="inline-flex items-center gap-1 text-xs" title="自选和持仓的解禁和财报预约，在前第 3 个交易日收盘后同步时合并提醒，发至消息中心和已启用的推送渠道">
-          <input type="checkbox" role="switch" checked={reminders ?? false} disabled={saving || reminders === undefined} onChange={() => void toggleReminders()} />提前提醒
-        </label>
+        <span className="inline-flex items-center">
+          <label className="inline-flex items-center gap-1 text-xs">
+            <input type="checkbox" role="switch" aria-describedby={reminderTip} checked={reminders ?? false} disabled={saving || reminders === undefined} onChange={() => void toggleReminders()} />提前提醒
+          </label>
+          <HoverTip focusable={false} tipId={reminderTip} className="inline-flex" tip="自选和持仓的解禁、财报预约，提前 3 个交易日提醒。收盘后同步时合并发送到消息中心和已开启的推送渠道。">
+            <button type="button" aria-label="提前提醒说明" aria-describedby={reminderTip} className="grid h-7 w-7 place-items-center text-[var(--ink-2)]" onClick={e => e.currentTarget.focus()}>
+              <CircleHelp size={15} aria-hidden />
+            </button>
+          </HoverTip>
+        </span>
       </>}
       <span className="inline-flex items-center gap-1">
         <label className="btn"><input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy} onChange={(e) => void importCSV(e.target.files?.[0])} />导入事件 CSV</label>

@@ -5,7 +5,17 @@ import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
 const { TodayBrief } = await import('./TodayBrief.tsx')
+const { MarketStrip } = await import('./MarketStrip.tsx')
 const { pageHelpFor } = await import('../../help/registry.ts')
+
+test('涨跌家数总数包含未成交标的，差额只放在提示中', () => {
+  const breadth = { total: 5585, up: 2030, flat: 190, down: 3355, halted: 10, limitUp: 54, limitDown: 61, broken: 21 }
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(MarketStrip, {
+    data: { sufficient: true, breadth }, today: '2026-12-28',
+  }))
+  assert.match(html, /5,585 只<span role="tooltip"[^>]*hidden[^>]*>含 10 只停牌或未成交/)
+  assert.doesNotMatch(html.replace(/<span role="tooltip"[^>]*hidden[^>]*>.*?<\/span>/g, ''), /停牌或未成交/)
+})
 
 // v4 P18（复评 P2-13）：今日页和其他页面一样有“这页怎么用”，挂在今日一句话这一行的右侧（不增加首屏高度）。
 test('today page shows the “how to use this page” button in the brief row', () => {
