@@ -61,6 +61,10 @@ type Options struct {
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
+	// FundNotice 查询深市场内基金近期的公告原文。
+	FundNotice func(context.Context, string, time.Time) ds.FundNotice
+	// ListedUnit 按场内代码核验单位净值。
+	ListedUnit func(context.Context, string) (ds.ListedUnit, error)
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
 	Quote    *quote.Engine
 	Events   *job.EventSyncer  // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
@@ -131,6 +135,7 @@ type Server struct {
 	usSearchCache    map[string]usSearchEntry
 	usSplitChecked   map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
 	funding          fundingMonitor
+	listedGroup      singleflight.Group
 	cryptoFetchGroup singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts      *job.AlertEngine
 	indexWarmup      *job.IndexWarmup
@@ -245,6 +250,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if opt.Config != nil { // 主机名与监听地址改了要重启才生效（含 MT_ALLOWED_HOSTS 等启动参数），用启动时的有效值
 		accessURL := opt.Config.AccessURL()
 		pusher.SetAccessURL(func() string { return accessURL })
+	}
+	if opt.Events != nil {
+		opt.Events.BindReminders(pusher, func(d job.CalendarDigest) {
+			srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "calendar_reminder", Data: d})
+		})
 	}
 	pusher.SetOnFailure(func() { srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "notify_failed", Data: map[string]any{}}) })
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
@@ -901,12 +911,15 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 }
 
 func writeInternal(w http.ResponseWriter, code int, err error) {
-	if code < http.StatusInternalServerError {
+	msg := "internal server error"
+	if store.IsDiskFull(err) {
+		code, msg = http.StatusInsufficientStorage, "磁盘空间不足，请释放空间后再试"
+	} else if code < http.StatusInternalServerError {
 		writeErr(w, code, err.Error())
 		return
 	}
 	requestID := strconv.FormatUint(requestSequence.Add(1), 16)
 	log.Printf("web: request %s failed: %v", requestID, err)
 	w.Header().Set("X-Request-ID", requestID)
-	writeJSON(w, code, map[string]any{"code": code, "error": "internal server error", "requestId": requestID})
+	writeJSON(w, code, map[string]any{"code": code, "error": msg, "requestId": requestID})
 }

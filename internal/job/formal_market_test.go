@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/strategy/registry"
@@ -22,7 +24,11 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	ctx := t.Context()
 	now := shAt("2026-12-25", "20:00")
 	day := latestFinalTradingDay(ctx, st, now)
-	tr := NewTrackRecorder(&Runner{store: st})
+	hub, err := ds.NewHub(ds.Env{}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTrackRecorder(NewRunner(st, hub, market.CN, now.AddDate(-3, 0, 0)))
 	tr.now = func() time.Time { return now }
 	must := func(err error) {
 		t.Helper()
@@ -81,7 +87,41 @@ func TestFormalMarketRecordWaitsForBarsAndValuation(t *testing.T) {
 	if raw, err := st.SettingsByPrefix(ctx, settingTrackBacktestPre); err != nil || len(raw) != 0 {
 		t.Fatalf("估值阶段未完成就发布了预设战绩 %v %v", raw, err)
 	}
-	must(st.SaveStockExt(ctx, ext)) // 实际数据已齐，不再等初始化状态变化
+	// 上个交易日的成绩已经算好，今天的指数收盘和正式截面随后到齐，但全收益实值还缺今天。
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := PresetBacktestSpec(p, "2023-12-24", "2026-12-24")
+	version, err := st.ScreenerBacktestVersion(ctx)
+	must(err)
+	raw, err := json.Marshal(PresetBacktest{Preset: p.ID, Spec: &spec, Version: PresetBacktestVersion, DataVersion: version,
+		From: spec.From, To: spec.To, Days: 750, Picked: 37, Rebalances: 37, Eligible: 37})
+	must(err)
+	must(st.SetSetting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+p.ID, string(raw)))
+	must(st.SaveStockExt(ctx, ext)) // 正式截面先到，指数还停在前一天
+	_, err = st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: spec.To, Value: 9}}, now)
+	must(err)
+	_, err = st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: spec.To, Value: 9}}, now)
+	must(err)
+	must(tr.refreshPresetBacktests(ctx))
+	if rows, err := st.SettingsByPrefix(ctx, settingTrackBacktestPre); err != nil || len(rows) != 1 || rows[settingTrackBacktestPre+store.SignalScreener+"."+p.ID] != string(raw) {
+		t.Fatalf("指数晚到时不应发布新版 %v %v", rows, err)
+	}
+	_, err = st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: day, Value: 10}}, now)
+	must(err)
+	// 缺当日全收益时，有旧成绩的方案保留成绩，其他方案写失败记录，两种都不能报告完成。
+	var logs strings.Builder
+	tr.logf = func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) }
+	must(tr.refreshPresetBacktests(ctx))
+	if !strings.Contains(logs.String(), p.ID+" 回测失败") || !strings.Contains(logs.String(), "ma200-up 回测失败") || strings.Contains(logs.String(), "回测完成") {
+		t.Fatalf("新日缺全收益时的日志：%s", logs.String())
+	}
+	cached, err := CachedPresetBacktest(ctx, st, p.ID)
+	must(err)
+	if ok, _ := cached.Usable(); ok || presetBacktestFresh(cached, day, len(list), now) {
+		t.Fatal("旧成绩不能参与新版计算")
+	}
+	if last, updating := cached.ForDisplay(); !updating || last.To != spec.To || last.Rebalances != 37 {
+		t.Fatalf("新日缺全收益，失败记录不应覆盖上次成绩 %+v", last)
+	}
 	path, _ := st.Paths()
 	db, err := sql.Open("sqlite", path)
 	must(err)

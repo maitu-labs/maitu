@@ -386,7 +386,10 @@ func TestStrategyCheckEndpoint(t *testing.T) {
 
 // 带 key 的体检由服务端按库里当前版本重算并写进 strategy_stat；不带 key 的草稿不落库。
 func TestStrategyCheckPersistsForSavedStrategy(t *testing.T) {
-	h, st := newTestServerStore(t)
+	srv, h, st := newTestServerWithStore(t)
+	// 新建策略也会排队计算卡片摘要和体检。只入队、不启动工作者，让写入只来自被测接口。
+	srv.strategyStatQueue().running = true
+	t.Cleanup(func() { strategyStatQueues.Delete(srv) })
 	cookies := testAdminCookies(t, h)
 	seedIndexBars(t, st, "000905")
 	spec := map[string]any{"target": map[string]any{"kind": "index", "code": "000905", "name": "中证500"}, "buyLogic": "and", "sellLogic": "or", "from": "2014-01-01", "to": "2024-12-31", "costBps": 5, "execLag": 1,

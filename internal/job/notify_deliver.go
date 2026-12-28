@@ -381,6 +381,18 @@ func (p *Pusher) drainChannel(ctx context.Context, id int64) {
 			p.finish(ctx, withStatus(row, store.DeliveryFailed, reason), now, now)
 			continue
 		}
+		keep, err := p.filterCalendar(ctx, &row, now)
+		if err != nil {
+			row.Attempts--
+			p.finish(ctx, withStatus(row, store.DeliveryPending, "读取日历提醒范围失败"), now.Add(deliveryPoll), now)
+			return
+		}
+		if !keep {
+			if err := p.store.DiscardCalendarDelivery(ctx, row.ID); err != nil {
+				log.Printf("取消日历投递失败：%v", err)
+			}
+			continue
+		}
 		p.attempt(ctx, c, row)
 	}
 }

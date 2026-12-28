@@ -281,6 +281,7 @@ type PresetBacktest struct {
 	Note       string                    `json:"note"`
 	ComputedAt string                    `json:"computedAt"`
 	History    *backtest.RelativeHistory `json:"history,omitempty"`
+	previous   *PresetBacktest           // 仅供页面展示，不参与缓存命中、复算或长历史写回
 }
 
 // PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存视为没算过。
@@ -361,10 +362,39 @@ func PresetBacktestSpec(p screen.Preset, from, to string) (backtest.MultiFactorS
 		TopN: trackScreenerTopN, Weighting: "equal", CostBps: 10, StampDutyBps: 5, Screen: &f}, true
 }
 
-// 旧摘要的版本尾部还带有全收益行数和抓取时间。现在实值变动已推进行情版本。
-func (b *PresetBacktest) matchesDataVersion(version string) bool {
+// ForDisplay 只允许展示同一规则的上次成绩。调用方必须标出截止日和更新状态。
+func (b *PresetBacktest) ForDisplay() (summary *PresetBacktest, updating bool) {
+	if b != nil && b.previous != nil {
+		return b.previous, true
+	}
+	return b, false
+}
+
+// 指数收盘晚到时，旧版可能把提前结束的回测存成目标日的成绩。纯失败记录没有区间。
+func (b *PresetBacktest) incomplete() bool {
+	return b.From != "" && b.Spec != nil && b.To != b.Spec.To
+}
+
+func (b *PresetBacktest) checked(ctx context.Context, st *store.Store, version string, counts map[[2]string]int) (*PresetBacktest, error) {
+	// 旧摘要的版本尾部还带有全收益行数和抓取时间。
 	v, _, _ := strings.Cut(b.DataVersion, "|")
-	return v == version
+	if b.Version < PresetBacktestVersion || !store.CurrentScreenerAlgo(v) {
+		return &PresetBacktest{}, nil
+	}
+	if err := b.fillDays(ctx, st, counts); err != nil {
+		return nil, err
+	}
+	if v == version && !b.incomplete() {
+		return b, nil
+	}
+	if b.From != "" && !b.MatchesPreset() {
+		return &PresetBacktest{}, nil
+	}
+	pending := &PresetBacktest{Note: store.ErrMarketChanging.Error()}
+	if ok, _ := b.Usable(); ok && b.To != "" {
+		pending.previous = b
+	}
+	return pending, nil
 }
 
 // CachedPresetBacktest 读取缓存的预设回测摘要。
@@ -381,23 +411,17 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	if err != nil || rev != out.CalendarRevision {
 		return nil, err
 	}
-	v, err := st.ScreenerBacktestVersion(ctx)
-	if errors.Is(err, store.ErrMarketChanging) {
-		return &PresetBacktest{Note: err.Error()}, nil
-	}
+	v, err := st.AnalyticsVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !out.matchesDataVersion(v) {
-		return &PresetBacktest{}, nil
-	}
-	return &out, out.fillDays(ctx, st, map[[2]string]int{})
+	return out.checked(ctx, st, v, map[[2]string]int{})
 }
 
 // presetBacktestFresh：缓存在有效期内且覆盖到最近一周（成功），或在有效期内失败过（一周后再试），都不重算。
 // 口径版本过旧、或计算后有日线的股票数又增加了 10% 以上（全市场日线回填期间算的），立即重算。
 func presetBacktestFresh(cached *PresetBacktest, last string, withBars int, now time.Time) bool {
-	if cached == nil || cached.Version < PresetBacktestVersion || withBars*10 > cached.Universe*11 {
+	if cached == nil || cached.Version < PresetBacktestVersion || cached.incomplete() || withBars*10 > cached.Universe*11 {
 		return false
 	}
 	if cached.Preset != "" && cached.From != "" && !cached.MatchesPreset() {
@@ -440,6 +464,10 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	if err != nil || stats.Last == "" {
 		return err
 	}
+	closeDay, err := st.LastDate(ctx, ds.CNHS300Close)
+	if err != nil {
+		return err
+	}
 	for _, p := range screen.Presets {
 		if p.Factor == "" {
 			continue
@@ -456,6 +484,15 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 			return err
 		}
 		if presetBacktestFresh(cached, to, stats.WithBars, now) {
+			continue
+		}
+		// 指数和正式截面都要到目标日，不能把旧区间重发成新版。
+		if closeDay < to {
+			continue
+		}
+		last, _ := cached.ForDisplay()
+		haveResult, _ := last.Usable()
+		if haveResult && (to < last.To || to < max(closeDay, stats.Last)) {
 			continue
 		}
 		// 在读取交易日历之前取版本，避免清理时正在计算的旧结果覆盖新版。
@@ -478,6 +515,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		var res backtest.MultiFactorResult
 		if err == nil {
 			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
+			if err == nil && (len(res.Dates) == 0 || res.Dates[len(res.Dates)-1] != to) {
+				continue // 最终以实际回测区间为准，等下一轮重算
+			}
 		}
 		if errors.Is(err, store.ErrMarketChanging) || errors.Is(err, store.ErrMarketFilling) {
 			return nil
@@ -491,9 +531,11 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 				t.logf("信号表现：选股预设 %s 回测这一轮没算完（逐期截面 %d / %d），已算好的留着，约 %v 之后接着算", p.ID, done, total, max(t.every, t.retryAt.Sub(now)))
 				return nil
 			}
-			// 数据不足等：写一条空结果，一周内不再重试，也不挡住后面的方案。
-			res = backtest.MultiFactorResult{Warnings: []string{err.Error()}}
 			t.logf("信号表现：选股预设 %s 回测失败：%v", p.ID, err)
+			if haveResult {
+				continue // 全收益实值可能晚到，不能用失败记录覆盖上次成绩
+			}
+			res = backtest.MultiFactorResult{Warnings: []string{err.Error()}}
 		}
 		eligible, _ := backtest.EligiblePeriods(res)
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
@@ -511,7 +553,9 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		}
 		t.stalls, t.retryAt = 0, time.Time{}
 		delete(t.reached, p.ID)
-		t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		if err == nil {
+			t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		}
 	}
 	// 先让所有近三年卡片可用，余下的时间才准备长历史。沿用同一个预算与断点。
 	return t.refreshPresetHistory(bctx, now)
@@ -556,13 +600,7 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 		return nil, err
 	}
 	out := map[string]*PresetBacktest{}
-	v, err := st.ScreenerBacktestVersion(ctx)
-	if errors.Is(err, store.ErrMarketChanging) {
-		for _, p := range screen.Presets {
-			out[p.ID] = &PresetBacktest{Note: err.Error()}
-		}
-		return out, nil
-	}
+	v, err := st.AnalyticsVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -570,18 +608,19 @@ func CachedPresetBacktests(ctx context.Context, st *store.Store) (map[string]*Pr
 	for _, p := range screen.Presets {
 		value := raw[prefix+p.ID]
 		if value == "" {
+			if v == "" {
+				out[p.ID] = &PresetBacktest{Note: store.ErrMarketChanging.Error()}
+			}
 			continue
 		}
 		var b PresetBacktest
 		if json.Unmarshal([]byte(value), &b) != nil || b.Preset != p.ID {
 			out[p.ID] = &PresetBacktest{Version: PresetBacktestVersion, Warnings: []string{"摘要损坏，等待重算"}}
-		} else if b.CalendarRevision == rev && !b.matchesDataVersion(v) {
-			out[p.ID] = &PresetBacktest{}
 		} else if b.CalendarRevision == rev {
-			if err := b.fillDays(ctx, st, counts); err != nil {
+			out[p.ID], err = b.checked(ctx, st, v, counts)
+			if err != nil {
 				return nil, err
 			}
-			out[p.ID] = &b
 		}
 	}
 	return out, nil

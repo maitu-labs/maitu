@@ -113,3 +113,11 @@ test('手机宽度“我的”三格：盈亏百分比另起一行、建议仓�
   assert.match(phone, /\.myday-kpis \.v \.block, \.myday-kpis \.v-note \{ white-space: normal; \}/)
   assert.match(readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8'), /className="xs pct"/)
 })
+
+test('同股不同日期的财报预约各占一行，同日合并后的两个报告名都保留', () => {
+  const texts = ['04-22 财报预约 · 2026 年报', '04-23 财报预约 · 2027 一季报、2027 半年报']
+  const reasons = texts.map(text => ({ kind: 'event', tone: 'warn', text, sev: 1 }))
+  const events = weekEvents([row('600519', 'watch', { reasons })], '2027-04-19')
+  assert.deepEqual(events.map(e => e.text), texts)
+  assert.ok(events.every(e => e.code === '600519' && e.name))
+})

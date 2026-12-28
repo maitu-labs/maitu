@@ -51,15 +51,21 @@ func scanDelivery(row interface{ Scan(...any) error }) (NotifyDelivery, error) {
 // AddDelivery 登记一条待发消息。同一 Key 在同一渠道只有一行：已存在时返回原来那行且 added=false，不会重复发；
 // again 为 true 时，之前已经放弃的那行重新开始（同步任务重试时补发用）。
 func (s *Store) AddDelivery(ctx context.Context, d NotifyDelivery, again bool) (row NotifyDelivery, added bool, err error) {
+	return addDelivery(ctx, s.db, d, again)
+}
+
+func addDelivery(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, d NotifyDelivery, again bool) (row NotifyDelivery, added bool, err error) {
 	q := `INSERT INTO notify_delivery(key,category,channel_id,channel_name,title,message,status,attempts,error,created_at,updated_at,next_at,expires_at)
 		VALUES(?,?,?,?,?,?,?,?,'',?,?,?,?) ON CONFLICT(key,channel_id) DO UPDATE SET
 		channel_name=excluded.channel_name, title=excluded.title, message=excluded.message, status=excluded.status, attempts=excluded.attempts, error='', detail=NULL,
 		created_at=excluded.created_at, updated_at=excluded.updated_at, next_at=excluded.next_at, expires_at=excluded.expires_at
 		WHERE ? AND notify_delivery.status='failed' RETURNING ` + deliveryColumns
-	row, err = scanDelivery(s.db.QueryRowContext(ctx, q, d.Key, d.Category, d.ChannelID, d.ChannelName, d.Title, d.Message, d.Status, d.Attempts,
+	row, err = scanDelivery(db.QueryRowContext(ctx, q, d.Key, d.Category, d.ChannelID, d.ChannelName, d.Title, d.Message, d.Status, d.Attempts,
 		d.CreatedAt, d.CreatedAt, d.NextAt, d.ExpiresAt, again))
 	if errors.Is(err, sql.ErrNoRows) {
-		row, err = scanDelivery(s.db.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery WHERE key=? AND channel_id=?`, d.Key, d.ChannelID))
+		row, err = scanDelivery(db.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery WHERE key=? AND channel_id=?`, d.Key, d.ChannelID))
 		return row, false, err
 	}
 	return row, err == nil, err
@@ -198,5 +204,29 @@ func (s *Store) importNotifyLog() error {
 	_, err := s.db.Exec(`INSERT INTO notify_delivery(key,category,channel_id,channel_name,title,message,status,attempts,error,created_at,updated_at,next_at,expires_at)
 		SELECT key,'legacy',0,result,title,'','sent',1,'',at,at,0,0 FROM (
 			SELECT key,result,title,CAST(strftime('%s',sent_at) AS INTEGER)*1000 AS at FROM notify_log ORDER BY sent_at DESC LIMIT 20) WHERE at IS NOT NULL ORDER BY at`)
+	return err
+}
+
+// SaveCalendarDeliveries 让站内批次、去重状态与本批所有渠道的队列行同时生效。
+func (s *Store) SaveCalendarDeliveries(ctx context.Context, key, value string, rows []NotifyDelivery) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = setSetting(ctx, tx, key, value); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, _, err = addDelivery(ctx, tx, row, false); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// 用户已关闭或移出范围，撤销尚未外发的日历批次，不计发送失败。
+func (s *Store) DiscardCalendarDelivery(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM notify_delivery WHERE id=? AND key LIKE 'calendar:%' AND status='sending'`, id)
 	return err
 }

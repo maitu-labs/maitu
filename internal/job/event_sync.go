@@ -52,8 +52,8 @@ type EventSyncReport struct {
 	Finished time.Time         `json:"finishedAt"`
 }
 
-// EventSyncer 把业绩预告 / 解禁 / 增减持 / 回购 / 机构调研幂等写入 corporate_event（P10-A2）。
-// 为避免批量请求触发封 IP，不逐只查询：每类事件按全市场近期时间窗取一次（东财限速串行，单次同步 ≤ 十余次请求），
+// EventSyncer 把财报预约 / 业绩预告 / 解禁 / 增减持 / 回购 / 机构调研幂等写入本地日历。
+// 为避免批量请求触发封 IP，不逐只查询：每类事件按全市场近期时间窗取一次（东财限速串行，财报预约另按报告期复查），
 // 再按范围在本地过滤。同一时间只允许一次同步，两次同步至少间隔 3 分钟。
 type EventSyncer struct {
 	st       *store.Store
@@ -62,10 +62,14 @@ type EventSyncer struct {
 	logf     func(string, ...any)
 	cooldown time.Duration
 
-	runMu   sync.Mutex
-	mu      sync.Mutex
-	lastRun time.Time
-	lastDay string
+	reminderMu sync.Mutex
+	pusher     *Pusher
+	publish    func(CalendarDigest)
+	runMu      sync.Mutex
+	mu         sync.Mutex
+	lastRun    time.Time
+	lastDay    string
+	attempts   int
 }
 
 func NewEventSyncer(st *store.Store, fetch EventFetcher) *EventSyncer {
@@ -77,11 +81,12 @@ func eventWindows(now time.Time) map[events.Kind]events.Query {
 	today := now.In(ds.Shanghai)
 	day := func(d int) string { return today.AddDate(0, 0, d).Format(time.DateOnly) }
 	return map[events.Kind]events.Query{
-		events.KindForecast: {From: day(-30), To: day(0), Limit: 2000},
-		events.KindLockup:   {From: day(-7), To: day(90), Limit: 2000},
-		events.KindHolder:   {From: day(-30), To: day(0), Limit: 1000},
-		events.KindBuyback:  {From: day(-30), To: day(0), Limit: 500},
-		events.KindSurvey:   {From: day(-30), To: day(0), Limit: 2000},
+		events.KindAppointment: {From: day(0), To: day(30), Limit: 12000},
+		events.KindForecast:    {From: day(-30), To: day(0), Limit: 2000},
+		events.KindLockup:      {From: day(-7), To: day(90), Limit: 2000},
+		events.KindHolder:      {From: day(-30), To: day(0), Limit: 1000},
+		events.KindBuyback:     {From: day(-30), To: day(0), Limit: 500},
+		events.KindSurvey:      {From: day(-30), To: day(0), Limit: 2000},
 	}
 }
 
@@ -93,6 +98,10 @@ func WatchCodes(ctx context.Context, st *store.Store) (map[string]string, error)
 
 // EventWatchScope 同时返回日历事件范围和是否有自选。仅有持仓时保留事件，不显示自选检查提示。
 func EventWatchScope(ctx context.Context, st *store.Store) (map[string]string, bool, error) {
+	return eventScope(ctx, st, true)
+}
+
+func eventScope(ctx context.Context, st *store.Store, includePending bool) (map[string]string, bool, error) {
 	codes := map[string]string{}
 	watched, err := st.StockWatched(ctx)
 	if err != nil {
@@ -116,7 +125,7 @@ func EventWatchScope(ctx context.Context, st *store.Store) (map[string]string, b
 		}
 	}
 	// 模拟盘持仓也算“持仓”（V15）：组合与模拟盘页的持仓事件依赖这里把它们纳入同步范围。
-	held, err := st.SimHeldCodes(ctx)
+	held, err := st.SimPositionCodes(ctx, includePending)
 	if err != nil {
 		return nil, false, err
 	}
@@ -178,6 +187,15 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 			failed++
 			continue
 		}
+		if kind == events.KindAppointment {
+			if err := e.syncAppointments(ctx, q, filter, &kr); err != nil {
+				kr.Error = err.Error()
+				failed++
+			}
+			rep.Inserted += kr.Inserted
+			rep.Kinds = append(rep.Kinds, kr)
+			continue
+		}
 		evs, err := e.fetch.Fetch(ctx, kind, q)
 		if err != nil {
 			kr.Error = err.Error()
@@ -230,10 +248,11 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 	if failed == len(kinds) {
 		return rep, errors.New("全部事件子源同步失败")
 	}
+	e.RecheckReminders(ctx)
 	return rep, nil
 }
 
-// Run 在 -schedule 下每天北京时间 18:00 后同步一次自选 + 持仓范围（低频，失败只记日志）。
+// Run 每天北京时间 18:00 后同步，失败时利用后续半小时轮次有界重试。
 func (e *EventSyncer) Run(ctx context.Context) {
 	t := time.NewTicker(30 * time.Minute)
 	defer t.Stop()
@@ -250,21 +269,40 @@ func (e *EventSyncer) Run(ctx context.Context) {
 func (e *EventSyncer) runDaily(ctx context.Context) {
 	now := e.now().In(ds.Shanghai)
 	if now.Hour() < 18 {
+		e.RecheckReminders(ctx)
 		return
 	}
 	day := now.Format(time.DateOnly)
 	e.mu.Lock()
-	if e.lastDay == day {
+	if e.lastDay != day {
+		e.lastDay = day
+		e.attempts = 0
+	}
+	const maxAttempts = 4
+	if e.attempts >= maxAttempts {
 		e.mu.Unlock()
+		e.RecheckReminders(ctx)
 		return
 	}
-	e.lastDay = day
+	e.attempts++
 	e.mu.Unlock()
 	rep, err := e.Sync(ctx, EventScopeWatch, nil)
-	if err != nil {
-		e.logf("事件日历自动同步失败：%v", err)
+	failed := err != nil
+	for _, k := range rep.Kinds {
+		if k.Error != "" {
+			failed = true
+		}
+	}
+	if failed {
+		if err != nil {
+			e.logf("事件日历自动同步失败：%v", err)
+			e.RecheckReminders(ctx)
+		}
 		return
 	}
+	e.mu.Lock()
+	e.attempts = maxAttempts
+	e.mu.Unlock()
 	if rep.Inserted > 0 {
 		e.logf("事件日历自动同步：新增 %d 条（自选+持仓 %d 只）", rep.Inserted, rep.Codes)
 	}
