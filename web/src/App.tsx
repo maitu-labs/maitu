@@ -36,6 +36,7 @@ import { OnboardingStrip } from './onboarding/OnboardingStrip'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
 // v4 P16：首屏快照（乐观登录）与路由预取。
 import { clearSnapshots, readShellSnapshot, saveShellSnapshot } from './shellSnapshot'
+import { USRoute } from './pages/us/USRoute'
 import { usePrefetch } from './hooks/usePrefetch'
 import { authAfterUnauthorized, type Auth } from './authState'
 
@@ -81,7 +82,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   overview: { keywords: 'today dashboard my day 今日 首页 市场 我的今天 行业热力 仓位建议', el: () => <TodayPage /> },
   cloud: { keywords: 'cloud treemap heatmap industry sector 云图 大盘云图 热力图 行业 板块 涨跌 资金 沪深300 中证A500', el: () => <CloudPage /> }, // v4 P6
   quote: { keywords: 'watch kline stock funds 自选 股票 看盘 图表 实时 K线 场外基金 基金 净值', el: () => <Quote /> },
-  us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USPage /> },
+  us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USRoute Page={USPage} /> },
   news: { keywords: 'news flash calendar event 资讯 快讯 公告 新闻 事件日历 财报 分红 解禁', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
   signals: { keywords: 'signals events track record 择时 信号 战绩 信号战绩 信号表现 上线', el: () => <StrategyHome /> },

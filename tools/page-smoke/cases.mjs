@@ -57,7 +57,23 @@ for (const p of CENSUS_PAGES) {
     }
   } else if (p.key === 'us') {
     cases.push({ ...p, key: 'us-missing', hash: '#/us?code=SPY', selector: '[data-ux-block="us-unavailable"] [data-empty]' })
-    cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us })
+    cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us,
+      async setup(page) {
+        // 图表脚本尚未到达时应先看到报价。分时首次排队，第二次回到正常夹具。
+        await page.route('**/assets/lwc-*.js', async route => {
+          const preview = page.getByText(/QQQ \$51\.00/)
+          if (!await preview.waitFor({ timeout: 5000 }).then(() => true, () => false)) return route.abort()
+          await route.fallback()
+        })
+        await page.route('**/api/securities/us/QQQ/intraday?*', route => route.fulfill({
+          status: 202, json: { code: 'QQQ', period: '1m', bars: [], sessions: [], trading: false, retryAfterSec: 1 },
+        }), { times: 1 })
+      },
+      async action(page) {
+        await page.getByText('分时正在排队，1 秒后自动重试').waitFor()
+        await page.locator('.us-qhead .us-price').waitFor()
+      },
+    })
   } else {
     cases.push({ ...p, selector: targets[p.key] ?? p.root })
   }
