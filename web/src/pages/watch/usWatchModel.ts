@@ -12,7 +12,11 @@ export function mergeUSQuote(quotes: Record<string, USQuote>, next?: USQuote) {
   if (!next) return quotes
   const prev = quotes[next.symbol]
   if (prev) {
-    if (prev.ts > next.ts) return quotes
+    // 和服务端一致：同日已收盘的价格优先，盘前的 closed 快照不能挡住开盘报价。
+    const changed = prev.date && prev.date === next.date && prev.session !== next.session
+    if (changed && prev.session === 'closed' && etTime(prev.ts).slice(6) >= '09:30') return quotes
+    const closing = changed && next.session === 'closed' && etTime(next.ts).slice(6) >= '09:30'
+    if (!closing && prev.ts > next.ts) return quotes
     if (prev.ts === next.ts) {
       if (prev.session === 'closed' && next.session === 'regular') return quotes
       const keys = Object.keys(next) as (keyof USQuote)[]

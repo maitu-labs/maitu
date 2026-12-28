@@ -125,3 +125,17 @@ test('only keep queued bars for the same symbol, period and session', () => {
   assert.equal(mergeQuoteIntoBars(prev.bars, today, 60_000), prev.bars)
   assert.equal(mergeQuoteIntoBars(prev.bars, today, 300_000), prev.bars)
 })
+
+test('收盘定稿优先于同日盘中时间戳，保留正式日 K，次日恢复盘中', () => {
+  const live = { symbol: 'AAPL', date: '2026-12-28', ts: Date.parse('2026-12-28T20:59:55Z'), price: 103, session: 'regular' }
+  const final = { ...live, price: 102, session: 'closed', ts: live.ts - 1000 }
+  const closed = mergeUSQuote({ AAPL: live }, final)
+  assert.equal(closed.AAPL, final)
+  assert.equal(mergeUSQuote(closed, live), closed)
+  const d = { dates: [live.date], open: [101], high: [104], low: [99], close: [102], volume: [100] }
+  assert.equal(mergeQuoteIntoDaily(d, closed.AAPL), d)
+  const next = { ...live, date: '2026-12-29', ts: Date.parse('2026-12-29T14:31:00Z') }
+  assert.equal(mergeUSQuote(closed, next).AAPL, next)
+  const pre = { ...final, date: next.date, ts: next.ts - 3600_000 }
+  assert.equal(mergeUSQuote({ AAPL: pre }, next).AAPL, next)
+})

@@ -892,3 +892,28 @@ func TestUSQuoteBatchKeepsNewerTrade(t *testing.T) {
 		}
 	}
 }
+
+func TestUSQuoteFinalCloseWins(t *testing.T) {
+	trade := time.Date(2026, 12, 28, 20, 59, 55, 0, time.UTC)
+	now := trade
+	u, src, _ := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	check := func(ts time.Time, session string, price float64, wantSession string, wantPrice float64) {
+		t.Helper()
+		src.items = map[string]ds.Quote{"AAPL": {Symbol: "AAPL", TS: ts.UnixMilli(), Price: price, Session: session}}
+		all, _, err := u.Quotes(t.Context(), []string{"AAPL"})
+		q := all["AAPL"]
+		if err != nil || q.Session != wantSession || q.Price != wantPrice || u.quotes["AAPL"].q != q {
+			t.Errorf("收到 %s %v，期望 %s %v，得到 %+v：%v", session, price, wantSession, wantPrice, q, err)
+		}
+	}
+	check(trade, "regular", 103, "regular", 103)
+	now = trade.Add(72*time.Minute + 5*time.Second)
+	check(trade.Add(-time.Second), "closed", 102, "closed", 102)
+	now = now.Add(2 * time.Minute)
+	check(trade, "regular", 103, "closed", 102)
+	now = trade.Add(16 * time.Hour)
+	check(now, "closed", 102, "closed", 102) // 次日盘前快照不能锁住新场次
+	now = trade.Add(18 * time.Hour)
+	check(now, "regular", 105, "regular", 105)
+}

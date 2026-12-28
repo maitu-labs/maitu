@@ -304,7 +304,7 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 		u.mu.Lock()
 		for _, q := range fixed {
 			// 后续批次还在取时，单只看盘可能已经写入更新的成交。相同时刻仍接受修正。
-			if cached, ok := u.quotes[q.Symbol]; ok && cached.q.TS > q.TS {
+			if cached, ok := u.quotes[q.Symbol]; ok && keepUSQuote(cached.q, q) {
 				out[q.Symbol] = cached.q
 				continue
 			}
@@ -324,6 +324,20 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 		return nil, hint, firstErr
 	}
 	return out, hint, nil
+}
+
+// 同一交易日收盘状态优先于盘中时间戳；盘前带当天时间的 closed 快照不算收盘定稿。
+func keepUSQuote(prev, next USQuote) bool {
+	if prev.Date != "" && prev.Date == next.Date && prev.Session != next.Session {
+		closed := func(q USQuote) bool {
+			t := time.UnixMilli(q.TS).In(market.USMeta.Location())
+			return q.Session == "closed" && t.Hour()*60+t.Minute() >= 9*60+30
+		}
+		if closed(prev) || closed(next) {
+			return prev.Session == "closed"
+		}
+	}
+	return prev.TS > next.TS
 }
 
 // 单只与批量可能来自不同源。在写入公共报价缓存前按美东报价日统一昨收，
