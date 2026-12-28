@@ -46,6 +46,9 @@ test('回测段：样本带单位、超额年化写“/年”，结论写“跑�
   const preset = row({ group: 'screener', backtest: { ...r.backtest, unit: '期', n: 37, approx: true, baseline: '沪深300', from: '2023-12-12' } })
   assert.equal(backtestSamplesCell(preset).sub, '近似回测 2023–2026')
   assert.match(backtestSamplesCell(preset).tip, /近似回测/)
+  const updating = backtestSamplesCell({ ...preset, backtest: { ...preset.backtest, approx: false, updating: true } })
+  assert.equal(updating.text, '37 期 · 正在更新')
+  assert.equal(updating.sub, '截至 2026-12-10')
 
   // 没有回测：格子为空，整段合成一句原因；没有方向的信号命中率写“不适用”
   const none = row({ backtest: { available: false, n: 0, hitRate: null, avgExcess: null, maxDD: null, annual: false, approx: false, verdict: 'none', note: '没有历史回放，只看上线以来' } })

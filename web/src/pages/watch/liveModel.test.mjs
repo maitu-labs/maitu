@@ -438,9 +438,11 @@ test('closing-day history retains older pages when only nextSession changes over
   const { refreshDaily } = await import('../../kline/dailyReload.ts')
   const { dailyBasis } = await import('./liveModel.ts')
   const current = { kind: 'stock', dates: ['2025-12-22', '2026-12-24'], adjusted: [9, 10], close: [9, 10] }
-  const next = { ...current, dates: ['2026-12-24'], nextSession: '2026-12-25' }
+  const sessionWindow = { asOf: '2026-12-25', tradingDay: true, lastComplete: '2026-12-24' }
+  const next = { ...current, dates: ['2026-12-24'], nextSession: '2026-12-25', sessionWindow }
   const updated = refreshDaily(current, next, '2026-12-24')
   assert.equal(updated.nextSession, '2026-12-25')
+  assert.deepEqual(updated.sessionWindow, sessionWindow)
   assert.equal(updated.dates, current.dates)
   assert.equal(updated.close, current.close)
   const quote = { date: '2026-12-25', time: '2026-12-25 09:32:00', source: 'tencent', exchangeTime: true, pc: 5 }

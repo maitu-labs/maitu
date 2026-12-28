@@ -372,6 +372,29 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 	}
 }
 
+func TestPresetBacktestEndsBeforeTarget(t *testing.T) {
+	ctx, st := t.Context(), openTrackStore(t)
+	now := shAt("2025-01-02", "18:00")
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := PresetBacktestSpec(p, "2022-01-02", "2025-01-02")
+	v, err := st.ScreenerBacktestVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := PresetBacktest{Preset: p.ID, Spec: &spec, From: spec.From, To: "2024-12-31", Days: 750,
+		Picked: 37, Eligible: 37, Universe: 5000, Version: PresetBacktestVersion, DataVersion: v, ComputedAt: now.Format(time.RFC3339)}
+	if presetBacktestFresh(&b, spec.To, 5000, now) {
+		t.Fatal("行情版本没变也要重算提前结束的回测")
+	}
+	cached, err := b.checked(ctx, st, v, nil)
+	if ok, _ := cached.Usable(); err != nil || ok {
+		t.Fatalf("提前结束的回测当成了最新结果 %v", err)
+	}
+	if last, updating := cached.ForDisplay(); !updating || last.To != "2024-12-31" {
+		t.Fatalf("应以实际末日显示上次结果 %+v", last)
+	}
+}
+
 // 回测从头到尾一只股票都没选出（全市场日线回填期间常见）时，不能当成“年化 0%、跑输沪深300”展示。
 func TestPresetBacktestUsable(t *testing.T) {
 	p, _ := screen.FindPreset("big-value")

@@ -41,6 +41,7 @@ const (
 // trackOverviewBacktest 是一行的回测段。比率为 nil 表示不适用或算不出；*Of 是悬停里的口径。
 type trackOverviewBacktest struct {
 	Available bool     `json:"available"`
+	Updating  bool     `json:"updating,omitempty"`
 	From      string   `json:"from,omitempty"`
 	To        string   `json:"to,omitempty"`
 	Unit      string   `json:"unit,omitempty"` // 样本单位：次（信号）| 交易日 | 期（调仓）
@@ -439,11 +440,12 @@ func median(xs []float64) float64 {
 }
 
 func presetOverviewStats(cached *job.PresetBacktest) trackOverviewBacktest {
+	cached, updating := cached.ForDisplay()
 	// 与 /api/track-record 同一判断：没算过、失败、从头到尾空仓的结果都不当回测成绩。
 	if ok, reason := cached.Usable(); !ok {
 		return trackOverviewBacktest{Verdict: btNone, Note: reason}
 	}
-	out := trackOverviewBacktest{Available: true, From: cached.From, To: cached.To, Unit: "期", N: cached.Rebalances, Baseline: backtest.MultiFactorBenchmark,
+	out := trackOverviewBacktest{Available: true, Updating: updating, From: cached.From, To: cached.To, Unit: "期", N: cached.Rebalances, Baseline: backtest.MultiFactorBenchmark,
 		Annual: true, AvgExcess: floatOrNil(cached.ExcessCAGR), MaxDD: floatOrNil(cached.MaxDD),
 		SampleOf: "回测区间里的调仓次数（每期选出前几只等权持有）",
 		ExcessOf: "组合年化收益减去沪深300 全收益（含分红）年化收益；按选股页条件和排序取前 10 只等权，每月调仓",

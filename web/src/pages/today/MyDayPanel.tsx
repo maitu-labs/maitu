@@ -18,6 +18,7 @@ const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异�
 
 export function holdingNote(h: MyDay['holdings'] | undefined, short = false, missing = 0): string {
   if (!h) return ''
+  if (h.pending) return short || !h.accounts ? '待补齐数据' : `${h.accounts} 个模拟账户`
   if (h.count > 0 && h.available && !missing && h.dayPnL == null) return '按收盘计'
   if (h.count > 0) return missing ? `${missing} 只待报价` : '等待报价'
   if (h.accounts) return short ? '空仓' : '模拟盘空仓'
@@ -65,7 +66,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       {TABS.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1}
           onClick={() => { setPicked(t.key); setShowQuiet(false); setOrder(undefined) }}>
-          {t.label}<span className="mono">{counts[t.key]}</span>
+          {t.label}<span className="mono">{t.key === 'hold' && h?.pending ? '待补齐' : counts[t.key]}</span>
         </button>
       ))}
     </div>
@@ -116,7 +117,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
             </div>
           )}
           {view.rows.length === 0
-            ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : past ? 'A 股自选和持仓上一交易日以来都没有情况' : 'A 股自选和持仓今天都没有情况'}</p>
+            ? <p className="today-empty">{tab === 'hold' ? h?.pending ? h.note : '模拟盘没有持仓' : past ? 'A 股自选和持仓上一交易日以来都没有情况' : 'A 股自选和持仓今天都没有情况'}</p>
             : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} blankDay={blankDay} showImpact={tab === 'hold'} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>

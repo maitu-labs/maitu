@@ -79,6 +79,24 @@ func TestTrackOverviewRuleTemplate(t *testing.T) {
 	stratAssertCitesClean(t, text, p)
 }
 
+func TestTrackOverviewRuleUpdating(t *testing.T) {
+	data := stratSampleTrack()
+	data.Rows[2].Backtest.Updating = true
+	data.Rows[3].Backtest.Updating = true
+	p := trackOverviewFacts(data, "2026-12-11")
+	text := trackOverviewRule(p)
+	stratAssertCitesClean(t, text, p)
+	if !strings.Contains(text, "回测正在更新 2 类") || !strings.Contains(text, "回测跑赢 1 类") || !strings.Contains(text, "回测跑输 1 类") ||
+		strings.Contains(text, "大盘价值") || strings.Contains(text, "近似回测") {
+		t.Fatal(text)
+	}
+	data.Rows[3].Backtest.Updating = false
+	done := trackOverviewFacts(data, "2026-12-11")
+	if done.Hash() == p.Hash() || !strings.Contains(trackOverviewRule(done), "大盘价值") {
+		t.Fatal("算好后事实包和规则解读未刷新")
+	}
+}
+
 func TestTrackOverviewRuleNoBacktestNoLive(t *testing.T) {
 	data := stratSampleTrack()
 	for i := range data.Rows {

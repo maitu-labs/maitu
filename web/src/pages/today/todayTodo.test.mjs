@@ -30,6 +30,9 @@ test('部分持仓缺价时，合计等报价，不能把持仓写成空仓', ()
   assert.equal(holdingNote(partial, true), '等待报价')
   assert.equal(holdingNote({ count: 0, accounts: 1, available: true }), '模拟盘空仓')
   assert.equal(holdingNote({ count: 0, accounts: 0, available: false }), '没有模拟盘账户')
+  const restored = { count: 0, accounts: 1, available: false, pending: true }
+  assert.equal(holdingNote(restored), '1 个模拟账户')
+  assert.equal(holdingNote(restored, true), '待补齐数据')
 })
 
 const proposal = (over = {}) => ({ id: 10, accountId: 1, accountName: '主账户', strategy: '估值档持仓', signalDate: '2026-12-25', orders: 1, ...over })

@@ -61,6 +61,9 @@ type Client struct {
 	paceMu sync.Mutex
 	next   time.Time
 
+	fundMu sync.Mutex
+	window fundWindow
+
 	orgMu   sync.Mutex
 	orgs    map[string]string
 	orgAt   time.Time
@@ -184,6 +187,10 @@ func (c *Client) query(ctx context.Context, stock string, pageSize int) ([]Annou
 		"column": {""}, "category": {""}, "plate": {""}, "seDate": {""}, "searchkey": {""}, "secid": {""},
 		"sortName": {""}, "sortType": {""}, "isHLtitle": {"true"},
 	}
+	return c.queryForm(ctx, form)
+}
+
+func (c *Client) queryForm(ctx context.Context, form url.Values) ([]Announcement, error) {
 	if err := c.pace(ctx); err != nil {
 		return nil, err
 	}

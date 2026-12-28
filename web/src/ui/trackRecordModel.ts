@@ -45,7 +45,7 @@ export function liveDays(since: string | undefined, now: Date): number | null {
 export function backtestText(data: TrackRecord): string {
   const bt = data.backtest
   if (!bt) return data.reason ? `回测：${data.reason}` : '回测：无历史回放'
-  const span = yearSpan(bt.from, bt.to)
+  const span = bt.updating ? `截至 ${bt.to}，正在更新` : yearSpan(bt.from, bt.to)
   const beat = bt.excess >= 0
   switch (bt.kind) {
     case 'position': {
@@ -98,7 +98,7 @@ export function trackRecordView(data: TrackRecord, now: Date): TrackRecordView {
   if (bt?.warnings) lines.push(...bt.warnings)
   if (data.live.note) lines.push(data.live.note)
   if (data.live.since) lines.push(`上线记录自 ${data.live.since} 起；满 ${data.minSamples} 次到期样本后给出命中率与平均收益`)
-  const replay = bt?.kind === 'screener' ? replayPrefill(bt.spec) : undefined
+  const replay = bt?.kind === 'screener' && !bt.updating ? replayPrefill(bt.spec) : undefined
   return { tone, backtest: backtestText(data), live: liveText(data, now), title: lines.join('\n'), replay }
 }
 

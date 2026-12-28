@@ -22,6 +22,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/cninfo"
+	"market-thermometer/internal/datasource/eastmoney"
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/datasource/research"
 	"market-thermometer/internal/job"
@@ -183,7 +184,9 @@ func cmdServe(args []string) error {
 		open, err := a.store.IsTradingDay(ctx, date)
 		return err != nil || open // 查日历失败按交易日处理（宁可多轮询，不能盘中停推）
 	}, localRefClose(a.store))
+	cninfoClient := cninfo.New(directHTTP(20 * time.Second))
 	webSrv := web.New(web.Options{
+		FundNotice:         cninfoClient.FundNotice,
 		DiagnosticLog:      diagnostics,
 		Quote:              quoteEngine,
 		PasswordHash:       a.cfg.AdminPasswordHash,
@@ -216,6 +219,7 @@ func cmdServe(args []string) error {
 		Datasets:           a.datasets,
 		Names:              names,
 		Events:             eventSyncer,
+		ListedUnit:         eastmoney.NewFundSource(directHTTP(10 * time.Second)).ListedFundUnit,
 		Init:               initializer,
 		Modules:            gate,
 		OnModules:          a.wakeCollectors,
@@ -223,7 +227,7 @@ func cmdServe(args []string) error {
 		ScheduleOff:        !*schedule,
 		US:                 usMarket,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
-			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
+			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfoClient,
 		}),
 	}, a.store, a.hub, a.runner)
 	a.webSrv = webSrv
