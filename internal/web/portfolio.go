@@ -300,6 +300,46 @@ func (s *Server) advancedPortfolio(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+const sessionLookbackDays = 60
+
+type sessionWindow struct {
+	AsOf         string   `json:"asOf"`
+	TradingDay   bool     `json:"tradingDay"`
+	LastComplete string   `json:"lastComplete"`
+	Dates        []string `json:"dates,omitempty"`
+}
+
+// 最后完整日只看本地交易日历和日线定稿时间。仅当日线逐日对齐时才附上 20 日窗口。
+func completeSessions(now time.Time, cal store.TradingCalendar, dates []string) sessionWindow {
+	today := now.Format(time.DateOnly)
+	window := sessionWindow{AsOf: today, TradingDay: cal.Open(now)}
+	cutoff := ds.LatestFinalDate(now)
+	end := len(dates)
+	if end > 0 && dates[end-1] == today && today > cutoff {
+		end-- // 盘中可能已有今天的临时日线
+	}
+	matched := 0
+	for i := range sessionLookbackDays {
+		d := now.AddDate(0, 0, -i)
+		day := d.Format(time.DateOnly)
+		if day > cutoff || !cal.Open(d) {
+			continue
+		}
+		if matched == 0 {
+			window.LastComplete = day
+		}
+		if end < 20 || dates[end-1-matched] != day {
+			break
+		}
+		matched++
+		if matched == 20 {
+			window.Dates = dates[end-20 : end]
+			break
+		}
+	}
+	return window
+}
+
 // securitySeries 返回一只证券的本地价格序列：股票、场内基金给不复权收盘价与后复权价；场外基金给单位净值与累计净值。
 // 股票与场内基金支持按需实时刷新最新日线（当本地为空或滞后于最新定稿交易日时），
 // 并支持 ?before=YYYY-MM-DD 向更早历史按需拉取并缓存入本地 DuckDB。
@@ -382,10 +422,14 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			adj[i] = hfq[d]
 		}
 		out["dates"], out["close"], out["adjusted"] = dates, closes, adj
-		// 只有日线与报价相邻时，快照昨收才能作为复权衔接基准。
-		today := s.now().In(ds.Shanghai).Format(time.DateOnly)
-		if len(dates) > 0 && dates[len(dates)-1] < today && s.cnTradingDay(r.Context(), today) {
-			if prev, err := s.store.PrevTradingDay(r.Context(), today); err == nil && prev == dates[len(dates)-1] {
+		now := s.now().In(ds.Shanghai)
+		today := now.Format(time.DateOnly)
+		from := now.AddDate(0, 0, 1-sessionLookbackDays).Format(time.DateOnly)
+		if cal, err := s.store.TradingCalendar(r.Context(), from, today); err == nil {
+			window := completeSessions(now, cal, dates)
+			out["sessionWindow"] = window
+			// 只有日线与报价相邻时，快照昨收才能作为复权衔接基准。
+			if len(dates) > 0 && dates[len(dates)-1] < today && window.TradingDay && cal.Previous(today) == dates[len(dates)-1] {
 				out["nextSession"] = today
 			}
 		}

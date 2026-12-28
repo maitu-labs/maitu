@@ -13,7 +13,7 @@ import (
 )
 
 // EventSource 是写入 corporate_event.source 的联网事件来源标记。
-const EventSource = "eastmoney_events"
+const EventSource = store.CorporateEventSource
 
 // 同步范围。
 const (
@@ -208,7 +208,15 @@ func (e *EventSyncer) Sync(ctx context.Context, scope string, kinds []events.Kin
 			rows = append(rows, store.CorporateEvent{Kind: secKind, Code: ev.Code, Type: string(ev.Kind), Date: ev.Date, Title: title, Source: EventSource})
 		}
 		kr.Kept = len(rows)
-		n, err := e.st.InsertSyncedCorporateEvents(ctx, rows, e.now())
+		var n int
+		switch {
+		case kind == events.KindLockup && kr.Fetched >= q.Limit:
+			err = errors.New("解禁记录达到查询上限，已保留上次结果")
+		case kind == events.KindLockup:
+			n, err = e.st.ReplaceSyncedEvents(ctx, string(kind), filter, q.From, q.To, rows, e.now())
+		default:
+			n, err = e.st.InsertSyncedCorporateEvents(ctx, rows, e.now())
+		}
 		if err != nil {
 			kr.Error = err.Error()
 			failed++

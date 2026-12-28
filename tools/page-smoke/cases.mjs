@@ -63,12 +63,77 @@ for (const p of CENSUS_PAGES) {
   }
 }
 cases.push(
+  { key: 'signals-updating', hash: '#/strategy/signals',
+    selector: '[data-row="screener:big-value"] td:has-text("37 期 · 正在更新"):has-text("截至 2026-12-25")',
+    async setup(page) {
+      await page.route('**/api/track-record/overview?*', async route => {
+        const response = await route.fetch()
+        const data = await response.json()
+        const row = data.rows.find(r => r.key === 'screener:big-value')
+        row.backtest = { available: true, updating: true, from: '2023-12-25', to: '2026-12-25', n: 37, unit: '期',
+          annual: true, avgExcess: 0.02, verdict: 'win', baseline: '沪深300 全收益（含分红）' }
+        return route.fulfill({ response, json: data })
+      })
+    } },
+  { key: 'today-restore', hash: '#/today', selector: '[aria-label="初始化进度"] button:has-text("暂停")',
+    async setup(page) {
+      // 只模拟缺失指标和操作回执，避免在共享的巡检库中启动全量联网取数。
+      const idle = { state: 'idle', needed: true, phases: [{ key: 'core', label: '核心指标', state: 'pending', unlocks: '仓位建议' }] }
+      await page.route('**/api/init', r => r.fulfill({ json: idle }))
+      await page.route('**/api/init/start', r => r.fulfill({ json: { ...idle, state: 'running', needed: false } }))
+      await page.route('**/api/home/bundle', async route => {
+        const response = await route.fetch()
+        const bundle = await response.json()
+        bundle.items.myday.data.holdings = { pending: true, accounts: 1, count: 0, available: false }
+        Object.assign(bundle.items.health.data, { initializing: false, domains: [
+          { domain: 'close', group: '核心指标', label: '沪深300 收盘价', status: 'missing', affects: [], fix: { action: 'sync-core', label: '补齐' } },
+        ] })
+        return route.fulfill({ response, json: bundle })
+      })
+    },
+    async action(page) {
+      const kpis = page.locator('.myday-kpis')
+      await kpis.getByText('1 个模拟账户').waitFor()
+      await kpis.getByText('待补齐数据').waitFor()
+      const start = page.getByRole('button', { name: '开始初始化', exact: true })
+      await start.waitFor()
+      if (await page.getByText('修复全部', { exact: true }).count()) throw new Error('待初始化时同时出现修复全部')
+      const request = page.waitForRequest('**/api/init/start')
+      await start.click()
+      if ((await request).method() !== 'POST') throw new Error('没有提交启动初始化')
+    } },
   { key: 'watch-index', hash: '#/watch?kind=index&code=000001',
     selector: '.legend-stable-live.wchart-legend:has-text("点位"):has-text("成交额"):not(:has(span:has-text("均价") > b))' },
   { key: 'edit', hash: '#/strategy/edit?kind=multifactor', selector: '[data-workbench="multifactor"]' },
   { key: 'new', hash: '#/strategy/new', selector: '[data-ux-block="draft-input"]' },
   { key: 'tools', hash: '#/strategy/tools', selector: '[data-ux-block="lab-empty"]' },
   { key: 'watch-minute-range', hash: '#/watch/stock/600519', selector: '.w-range-result:has-text("+1.00%"):has-text("2 手")', action: selectRange },
+  { key: 'watch-order-estimate', hash: '#/watch/stock/600519',
+    selector: '.qo:has-text("预计 20,000 元 · 占20日均额 0.10%"):has-text("若本单成交 0 → 20.00%")',
+    async action(page) {
+      // 使用真实模拟账户及回放版本，把空仓估值时点对齐到浏览器和报价夹具的收盘日。
+      await page.route('**/api/sim/accounts/*/live', async route => {
+        const response = await route.fetch()
+        const live = await response.json()
+        await route.fulfill({ response, json: { ...live, phase: 'closed', day: '2026-12-18', basis: 'close', equity: live.cash } })
+      })
+      const panel = page.locator('[data-ux-block="quick-order"]')
+      await panel.locator('.qo-toggle').click()
+      await panel.locator('[data-match-date]').waitFor()
+      // 空仓卖出时只保留按参考价算的金额，切回买入后再检查两项推算。
+      await panel.getByRole('button', { name: '卖出', exact: true }).click()
+      await panel.getByRole('textbox').fill('1000')
+      await panel.getByText('预计 20,000 元', { exact: true }).waitFor()
+      if (await panel.getByText(/占20日均额|若本单成交/).count()) throw new Error('可卖不足仍显示推算')
+      await panel.getByRole('button', { name: '买入', exact: true }).click()
+      const requests = []
+      page.on('request', req => {
+        const path = new URL(req.url()).pathname
+        if (path.startsWith('/api/sim/') || path.endsWith('/series')) requests.push(path)
+      })
+      for (let i = 1; i <= 10; i++) await panel.getByRole('textbox').fill(String(i * 100))
+      if (requests.length) throw new Error('连续输入数量时额外请求模拟盘或日线')
+    } },
   { key: 'watch-minute-compare', hash: '#/watch/stock/600519', selector: '.w-compare:has-text("科创50"):has-text("+0.50 个百分点")',
     async action(page) {
       await selectRange(page)

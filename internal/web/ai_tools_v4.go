@@ -50,7 +50,9 @@ func (b aiToolBackend) TrackRecord(ctx context.Context, kind string, horizon int
 		}
 		bt := row.Backtest
 		btOut := map[string]any{"available": bt.Available, "verdict": bt.Verdict}
-		if bt.Available {
+		if bt.Updating {
+			btOut = map[string]any{"available": bt.Available, "updating": true, "to": bt.To, "note": trackBtUpdating}
+		} else if bt.Available {
 			btOut["n"], btOut["unit"], btOut["baseline"], btOut["annual"] = bt.N, bt.Unit, bt.Baseline, bt.Annual
 			if bt.Approx {
 				btOut["approx"] = true

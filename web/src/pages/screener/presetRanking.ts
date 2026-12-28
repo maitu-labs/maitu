@@ -20,7 +20,7 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
   const from = bt?.from ?? record?.from
   const to = bt?.to ?? record?.to
   const period = from && to ? `${from.slice(0, 4)}–${to.slice(0, 4)}` : ''
-  const base = { p, period, factors: factors[p.id], replay: undefined, history: undefined }
+  const base = { p, period, factors: factors[p.id], replay: undefined, history: undefined, update: '' }
   const live = record?.live
   const liveText = record && live ? compactLiveView(record).text : ''
   const suffix = liveText ? ` · ${liveText}` : ''
@@ -49,7 +49,8 @@ function presetView(p: ScreenerPresetDef, record: PresetTrack | undefined, now: 
     `沪深300 年化 ${pct(bt.baseline.cagr)}（含分红）`,
     `${rule}${bt.from.slice(0, 7)} 至 ${bt.to.slice(0, 7)}`,
   ].join('\n')
-  return { ...base, history: historyView(record.history), replay: view.replay, excess, detail, label: verdict.label, result: `回测年化${comparison}${suffix}`,
+  const update = bt.updating ? `截至 ${bt.to}，正在更新` : ''
+  return { ...base, update, history: historyView(record.history), replay: view.replay, excess, detail, label: verdict.label, result: `回测年化${comparison}${suffix}`,
     tip: [p.desc, verdict.text, view.title].join('\n') }
 }
 
@@ -66,7 +67,7 @@ export function rankPresets(records: Record<string, PresetTrack>, now = new Date
   const pending = !!benchmark || rows.some((r) => r.status === 'pending')
   // 三年卡片可用后只等后台追加的长历史。最多等 120 次，覆盖多轮断点续算。
   const historyPending = historyPolls < 120 && rows.some(r => r.status === 'matched' && r.historyStatus === 'pending')
-  const interval = pending ? 10_000 : historyPending ? 30_000 : null
+  const interval = rows.some(r => r.backtest?.updating) ? 60_000 : pending ? 10_000 : historyPending ? 30_000 : null
   const empty = benchmark || (views.some((v) => v.excess != null) ? '已完成的同口径回测中，暂无方案跑赢沪深300 全收益（含分红）' : '暂无可与沪深300 全收益（含分红）比较的回测结果')
   return { winners, more, empty, refresh: interval != null, interval }
 }

@@ -33,7 +33,7 @@ export type InitPhase = {
 /** V3 首次初始化（GET /api/init）。 */
 export type InitStatus = {
   state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
-  phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
+  phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean; autoStarting?: boolean
 }
 export type DataBlocked = {
   reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string }
