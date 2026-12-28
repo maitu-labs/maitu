@@ -3,7 +3,7 @@ import { amountCompareShort, amountWhen, arrow, brokenRate, countText, moneyText
 import { isPreOpenQuote } from '../../preOpenQuote'
 import { Sparkline } from './Sparkline'
 import { HelpTip } from '../../ui/HelpTip'
-import { Term } from '../../ui/Term'
+import { HoverTip, Term } from '../../ui/Term'
 import { quoteHash } from '../../quoteTargets'
 
 /**
@@ -58,7 +58,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
       <div>
-        <div className="idx-name"><span><Term k="breadth">涨跌家数</Term></span>{b && <span className="text-[var(--ink-3)]">{countText(b.total)} 只</span>}</div>
+        <div className="idx-name"><span><Term k="breadth">涨跌家数</Term></span>{b && <HoverTip className="text-[var(--ink-3)]" tip={`含 ${countText(b.halted)} 只停牌或未成交，未计入涨平跌家数。`}>{countText(b.total)} 只</HoverTip>}</div>
         {b && traded > 0 ? <>
           <div className="breadth-bar" aria-hidden="true">
             <span style={{ width: `${(b.up / traded) * 100}%`, background: 'var(--cn-up)' }} />

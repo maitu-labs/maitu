@@ -6,6 +6,7 @@ export type FundComparison = {
   name?: string
   date?: string
   firstSeen?: string
+  recheckAt?: number
   nav?: number
   close?: number
   gap?: number

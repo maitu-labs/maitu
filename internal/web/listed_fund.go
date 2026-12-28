@@ -26,6 +26,14 @@ type fundComparison struct {
 	NAV       float64  `json:"nav,omitempty"`
 	Close     float64  `json:"close,omitempty"`
 	Gap       *float64 `json:"gap,omitempty"`
+	RecheckAt int64    `json:"recheckAt,omitempty"` // 可再次向来源查询的时间（毫秒）
+}
+
+func (c listedCache) recheckAt() time.Time {
+	if c.Failed {
+		return c.Checked.Add(10 * time.Minute)
+	}
+	return c.Checked.Add(3 * time.Hour)
 }
 
 // 净值复查和收盘差共用本地日历及 15:30 定稿线，休市日沿用最近交易日。
@@ -52,8 +60,7 @@ func (s *Server) listedUnit(ctx context.Context, code string, fetch func(context
 		var c listedCache
 		now := s.now().In(ds.Shanghai)
 		if json.Unmarshal([]byte(raw), &c) == nil && !now.Before(c.Checked) {
-			age := now.Sub(c.Checked)
-			if (c.Failed && age < 10*time.Minute) || (!c.Failed && age < 3*time.Hour) {
+			if now.Before(c.recheckAt()) {
 				return c, nil
 			}
 			if !c.Failed {
@@ -92,6 +99,9 @@ func (s *Server) listedUnit(ctx context.Context, code string, fetch func(context
 
 func (s *Server) listedComparison(ctx context.Context, code string, c listedCache) (fundComparison, error) {
 	out := fundComparison{Code: code}
+	if !c.Checked.IsZero() {
+		out.RecheckAt = c.recheckAt().UnixMilli()
+	}
 	if c.Failed || c.NAV <= 0 || c.Date == "" {
 		return out, nil
 	}
@@ -104,6 +114,9 @@ func (s *Server) listedComparison(ctx context.Context, code string, c listedCach
 		return out, nil
 	}
 	out.Date, out.FirstSeen, out.Name = c.Date, c.FirstSeen, c.Name
+	if c.Date == cutoff {
+		out.RecheckAt = 0 // 最新定稿日已有净值，跨过下个定稿点时前端会换查询键。
+	}
 	if c.Date != cutoff && c.Date != prior {
 		return out, nil
 	}

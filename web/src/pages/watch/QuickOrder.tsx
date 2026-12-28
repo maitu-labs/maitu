@@ -12,6 +12,7 @@ import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
+import { SecName } from '../../ui/SecName'
 import { quickQty, yuanText } from './watchModel'
 import { riskQty } from './planModel'
 import { useReadbar } from './RiskMapCard'
@@ -130,10 +131,10 @@ export function QuickOrder({ sec, price, snap, daily, live = false, stalled = ''
   // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
   const risk = useReadbar(sec.kind, sec.code, open && tradable && sim.status === 'ready').data?.risk ?? null
   const head = (
-    <div className="panel-head border-b border-[var(--line)]">
-      <span className="inline-flex items-center gap-1"><strong>快捷下单</strong><HelpTip helpKey="quick-order" label="快捷下单" /></span>
-      <span className="watch-meta">只下模拟单 · 经核心风控校验</span>
-      {sim.status === 'ready' && (sec.kind === 'stock' || sec.kind === 'fund') && <button type="button" className="qo-toggle" aria-expanded={open} onClick={onToggle}>{open ? '收起' : '展开'}</button>}
+    <div className="panel-head flex-nowrap border-b border-[var(--line)]">
+      <span className="inline-flex shrink-0 items-center gap-1"><strong title="只下模拟单，经核心风控校验">快捷下单</strong><HelpTip helpKey="quick-order" label="快捷下单" /></span>
+      <SecName {...sec} className="flex-wrap gap-y-0 text-xs" />
+      {sim.status === 'ready' && tradable && <button type="button" className="qo-toggle shrink-0" aria-expanded={open} onClick={onToggle}>{open ? '收起' : '展开'}</button>}
     </div>
   )
   if (!tradable) return <section ref={anchorRef} className="panel" aria-label="快捷模拟下单">{head}<div className="qo muted">指数与场外基金不能在模拟盘下单。</div></section>

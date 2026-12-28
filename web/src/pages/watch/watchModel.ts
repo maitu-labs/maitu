@@ -204,6 +204,10 @@ export function fundGapKey(code: string, day: string, lastDate?: string) {
   return lastDate === undefined ? null : `fund-gap:${code}:${day}:${lastDate}`
 }
 
+export function needsFundGapCheck(today: string, item: FundComparison | undefined, checked: string, now: number) {
+  return !!item?.recheckAt && now >= item.recheckAt && item.date !== today && checked !== today
+}
+
 export function fundNoticeURL(code: string, item?: { code: string; date: string; url: string } | null) {
   if (!item || !code.startsWith('1') || !isExchangeFundCode(code) || item.code !== code) return ''
   const url = safeExternalURL(item.url)

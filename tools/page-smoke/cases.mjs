@@ -63,6 +63,21 @@ for (const p of CENSUS_PAGES) {
   }
 }
 cases.push(
+  { key: 'calendar-reminder-help', hash: '#/news?tab=calendar', selector: '.news-cal-actions [role=switch]',
+    async setup(page) {
+      await page.route('**/api/calendar/events', r => r.fulfill({ json: { items: [], syncAvailable: true } }))
+      await page.route('**/api/calendar/reminders', r => r.fulfill({ json: { enabled: false } }))
+    },
+    async action(page) {
+      const help = page.getByRole('button', { name: '提前提醒说明' })
+      const toggle = page.getByRole('switch', { name: '提前提醒' })
+      await page.locator('.news-cal-actions [role=switch]:enabled').waitFor()
+      if (page.viewportSize().width === 390) await help.tap()
+      else await help.hover()
+      await page.getByRole('tooltip').filter({ hasText: /提前 3 个交易日.*收盘后同步.*消息中心.*推送渠道/ }).waitFor()
+      if (await toggle.isChecked()) throw new Error('查看说明不应开启提醒')
+      await page.keyboard.press('Escape')
+    } },
   { key: 'signals-updating', hash: '#/strategy/signals',
     selector: '[data-row="screener:big-value"] td:has-text("37 期 · 正在更新"):has-text("截至 2026-12-25")',
     async setup(page) {
@@ -118,8 +133,12 @@ cases.push(
         await route.fulfill({ response, json: { ...live, phase: 'closed', day: '2026-12-18', basis: 'close', equity: live.cash } })
       })
       const panel = page.locator('[data-ux-block="quick-order"]')
+      const security = panel.locator('.panel-head [data-sec="a:600519"]')
+      await security.getByText('600519', { exact: true }).waitFor()
       await panel.locator('.qo-toggle').click()
       await panel.locator('[data-match-date]').waitFor()
+      await security.locator('.sec-name').filter({ hasText: '示例股份' }).waitFor()
+      if (!await security.getByText('600519', { exact: true }).isVisible()) throw new Error('快捷下单展开后缺少代码')
       // 空仓卖出时只保留按参考价算的金额，切回买入后再检查两项推算。
       await panel.getByRole('button', { name: '卖出', exact: true }).click()
       await panel.getByRole('textbox').fill('1000')

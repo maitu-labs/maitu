@@ -136,6 +136,20 @@ func TestListedFundRefreshAfterClose(t *testing.T) {
 		if err != nil || calls != wantCalls || c.Failed != (wantDate == "") || !c.Failed && c.Date != wantDate {
 			t.Fatalf("%s: 想要 %d 次请求、净值日 %q，实际 %d 次，%+v %v", at, wantCalls, wantDate, calls, c, err)
 		}
+		got, err := s.listedComparison(t.Context(), "159655", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want int64
+		switch at {
+		case "2026-12-25 15:30", "2026-12-25 18:29", "2026-12-28 23:55", "2026-12-29 02:54":
+			want = c.Checked.Add(3 * time.Hour).UnixMilli()
+		case "2026-12-29 23:55", "2026-12-30 00:04":
+			want = c.Checked.Add(10 * time.Minute).UnixMilli()
+		}
+		if got.RecheckAt != want {
+			t.Fatalf("%s: 复查时间 %d，预期 %d", at, got.RecheckAt, want)
+		}
 	}
 	check("2026-12-25 09:00", 1, "2026-12-24")
 	check("2026-12-25 15:29", 1, "2026-12-24") // 本地日线还未定稿

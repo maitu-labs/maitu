@@ -333,6 +333,20 @@ test('基金公告仅链接同码同日的巨潮原文', async () => {
   }
 })
 
+test('打开收盘差只在缓存过期后补查一次，当日净值已到或当天已补查就跳过', async () => {
+  const { needsFundGapCheck } = await import('./watchModel.ts')
+  const today = '2026-12-28', old = '2026-12-25'
+  const expired = Date.parse('2026-12-28T18:00:00+08:00')
+  const item = { code: '159655', date: old, recheckAt: expired }
+  assert.equal(needsFundGapCheck(today, item, '', expired - 1), false)
+  assert.equal(needsFundGapCheck(today, item, '', expired), true)
+  assert.equal(needsFundGapCheck(today, { ...item, date: today }, '', expired), false)
+  assert.equal(needsFundGapCheck(today, item, today, expired), false)
+  assert.equal(needsFundGapCheck(today, undefined, '', expired), false, '首查未完成不再发一次')
+  assert.equal(needsFundGapCheck(today, { code: '159655', date: old }, '', expired), false, '休市时已有最新净值')
+  assert.equal(needsFundGapCheck(today, { ...item, date: undefined }, old, expired), true, '上次没有净值也可补查')
+})
+
 test('基金收盘差固定在最后一格，缺报、停牌和切代码都不借用上一只的值', async () => {
   for (const quote of [undefined, q({ price: 1.994, time: '2026-12-25 15:00:00' }), q({ halted: true, volume: 0, amount: 0 })]) {
     assert.equal(statCells('fund', quote, {}, null, true).at(-1).label, '收盘差')
