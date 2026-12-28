@@ -60,6 +60,39 @@ test('mounting a chart after its first result expires or has already been used m
   assert.equal(api.usDaily.mock.callCount(), 2)
 })
 
+test('direct navigation starts the quote before plugin status, without requesting charts for a missing plugin', async t => {
+  const security = Promise.withResolvers()
+  t.mock.method(api, 'securityUS', () => security.promise)
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  const ctrl = new AbortController()
+  const missing = startUSLoad('SPY', '1m', ctrl.signal, Promise.resolve(false))
+  assert.equal(api.securityUS.mock.callCount(), 1)
+  security.resolve({ state: 'plugin_missing' })
+  await missing.status
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.usIntraday.mock.callCount(), 0)
+  assert.equal(api.usDaily.mock.callCount(), 0)
+})
+
+test('a delayed plugin check starts charts while the quote is pending, once and only for the active symbol', async t => {
+  const plugin = Promise.withResolvers()
+  t.mock.method(api, 'securityUS', () => new Promise(() => {}))
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  const old = new AbortController()
+  startUSLoad('SPY', '1m', old.signal, plugin.promise)
+  old.abort()
+  const load = startUSLoad('QQQ', '1m', new AbortController().signal, plugin.promise)
+  plugin.resolve(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.usIntraday.mock.calls[0].arguments[0], 'QQQ')
+  await load.intraday('1m')
+  await load.daily()
+  assert.equal(api.usIntraday.mock.callCount(), 1)
+  assert.equal(api.usDaily.mock.callCount(), 1)
+})
+
 test('a known missing or disabled plugin only requests the security status', async (t) => {
   t.mock.method(api, 'securityUS', async () => ({ state: 'plugin_disabled' }))
   t.mock.method(api, 'usIntraday', async () => ({}))

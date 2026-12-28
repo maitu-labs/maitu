@@ -30,11 +30,12 @@ export function USRoute({ Page, target }: { Page: ComponentType<USPageProps>; ta
   const [failure, setFailure] = useState<USLoadFailure | null>(null)
   useEffect(() => {
     if (!code) return
-    // 顶栏已确认插件缺失或停用时只读证券状态。直达页面时无需等待顶栏的请求。
-    const installed = queryCache.get<USStatus>(US_STATUS_KEY).data?.installed
+    // 直达页面时顶栏可能还没读完启动数据。报价立即发，图表复用顶栏的插件状态判断。
+    const installed = queryCache.get<USStatus>(US_STATUS_KEY).data?.installed ??
+      queryCache.fetch(US_STATUS_KEY, () => api.usStatus()).then(s => s.installed, () => false)
     return openUSSymbol(code, {
       period: () => readStorage(PERIOD_KEY),
-      prefetchCharts: installed !== false,
+      prefetchCharts: installed,
       onLoad: setLoad,
       onStatus: setStatus,
       onFailure: setFailure,
