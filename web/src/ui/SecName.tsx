@@ -6,7 +6,7 @@ import { hashHref } from './stateViewsModel'
  * kind 对 A 股（股票 / 场内基金 / 场外基金）不影响展示；kind 为 us（美股）时英文名换成简称（“Apple Inc.”→“Apple”）。
  * href（只接受站内 "#/…"）给了时整体是一个链接。
  * v5（方案 4.4）：XD、XR、DR、N、C 这类前缀拆成小标签；layout="stack" 是窄列两行模式（第一行名称、第二行代码）。
- * 根元素带 data-sec（“a:600519”“us:AAPL”，见 docs/ux-review/README.md 第 6 节），体验评审脚本据此检查“有代码就有名称”。
+ * 根元素带 data-sec（“a:600519”“us:AAPL”，见 tools/ux-review/README.md 第 6 节），体验评审脚本据此检查“有代码就有名称”。
  */
 export function SecName({ code, name, kind, href, className = '', title, layout = 'inline' }: {
   code: string

@@ -17,7 +17,7 @@ import (
 //  3. 显著好于随机入场：按信号月份配对（当月信号平均 R − 当月随机入场平均 R），全期与样本外的月度差 t 都 ≥ 2。
 //     不用整体 Welch t：几十万笔交易彼此相关（同一天大量股票同时出信号），整体 t 会被样本构成放大。
 //
-// 美股（方案 U3，docs/ux-review/2026-12-18-us-readbar.md）另加第 4 条（SetupReportConfig.RequireBench）：
+// 美股（方案 U3，docs/readbar/us.md）另加第 4 条（SetupReportConfig.RequireBench）：
 //  4. 跑赢基准：主方案每笔相对每个基准（SPY、QQQ）的同持有期平均超额收益，全期与样本外都 > 0。
 
 // SetupBench 是一条基准收盘序列（A 股沪深 300；美股 SPY、QQQ），日期升序。
@@ -424,7 +424,7 @@ func setupSortedKeys(m map[string][]SetupTrade) []string {
 	return out
 }
 
-// Markdown 把报告写成中文 Markdown 表格（贴进 docs/ux-review 报告）。
+// Markdown 把报告写成中文 Markdown 表格。
 func (r SetupReport) Markdown() string {
 	var b strings.Builder
 	row := func(g SetupGroup) string {

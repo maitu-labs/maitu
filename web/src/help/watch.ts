@@ -26,7 +26,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '买美股前先想清楚错了亏多少：止损价和能买几股都给好了。美股 1 股起买、没有涨跌停、当天买当天能卖，价格和账户都是美元。指数不能直接买，看 SPY、QQQ 这类 ETF。',
     source: '“美股行情”插件同步到本地的日线（美东日期，按拆股前复权，分红不调价），只用已收盘的日 K；美股账户规模在设置页“通用 → 风险地图”里改。',
-    track: '五因子在美股上单独回测（标普500 + 纳指100 当前成分，2005–2026 年，见 docs/ux-review 下的报告）没有达标：不比同月随机买入好，也跑输 SPY、QQQ。所以只作描述，结论最多“观望”，不出买入信号、不进战绩。',
+    track: '五因子在美股上单独回测（标普500 + 纳指100 当前成分，2005–2026 年，见 docs/readbar/us.md）没有达标：不比同月随机买入好，也跑输 SPY、QQQ。所以只作描述，结论最多“观望”，不出买入信号、不进战绩。',
     trackPage: 'signals',
   },
   watch: {
@@ -195,7 +195,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '总分高但某一项很弱时，实际比看起来更弱；弱项会在风险地图的顾虑里点名。回测达标前只作描述，不出买入信号。',
     source: '本地日线（前复权，只用已收盘的日 K）与合成周线；规则参照开源 GPT-6.3 Astra 指标规格（MIT）。',
-    track: '分数上穿阈值的回测结果见 docs/ux-review 下的报告；达标才进入信号表现。',
+    track: '分数上穿阈值的回测结果见 docs/readbar/a-share.md；达标才进入信号表现。',
     trackPage: 'signals',
   },
   'risk-map': {

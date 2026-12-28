@@ -1,4 +1,4 @@
-// v5 F2（复评报告 2026-12-19-v5-final.md 第 4 节 P2）：收尾修复的版面约定。页面组件依赖接口与浏览器，
+// v5 F2：收尾修复的版面约定。页面组件依赖接口与浏览器，
 // 这里只核对源码里的结构，行为由 tools/ux-review 在测试机上验收。
 import assert from 'node:assert/strict'
 import test from 'node:test'
