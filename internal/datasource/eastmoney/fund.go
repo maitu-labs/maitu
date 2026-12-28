@@ -23,11 +23,13 @@ func init() {
 	plugin.MustRegister(plugin.Manifest{Name: FundName, Kind: plugin.KindFund, Label: "东方财富基金",
 		Description: "场外基金清单与单位 / 累计净值全历史（只同步自选基金）"})
 	ds.RegisterFund(FundName, func(env ds.Env) (ds.FundSource, error) {
-		return &FundSource{http: env.HTTP}, nil
+		return NewFundSource(env.HTTP), nil
 	})
 }
 
 type FundSource struct{ http *http.Client }
+
+func NewFundSource(c *http.Client) *FundSource { return &FundSource{http: c} }
 
 func (s *FundSource) Name() string { return FundName }
 
@@ -89,19 +91,29 @@ var (
 	reACWorth  = regexp.MustCompile(`(?s)var\s+Data_ACWorthTrend\s*=\s*(\[.*?\]);`)
 )
 
-// ParseFundNAV 解析 pingzhongdata：Data_netWorthTrend = [{"x":毫秒,"y":单位净值,...}]，
-// Data_ACWorthTrend = [[毫秒,累计净值],...]。时间戳按北京时间取日期。
-func ParseFundNAV(body []byte) ([]ds.FundNAV, error) {
+type unitPoint struct {
+	X int64   `json:"x"`
+	Y float64 `json:"y"`
+}
+
+func unitTrend[T any](body []byte) ([]T, error) {
 	m := reNetWorth.FindSubmatch(body)
 	if m == nil {
 		return nil, fmt.Errorf("净值数据缺失（基金代码不存在或接口改版）")
 	}
-	var unit []struct {
-		X int64   `json:"x"`
-		Y float64 `json:"y"`
-	}
+	var unit []T
 	if err := json.Unmarshal(m[1], &unit); err != nil {
 		return nil, fmt.Errorf("decode netWorth: %w", err)
+	}
+	return unit, nil
+}
+
+// ParseFundNAV 解析 pingzhongdata：Data_netWorthTrend = [{"x":毫秒,"y":单位净值,...}]，
+// Data_ACWorthTrend = [[毫秒,累计净值],...]。时间戳按北京时间取日期。
+func ParseFundNAV(body []byte) ([]ds.FundNAV, error) {
+	unit, err := unitTrend[unitPoint](body)
+	if err != nil {
+		return nil, err
 	}
 	acc := map[int64]float64{}
 	if m := reACWorth.FindSubmatch(body); m != nil {

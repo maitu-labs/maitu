@@ -275,6 +275,7 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["sufficient"] = false
+		payload["scanFailed"] = st.LastError != ""
 		payload["reason"] = noSnapshotReason(st.HomeMarketStatus, "显示涨跌家数和成交额")
 		writeJSON(w, http.StatusOK, payload)
 		return
