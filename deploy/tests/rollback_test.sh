@@ -16,9 +16,9 @@ trap 'rm -rf "$sbx"' EXIT
 chmod 755 "$sbx"
 mkdir -p "$sbx/bin"
 
-old="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'a%.0s' {1..64})"
+old="ghcr.io/maitu-labs/maitu@sha256:$(printf 'a%.0s' {1..64})"
 new="ghcr.io/maitu-labs/maitu@sha256:$(printf 'b%.0s' {1..64})"
-export SBX="$sbx" OLD_REF="$old"
+export SBX="$sbx"
 
 cat >"$sbx/bin/docker" <<'EOS'
 #!/usr/bin/env bash
@@ -139,14 +139,15 @@ check() {
 	fi
 }
 
-# new_case <new_mode>：旧版本正在运行，库是版本 1。
+# new_case <new_mode> [旧镜像引用]：旧版本正在运行，库是版本 1。
 new_case() {
+	export OLD_REF="${2:-$old}"
 	rm -rf "${sbx:?}/home" "${sbx:?}/state"
 	install -d -m 755 "$sbx/home" "$sbx/home/deploy" "$sbx/home/data" "$sbx/state"
 	cp "$here"/*.sh "$here/compose.yaml" "$sbx/home/"
 	sed -i "s#/srv/mt/deploy.sh#$sbx/home/deploy.sh#" "$sbx/home/deploy-wrapper.sh"
-	printf 'MT_IMAGE=%s\n' "$old" >"$sbx/home/.env"
-	printf '%s\n' "$old" >"$sbx/home/deploy/current"
+	printf 'MT_IMAGE=%s\n' "$OLD_REF" >"$sbx/home/.env"
+	printf '%s\n' "$OLD_REF" >"$sbx/home/deploy/current"
 	sqlite3 "$sbx/home/data/mt.db" "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','1');" || exit 1
 	for db in market.duckdb tick.duckdb; do
 		sqlite3 "$sbx/home/data/$db" 'CREATE TABLE sample(n INTEGER);' || exit 1
@@ -154,7 +155,7 @@ new_case() {
 	echo 1 >"$sbx/home/data/schema"
 	echo "user data" >"$sbx/home/data/rows"
 	echo "$1" >"$sbx/state/new_mode"
-	echo "$old" >"$sbx/state/image"
+	echo "$OLD_REF" >"$sbx/state/image"
 	echo true >"$sbx/state/running"
 	echo 1 >"$sbx/state/healthy"
 	echo 0 >"$sbx/state/restarts"
@@ -179,9 +180,11 @@ expect() {
 replaced() { find "$sbx/home" -maxdepth 1 -name 'data.replaced-*' | wc -l; }
 
 # 1. 新版本升级了库以后启动失败：旧版本拒绝打开 → 自动恢复部署前快照 → 旧版本恢复服务。
-new_case fail-after
+# 旧仓库的引用只来自已安装的版本。SSH 请求部署新仓库的镜像，自动恢复走本机记录。
+legacy="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'a%.0s' {1..64})"
+new_case fail-after "$legacy"
 check "升级后失败：退出码" 2 "$(deploy "$new")"
-expect "升级后失败" "$old" 1
+expect "升级后失败" "$legacy" 1
 check "升级后失败：日志经 wrapper 传回" 1 "$(grep -c '部署失败，已恢复部署前快照并回滚' "$sbx/out.log")"
 check "升级后失败：失败现场保留一份" 1 "$(replaced)"
 check "升级后失败：有记录" 1 "$(grep -c 'after restoring' "$sbx/home/deploy/history.log")"

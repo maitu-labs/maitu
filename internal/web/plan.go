@@ -35,7 +35,7 @@ const (
 )
 
 // readbarScoreStatus 是当前状态：2026-12-15 全历史回测未达标（样本外翻负、按月配对不如随机入场），
-// 见 docs/ux-review/2026-12-15-astra-readbar.md。分数只作描述，结论不出“可买”。
+// 见 docs/readbar/a-share.md。分数只作描述，结论不出“可买”。
 const readbarScoreStatus = scoreStatusFailed
 
 // readbarThreshold 是“分数上穿阈值”的阈值（与 readbar 默认一致）。
@@ -190,7 +190,7 @@ func addPlanFacts(p *facts.Pack, rb *stockReadbar, d planDecision, status string
 	src := "规则计算（readbar 五因子与风险地图）"
 	p.AddText(planPrefix+plDecision, d.Label, day, src)
 	if t := scoreStatusText(status); t != "" {
-		p.AddText(planPrefix+plStatus, t, day, "回测报告见 docs/ux-review")
+		p.AddText(planPrefix+plStatus, t, day, "回测报告见 docs/readbar/a-share.md")
 	}
 	if len(d.Missing) > 0 {
 		p.AddText(planPrefix+plMissing, strings.Join(d.Missing, "；"), day, src)

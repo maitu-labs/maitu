@@ -7,7 +7,7 @@ package web
 //   - 美股没有涨跌停：不标涨跌停、一字板，风险地图不给涨跌停价与提示。
 //   - 风险地图 1 股起买，最小价位按价格分档（≥1 美元 0.01、<1 美元 0.0001），价格与账户都是美元（设置页“美股账户规模”）。
 //     指数不能直接买卖，不给风险地图；指数的价位写“点”。
-//   - 五因子评分在美股上单独回测（docs/ux-review/2026-12-18-us-readbar.md），不沿用 A 股结论；未达标，只作描述。
+//   - 五因子评分在美股上单独回测（docs/readbar/us.md），不沿用 A 股结论；未达标，只作描述。
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 const usReadbarSrc = "本地美股日线（美东日期，按拆股前复权，分红不调价；只用已收盘的日 K）"
 
 // usReadbarScoreStatus 是美股五因子评分的回测验证状态：2026-12-18 在标普500 + 纳指100 当前成分上回测未达标
-// （按月配对不如同月随机入场、同持有期跑输 SPY 与 QQQ），见 docs/ux-review/2026-12-18-us-readbar.md。
+// （按月配对不如同月随机入场、同持有期跑输 SPY 与 QQQ），见 docs/readbar/us.md。
 // 分数只作描述，结论不出“可买”，文案与 A 股一致。
 const usReadbarScoreStatus = scoreStatusFailed
 

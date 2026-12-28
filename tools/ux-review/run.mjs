@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// V0 产品体验评审：场景脚本入口。用法见 docs/ux-review/README.md 第 7 节。
+// V0 产品体验评审：场景脚本入口。用法见 tools/ux-review/README.md 第 7 节。
 //
 // 环境变量：
 //   PLAYWRIGHT_DIR   必填，playwright 的临时安装目录（其中有 node_modules/playwright），不进仓库依赖
@@ -22,7 +22,7 @@
 //   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
 //   UX_US_CODES      S20 美股看盘要看的代码，逗号分隔（默认 QQQ,SPX）
 //   UX_BLOCK_AI      1 时拦掉所有会触发模型的请求（/api/ai/ 和首页聚合 /api/home/bundle）。在共享主实例上跑时必须打开：打开看盘页、云图会自动请求 AI 摘要，真的调用模型
-//                    （共享主实例的三条规则见 docs/ux-review/README.md 第 7 节：只走回环地址、一次登录复用并注销、拦掉模型请求）
+//                    （共享主实例的三条规则见 tools/ux-review/README.md 第 7 节：只走回环地址、一次登录复用并注销、拦掉模型请求）
 //   UX_AI_STUB       1 表示被评审实例的 AI 接口指向 tools/ux-review/ai-stub.py 回放桩（V7、V8 才会按样本原话调模型接口）
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -40,7 +40,7 @@ const env = process.env
 function required(name) {
   const value = env[name]
   if (!value) {
-    console.error(`缺少环境变量 ${name}（见 docs/ux-review/README.md 第 7 节）`)
+    console.error(`缺少环境变量 ${name}（见 tools/ux-review/README.md 第 7 节）`)
     process.exit(2)
   }
   return value

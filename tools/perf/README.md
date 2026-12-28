@@ -5,7 +5,7 @@
 ## 运行前
 
 1. 准备全量数据副本，关闭 AI、删除模型密钥并核对。评审容器只绑定回环地址，启动时**仅给该副本**设置 `MT_ALLOWED_HOSTS=mt-perf-copy`，保留到全部测速结束。不要给主实例添加此标记。
-2. 按[体验评审的运行方式](../../docs/ux-review/README.md)建立直达副本的 SSH 隧道，沿用已有的 Playwright 和无头 Chromium。将 `PLAYWRIGHT_DIR` 指向安装目录，`MT_PERF_REVIEW_URL` 设为隧道的本地 HTTP 或 HTTPS 地址。主机只接受 IPv4 标准回环地址或 IPv6 回环地址的字面量，可指定转发端口，不带用户信息、路径、查询或片段。脚本不读取 `MT_BASE_URL`。
+2. 按[体验评审的运行方式](../ux-review/README.md)建立直达副本的 SSH 隧道，沿用已有的 Playwright 和无头 Chromium。将 `PLAYWRIGHT_DIR` 指向安装目录，`MT_PERF_REVIEW_URL` 设为隧道的本地 HTTP 或 HTTPS 地址。主机只接受 IPv4 标准回环地址或 IPv6 回环地址的字面量，可指定转发端口，不带用户信息、路径、查询或片段。脚本不读取 `MT_BASE_URL`。
 3. 每次核对隧道目标后，在测速命令加 `--confirm-copy`。登录口令经 `MT_PASSWORD` 或标准输入管道传入，不接受命令行口令。用安全的上游命令直接提供管道输入，避免口令出现在命令历史里。
 
 脚本先匿名请求 `/healthz`，要求副本接受标记 Host、拒绝对照 Host。若代理改写 Host，检查会失败。此检查用于防止误连，仍需手动核对隧道。通过后才读取口令，登录一次，结束时注销。探测和登录均不跟随重定向。

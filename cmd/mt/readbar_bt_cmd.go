@@ -29,7 +29,7 @@ import (
 // cmdReadbarBacktest 在本地全部 A 股日线上回测五因子“设置”（分数上穿阈值且行情不是下降趋势 / 高波动），
 // 输出 JSON 与中文 Markdown 报告。只读数据库；DuckDB 同一文件不能两个进程同时写，请对数据副本或停服后运行。
 //
-// -market us（方案 U3，docs/ux-review/2026-12-18-us-readbar.md）：股票池由 -symbols 给出（标普500 + 纳指100 当前成分），
+// -market us（方案 U3，docs/readbar/us.md）：股票池由 -symbols 给出（标普500 + 纳指100 当前成分），
 // 日线来自 intl_bar（mt us-backfill 回补），按拆股前复权；零佣金、双边滑点、卖出监管费（-sell-fee）；当天可卖；
 // 基准 SPY 与 QQQ；达标标准另加“跑赢基准”。疑似漏了拆股记录的整只剔除并在报告里列出。
 func cmdReadbarBacktest(args []string) error {

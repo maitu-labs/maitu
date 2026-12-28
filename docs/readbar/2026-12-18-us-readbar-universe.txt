@@ -1,6 +1,6 @@
 # 美股五因子回测股票池：标普500 + 纳斯达克100 当前成分（并集，517 只）
 # 来源：Wikipedia“List of S&P 500 companies”与“List of NASDAQ-100 companies”的成分表，北京时间 2026-12-18 抓取
-# 只含当前成分（幸存者偏差，见 2026-12-18-us-readbar.md 第 2 节）；基准 SPY、QQQ 不在股票池里
+# 只含当前成分（幸存者偏差，见 us.md 第 2 节）；基准 SPY、QQQ 不在股票池里
 A
 AAPL
 ABBV
