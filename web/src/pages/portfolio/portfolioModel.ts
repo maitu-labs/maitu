@@ -163,7 +163,7 @@ export function proposalCheckNote(status: SimCheckStatus | undefined): string {
 
 // ---------- 持仓动态：事件 + 公告合并 ----------
 
-export type FeedEvent = { id: string | number; date: string; code: string; name?: string; kind?: string; tag: string; title: string; past: boolean }
+export type FeedEvent = { id: string | number; date: string; dateLabel?: string; code: string; name?: string; kind?: string; tag: string; title: string; past: boolean }
 export type FeedNews = { id: string; ts: number; title: string; codes: string[]; importance: number; url?: string; names?: Record<string, string> }
 export type FeedItem = {
   id: string
@@ -231,7 +231,7 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
   }
   const upcoming = events.filter((e) => !e.past && e.date >= today).sort((a, b) => a.date.localeCompare(b.date) || a.code.localeCompare(b.code))
   for (const e of upcoming) {
-    push({ id: `e:${e.id}`, type: 'event', date: e.date.slice(5), code: e.code, name: e.name || names[e.code] || '', kind: e.kind, tag: e.tag, tone: e.past ? 'muted' : 'cold', title: e.title })
+    push({ id: `e:${e.id}`, type: 'event', date: (e.dateLabel || e.date).slice(5), code: e.code, name: e.name || names[e.code] || '', kind: e.kind, tag: e.tag, tone: e.past ? 'muted' : 'cold', title: e.title })
   }
   for (const n of [...news].filter((x) => bjDay(x.ts) >= newsFrom).sort((a, b) => b.ts - a.ts)) {
     const related = [...new Set(n.codes.map(plainCode))].filter((c) => heldSet.has(c))

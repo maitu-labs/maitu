@@ -104,7 +104,7 @@ export default function EventCalendar() {
           {SYNC_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
         <button type="button" className="btn btn-primary" disabled={syncing} onClick={() => void sync()}><RefreshCw size={14} className={syncing ? 'animate-spin' : undefined} />{syncing ? '同步中…' : '同步最新事件'}</button>
-        <label className="inline-flex items-center gap-1 text-xs" title="自选和持仓的解禁，在前第 3 个交易日收盘后同步时合并提醒，发至消息中心和已启用的推送渠道">
+        <label className="inline-flex items-center gap-1 text-xs" title="自选和持仓的解禁和财报预约，在前第 3 个交易日收盘后同步时合并提醒，发至消息中心和已启用的推送渠道">
           <input type="checkbox" role="switch" checked={reminders ?? false} disabled={saving || reminders === undefined} onChange={() => void toggleReminders()} />提前提醒
         </label>
       </>}

@@ -11,18 +11,24 @@ import (
 const CorporateEventSource = "eastmoney_events"
 
 type CorporateEvent struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Code      string `json:"code"`
-	Type      string `json:"type"`
-	Date      string `json:"date"`
-	Title     string `json:"title"`
-	Source    string `json:"source"`
-	UpdatedAt string `json:"updatedAt"`
+	ReportPeriod string `json:"-"`
+	ReportType   string `json:"-"`
+	ID           int64  `json:"id"`
+	Kind         string `json:"kind"`
+	Code         string `json:"code"`
+	Type         string `json:"type"`
+	Date         string `json:"date"`
+	Title        string `json:"title"`
+	Source       string `json:"source"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
 func (s *Store) migrateCorporateEvents() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS corporate_event (id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,code TEXT NOT NULL,event_type TEXT NOT NULL,event_date TEXT NOT NULL,title TEXT NOT NULL,source TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(kind,code,event_type,event_date,title))`)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(appointmentSchema)
 	return err
 }
 
@@ -60,7 +66,11 @@ func (s *Store) ImportCorporateEventsCount(ctx context.Context, events []Corpora
 
 func (s *Store) CorporateEvents(ctx context.Context, codes map[string]string, from, to string) ([]CorporateEvent, error) {
 	var out []CorporateEvent
-	rows, err := s.db.QueryContext(ctx, `SELECT id,kind,code,event_type,event_date,title,source,updated_at FROM corporate_event WHERE event_date>=? AND event_date<=? ORDER BY event_date,code`, from, to)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,kind,code,event_type,event_date,title,source,updated_at,'','' FROM corporate_event WHERE event_date BETWEEN ?1 AND ?2
+ UNION ALL SELECT -id,'stock',code,CASE WHEN published THEN 'report_published' ELSE 'appointment' END,
+ CASE WHEN published THEN actual_date ELSE appointment_date END AS event_date,title,?3,checked_at,period,report_type FROM report_appointment
+ WHERE CASE WHEN published THEN actual_date ELSE appointment_date END BETWEEN ?1 AND ?2
+ ORDER BY event_date,code`, from, to, CorporateEventSource)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +80,7 @@ func (s *Store) CorporateEvents(ctx context.Context, codes map[string]string, fr
 	seen := map[legacyKey]bool{}
 	for rows.Next() {
 		var event CorporateEvent
-		if err := rows.Scan(&event.ID, &event.Kind, &event.Code, &event.Type, &event.Date, &event.Title, &event.Source, &event.UpdatedAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.Kind, &event.Code, &event.Type, &event.Date, &event.Title, &event.Source, &event.UpdatedAt, &event.ReportPeriod, &event.ReportType); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -205,15 +215,18 @@ func insertSyncedEvents(ctx context.Context, tx *sql.Tx, events []CorporateEvent
 // 界面据此区分“还没同步过事件”和“时间窗内确实没有事件”。
 func (s *Store) CorporateEventsUpdatedAt(ctx context.Context) (string, error) {
 	var at sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM corporate_event`).Scan(&at); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM (SELECT MAX(updated_at) AS updated_at FROM corporate_event UNION ALL SELECT MAX(checked_at) FROM report_appointment)`).Scan(&at); err != nil {
 		return "", err
 	}
 	return at.String, nil
 }
 
-// ReminderLockups 读已同步的解禁，排除 CSV，不额外查询各股分红。
-func (s *Store) ReminderLockups(ctx context.Context, from, to string) ([]CorporateEvent, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title FROM corporate_event WHERE source=? AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ? AND ?`, CorporateEventSource, from, to)
+// ReminderEvents 只取提醒窗口内的联网解禁和未披露的财报预约。
+func (s *Store) ReminderEvents(ctx context.Context, from, to string) ([]CorporateEvent, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT code,event_date,title,'','' FROM corporate_event
+ WHERE source=?1 AND kind='stock' AND event_type='lockup' AND event_date BETWEEN ?2 AND ?3
+ UNION ALL SELECT code,appointment_date,title,period,report_type FROM report_appointment
+ WHERE published=0 AND appointment_date BETWEEN ?2 AND ?3`, CorporateEventSource, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +234,7 @@ func (s *Store) ReminderLockups(ctx context.Context, from, to string) ([]Corpora
 	var out []CorporateEvent
 	for rows.Next() {
 		var ev CorporateEvent
-		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title); err != nil {
+		if err := rows.Scan(&ev.Code, &ev.Date, &ev.Title, &ev.ReportPeriod, &ev.ReportType); err != nil {
 			return nil, err
 		}
 		out = append(out, ev)

@@ -13,18 +13,22 @@ import (
 	"market-thermometer/internal/store"
 )
 
+func reminderMonth(t *testing.T, st *store.Store, now time.Time) {
+	t.Helper()
+	var days []store.CalendarDay
+	for _, d := range monthDays(now.Year(), now.Month()) {
+		days = append(days, store.CalendarDay{Date: d.Date, Open: d.Open})
+	}
+	if _, err := st.ApplyOfficialCalendar(t.Context(), days, "test", now); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func calendarFixture(t *testing.T) (*deliverEnv, *fakeEvents, *EventSyncer) {
 	t.Helper()
 	env := newDeliverEnv(t)
 	env.now = time.Date(2026, 12, 24, 18, 0, 0, 0, ds.Shanghai)
-	var days []store.CalendarDay
-	for d := 1; d <= 31; d++ {
-		date := time.Date(2026, 12, d, 0, 0, 0, 0, ds.Shanghai)
-		days = append(days, store.CalendarDay{Date: date.Format(time.DateOnly), Open: date.Weekday() != time.Saturday && date.Weekday() != time.Sunday})
-	}
-	if _, err := env.st.ApplyOfficialCalendar(t.Context(), days, "test", env.now); err != nil {
-		t.Fatal(err)
-	}
+	reminderMonth(t, env.st, env.now)
 	if err := env.st.WatchStock(t.Context(), store.SecStock, "301295", env.now); err != nil {
 		t.Fatal(err)
 	}

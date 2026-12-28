@@ -11,7 +11,7 @@ import (
 )
 
 // syncCorporateEvents：POST /api/events/sync（P10-A2，鉴权）。
-// 请求体可选 {"scope":"watchlist"|"market","kinds":["earnings_forecast",...]}；默认自选 + 持仓、全部 5 类。
+// 请求体可选 {"scope":"watchlist"|"market","kinds":["earnings_forecast",...]}；默认自选 + 持仓、全部 6 类。
 // 任一子源失败只体现在 kinds[].error，不影响其余子源；全部失败返回 502。
 func (s *Server) syncCorporateEvents(w http.ResponseWriter, r *http.Request) {
 	if s.opt.Events == nil {

@@ -70,3 +70,11 @@ test('解禁有交易日历才显示倒计时', () => {
   assert.equal(eventDateText({ type: 'lockup', dateLabel }, '2026-12-28'), dateLabel)
   assert.equal(eventDateText({ type: 'lockup' }, '2026-12-28'), '2026-12-28')
 })
+
+test('财报预约与业绩预告分开，周六披露提示前一交易日', () => {
+  const dateLabel = '2026-10-31 · 前一交易日 10-30'
+  assert.equal(eventTypeLabel({ type: 'appointment' }), '财报预约')
+  assert.equal(eventTypeLabel({ type: 'report_published' }), '财报披露')
+  assert.equal(eventDateText({ type: 'appointment', dateLabel }, '2026-10-31'), dateLabel)
+  assert.equal(eventDateText({ type: 'report_published', dateLabel }, '2026-10-31'), '2026-10-31')
+})

@@ -186,3 +186,10 @@ test('模拟持仓和复盘的超额标签在悬浮提示中说明价格指数�
     assert.match(source, new RegExp(`<HoverTip tip=[^>]*沪深300 价格指数[^>]*>${label}</HoverTip>`))
   }
 })
+
+test('实披记录不再列入持仓待办，即使报告落款是次日', () => {
+  const row = { type: 'report_published', code: '600519', date: '2026-10-31' }
+  const view = holdingEventsView([row], new Date('2026-10-30T19:30:00+08:00'))
+  assert.equal(view.upcoming.length, 0)
+  assert.equal(view.rows[0].past, true)
+})

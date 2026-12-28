@@ -301,7 +301,7 @@ func (b aiToolBackend) StockNewsEvents(ctx context.Context, code string, days, l
 		}
 	}
 	out["events"] = lastN(list, 30)
-	out["eventTypes"] = "earnings_forecast 业绩预告 / lockup 限售解禁 / holder_trade 股东增减持 / buyback 回购 / institution_survey 机构调研 / dividend 分红"
+	out["eventTypes"] = "appointment 财报预约 / report_published 财报披露 / earnings_forecast 业绩预告 / lockup 限售解禁 / holder_trade 股东增减持 / buyback 回购 / institution_survey 机构调研 / dividend 分红"
 	addAISituations(ctx, s, code, out)
 	return out, nil
 }
