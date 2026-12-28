@@ -25,28 +25,28 @@ github.com/mattn/go-isatty                          v0.0.24                     
 github.com/ncruces/go-strftime                      v1.1.0                                      MIT                   全部
 github.com/remyoudompheng/bigfft                    v0.0.0-20230129092748-24d4a6f8daec          BSD-3-Clause          全部
 github.com/spf13/cast                               v1.10.0                                     MIT                   全部
-golang.org/x/crypto                                 v0.59.0                                     BSD-3-Clause          全部
+golang.org/x/crypto                                 v0.62.0                                     BSD-3-Clause          全部
 golang.org/x/sync                                   v0.25.0                                     BSD-3-Clause          全部
-golang.org/x/sys                                    v0.50.0                                     BSD-3-Clause          全部
-golang.org/x/text                                   v0.44.0                                     BSD-3-Clause          全部
+golang.org/x/sys                                    v0.51.0                                     BSD-3-Clause          全部
+golang.org/x/text                                   v0.45.0                                     BSD-3-Clause          全部
 gopkg.in/yaml.v3                                    v3.0.1                                      MIT AND Apache-2.0    全部
 modernc.org/libc                                    v1.80.1                                     BSD-3-Clause          全部
 modernc.org/mathutil                                v1.7.1                                      BSD-3-Clause          全部
 modernc.org/memory                                  v1.12.1                                     BSD-3-Clause          全部
-modernc.org/sqlite                                  v1.63.0                                     BSD-3-Clause          全部
+modernc.org/sqlite                                  v1.64.0                                     BSD-3-Clause          全部
 echarts                                             6.1.0                                       Apache-2.0            前端
 fancy-canvas                                        2.1.0                                       MIT                   前端
 Inter 字体                                          -                                           OFL-1.1               前端
 JetBrains Mono 字体                                 -                                           OFL-1.1               前端
-lightweight-charts                                  5.3.0                                       Apache-2.0            前端
-lucide-react                                        1.80.0                                      ISC                   前端
+lightweight-charts                                  5.4.0                                       Apache-2.0            前端
+lucide-react                                        1.96.0                                      ISC                   前端
 react                                               19.3.1                                      MIT                   前端
 react-dom                                           19.3.1                                      MIT                   前端
-rolldown（模块运行时代码）                          1.2.19                                      MIT                   前端
+rolldown（模块运行时代码）                          1.6.0                                       MIT                   前端
 scheduler                                           0.28.0                                      MIT                   前端
 tailwindcss（生成的样式）                           4.3.5                                       MIT                   前端
 tslib                                               2.3.0                                       0BSD                  前端
-vite（按需加载的运行时代码）                        8.3.8                                       MIT                   前端
+vite（按需加载的运行时代码）                        8.4.6                                       MIT                   前端
 zrender                                             6.1.0                                       BSD-3-Clause          前端
 SecLists（常见口令表，有删改）                      -                                           MIT                   全部
 DuckDB / ICU（排序规则与时区）                      随 DuckDB v1.4.5                            Unicode-DFS-2016      仅 DuckDB 版
@@ -374,7 +374,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-14. golang.org/x/crypto v0.59.0
+14. golang.org/x/crypto v0.62.0
 许可证：BSD-3-Clause　用在：全部
 ================================================================================
 
@@ -388,14 +388,14 @@ SOFTWARE.
 （许可证原文与第 1 项相同）
 
 ================================================================================
-16. golang.org/x/sys v0.50.0
+16. golang.org/x/sys v0.51.0
 许可证：BSD-3-Clause　用在：全部
 ================================================================================
 
 （许可证原文与第 1 项相同）
 
 ================================================================================
-17. golang.org/x/text v0.44.0
+17. golang.org/x/text v0.45.0
 许可证：BSD-3-Clause　用在：全部
 ================================================================================
 
@@ -937,7 +937,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-22. modernc.org/sqlite v1.63.0
+22. modernc.org/sqlite v1.64.0
 许可证：BSD-3-Clause　用在：全部
 ================================================================================
 
@@ -1467,7 +1467,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ================================================================================
-27. lightweight-charts 5.3.0
+27. lightweight-charts 5.4.0
 许可证：Apache-2.0　用在：前端
 ================================================================================
 
@@ -1674,7 +1674,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-28. lucide-react 1.80.0
+28. lucide-react 1.96.0
 许可证：ISC　用在：前端
 ================================================================================
 
@@ -1757,7 +1757,7 @@ SOFTWARE.
 （许可证原文与第 29 项相同）
 
 ================================================================================
-31. rolldown（模块运行时代码） 1.2.19
+31. rolldown（模块运行时代码） 1.6.0
 许可证：MIT　用在：前端
 ================================================================================
 
@@ -1857,7 +1857,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-35. vite（按需加载的运行时代码） 8.3.8
+35. vite（按需加载的运行时代码） 8.4.6
 许可证：MIT　用在：前端
 ================================================================================
 
