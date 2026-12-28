@@ -270,7 +270,7 @@ bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "升级到一半的库照常备份" 0 "$?"
 check "升级到一半的库告警一行" 1 "$(grep -c 'WARN: .*结构版本 2' "$sbx/out.log")"
 
-# 9. 旧备份按份数清理：每日留 3 份、部署前快照留 2 份，留最新的，两类互不影响；备份失败时一份都不删。
+# 9. 旧备份按份数清理：每日留 3 份、部署前快照留 1 份，留最新的，两类互不影响；备份失败时一份都不删。
 # 修改时间故意和文件名相反（越旧的名字越新），并且都在一个月以前：只看文件名，不看修改时间。
 new_case ok
 bk="$sbx/home/backup"
@@ -316,7 +316,7 @@ check "每日备份：留下新的和最近两份旧的" "${made##*/} daily-2026
 check "每日备份：不动部署前快照" "$all_predeploy" "$(backups predeploy)"
 kept_daily="$(backups daily)"
 made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
-check "部署前快照：留下新的和最近一份旧的" "${made##*/} predeploy-20260104-120000.tar.zst" "$(backups predeploy)"
+check "部署前快照：只留下新的一份" "${made##*/}" "$(backups predeploy)"
 check "部署前快照：不动每日备份" "$kept_daily" "$(backups daily)"
 
 # 10. 冷备重启失败要报错，但完整的归档仍然可用。
@@ -432,10 +432,8 @@ for second in 0 1; do
 	made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
 	check "同秒备份 $second：退出码" 0 "$?"
 	check "同秒备份 $second：归档路径" "$sbx/home/backup/predeploy-20261225-12000$second.tar.zst" "$made"
-done
-for second in 0 1; do
-	snap="$sbx/home/backup/predeploy-20261225-12000$second.tar.zst"
-	check "同秒备份 $second：内容独立" "$second" "$(tar --zstd -xOf "$snap" ./marker)"
+	check "同秒备份 $second：只留下本次快照" "${made##*/}" "$(backups predeploy)"
+	check "同秒备份 $second：归档内容" "$second" "$(tar --zstd -xOf "$made" ./marker)"
 done
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"

@@ -3,7 +3,7 @@
 #
 # 用法：sudo /srv/mt/backup.sh [daily|predeploy]
 #   daily      每日备份（systemd timer 05:30 Asia/Shanghai 触发），保留最近 3 份
-#   predeploy  deploy.sh 拉新镜像后、切换前的快照，保留最近 2 份
+#   predeploy  deploy.sh 拉新镜像后、切换前的快照，只保留最新 1 份
 # 两类各自按文件名（带时间戳）从新到旧数份数，不按天数删：备份连续失败时，旧的不会被删光。
 #
 # DuckDB 文件在进程打开期间不能直接复制，所以采用“冷备”：容器在运行就先停止，复制到暂存目录后立即
@@ -18,7 +18,7 @@ MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 kind="${1:-daily}"
 case "$kind" in
 daily) keep=3 ;;
-predeploy) keep=2 ;;
+predeploy) keep=1 ;;
 *) die "用法：$0 [daily|predeploy]" 64 ;;
 esac
 
