@@ -48,15 +48,7 @@ export function usSourceLabel(source: string | undefined | null): string {
   return US_SOURCE_LABEL[s.toLowerCase()] ?? s
 }
 
-/** 价格小数位：≥1 美元 2 位，<1 美元 4 位（与后端 market.USMeta.PriceDigits 一致）。 */
-export function usDigits(price: number): number {
-  return price > 0 && price < 1 ? 4 : 2
-}
-
-export function fmtUSPrice(price: number | undefined | null): string {
-  if (price == null || !Number.isFinite(price) || price <= 0) return ''
-  return price.toFixed(usDigits(price))
-}
+export { fmtUSPrice, usDigits } from '../../fmt.ts'
 
 export function fmtSignedPct(pct: number | undefined | null): string {
   if (pct == null || !Number.isFinite(pct)) return ''
@@ -146,7 +138,8 @@ export function usTrading(today: USSessionToday, quote?: USQuote | null): boolea
 }
 
 /** 分钟 K 要不要接着轮询、隔多久：盘中 30 秒；刚收盘、最后一分钟可能还没补齐时 60 秒；其余不轮询。 */
-export function usIntradayPollMs(trading: boolean, res: { trading: boolean; settling?: boolean } | null | undefined): number | null {
+export function usIntradayPollMs(trading: boolean, res: { trading: boolean; settling?: boolean; retryAfterSec?: number } | null | undefined): number | null {
+  if (res?.retryAfterSec && res.retryAfterSec > 0) return res.retryAfterSec * 1000
   if (trading || res?.trading) return 30_000
   return res?.settling ? 60_000 : null
 }

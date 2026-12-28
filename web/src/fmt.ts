@@ -90,3 +90,13 @@ export function beijingStamp(ms: number, dateOnly = false): string {
   if (!Number.isFinite(ms)) return '—'
   return dateOnly ? bjDate(ms) : bjDateTime(ms, { seconds: false })
 }
+
+/** 价格小数位：≥1 美元 2 位，<1 美元 4 位（与后端 market.USMeta.PriceDigits 一致）。 */
+export function usDigits(price: number): number {
+  return price > 0 && price < 1 ? 4 : 2
+}
+
+export function fmtUSPrice(price: number | undefined | null): string {
+  if (price == null || !Number.isFinite(price) || price <= 0) return ''
+  return price.toFixed(usDigits(price))
+}

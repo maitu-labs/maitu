@@ -56,6 +56,8 @@ test('把报价并成日 K 的当天这根（美东日期）：收盘后保留�
 
 test('分钟 K 轮询：盘中 30 秒；刚收盘接着取到最后一分钟补齐；平时不轮询', () => {
   assert.equal(usIntradayPollMs(true, null), 30_000)
+  assert.equal(usIntradayPollMs(true, { trading: true, retryAfterSec: 3 }), 3000)
+  assert.equal(usIntradayPollMs(false, { trading: false, retryAfterSec: 5 }), 5000)
   assert.equal(usIntradayPollMs(false, { trading: true }), 30_000) // 上一次是盘中取的：收盘后至少再取一次
   assert.equal(usIntradayPollMs(false, { trading: false, settling: true }), 60_000)
   assert.equal(usIntradayPollMs(false, { trading: false, settling: false }), null)

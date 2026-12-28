@@ -35,10 +35,19 @@ function USIntradayChart({ load: initial, code, period, quote, trading, technica
     const id = ++req.current
     if (first) { setRes(null); setError('') }
     const request = first ? initial.intraday(period) : api.usIntraday(code, period)
-    request.then((r) => { if (id === req.current) { setRes(r); setError('') } }, (e: Error) => { if (id === req.current && first) setError(e.message) })
+    return request.then((r) => {
+      if (id !== req.current) return
+      setRes(prev => r.retryAfterSec && prev?.code === code && prev.period === period && prev.bars.length
+        ? { ...prev, retryAfterSec: r.retryAfterSec } : r)
+      setError('')
+    }, (e: Error) => {
+      if (id !== req.current) return
+      setError(e.message)
+      setRes(prev => prev?.retryAfterSec ? { ...prev, retryAfterSec: undefined } : prev)
+    })
   }, [code, period, initial])
-  useEffect(() => { load(true) }, [load])
-  useVisibilityPoll(() => load(false), usIntradayPollMs(trading, res))
+  useEffect(() => { void load(true) }, [load])
+  useVisibilityPoll(() => load(false), usIntradayPollMs(trading, res), { key: code + period })
   const periodMs = period === '1m' ? 60_000 : 300_000
   const bars = useMemo<USBar[]>(() => mergeQuoteIntoBars(res?.code === code && res.period === period ? res.bars : [], quote, periodMs), [res, code, period, quote, periodMs])
   const data = useMemo<KlineData | null>(() => {
@@ -53,9 +62,10 @@ function USIntradayChart({ load: initial, code, period, quote, trading, technica
       initialBars: period === '1m' ? bars.length : undefined,
     }, technical, undefined, palette)
   }, [bars, technical, palette, priceLevels, period, res?.date, trading])
-  useEffect(() => { if (res || error) onReady() }, [res, error, onReady])
-  if (error) return <Message>分钟 K 暂时取不到：{error}</Message>
+  useEffect(() => { if ((res && !res.retryAfterSec) || error) onReady() }, [res, error, onReady])
+  if (error && !res?.bars.length) return <Message>分钟 K 暂时取不到：{error}</Message>
   if (!res) return <Message>正在取美股分钟 K…</Message>
+  if (res.retryAfterSec && !res.bars.length) return <Message>分时正在排队，{res.retryAfterSec} 秒后自动重试</Message>
   if (!data) return <Message>这个时段还没有分钟 K。美股常规时段北京时间夏令时 21:30、冬令时 22:30 开盘。</Message>
   return <div className="us-chart"><LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
 }

@@ -16,6 +16,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
 )
 
@@ -133,14 +134,10 @@ func splitText(r float64) string {
 // 报价是其后的交易日 q.Date、昨收 q.PrevClose（行情源已按拆股调整）。只有 lastDate 正好是 q.Date 的上一个开市日时才比较
 // （隔了几天的话，昨收与本地收盘本来就不同）；两者相差超过 10% 视为拆股（常见最小的 5 拆 4 也有 25%），返回 lastClose / prevClose。
 func pendingSplitRatio(lastDate string, lastClose float64, q job.USQuote, prevOpen string) (float64, bool) {
-	if q.Date <= lastDate || lastDate != prevOpen || !(q.PrevClose > 0) || !(lastClose > 0) {
+	if q.Date <= lastDate || lastDate != prevOpen {
 		return 0, false
 	}
-	r := lastClose / q.PrevClose
-	if r > 1.1 || r < 0.9 {
-		return r, true
-	}
-	return 0, false
+	return q.PendingSplitRatio(lastClose)
 }
 
 // usPrevOpenDay 返回美东日期 date 之前最近的开市日（最多回看 10 天）。
@@ -297,6 +294,19 @@ func (s *Server) securityUSIntraday(w http.ResponseWriter, r *http.Request) {
 	bars, err := src.IntradayBars(cctx, job.USMarketID, code, period, sessions[0].Open.UnixMilli(), toMs)
 	cancel()
 	if err != nil {
+		// 仅本地令牌排队。旧版插件只有说明；真正的上游 429 仍遵守插件冷却。
+		after := int(ext.RetryAfter(err) / time.Second)
+		if !errors.Is(err, ext.ErrRateLimited) && (after > 0 || strings.Contains(err.Error(), "正在等 Yahoo 的额度")) {
+			if after <= 0 {
+				after = 3
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(after))
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"code": code, "period": period, "date": market.USMeta.LocalDate(last.Open), "trading": trading,
+				"bars": []ds.IntradayBar{}, "sessions": []any{}, "retryAfterSec": after,
+			})
+			return
+		}
 		writeErr(w, http.StatusBadGateway, usErrText(err, ""))
 		return
 	}

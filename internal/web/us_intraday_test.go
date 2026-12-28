@@ -2,12 +2,49 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
+
+type webQueuedUS struct {
+	webFakeUS
+	calls *int
+}
+
+func (f webQueuedUS) IntradayBars(ctx context.Context, market, symbol, period string, from, to int64) ([]ds.IntradayBar, error) {
+	*f.calls++
+	if *f.calls == 1 {
+		return nil, errors.New("美股分钟线：短时间内请求太多，正在等 Yahoo 的额度，几秒后再试")
+	}
+	return f.webFakeUS.IntradayBars(ctx, market, symbol, period, from, to)
+}
+
+func TestUSIntradayWaitingForQuota(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	srv.now = func() time.Time { return now }
+	calls := 0
+	f := webQueuedUS{calls: &calls}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	const path = "/api/securities/us/CAL/intraday?period=1m"
+	w := do(h, http.MethodGet, path, "", cookies, "")
+	if w.Code != http.StatusAccepted || w.Header().Get("Retry-After") != "3" || usDecode(t, w.Body.String())["retryAfterSec"] != float64(3) {
+		t.Fatalf("应提示三秒后重试：%d %s", w.Code, w.Body)
+	}
+	now = now.Add(3 * time.Second)
+	for range 2 {
+		w = do(h, http.MethodGet, path, "", cookies, "")
+		if w.Code != http.StatusOK || calls != 2 {
+			t.Fatalf("排队结果不能缓存，成功后应复用：%d %d %s", w.Code, calls, w.Body)
+		}
+	}
+}
 
 // webSettlingUS 模拟收盘后几分钟内的 Yahoo：收盘 5 分钟后才给出最后一分钟。
 type webSettlingUS struct {
