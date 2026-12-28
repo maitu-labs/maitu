@@ -30,6 +30,20 @@ const record = (id, excess, n = 0) => ({
     strategy: { label: id, cagr: 0.05 + excess, maxDD: -0.1 }, baseline: { label: '沪深300', cagr: 0.05 } },
 })
 
+test('新日数据未齐时保留带截止日的上次成绩，暂停复算入口，更新后停止轮询', () => {
+  const garp = record('garp', 0.05)
+  garp.backtest.updating = true
+  const current = rankPresets({ garp })
+  assert.match(current.winners[0].result, /跑赢 5.0 个百分点/)
+  assert.equal(current.winners[0].update, '截至 2026-12-25，正在更新')
+  assert.equal(current.winners[0].replay, undefined)
+  assert.equal(current.refresh, true)
+  garp.backtest.updating = false
+  const next = rankPresets({ garp })
+  assert.equal(next.winners[0].update, '')
+  assert.equal(next.refresh, false)
+})
+
 test('只展示同口径且达到共用跑赢门槛的方案，按年化超额降序', () => {
   const { winners, more } = rankPresets({
     garp: record('garp', 0.0011, 7), 'ma200-up': record('ma200-up', 0.05), 'big-value': record('big-value', -0.2),

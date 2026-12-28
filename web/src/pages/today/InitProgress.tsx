@@ -40,9 +40,21 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
   }
 
   const waiting = status.state === 'paused' ? '' : status.waiting
-  const needsStart = status.state === 'idle' && status.needed
+  if (status.state === 'idle' && status.needed) {
+    return (
+      <section className="notice today-banner flex flex-wrap items-center gap-2" aria-label="初始化进度" role="status">
+        {status.autoStarting ? '正在准备自动初始化，稍后会显示进度。' : <>
+          <span className="min-w-0 flex-1">核心指标尚未补齐。初始化后可查看仓位建议和模拟账户明细。</span>
+          <button type="button" className="btn btn-primary shrink-0" disabled={busy} onClick={() => act('start')}>
+            <Play className="h-3.5 w-3.5" />{busy ? '正在开始…' : '开始初始化'}
+          </button>
+        </>}
+        {error && <span className="error text-xs" role="alert">{error}</span>}
+      </section>
+    )
+  }
   if (variant === 'compact' && !initVisible(status)) return null
-  if (variant === 'full' && !initVisible(status) && !needsStart && status.state !== 'done') return null
+  if (variant === 'full' && !initVisible(status) && status.state !== 'done') return null
 
   const controls = (
     <div className="flex flex-wrap items-center gap-2">
@@ -54,11 +66,6 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
       {status.state === 'paused' && (
         <button type="button" className="btn btn-primary h-7 px-2 text-xs" disabled={busy} onClick={() => act('resume')}>
           <Play className="h-3.5 w-3.5" />继续
-        </button>
-      )}
-      {needsStart && (
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => act('start')}>
-          <Play className="h-3.5 w-3.5" />{busy ? '正在开始…' : '开始初始化'}
         </button>
       )}
     </div>
@@ -92,8 +99,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
         <div>
           <h2 className="m-0 text-base font-semibold">{initHeadline(status)}</h2>
           <p className="muted mt-1 mb-0 text-xs">
-            {status.state === 'paused' ? '点击“继续”从上次的进度接着补齐数据。' : needsStart
-              ? '定时任务未开启，需要手动开始。初始化会分阶段补齐数据，每完成一个阶段就解锁对应功能。'
+            {status.state === 'paused' ? '点击“继续”从上次的进度接着补齐数据。'
               : '不需要点任何按钮：系统会自动分阶段补齐数据，每完成一个阶段就解锁对应功能，本页自动刷新。'}
           </p>
           {initScreenerReady(status) && <p className="mt-1.5 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}

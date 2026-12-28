@@ -45,7 +45,9 @@ export function backtestSamplesCell(row: SignalRow): SignalCell | null {
   const years = span(bt.from, bt.to)
   const tip = [`回测：${bt.sampleOf ?? '样本数'}`, bt.from && bt.to ? `区间 ${bt.from} ~ ${bt.to}` : '', bt.approx ? '近似回测：用最接近这个方案的单因子打分选股' : '']
     .filter(Boolean).join('\n')
-  return { text: `${group(bt.n)} ${bt.unit ?? ''}`.trim(), sub: bt.approx ? `近似回测 ${years}`.trim() : years, tip }
+  const text = `${group(bt.n)} ${bt.unit ?? ''}`.trim()
+  if (bt.updating && bt.to) return { text: `${text} · 正在更新`, sub: `截至 ${bt.to}`, tip }
+  return { text, sub: bt.approx ? `近似回测 ${years}`.trim() : years, tip }
 }
 
 export function backtestHitCell(row: SignalRow): SignalCell | null {

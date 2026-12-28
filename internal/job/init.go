@@ -83,6 +83,8 @@ type InitStatus struct {
 	Waiting    string      `json:"waiting,omitempty"` // 为什么暂时没有推进（例如其他任务占用）
 	EtaSec     int64       `json:"etaSec,omitempty"`  // 全市场日线剩余时间估算
 	Needed     bool        `json:"needed"`            // 核心历史不全（空闲时用来提示“需要初始化”）
+
+	AutoStarting bool `json:"autoStarting,omitempty"` // 启动检查尚未结束，先等自动初始化
 }
 
 var initPhaseDefs = []InitPhase{
@@ -314,9 +316,11 @@ func (in *Initializer) Snapshot(ctx context.Context) InitStatus {
 
 // Status 返回带实时进度的完整状态。
 func (in *Initializer) Status(ctx context.Context) InitStatus {
+	checking := in.auto && !in.decided.Load()
 	st := in.Snapshot(ctx)
 	if st.State != InitRunning {
 		st.Needed = in.Needed(ctx)
+		st.AutoStarting = checking && st.State == InitIdle && st.Needed
 	}
 	// 正在执行的阶段带上实时进度；全市场日线额外估算剩余时间。
 	for i := range st.Phases {

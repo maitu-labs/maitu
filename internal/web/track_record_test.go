@@ -273,9 +273,100 @@ func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cur := range []*job.PresetBacktest{one, all[p.ID]} {
-		if ok, why := cur.Usable(); ok || why != job.StrategyUpdatingText {
+		if ok, why := cur.Usable(); ok || why != store.ErrMarketChanging.Error() {
 			t.Fatal(ok, why)
 		}
+		if got := presetOverviewStats(cur); !got.Available || !got.Updating || got.To != spec.To {
+			t.Fatalf("只供展示的上次成绩丢了 %+v", got)
+		}
+	}
+}
+
+func TestPresetTracksPartialClose(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	t.Cleanup(srv.Close)
+	ck := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	const prev, today = "2026-12-25", "2026-12-28"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ := screen.FindPreset("big-value")
+	save := func(to string, version int, excess float64) {
+		spec, _ := job.PresetBacktestSpec(p, "2023-12-25", to)
+		raw, err := json.Marshal(job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: version, DataVersion: testScreenerVersion(t, st),
+			From: spec.From, To: to, Days: 750, Rebalances: 37, Picked: 37, Eligible: 37, ExcessCAGR: excess})
+		must(err)
+		must(st.SetSetting(ctx, "track.backtest.screener."+p.ID, string(raw)))
+	}
+	read := func() presetTrack {
+		w := do(h, http.MethodGet, "/api/track-record/presets", "", ck, "")
+		var rows map[string]presetTrack
+		must(json.Unmarshal(w.Body.Bytes(), &rows))
+		return rows[p.ID]
+	}
+	save(prev, job.PresetBacktestVersion, 0.02)
+	must(st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}}, now))
+	must(st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600000": {{Date: today, Close: 11, Mult: 1}}}))
+	_, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: today, Value: 10}}, now)
+	must(err)
+	if r := read(); !strings.Contains(r.Benchmark, today) || r.Status != "matched" || r.Backtest == nil || r.Backtest.To != prev ||
+		!r.Backtest.Updating || r.Backtest.Periods != 37 || r.HistoryStatus != "" {
+		t.Fatalf("新日缺全收益不应撤掉旧区间 %+v", r)
+	}
+	_, _, err = st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now,
+		TradeDate: today, DedupKey: "partial", Payload: json.RawMessage(`{"codes":["600000"]}`)})
+	must(err)
+	type watchResult struct {
+		Items    []watchItem
+		Updating bool
+		Reason   string
+	}
+	readWatch := func() (result watchResult) {
+		must(json.Unmarshal(do(h, http.MethodGet, "/api/home/watchworthy", "", ck, "").Body.Bytes(), &result))
+		return result
+	}
+	watch := readWatch()
+	if len(watch.Items) != 1 || watch.Items[0].TradeDate != today || watch.Items[0].Track.To != prev || !watch.Items[0].Track.Updating {
+		t.Fatalf("当日留档和回测截止日必须分开 %+v", watch)
+	}
+	for _, kind := range []string{"", store.SignalScreener} {
+		out, err := (aiToolBackend{s: srv}).TrackRecord(ctx, kind, 20)
+		must(err)
+		var bt map[string]any
+		for _, row := range out.(map[string]any)["rows"].([]map[string]any) {
+			if row["subject"] == p.ID {
+				bt = row["backtest"].(map[string]any)
+			}
+		}
+		if bt["updating"] != true || bt["to"] != prev || bt["verdict"] != nil || bt["avgExcessPct"] != nil {
+			t.Fatalf("工具不能把过期回测当结论 %q %+v", kind, bt)
+		}
+	}
+	save(prev, job.PresetBacktestVersion, -0.02)
+	_, err = st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", []ds.Point{{Date: today, Value: 20}}, now)
+	must(err)
+	if w := readWatch(); len(w.Items) != 0 || !w.Updating || !strings.Contains(w.Reason, "正在更新") {
+		t.Fatalf("上次跑输被排除时也应继续等待 %+v", w)
+	}
+	save(today, job.PresetBacktestVersion, 0.02)
+	if w := readWatch(); len(w.Items) != 1 || w.Updating || w.Items[0].Track.To != today {
+		t.Fatalf("更新后应能重新入选并停止等待 %+v", w)
+	}
+	if r := read(); r.Backtest == nil || r.Backtest.To != today || r.Backtest.Updating || r.Benchmark != "" {
+		t.Fatalf("新成绩应替换旧成绩 %+v", r)
+	}
+	save(prev, job.PresetBacktestVersion-1, 0.02)
+	if r := read(); r.Backtest != nil || r.Status != "pending" || r.Reason != job.StrategyUpdatingText {
+		t.Fatalf("旧规则仍要重算 %+v", r)
+	}
+	save(today, job.PresetBacktestVersion, 0.02)
+	must(st.SetSetting(ctx, "screener.pending.other", "20261228"))
+	if r := read(); r.Backtest == nil || !r.Backtest.Updating || r.Backtest.To != today {
+		t.Fatalf("写入期间也应保留成绩 %+v", r)
 	}
 }
 
