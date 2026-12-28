@@ -8,7 +8,7 @@ import { useConfirm, useToast } from '../../ui/Feedback'
 import { useLatest } from '../../hooks/useLatest'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useMarketStatus } from '../../ui/MarketStatus'
-import { SimFollowPanel } from './SimFollow'
+import { SimFollowPanel, SimReadError } from './SimFollow'
 import SimRiskPanel from './SimRiskPanel'
 import { publishAIContext } from '../../aiChat'
 import { HelpTip } from '../../ui/HelpTip'
@@ -73,7 +73,7 @@ export default function Sim() {
   const viewRequest = useLatest()
   const [listError, setListError] = useState('')
   const [viewLoading, setViewLoading] = useState(false)
-  const [viewError, setViewError] = useState('')
+  const [viewError, setViewError] = useState<Error | null>(null)
   const [day, setDay] = useState(() => beijingDate(Date.now()))
   const view = viewState?.account.id === selected ? viewState : null
   const account = accounts.find(a => a.id === selected)
@@ -100,13 +100,13 @@ export default function Sim() {
   const loadView = useCallback(() => {
     liveRequest.cancel()
     const task = viewRequest.start()
-    setViewError('')
+    setViewError(null)
     setViewLoading(!!selected)
     if (!selected) { setView(null); return }
     api.simAccountOwned(selected, task.signal).then((next) => {
       if (task.current()) { setView(next); setViewLoading(false) }
     }, (e: Error) => {
-      if (task.current()) { setView(null); setViewLoading(false); setViewError(e.message) }
+      if (task.current()) { setView(null); setViewLoading(false); setViewError(e) }
     })
   }, [selected, viewRequest, liveRequest])
   useEffect(() => {
@@ -212,7 +212,7 @@ export default function Sim() {
         </>} />
       {listError && <ErrorState error={listError} onRetry={loadList} />}
       {!defaults && !listError && <LoadingState rows={2} label="正在读取模拟账户…" />}
-      {viewError && !creating && <ErrorState error={viewError} onRetry={loadView} />}
+      {viewError && !creating && <SimReadError error={viewError} onRetry={loadView} />}
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
 
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
