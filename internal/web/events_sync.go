@@ -61,3 +61,32 @@ func (s *Server) syncCorporateEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, rep)
 }
+
+func (s *Server) calendarReminders(w http.ResponseWriter, r *http.Request) {
+	if s.opt.Events == nil {
+		writeErr(w, http.StatusServiceUnavailable, "事件同步未启用")
+		return
+	}
+	if r.Method == http.MethodPut {
+		var req struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if !decodeJSON(w, r, &req, 1024) {
+			return
+		}
+		if req.Enabled == nil {
+			writeErr(w, http.StatusBadRequest, "缺少提醒开关")
+			return
+		}
+		if err := s.opt.Events.SetReminders(r.Context(), *req.Enabled); err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	on, recent, err := s.opt.Events.Reminders(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": on, "recent": recent})
+}

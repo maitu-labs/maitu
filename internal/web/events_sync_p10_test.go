@@ -126,3 +126,31 @@ func TestEventsSyncEndpointUnavailableAndAllFailed(t *testing.T) {
 		t.Fatalf("全部失败应 502: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestCalendarReminderSwitch(t *testing.T) {
+	h, _ := newEventsServer(t, webFakeEvents{})
+	cookies := testAdminCookies(t, h)
+	for _, tc := range []struct {
+		method, body string
+		code         int
+		enabled      bool
+	}{
+		{"GET", "", 200, false}, {"PUT", `{}`, 400, false}, {"PUT", `{"enabled":true}`, 200, true}, {"GET", "", 200, true}, {"PUT", `{"enabled":false}`, 200, false},
+	} {
+		w := do(h, tc.method, "/api/calendar/reminders", tc.body, cookies, "http://mt.local")
+		var res struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if w.Code != tc.code || tc.code == 200 && (json.Unmarshal(w.Body.Bytes(), &res) != nil || res.Enabled == nil || *res.Enabled != tc.enabled) {
+			t.Fatalf("提醒开关 %s %s: %d %s", tc.method, tc.body, w.Code, w.Body)
+		}
+	}
+}
+
+func TestCalendarReminderDistance(t *testing.T) {
+	now := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	event := store.CorporateEvent{Source: store.CorporateEventSource, Type: "lockup", Date: "2026-12-28"}
+	if got := eventTradingLabel(store.TradingCalendar{event.Date: true}, now, event); got != "2026-12-28 · 1 个交易日后" || eventTradingLabel(nil, now, event) != "" {
+		t.Fatalf("周五至周一：%s", got)
+	}
+}

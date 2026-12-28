@@ -89,5 +89,5 @@ export function eventSourceLabel(item: Pick<CalendarEvent, 'source' | 'series'> 
 
 /** 日期列的文字：美股财报写美东日期（“美东 01-28”，接口给的 dateLabel），其余照旧写日期。 */
 export function eventDateText(item: CalendarEventUS, day: string): string {
-  return item.kind === 'us' && item.dateLabel ? item.dateLabel : day
+  return (item.kind === 'us' || item.type === 'lockup') && item.dateLabel ? item.dateLabel : day
 }

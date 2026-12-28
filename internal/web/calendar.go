@@ -74,13 +74,14 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	cal, _ := s.store.TradingCalendar(r.Context(), calendarDate(s.now().Unix()), toDate)
 	eventSecs := make([]store.Security, 0, len(corporate))
 	for _, event := range corporate {
 		eventSecs = append(eventSecs, store.Security{Kind: event.Kind, Code: event.Code})
 	}
 	eventNames := s.secNames(r.Context(), eventSecs)
 	for _, event := range corporate {
-		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
+		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "dateLabel": eventTradingLabel(cal, s.now(), event), "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
 	if !scoped {
 		us, check := s.usCalendarItems(r.Context(), fromDate, toDate)
@@ -90,6 +91,31 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		items = append(items, us...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "checks": checks, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
+}
+
+// 自选和持仓日历仅在完整覆盖时显示剩余交易日。缺失日历仍显示原日期。
+func eventTradingLabel(cal store.TradingCalendar, now time.Time, event store.CorporateEvent) string {
+	now = now.In(datasource.Shanghai)
+	if event.Type != "lockup" || event.Source != store.CorporateEventSource || event.Date <= now.Format(time.DateOnly) {
+		return ""
+	}
+	n := 0
+	for d := now.AddDate(0, 0, 1); d.Format(time.DateOnly) <= event.Date; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		open, ok := cal[d.Format(time.DateOnly)]
+		if !ok {
+			return ""
+		}
+		if open {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s · %d 个交易日后", event.Date, n)
 }
 
 // marketCalendarLimit 是资讯页日历“全市场”范围一次最多返回的事件数（按日期从近到远截取）。
