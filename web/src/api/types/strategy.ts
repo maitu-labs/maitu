@@ -35,6 +35,7 @@ export type TrackRecord = {
     note?: string
     warnings?: string[]
     /** screener：调仓次数、其中选出股票的次数、后台回测原样方案（用于复算） */
+    updating?: boolean
     periods?: number
     picked?: number
     spec?: Partial<MultiFactorSpec>
@@ -188,6 +189,7 @@ export type MultiFactorResult = {
 export type SignalGroup = 'market' | 'strategy' | 'screener' | 'event'
 /** 回测段：比率为 null 表示不适用或算不出；*Of 是悬停里的口径。verdict：win 跑赢 / lose 跑输 / none 没有回测。 */
 export type SignalBacktest = {
+  updating?: boolean
   available: boolean; from?: string; to?: string; unit?: string; n: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
   baseline?: string; annual: boolean; approx: boolean; verdict: 'tie' | 'win' | 'lose' | 'none'

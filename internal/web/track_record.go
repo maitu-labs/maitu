@@ -59,6 +59,7 @@ type trackBacktest struct {
 	Config  any      `json:"config,omitempty"`
 	// screener：调仓次数、其中选出股票的次数，以及可在多因子回测页复算的原样方案。
 	Warnings []string                  `json:"warnings,omitempty"`
+	Updating bool                      `json:"updating,omitempty"`
 	Periods  int                       `json:"periods,omitempty"`
 	Picked   int                       `json:"picked,omitempty"`
 	Spec     *backtest.MultiFactorSpec `json:"spec,omitempty"`
@@ -394,10 +395,11 @@ func presetTrackBacktest(p screen.Preset, cached *job.PresetBacktest) (*trackBac
 	if p.Factor == "" {
 		return nil, "回测只覆盖 A 股，场内基金不在回测范围内"
 	}
+	cached, updating := cached.ForDisplay()
 	if ok, reason := cached.Usable(); !ok {
 		return nil, reason
 	}
-	return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
+	return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To, Updating: updating,
 		Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
 		Baseline: &trackStrategy{Name: "hs300tr", Label: backtest.MultiFactorBenchmark, CAGR: cached.BenchCAGR},
 		Excess:   cached.ExcessCAGR, Note: cached.Note, Warnings: cached.Warnings, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
@@ -441,17 +443,17 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case p.Factor == "":
 			row.Status = "unsupported"
+		case row.Backtest != nil:
+			row.Status = "matched"
+			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
 		case b == nil || b.Version < job.PresetBacktestVersion:
 			row.Status = "pending"
 		case b.From == "":
 			row.Status = "error"
 		case b.Picked > 0 && b.Eligible >= backtest.MFMinPeriods && !b.MatchesPreset():
 			row.Status, row.From, row.To = "mismatch", b.From, b.To
-		case row.Backtest == nil:
-			row.Status, row.From, row.To = "insufficient", b.From, b.To
 		default:
-			row.Status = "matched"
-			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
+			row.Status, row.From, row.To = "insufficient", b.From, b.To
 		}
 		window, err := progress.ForMarket(r.Context(), s.store, backtest.MultiFactorSpec{PresetID: p.ID})
 		if err != nil {
@@ -460,9 +462,13 @@ func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Factor != "" && window.Screener != "" {
 			row.Benchmark = window.Screener
-			row.Status, row.Backtest, row.Verdict = "pending", nil, verdictInsufficient
+			if bt := row.Backtest; bt != nil && window.For(bt.From, bt.To) == "" {
+				bt.Updating = true // 缺的是新一天，上一段的基准仍完整
+			} else {
+				row.Status, row.Backtest, row.Verdict = "pending", nil, verdictInsufficient
+			}
 		}
-		if row.Status == "matched" {
+		if row.Status == "matched" && !row.Backtest.Updating {
 			row.HistoryStatus = s.runner.PresetHistoryStatus(b)
 			if row.HistoryStatus == "ready" {
 				row.History = b.History

@@ -7,7 +7,7 @@ import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
-import { useInitStatus } from '../../hooks/useInitStatus'
+import { useInitQuery } from '../../hooks/useInitStatus'
 import { initSettledSignature } from '../../initModel'
 import { InitProgress } from './InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
@@ -240,7 +240,7 @@ export default function TodayPage() {
   // 插件刚装好或服务刚启动、还没同步过（pending）时每 30 秒再取一次，同步好了就换成新标签；没装插件时不轮询。
   useVisibilityPoll(() => api.homeSituations().then((d) => setLower((l) => (l ? { ...l, situations: d } : l)), () => {}),
     lower?.situations?.pending && !situationsReady(lower.situations) ? 30_000 : null)
-  const init = useInitStatus(health?.initializing)
+  const { data: init, error: initError } = useInitQuery(health?.initializing)
   const settled = useRef<string | null>(null)
   useEffect(() => {
     if (!init) return
@@ -279,8 +279,9 @@ export default function TodayPage() {
   return (
     <div className="page today-page" data-phase={phase}>
       <h1 className="sr-only">今日</h1>
-      {init && showInitProgress(!!health?.initializing, init) && <InitProgress variant={overview?.last ? 'compact' : 'full'} status={init} />}
-      <DataBanner className="today-banner" />
+      {init && showInitProgress(!!health?.initializing, init)
+        ? <InitProgress variant={overview?.last ? 'compact' : 'full'} status={init} />
+        : (init || initError) ? <DataBanner className="today-banner" /> : null}
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
       <div className={`today-lines ${hasUS ? 'has-us' : ''}`}>

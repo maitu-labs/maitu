@@ -296,3 +296,55 @@ func TestHomeEndpoints(t *testing.T) {
 		t.Fatalf("未登录应 401：%d", code)
 	}
 }
+
+func calendarAndMyDay(t *testing.T, seed func(*store.Store, time.Time)) (int, map[string][]mydayReason) {
+	t.Helper()
+	srv, st, h, cookies := newCloudTestServer(t)
+	now := srv.now().In(ds.Shanghai)
+	srv.home.quotes = func(context.Context, []keyedQuote, time.Time) (map[string]LiveQuote, error) { return nil, nil }
+	seed(st, now)
+	cal := getJSON(t, h, cookies, "/api/calendar/events").(map[string]any)
+	raw, _ := json.Marshal(getJSON(t, h, cookies, "/api/home/my-day"))
+	var resp mydayResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]mydayReason{}
+	for _, r := range resp.Rows {
+		for _, reason := range r.Reasons {
+			if reason.Kind == "event" {
+				out[r.Code] = append(out[r.Code], reason)
+			}
+		}
+	}
+	return len(cal["items"].([]any)), out
+}
+
+func TestMyDayCalendarQuery(t *testing.T) {
+	n, got := calendarAndMyDay(t, func(st *store.Store, now time.Time) {
+		ctx := t.Context()
+		if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SavePortfolio(ctx, store.Portfolio{Items: []store.PortfolioItem{{Kind: store.SecFund, Code: "510300"}}}, now); err != nil {
+			t.Fatal(err)
+		}
+		var rows []store.CorporateEvent
+		add := func(kind, code, typ string, d int) {
+			rows = append(rows, store.CorporateEvent{Kind: kind, Code: code, Type: typ, Date: now.AddDate(0, 0, d).Format(time.DateOnly), Title: typ, Source: "csv"})
+		}
+		add("stock", "600519", "lockup", 1)
+		add("stock", "600519", "lockup", 2)
+		add("stock", "600519", "holder_trade", 0)
+		add("stock", "600519", "institution_survey", 0)
+		add("stock", "600519", "earnings_forecast", 8)
+		add("fund", "510300", "buyback", 7)
+		add("stock", "510300", "lockup", 0)
+		if err := st.ImportCorporateEvents(ctx, rows, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if n != 6 || len(got["600519"]) != 1 || got["600519"][0].Text != "明天 限售解禁" || got["600519"][0].Sev != 2 || len(got["510300"]) != 1 || got["510300"][0].Sev != 1 {
+		t.Fatalf("日历=%d 今日=%+v", n, got)
+	}
+}
