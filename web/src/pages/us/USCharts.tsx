@@ -30,36 +30,46 @@ export function USChart({ period, trading, ...props }: ChartProps & { period: US
 function USIntradayChart({ load: initial, code, period, quote, trading, technical, palette, priceLevels, onReady }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
   const [res, setRes] = useState<USIntraday | null>(null)
   const [error, setError] = useState('')
-  const req = useRef(0)
+  const controller = useRef<AbortController | null>(null)
   const [queueCount, setQueueCount] = useState(0)
+  const [retrying, setRetrying] = useState(false)
   const completed = useRef(Infinity)
   const load = useCallback((first: boolean, delay = 0) => {
-    // 切回前台会主动唤醒轮询，不能打断当前请求或跳过排队时间。
+    const signal = controller.current?.signal
+    if (!signal || signal.aborted) return
+    // 回到前台时尊重排队时间。手动重试跳过等待，也不能和正在取的请求重叠。
     if (!first && !minutePollDue(completed.current, delay, performance.now())) return
     completed.current = Infinity
-    const id = ++req.current
     if (first) { setRes(null); setError('') }
-    const request = first ? initial.intraday(period) : api.usIntraday(code, period)
+    setRetrying(!first)
+    const request = first ? initial.intraday(period) : api.usIntraday(code, period, signal)
     return request.then((r) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       completed.current = performance.now()
+      setRetrying(false)
       if (r.retryAfterSec) setQueueCount(n => n + 1)
       setRes(prev => keepQueuedMinutes(prev, r))
       setError('')
     }, (e: Error) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       completed.current = performance.now()
+      setRetrying(false)
       setError(e.message)
       setRes(prev => prev?.retryAfterSec ? { ...prev, retryAfterSec: undefined } : prev)
     })
   }, [code, period, initial])
-  useEffect(() => { void load(true) }, [load])
+  useEffect(() => {
+    const ctrl = new AbortController()
+    controller.current = ctrl
+    void load(true)
+    return () => ctrl.abort()
+  }, [load])
   const interval = usIntradayPollMs(trading, res, queueCount)
   useVisibilityPoll(() => load(false, interval ?? 0), res || error ? interval : null)
   const periodMs = period === '1m' ? 60_000 : 300_000
   const bars = useMemo<USBar[]>(() => {
     if (!res || res.code !== code || res.period !== period) return []
-    if (quote?.symbol !== code || quote.date < res.date) return res.bars
+    if (quote?.symbol !== code || quote.session !== 'regular' || quote.date < res.date) return res.bars
     if (quote.date > res.date) return []
     return mergeQuoteIntoBars(res.bars, quote, periodMs)
   }, [res, code, period, quote, periodMs])
@@ -76,11 +86,14 @@ function USIntradayChart({ load: initial, code, period, quote, trading, technica
     }, technical, undefined, palette)
   }, [bars, technical, palette, priceLevels, period, res?.date, trading])
   useEffect(() => { if ((res && (!res.retryAfterSec || queueCount > MAX_US_RETRIES)) || error) onReady() }, [res, error, onReady, queueCount])
-  if (error && !res?.bars.length) return <Message>分钟 K 暂时取不到：{error}</Message>
+  const retry = <button type="button" className="us-link-btn" onClick={() => void load(false)}>重试分时</button>
+  if (error && !data) return <Message>{retrying ? '正在重试' : <>分钟 K 暂时取不到：{error}{!interval && retry}</>}</Message>
   if (!res) return <Message>正在取美股分钟 K…</Message>
-  const waiting = !!res.retryAfterSec && (queueCount > MAX_US_RETRIES
-    ? (interval ? '分时仍在排队，已恢复正常刷新' : '分时仍在排队，休市期间暂停刷新')
-    : `分时正在排队，${(interval ?? 0) / 1000} 秒后自动重试`)
+  const waiting = !!res.retryAfterSec && (
+    retrying ? '正在重试'
+      : queueCount > MAX_US_RETRIES || !interval ? <>{interval ? '分时排队中' : '已暂停刷新'} {retry}</>
+        : `分时正在排队，${interval / 1000} 秒后自动重试`
+  )
   if (waiting && !data) return <Message>{waiting}</Message>
   if (!data) return <Message>这个时段还没有分钟 K。美股常规时段北京时间夏令时 21:30、冬令时 22:30 开盘。</Message>
   return <div className="us-chart">{waiting && <div className="text-xs" role="status">{waiting}</div>}<LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>

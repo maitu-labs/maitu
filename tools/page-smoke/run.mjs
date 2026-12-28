@@ -62,7 +62,7 @@ function trackLoading(page) {
 async function visit(ctx, target, width) {
   const page = await ctx.newPage()
   page.setDefaultTimeout(10000)
-  if (target.key === 'us') {
+  if (target.key === 'us' || target.key === 'us-retry') {
     // 合成的插件行情没有宿主推流订阅，单独为这个标签页提供空闲 SSE。
     await page.route('**/api/stream?*', route => route.fulfill({ contentType: 'text/event-stream', body: ': demo\n\n' }))
   }

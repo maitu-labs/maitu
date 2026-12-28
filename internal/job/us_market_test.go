@@ -842,3 +842,53 @@ func TestUSPrevCloseTolerance(t *testing.T) {
 		}
 	}
 }
+
+type overlappingUSQuotes struct {
+	*fakeUSSource
+	second  chan struct{}
+	release chan struct{}
+}
+
+func (f *overlappingUSQuotes) Quotes(ctx context.Context, market string, syms []string) (ds.QuoteSnapshot, error) {
+	if syms[0] == "MSFT" {
+		close(f.second)
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return ds.QuoteSnapshot{}, ctx.Err()
+		}
+	}
+	return f.fakeUSSource.Quotes(ctx, market, syms)
+}
+
+func TestUSQuoteBatchKeepsNewerTrade(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+		u, src, _ := newUSTest(t, now)
+		src.batch = 1
+		src.items = map[string]ds.Quote{"AAPL": {Symbol: "AAPL", TS: now.UnixMilli(), Price: 100}}
+		f := &overlappingUSQuotes{src, make(chan struct{}), make(chan struct{})}
+		u.source = func() (ds.MarketSource, string, bool) { return f, "fake-us", true }
+		done := make(chan USQuote, 1)
+		go func() {
+			all, _, _ := u.Quotes(t.Context(), []string{"AAPL", "MSFT"})
+			done <- all["AAPL"]
+		}()
+		<-f.second
+		newer := src.items["AAPL"]
+		newer.Price = 103
+		want := 100.0 // 成交时间相同仍允许最后到达的修正。
+		if !same {
+			newer.TS++
+			want = 103
+		}
+		src.items["AAPL"] = newer
+		one, _, err := u.Quotes(t.Context(), []string{"AAPL"})
+		close(f.release)
+		batch := <-done
+		cached, _, _ := u.Quotes(t.Context(), []string{"AAPL"})
+		if err != nil || one["AAPL"].Price != 103 || batch.Price != want || cached["AAPL"].Price != want {
+			t.Errorf("同一成交时间=%v，单次=%v 批量=%v 缓存=%v，期望 %v：%v", same, one["AAPL"].Price, batch.Price, cached["AAPL"].Price, want, err)
+		}
+	}
+}

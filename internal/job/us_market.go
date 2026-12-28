@@ -303,6 +303,11 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 		u.fixPrevCloses(ctx, fixed)
 		u.mu.Lock()
 		for _, q := range fixed {
+			// 后续批次还在取时，单只看盘可能已经写入更新的成交。相同时刻仍接受修正。
+			if cached, ok := u.quotes[q.Symbol]; ok && cached.q.TS > q.TS {
+				out[q.Symbol] = cached.q
+				continue
+			}
 			out[q.Symbol] = q
 			u.quotes[q.Symbol] = usCachedQuote{q: q, at: now}
 		}

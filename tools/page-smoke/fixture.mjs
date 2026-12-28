@@ -86,7 +86,8 @@ const responses = {
   [us + '/readbar']: { kind: 'us', code: 'QQQ', reading: null, lines: [], notes: [] },
   [us]: { kind: 'us', code: 'QQQ', market: 'US', state: 'ready', available: true, today: { date, open: true, trading: false },
     rules: { name: '美股', currency: 'USD', tz: 'America/New_York', lotSize: 1, priceLimit: false, sameDaySell: true },
-    quote: { symbol: 'QQQ', price: 51, prevClose: 50, change: 1, pct: 2, ts: open, date, delayed: false, session: 'closed' } },
+    // 美东周一盘前收到当天时间戳的 closed 报价，仍须画出上周五的分钟线。
+    quote: { symbol: 'QQQ', price: 51, prevClose: 50, change: 1, pct: 2, ts: Date.parse('2026-12-21T13:00:00Z'), date: '2026-12-21', delayed: false, session: 'closed' } },
   [us + '/intraday']: { code: 'QQQ', period: '1m', bars, sessions: [{ open, close: open + 390 * 60000 }], trading: false, date },
   [us + '/daily']: { code: 'QQQ', dates: [date], open: [50], high: [52], low: [49], close: [51], volume: [100], adjusted: 'split' },
 }
