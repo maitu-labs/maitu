@@ -5,7 +5,18 @@ import { useQuery } from '../../hooks/useQuery'
 import { useNow } from '../../hooks/quoteStore'
 import { safeExternalURL } from '../../newsLogic'
 import { Modal } from '../../ui/Modal'
-import { fundGapKey, fundGapPct, fundGapText } from './watchModel'
+import { fundGapKey, fundGapPct, fundGapText, fundNoticeURL } from './watchModel'
+
+// 仅展开深市基金时加载。公告慢或未命中时保留净值和原文入口，不推断交易状态。
+function RecentNotice({ code, day }: { code: string; day: string }) {
+  const { data, error } = useQuery(`fund-notice:${code}:${day}`, () => api.fundNotice(code), { staleMs: 600_000 })
+  const url = fundNoticeURL(code, data)
+  if (error || !data || !url) return null
+  return <div className="grid gap-1 border-t border-[var(--line)] pt-3">
+    <div className="text-xs muted">巨潮公告 · {data.date}</div>
+    <a className="text-[var(--accent)] hover:underline" href={safeExternalURL(url)} target="_blank" rel="noopener noreferrer">{data.title}</a>
+  </div>
+}
 
 // 随代码重新挂载。连续翻自选时只取停下来的那一只，展开和快捷下单共用报价头。
 export function FundGap({ code, range52, lastDate }: { code: string; range52: string; lastDate?: string }) {
@@ -38,6 +49,7 @@ export function FundGap({ code, range52, lastDate }: { code: string; range52: st
           <a href={safeExternalURL(`https://fund.eastmoney.com/${encodeURIComponent(code)}.html`)} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]">天天基金 · 查看净值 ↗</a>
           {item?.firstSeen && <div className="mt-1">本机首次取得于 {item.firstSeen.slice(0, 16).replace('T', ' ')}（北京时间）</div>}
         </div>
+        {code.startsWith('1') && <RecentNotice code={code} day={local.slice(0, 10)} />}
         {range52 && <div className="border-t border-[var(--line)] pt-3 text-xs muted">{range52}</div>}
       </div>
     </Modal>}

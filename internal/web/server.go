@@ -61,6 +61,8 @@ type Options struct {
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
+	// FundNotice 查询深市场内基金近期的公告原文。
+	FundNotice func(context.Context, string, time.Time) ds.FundNotice
 	// ListedUnit 按场内代码核验单位净值。
 	ListedUnit func(context.Context, string) (ds.ListedUnit, error)
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。

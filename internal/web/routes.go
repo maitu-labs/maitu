@@ -113,6 +113,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/funds/search", s.auth(s.searchFunds))
 	api.HandleFunc("POST /api/funds/watch", s.auth(s.watchFund))
 	api.HandleFunc("DELETE /api/funds/watch/{code}", s.auth(s.unwatchFund))
+	api.HandleFunc("GET /api/funds/{code}/fund-notice", s.auth(s.fundNotice))
 	api.HandleFunc("GET /api/funds/{code}/close-gap", s.auth(s.fundCloseGap))
 	api.HandleFunc("GET /api/funds/{code}/nav", s.auth(s.fundNAV))
 	api.HandleFunc("POST /api/jobs/funds", s.auth(s.startFunds))
