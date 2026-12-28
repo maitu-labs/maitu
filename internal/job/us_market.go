@@ -282,6 +282,7 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 	hint := 0
 	batch := ds.MarketBatch(src)
 	var firstErr error
+	fixed := make([]USQuote, 0, len(missing))
 	for start := 0; start < len(missing); start += batch {
 		chunk := missing[start:min(start+batch, len(missing))]
 		cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -294,16 +295,16 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 			continue
 		}
 		hint = max(hint, snap.PollHintSec)
-		fixed := make([]USQuote, len(snap.Items))
-		for i, q := range snap.Items {
-			fixed[i] = usQuoteFrom(q)
+		for _, q := range snap.Items {
+			fixed = append(fixed, usQuoteFrom(q))
 		}
+	}
+	if len(fixed) > 0 {
 		u.fixPrevCloses(ctx, fixed)
 		u.mu.Lock()
-		for i, q := range snap.Items {
-			uq := fixed[i]
-			out[q.Symbol] = uq
-			u.quotes[q.Symbol] = usCachedQuote{q: uq, at: now}
+		for _, q := range fixed {
+			out[q.Symbol] = q
+			u.quotes[q.Symbol] = usCachedQuote{q: q, at: now}
 		}
 		if len(u.quotes) > 2000 { // 只是防御：清掉过期项
 			for k, c := range u.quotes {
@@ -328,7 +329,9 @@ func (u *USMarket) fixPrevCloses(ctx context.Context, quotes []USQuote) {
 	}
 	byDate := make(map[string][]string)
 	for _, q := range quotes {
-		byDate[q.Date] = append(byDate[q.Date], q.Symbol)
+		if q.PrevClose > 0 {
+			byDate[q.Date] = append(byDate[q.Date], q.Symbol)
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -339,7 +342,7 @@ func (u *USMarket) fixPrevCloses(ctx context.Context, quotes []USQuote) {
 			continue
 		}
 		prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
-		if prev > final || !u.Day(ctx, prev).Open {
+		if prev > final {
 			continue
 		}
 		closes, err := u.st.IntlPreviousCloses(ctx, USMarketID, prev, date, symbols)
@@ -347,33 +350,22 @@ func (u *USMarket) fixPrevCloses(ctx context.Context, quotes []USQuote) {
 			continue
 		}
 		for i, q := range quotes {
-			closePrice := closes[q.Symbol]
-			if q.Date != date || !(closePrice > 0) {
+			bar := closes[q.Symbol]
+			if q.Date != date || !(q.PrevClose > 0) || !(bar.Close > 0) {
 				continue
 			}
 			if slices.Contains(USOvernightIndices, q.Symbol) {
-				if !(q.PrevClose > 0) || math.Abs(q.PrevClose/closePrice-1) <= usPrevCloseTolerance {
+				// 核心指数仍只纠正超过万分之一的偏差（如源给了再前一日的收盘）。
+				if math.Abs(q.PrevClose/bar.Close-1) <= usPrevCloseTolerance {
 					continue
 				}
-			} else if _, pending := q.PendingSplitRatio(closePrice); pending {
-				// 公司行动可能要到收盘才落库，保留日 K 推算当日拆股所需的基准。
+			} else if bar.HasAction || q.PrevClose < bar.Close-bar.Close*0.001 || q.PrevClose > bar.Close+bar.Close*0.001 {
+				// 个股和 ETF 只抹平微小差异，避免覆盖尚未登记的拆股、除息调整。
 				continue
 			}
-			quotes[i] = q.withPrevClose(closePrice)
+			quotes[i] = q.withPrevClose(bar.Close)
 		}
 	}
-}
-
-// PendingSplitRatio 调用方先确认上一交易日。相差超过 10% 时沿用盘中拆股推算规则。
-func (q USQuote) PendingSplitRatio(lastClose float64) (float64, bool) {
-	if !(q.PrevClose > 0) || !(lastClose > 0) {
-		return 0, false
-	}
-	r := lastClose / q.PrevClose
-	if r > 1.1 || r < 0.9 {
-		return r, true
-	}
-	return 0, false
 }
 
 // ErrUSNotInstalled 表示没有安装提供美股数据的插件。
@@ -720,16 +712,15 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 		return nil
 	}
 	u.mu.Lock()
-	if ch, busy := u.inflight[sym]; busy {
+	for u.inflight[sym] != nil {
+		ch := u.inflight[sym]
 		u.mu.Unlock()
 		select {
 		case <-ch:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		return u.ensured[sym].err
+		u.mu.Lock() // 发起方离开页面时没有可复用的结果，重新竞争本次补取。
 	}
 	if st, tried := u.ensured[sym]; tried {
 		wait := usEnsureRetry
@@ -747,7 +738,11 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 	u.mu.Unlock()
 	err = u.fetchBars(ctx, src, name, sym, final)
 	u.mu.Lock()
-	u.ensured[sym] = ensureState{at: u.now(), err: err}
+	if err != nil && ctx.Err() == context.Canceled {
+		delete(u.ensured, sym)
+	} else {
+		u.ensured[sym] = ensureState{at: u.now(), err: err}
+	}
 	delete(u.inflight, sym)
 	u.mu.Unlock()
 	close(ch)

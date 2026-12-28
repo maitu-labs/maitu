@@ -2,7 +2,10 @@
 // 时间口径：分钟 K 与报价时间是 Unix 毫秒，界面按北京时间显示、悬停附美东时间（按 IANA America/New_York 换算夏令时，不写死时差）；
 // 日 K 的日期是美东当地日期，原样显示，不换算成北京日期。
 
-import type { USQuote, USSessionToday } from '../../api'
+import type { USIntraday, USQuote, USSessionToday } from '../../api'
+import { US_INDICES } from '../../usIndices.ts'
+
+export { US_INDICES }
 
 /** 首屏、推流和断线兜底共用。同一成交时刻仍可能收到收盘状态或统计修正。 */
 export function mergeUSQuote(quotes: Record<string, USQuote>, next?: USQuote) {
@@ -22,9 +25,6 @@ export function mergeUSQuote(quotes: Record<string, USQuote>, next?: USQuote) {
 export type USRef = { code: string; name: string }
 
 /** 默认分组（与后端 job.USOvernight* 同一组代码；U1 的写法：指数不带 ^）。名称只是插件清单还没同步时的兜底。 */
-export const US_INDICES: USRef[] = [
-  ['SPX', '标普500'], ['NDX', '纳斯达克100'], ['DJI', '道琼斯'], ['IXIC', '纳斯达克综合'], ['SOX', '费城半导体'],
-].map(([code, name]) => ({ code, name }))
 export const US_CHINA: USRef[] = [
   ['BABA', '阿里巴巴'], ['PDD', '拼多多'], ['JD', '京东'], ['BIDU', '百度'], ['NIO', '蔚来'], ['BILI', '哔哩哔哩'],
 ].map(([code, name]) => ({ code, name }))
@@ -100,6 +100,8 @@ export function mergeQuoteIntoBars(bars: USBar[], q: { price: number; ts: number
   if (!q || q.session !== 'regular' || !bars.length || !(q.price > 0) || !(q.ts > 0)) return bars
   const last = bars[bars.length - 1]
   if (q.ts < last.t) return bars
+  const a = parts(last.t, 'America/New_York'), b = parts(q.ts, 'America/New_York')
+  if (a.year !== b.year || a.month !== b.month || a.day !== b.day) return bars
   if (q.ts < last.t + periodMs) {
     if (last.c === q.price && last.h >= q.price && last.l <= q.price) return bars
     return [...bars.slice(0, -1), { ...last, c: q.price, h: Math.max(last.h, q.price), l: Math.min(last.l, q.price) }]
@@ -137,9 +139,21 @@ export function usTrading(today: USSessionToday, quote?: USQuote | null): boolea
   return quote?.session === 'regular' || (!!today.trading && !(quote?.session === 'closed' && quote.date >= today.date))
 }
 
+export function keepQueuedMinutes(prev: USIntraday | null, next: USIntraday): USIntraday {
+  return next.retryAfterSec && prev?.bars.length && prev.code === next.code && prev.period === next.period &&
+    next.date && prev.date === next.date ? { ...next, bars: prev.bars, sessions: prev.sessions } : next
+}
+
+export const MAX_US_RETRIES = 5
+
+// 返回前台时轮询器可能立即唤醒两次（还有上一轮在途）。按完成时刻计时，容许毫秒取整。
+export function minutePollDue(completed: number, interval: number, now: number) {
+  return now - completed >= interval - 1
+}
+
 /** 分钟 K 要不要接着轮询、隔多久：盘中 30 秒；刚收盘、最后一分钟可能还没补齐时 60 秒；其余不轮询。 */
-export function usIntradayPollMs(trading: boolean, res: { trading: boolean; settling?: boolean; retryAfterSec?: number } | null | undefined): number | null {
-  if (res?.retryAfterSec && res.retryAfterSec > 0) return res.retryAfterSec * 1000
+export function usIntradayPollMs(trading: boolean, res: { trading: boolean; settling?: boolean; retryAfterSec?: number } | null | undefined, queued = 0): number | null {
+  if (res?.retryAfterSec && res.retryAfterSec > 0 && queued <= MAX_US_RETRIES) return Math.min(10, Math.max(1, res.retryAfterSec)) * 1000
   if (trading || res?.trading) return 30_000
   return res?.settling ? 60_000 : null
 }

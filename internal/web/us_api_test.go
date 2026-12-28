@@ -492,7 +492,7 @@ func TestPendingSplitRatio(t *testing.T) {
 		{"没有昨收", "2026-12-16", 100, q("2026-12-17", 0), "2026-12-16", 0},
 	}
 	for _, c := range cases {
-		r, ok := pendingSplitRatio(c.lastDate, c.lastClose, c.q, c.prevOpen)
+		r, ok := pendingSplitRatio(c.lastDate, c.lastClose, c.q, func() string { return c.prevOpen })
 		if ok != (c.want != 0) || (ok && math.Abs(r-c.want) > 1e-9) {
 			t.Errorf("%s：r=%v ok=%v，想要 %v", c.name, r, ok, c.want)
 		}

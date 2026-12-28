@@ -9,7 +9,7 @@ import { alertAxisDigits } from '../../kline/alertLevels'
 import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
-import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, usIntradayPollMs, type USBar } from '../watch/usWatchModel'
+import { bjEtLabel, keepQueuedMinutes, MAX_US_RETRIES, minutePollDue, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, usIntradayPollMs, type USBar } from '../watch/usWatchModel'
 import type { USLoad } from './usInitial'
 import { useUSDayMinute } from './USDayMinute'
 
@@ -24,32 +24,45 @@ type ChartProps = { onReady: () => void; priceLevels?: KlineData['priceLevels'];
 const Message = ({ children }: { children: ReactNode }) => <div className="us-chart"><div className="us-chart-msg" role="status">{children}</div></div>
 
 export function USChart({ period, trading, ...props }: ChartProps & { period: USPeriod; trading: boolean }) {
-  return period === '1d' ? <USDailyChart {...props} /> : <USIntradayChart {...props} period={period} trading={trading} />
+  return period === '1d' ? <USDailyChart {...props} /> : <USIntradayChart key={props.code + period} {...props} period={period} trading={trading} />
 }
 
 function USIntradayChart({ load: initial, code, period, quote, trading, technical, palette, priceLevels, onReady }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
   const [res, setRes] = useState<USIntraday | null>(null)
   const [error, setError] = useState('')
   const req = useRef(0)
-  const load = useCallback((first: boolean) => {
+  const [queueCount, setQueueCount] = useState(0)
+  const completed = useRef(Infinity)
+  const load = useCallback((first: boolean, delay = 0) => {
+    // 切回前台会主动唤醒轮询，不能打断当前请求或跳过排队时间。
+    if (!first && !minutePollDue(completed.current, delay, performance.now())) return
+    completed.current = Infinity
     const id = ++req.current
     if (first) { setRes(null); setError('') }
     const request = first ? initial.intraday(period) : api.usIntraday(code, period)
     return request.then((r) => {
       if (id !== req.current) return
-      setRes(prev => r.retryAfterSec && prev?.code === code && prev.period === period && prev.bars.length
-        ? { ...prev, retryAfterSec: r.retryAfterSec } : r)
+      completed.current = performance.now()
+      if (r.retryAfterSec) setQueueCount(n => n + 1)
+      setRes(prev => keepQueuedMinutes(prev, r))
       setError('')
     }, (e: Error) => {
       if (id !== req.current) return
+      completed.current = performance.now()
       setError(e.message)
       setRes(prev => prev?.retryAfterSec ? { ...prev, retryAfterSec: undefined } : prev)
     })
   }, [code, period, initial])
   useEffect(() => { void load(true) }, [load])
-  useVisibilityPoll(() => load(false), usIntradayPollMs(trading, res), { key: code + period })
+  const interval = usIntradayPollMs(trading, res, queueCount)
+  useVisibilityPoll(() => load(false, interval ?? 0), res || error ? interval : null)
   const periodMs = period === '1m' ? 60_000 : 300_000
-  const bars = useMemo<USBar[]>(() => mergeQuoteIntoBars(res?.code === code && res.period === period ? res.bars : [], quote, periodMs), [res, code, period, quote, periodMs])
+  const bars = useMemo<USBar[]>(() => {
+    if (!res || res.code !== code || res.period !== period) return []
+    if (quote?.symbol !== code || quote.date < res.date) return res.bars
+    if (quote.date > res.date) return []
+    return mergeQuoteIntoBars(res.bars, quote, periodMs)
+  }, [res, code, period, quote, periodMs])
   const data = useMemo<KlineData | null>(() => {
     if (!bars.length) return null
     const last = bars[bars.length - 1].c
@@ -62,12 +75,15 @@ function USIntradayChart({ load: initial, code, period, quote, trading, technica
       initialBars: period === '1m' ? bars.length : undefined,
     }, technical, undefined, palette)
   }, [bars, technical, palette, priceLevels, period, res?.date, trading])
-  useEffect(() => { if ((res && !res.retryAfterSec) || error) onReady() }, [res, error, onReady])
+  useEffect(() => { if ((res && (!res.retryAfterSec || queueCount > MAX_US_RETRIES)) || error) onReady() }, [res, error, onReady, queueCount])
   if (error && !res?.bars.length) return <Message>分钟 K 暂时取不到：{error}</Message>
   if (!res) return <Message>正在取美股分钟 K…</Message>
-  if (res.retryAfterSec && !res.bars.length) return <Message>分时正在排队，{res.retryAfterSec} 秒后自动重试</Message>
+  const waiting = !!res.retryAfterSec && (queueCount > MAX_US_RETRIES
+    ? (interval ? '分时仍在排队，已恢复正常刷新' : '分时仍在排队，休市期间暂停刷新')
+    : `分时正在排队，${(interval ?? 0) / 1000} 秒后自动重试`)
+  if (waiting && !data) return <Message>{waiting}</Message>
   if (!data) return <Message>这个时段还没有分钟 K。美股常规时段北京时间夏令时 21:30、冬令时 22:30 开盘。</Message>
-  return <div className="us-chart"><LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
+  return <div className="us-chart">{waiting && <div className="text-xs" role="status">{waiting}</div>}<LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
 }
 
 function USDailyChart({ load, code, quote, technical, palette, priceLevels, onReady }: ChartProps) {

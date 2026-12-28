@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { api } from '../../api/endpoints.ts'
 import { PREFETCH_TTL_MS } from '../../api/prefetch.ts'
-import { openUSSymbol, quoteWaitText, startUSLoad } from './usInitial.ts'
+import { createQueryCache } from '../../hooks/queryCacheCore.ts'
+import { usInstalled, usPreviewPrice, openUSSymbol, quoteWaitText, startUSLoad } from './usInitial.ts'
 
 test('quote, preferred minutes and daily start together and the chart reuses its first request', async (t) => {
   const ctrl = new AbortController()
@@ -175,4 +176,20 @@ test('confirmed missing or disabled plugin stops charts, an unknown status does 
     assert.equal(api.usDaily.mock.calls.at(-1).arguments[1].aborted, state !== 'unknown')
     leave()
   }
+})
+
+test('an invalidated installation result never prefetches charts after removal', async t => {
+  const cache = createQueryCache()
+  cache.set('us', { installed: true })
+  t.mock.method(api, 'usStatus', async () => ({ installed: false }))
+  assert.equal(await usInstalled(cache, 'us'), true)
+  cache.invalidate('us')
+  assert.equal(await usInstalled(cache, 'us'), false)
+  assert.equal(api.usStatus.mock.callCount(), 1)
+})
+
+test('index preview uses points while ETFs retain currency', () => {
+  assert.equal(usPreviewPrice('OTHER', '7000.00', 'index'), '7000.00')
+  assert.equal(usPreviewPrice('SPX', '7000.00'), '7000.00')
+  assert.equal(usPreviewPrice('QQQ', '51.00', 'etf'), '$51.00')
 })

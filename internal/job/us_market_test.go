@@ -80,13 +80,17 @@ func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds
 	return ds.QuoteSnapshot{PollHintSec: f.hint, Items: items}, nil
 }
 
-func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
+func (f *fakeUSSource) DailyBars(ctx context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
 	f.mu.Lock()
 	f.barReqs = append(f.barReqs, symbol+"|"+from+"|"+to)
 	gate := f.gate
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	if f.failBars[symbol] {
 		return nil, context.DeadlineExceeded
@@ -775,5 +779,66 @@ func TestUSBarsRequirePublishedFinal(t *testing.T) {
 	}
 	if last, _ := st.IntlLastBarDate(ctx, USMarketID, "NVDA"); last != "2026-12-17" {
 		t.Errorf("last=%q", last)
+	}
+}
+
+func TestUSEnsureBarsCanceledLeader(t *testing.T) {
+	u, src, st := newUSTest(t, time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai))
+	src.gate = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- u.EnsureBars(ctx, "NVDA") }()
+	for {
+		src.mu.Lock()
+		started := len(src.barReqs) > 0
+		src.mu.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go func() { second <- u.EnsureBars(t.Context(), "NVDA") }()
+	cancel()
+	if err := <-first; err != context.Canceled {
+		t.Fatalf("发起方离开：%v", err)
+	}
+	close(src.gate)
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(t.Context(), "US", "NVDA"); last != "2026-12-17" || len(src.barReqs) != 2 {
+		t.Fatalf("取消不能让等待方读空日线或进入失败冷却：%v %s", src.barReqs, last)
+	}
+}
+
+func TestUSPrevCloseTolerance(t *testing.T) {
+	u, _, st := newUSTest(t, time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	const date = "2026-12-28"
+	var quotes []USQuote
+	for sym, prev := range map[string]float64{"AAPL": 10.01, "MSFT": 9.99, "TSM": 9.989, "QQQ": 10.011, "NVDA": 0, "KO": 9.999, "AXP": 10.001, "SPX": 8, "NDX": 10.0001} {
+		if _, err := st.UpsertIntlBars(ctx, USMarketID, sym, "test", []store.IntlBar{{Date: "2026-12-24", Close: 10}}); err != nil {
+			t.Fatal(err)
+		}
+		quotes = append(quotes, USQuote{Symbol: sym, Date: date, Price: 11, PrevClose: prev})
+	}
+	for sym, action := range map[string]store.IntlAction{
+		"KO": {ExDate: date, CashDiv: 0.001}, "AXP": {ExDate: date, SplitRatio: 2}, "SPX": {ExDate: date, CashDiv: 1},
+	} {
+		if _, err := st.UpsertIntlActions(ctx, USMarketID, sym, "test", []store.IntlAction{action}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := slices.Clone(quotes)
+	u.fixPrevCloses(ctx, quotes)
+	for i, q := range quotes {
+		if slices.Contains([]string{"AAPL", "MSFT", "SPX"}, q.Symbol) {
+			if q.PrevClose != 10 || q.Change != 1 {
+				t.Errorf("应采用本地收盘：%+v", q)
+			}
+		} else if q != before[i] {
+			t.Errorf("应原样保留：%+v -> %+v", before[i], q)
+		}
 	}
 }

@@ -8,15 +8,20 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/plugin/ext"
 )
 
 type webQueuedUS struct {
 	webFakeUS
 	calls *int
+	limit time.Duration
 }
 
 func (f webQueuedUS) IntradayBars(ctx context.Context, market, symbol, period string, from, to int64) ([]ds.IntradayBar, error) {
 	*f.calls++
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > f.limit {
+		return nil, errors.New("分时总等待应限在 5.5 秒内")
+	}
 	if *f.calls == 1 {
 		return nil, errors.New("美股分钟线：短时间内请求太多，正在等 Yahoo 的额度，几秒后再试")
 	}
@@ -29,7 +34,7 @@ func TestUSIntradayWaitingForQuota(t *testing.T) {
 	now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
 	srv.now = func() time.Time { return now }
 	calls := 0
-	f := webQueuedUS{calls: &calls}
+	f := webQueuedUS{calls: &calls, limit: 5500 * time.Millisecond}
 	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
 	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
 	const path = "/api/securities/us/CAL/intraday?period=1m"
@@ -99,5 +104,13 @@ func TestUSIntradayRefetchesLastMinuteAfterClose(t *testing.T) {
 	before := calls
 	if get(25 * time.Minute); calls != before {
 		t.Fatalf("已经补齐的应复用 10 分钟，又取了 %d 次", calls-before)
+	}
+}
+
+func TestUSIntradayRetryRejectsUpstream(t *testing.T) {
+	for _, err := range []error{ext.ErrRateLimited, errors.New("上游限流，45 秒后再试"), errors.Join(ext.ErrRateLimited, errors.New("正在等 Yahoo 的额度"))} {
+		if n := usIntradayRetry(err); n != 0 {
+			t.Errorf("%v 不得转成快速重试：%d", err, n)
+		}
 	}
 }

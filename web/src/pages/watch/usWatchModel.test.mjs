@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usTrading, usSourceLabel } from './usWatchModel.ts'
+import { keepQueuedMinutes, minutePollDue, bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usTrading, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -97,4 +97,31 @@ test('跨交易日的收盘报价不沿用首屏的盘中标记', () => {
   assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-22' }), false)
   assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-21' }), true)
   assert.equal(usTrading({ ...initial, trading: false }, { session: 'regular', date: '2026-12-23' }), true)
+})
+
+test('at most five short waits per opening, no rapid catch-up after visibility changes', () => {
+  const queue = { trading: true, retryAfterSec: 3 }
+  const delays = Array.from({ length: 7 }, (_, i) => usIntradayPollMs(true, queue, i + 1))
+  assert.deepEqual(delays, [3000, 3000, 3000, 3000, 3000, 30_000, 30_000])
+  assert.equal(usIntradayPollMs(false, { ...queue, trading: false, settling: true }, 6), 60_000)
+  assert.equal(usIntradayPollMs(false, { ...queue, trading: false }, 6), null)
+  assert.equal(usIntradayPollMs(true, { ...queue, retryAfterSec: 45 }, 1), 10_000)
+  assert.equal(usIntradayPollMs(true, { ...queue, retryAfterSec: 0.3 }, 1), 1000)
+  assert.equal(minutePollDue(Infinity, 3000, 8000), false)
+  assert.equal(minutePollDue(7000, 3000, 7001), false)
+  assert.equal(minutePollDue(7000, 3000, 10_000), true)
+  assert.equal(minutePollDue(10_000, 30_000, 13_000), false)
+})
+
+test('only keep queued bars for the same symbol, period and session', () => {
+  const prev = { code: 'TSM', period: '1m', date: '2026-12-24', bars: [{ t: Date.parse('2026-12-24T17:59Z'), c: 348.11 }] }
+  const queue = { ...prev, bars: [], retryAfterSec: 3 }
+  assert.equal(keepQueuedMinutes(prev, queue).bars, prev.bars)
+  for (const change of [{ date: '2026-12-28' }, { date: undefined }, { period: '5m' }, { code: 'CAL' }]) {
+    const next = { ...queue, ...change }
+    assert.equal(keepQueuedMinutes(prev, next), next)
+  }
+  const today = { ts: Date.parse('2026-12-28T14:30Z'), session: 'regular', price: 350 }
+  assert.equal(mergeQuoteIntoBars(prev.bars, today, 60_000), prev.bars)
+  assert.equal(mergeQuoteIntoBars(prev.bars, today, 300_000), prev.bars)
 })

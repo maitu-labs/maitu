@@ -1,8 +1,18 @@
+import { US_INDICES } from '../../usIndices.ts'
+import type { QueryCache } from '../../hooks/queryCacheCore'
 import type { USSecurityStatus } from '../../api'
 import { api } from '../../api/endpoints.ts'
 import { PREFETCH_TTL_MS } from '../../api/prefetch.ts'
 
 export const PERIOD_KEY = 'mt-us-watch-period'
+
+export function usInstalled(cache: QueryCache, key: string) {
+  return cache.fetch(key, () => api.usStatus(), { staleMs: 60_000 }).then(s => s.installed, () => false)
+}
+
+export function usPreviewPrice(code: string, price: string, type?: string) {
+  return type === 'index' || US_INDICES.some(item => item.code === code) ? price : '$' + price
+}
 
 // 图表可能还没挂载。保留在途请求和短期结果（含错误）给第一次展示，之后切回按原逻辑重新取。
 function firstChart<T>(request: Promise<T>) {

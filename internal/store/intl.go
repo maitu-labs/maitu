@@ -336,10 +336,14 @@ func (s *Store) IntlActions(ctx context.Context, market, symbol string) ([]IntlA
 	return out, rows.Err()
 }
 
-// IntlPreviousCloses 批量取指定交易日的不复权收盘。报价当日有拆股、分红的证券不返回，
-// 不能拿除权前的原价当作当天的比较基准。symbols 为一批报价中的代码。
-func (s *Store) IntlPreviousCloses(ctx context.Context, market, prev, date string, symbols []string) (map[string]float64, error) {
-	out := make(map[string]float64, len(symbols))
+type IntlPreviousClose struct {
+	Close     float64
+	HasAction bool
+}
+
+// IntlPreviousCloses 批量取上一开市日的不复权收盘和报价当日是否有公司行动。
+func (s *Store) IntlPreviousCloses(ctx context.Context, market, prev, date string, symbols []string) (map[string]IntlPreviousClose, error) {
+	out := make(map[string]IntlPreviousClose, len(symbols))
 	if len(symbols) == 0 {
 		return out, nil
 	}
@@ -347,9 +351,9 @@ func (s *Store) IntlPreviousCloses(ctx context.Context, market, prev, date strin
 	for _, sym := range symbols {
 		args = append(args, sym)
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.symbol,b.close FROM intl_bar b
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.symbol,b.close,a.symbol IS NOT NULL FROM intl_bar b
 		LEFT JOIN intl_action a ON a.market=b.market AND a.symbol=b.symbol AND a.ex_date=?
-		WHERE b.market=? AND b.d=? AND a.symbol IS NULL AND b.symbol IN (`+
+		WHERE b.market=? AND b.d=? AND b.symbol IN (`+
 		strings.TrimSuffix(strings.Repeat("?,", len(symbols)), ",")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -357,11 +361,11 @@ func (s *Store) IntlPreviousCloses(ctx context.Context, market, prev, date strin
 	defer rows.Close()
 	for rows.Next() {
 		var sym string
-		var closePrice float64
-		if err := rows.Scan(&sym, &closePrice); err != nil {
+		var bar IntlPreviousClose
+		if err := rows.Scan(&sym, &bar.Close, &bar.HasAction); err != nil {
 			return nil, err
 		}
-		out[sym] = closePrice
+		out[sym] = bar
 	}
 	return out, rows.Err()
 }
