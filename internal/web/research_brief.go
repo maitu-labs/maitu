@@ -302,7 +302,7 @@ func (s *Server) watchFocusLines(ctx context.Context, date string, now time.Time
 	}
 	events := 0
 	for _, e := range upcoming {
-		if (e.Type != "lockup" && e.Type != "earnings_forecast") || events >= 8 {
+		if (e.Type != "lockup" && e.Type != "appointment" && e.Type != "earnings_forecast") || events >= 8 {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("事件 %s %s %s", e.Date[5:], e.Code, e.Title))

@@ -16,6 +16,7 @@ import (
 func fixtureServer(t *testing.T) (*httptest.Server, *[]string) {
 	t.Helper()
 	files := map[string]string{
+		"RPT_PUBLIC_BS_APPOIN":     "appointment.json",
 		"RPT_PUBLIC_OP_NEWPREDICT": "forecast.json", "RPT_LIFT_STAGE": "lockup.json", "RPT_SHARE_HOLDER_INCREASE": "holder.json",
 		"RPTA_WEB_GETHGLIST_NEW": "buyback.json", "RPT_ORG_SURVEYNEW": "survey.json",
 	}
@@ -210,5 +211,35 @@ func TestLockupFloat(t *testing.T) {
 	}
 	if _, err := normalize(KindLockup, []map[string]any{{"SECURITY_CODE": "bad", "FREE_DATE": "2026-12-28"}}, Query{}); err == nil {
 		t.Fatal("异常行不能静默丢弃后覆盖本地数据")
+	}
+}
+
+func TestAppointmentPublicSamples(t *testing.T) {
+	rows := []map[string]any{
+		{"SECURITY_CODE": "600605", "SECURITY_NAME_ABBR": "汇通能源", "REPORT_TYPE": "3", "REPORT_DATE": "2026-09-30", "FIRST_APPOINT_DATE": "2026-10-20", "FIRST_CHANGE_DATE": "2026-10-16", "APPOINT_PUBLISH_DATE": "2026-10-16", "ACTUAL_PUBLISH_DATE": "2026-10-16", "IS_PUBLISH": "1"},
+		{"SECURITY_CODE": "600519", "SECURITY_NAME_ABBR": "贵州茅台", "REPORT_TYPE": "3", "REPORT_DATE": "2026-09-30", "FIRST_APPOINT_DATE": "2026-10-31", "APPOINT_PUBLISH_DATE": "2026-10-31", "ACTUAL_PUBLISH_DATE": "2026-10-31", "IS_PUBLISH": "1"},
+	}
+	got, err := normalize(Kind("appointment"), rows, Query{})
+	if err != nil || len(got) != 2 || !strings.Contains(got[0].Title, "已于 2026-10-16 披露（原 2026-10-20）") || !strings.Contains(got[1].Title, "已于 2026-10-31 披露") {
+		t.Fatalf("实披记录：%+v %v", got, err)
+	}
+}
+
+func TestAppointmentBatchRecheck(t *testing.T) {
+	srv, filters := fixtureServer(t)
+	c := testClient(srv)
+	q := Query{Period: "2026-12-31", From: "2026-12-31", Codes: []string{"603196", "600519"}, Limit: 500}
+	got, err := c.Fetch(t.Context(), KindAppointment, q)
+	if err != nil || len(got) != 1 || got[0].Date != "2027-02-02" || got[0].Appointment.Published || !strings.Contains((*filters)[0], `(REPORT_DATE='2026-12-31')(SECURITY_CODE in ("603196","600519"))`) {
+		t.Fatalf("%+v %v %v", got, err, *filters)
+	}
+	q.Codes = []string{"600519"}
+	if _, err = c.Fetch(t.Context(), KindAppointment, q); err == nil {
+		t.Fatal("未按代码返回应拒绝")
+	}
+	q.Codes = []string{"603196"}
+	q.Limit = 1
+	if _, err = c.Fetch(t.Context(), KindAppointment, q); err == nil {
+		t.Fatal("触顶应拒绝")
 	}
 }

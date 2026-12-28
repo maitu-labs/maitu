@@ -195,5 +195,13 @@
   .news-cal-week > summary::before { content: '▸'; width: 10px; color: var(--ink-3); }
   .news-cal-week[open] > summary::before { content: '▾'; }
   .news-cal-week > summary:hover { color: var(--accent); }
+  @media (max-width: 540px) {
+    .news-cal-week .table, .news-cal-week tbody { display: block; min-width: 0; }
+    .news-cal-week thead { display: none; }
+    .news-cal-week tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
+    .news-cal-week .table td { border: 0; padding: 0; }
+    .news-cal-week td:first-child { flex-basis: 100%; }
+    .news-cal-week td:nth-child(4) { order: 1; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+  }
   .news-cal-today td:first-child { color: var(--accent); font-weight: 600; }
 }
