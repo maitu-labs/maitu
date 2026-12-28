@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usTrading, usSourceLabel } from './usWatchModel.ts'
+import { keepQueuedMinutes, minutePollDue, bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usTrading, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -56,6 +56,8 @@ test('把报价并成日 K 的当天这根（美东日期）：收盘后保留�
 
 test('分钟 K 轮询：盘中 30 秒；刚收盘接着取到最后一分钟补齐；平时不轮询', () => {
   assert.equal(usIntradayPollMs(true, null), 30_000)
+  assert.equal(usIntradayPollMs(true, { trading: true, retryAfterSec: 3 }), 3000)
+  assert.equal(usIntradayPollMs(false, { trading: false, retryAfterSec: 5 }), 5000)
   assert.equal(usIntradayPollMs(false, { trading: true }), 30_000) // 上一次是盘中取的：收盘后至少再取一次
   assert.equal(usIntradayPollMs(false, { trading: false, settling: true }), 60_000)
   assert.equal(usIntradayPollMs(false, { trading: false, settling: false }), null)
@@ -95,4 +97,45 @@ test('跨交易日的收盘报价不沿用首屏的盘中标记', () => {
   assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-22' }), false)
   assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-21' }), true)
   assert.equal(usTrading({ ...initial, trading: false }, { session: 'regular', date: '2026-12-23' }), true)
+})
+
+test('at most five short waits per opening, no rapid catch-up after visibility changes', () => {
+  const queue = { trading: true, retryAfterSec: 3 }
+  const delays = Array.from({ length: 7 }, (_, i) => usIntradayPollMs(true, queue, i + 1))
+  assert.deepEqual(delays, [3000, 3000, 3000, 3000, 3000, 30_000, 30_000])
+  assert.equal(usIntradayPollMs(false, { ...queue, trading: false, settling: true }, 6), 60_000)
+  assert.equal(usIntradayPollMs(false, { ...queue, trading: false }, 6), null)
+  assert.equal(usIntradayPollMs(true, { ...queue, retryAfterSec: 45 }, 1), 10_000)
+  assert.equal(usIntradayPollMs(true, { ...queue, retryAfterSec: 0.3 }, 1), 1000)
+  assert.equal(minutePollDue(Infinity, 3000, 8000), false)
+  assert.equal(minutePollDue(7000, 3000, 7001), false)
+  assert.equal(minutePollDue(7000, 3000, 10_000), true)
+  assert.equal(minutePollDue(10_000, 30_000, 13_000), false)
+})
+
+test('only keep queued bars for the same symbol, period and session', () => {
+  const prev = { code: 'TSM', period: '1m', date: '2026-12-24', bars: [{ t: Date.parse('2026-12-24T17:59Z'), c: 348.11 }] }
+  const queue = { ...prev, bars: [], retryAfterSec: 3 }
+  assert.equal(keepQueuedMinutes(prev, queue).bars, prev.bars)
+  for (const change of [{ date: '2026-12-28' }, { date: undefined }, { period: '5m' }, { code: 'CAL' }]) {
+    const next = { ...queue, ...change }
+    assert.equal(keepQueuedMinutes(prev, next), next)
+  }
+  const today = { ts: Date.parse('2026-12-28T14:30Z'), session: 'regular', price: 350 }
+  assert.equal(mergeQuoteIntoBars(prev.bars, today, 60_000), prev.bars)
+  assert.equal(mergeQuoteIntoBars(prev.bars, today, 300_000), prev.bars)
+})
+
+test('收盘定稿优先于同日盘中时间戳，保留正式日 K，次日恢复盘中', () => {
+  const live = { symbol: 'AAPL', date: '2026-12-28', ts: Date.parse('2026-12-28T20:59:55Z'), price: 103, session: 'regular' }
+  const final = { ...live, price: 102, session: 'closed', ts: live.ts - 1000 }
+  const closed = mergeUSQuote({ AAPL: live }, final)
+  assert.equal(closed.AAPL, final)
+  assert.equal(mergeUSQuote(closed, live), closed)
+  const d = { dates: [live.date], open: [101], high: [104], low: [99], close: [102], volume: [100] }
+  assert.equal(mergeQuoteIntoDaily(d, closed.AAPL), d)
+  const next = { ...live, date: '2026-12-29', ts: Date.parse('2026-12-29T14:31:00Z') }
+  assert.equal(mergeUSQuote(closed, next).AAPL, next)
+  const pre = { ...final, date: next.date, ts: next.ts - 3600_000 }
+  assert.equal(mergeUSQuote({ AAPL: pre }, next).AAPL, next)
 })

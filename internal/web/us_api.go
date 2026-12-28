@@ -16,6 +16,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
 )
 
@@ -132,12 +133,12 @@ func splitText(r float64) string {
 // pendingSplitRatio 判断本地还不知道的当天拆股：本地日线最后一根（已按已知拆股前复权）在 lastDate、收 lastClose，
 // 报价是其后的交易日 q.Date、昨收 q.PrevClose（行情源已按拆股调整）。只有 lastDate 正好是 q.Date 的上一个开市日时才比较
 // （隔了几天的话，昨收与本地收盘本来就不同）；两者相差超过 10% 视为拆股（常见最小的 5 拆 4 也有 25%），返回 lastClose / prevClose。
-func pendingSplitRatio(lastDate string, lastClose float64, q job.USQuote, prevOpen string) (float64, bool) {
-	if q.Date <= lastDate || lastDate != prevOpen || !(q.PrevClose > 0) || !(lastClose > 0) {
+func pendingSplitRatio(lastDate string, lastClose float64, q job.USQuote, prevOpen func() string) (float64, bool) {
+	if q.Date <= lastDate || !(q.PrevClose > 0) || !(lastClose > 0) {
 		return 0, false
 	}
 	r := lastClose / q.PrevClose
-	if r > 1.1 || r < 0.9 {
+	if (r > 1.1 || r < 0.9) && lastDate == prevOpen() {
 		return r, true
 	}
 	return 0, false
@@ -172,7 +173,7 @@ func (s *Server) usPendingSplit(ctx context.Context, code string, bars []store.I
 	if !ok {
 		return usSplit{}, false
 	}
-	ratio, ok := pendingSplitRatio(last.Date, last.Close, q, s.usPrevOpenDay(ctx, q.Date))
+	ratio, ok := pendingSplitRatio(last.Date, last.Close, q, func() string { return s.usPrevOpenDay(ctx, q.Date) })
 	if !ok {
 		return usSplit{}, false
 	}
@@ -253,6 +254,19 @@ func (s *Server) usSessionDays(ctx context.Context, now time.Time, n int) []mark
 	return out
 }
 
+func usIntradayRetry(err error) int {
+	if seconds := ext.LocalRetrySeconds(err); seconds > 0 {
+		return seconds
+	}
+	if code, coded := ext.ErrorCode(err); coded && code != ext.CodeServerError {
+		return 0
+	}
+	if !errors.Is(err, ext.ErrRateLimited) && strings.Contains(err.Error(), "正在等 Yahoo 的额度") {
+		return 3
+	}
+	return 0
+}
+
 // securityUSIntraday：GET /api/securities/us/{code}/intraday?period=1m|5m。
 // 1 分钟：当前（或最近一个）常规时段；5 分钟：最近 5 个交易日。t 为 Unix 毫秒，前端按北京时间显示、悬停附美东时间。
 func (s *Server) securityUSIntraday(w http.ResponseWriter, r *http.Request) {
@@ -293,10 +307,21 @@ func (s *Server) securityUSIntraday(w http.ResponseWriter, r *http.Request) {
 	}
 	last := sessions[len(sessions)-1]
 	toMs := min(last.Close.UnixMilli(), now.UnixMilli())
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// 插件单次预算 5 秒，给进程通信留半秒，避免旧插件或协议退避拖住分时。
+	cctx, cancel := context.WithTimeout(ctx, 5500*time.Millisecond)
 	bars, err := src.IntradayBars(cctx, job.USMarketID, code, period, sessions[0].Open.UnixMilli(), toMs)
 	cancel()
 	if err != nil {
+		// 仅本地令牌排队。旧版插件只有说明；真正的上游 429 仍遵守插件冷却。
+		if after := usIntradayRetry(err); after > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(after))
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"code": code, "period": period, "date": market.USMeta.LocalDate(last.Open), "trading": trading,
+				"bars": []ds.IntradayBar{}, "sessions": []any{}, "retryAfterSec": after,
+				"settling": !trading && now.Before(last.Close.Add(usIntradaySettle)),
+			})
+			return
+		}
 		writeErr(w, http.StatusBadGateway, usErrText(err, ""))
 		return
 	}

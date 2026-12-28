@@ -57,7 +57,49 @@ for (const p of CENSUS_PAGES) {
     }
   } else if (p.key === 'us') {
     cases.push({ ...p, key: 'us-missing', hash: '#/us?code=SPY', selector: '[data-ux-block="us-unavailable"] [data-empty]' })
-    cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us })
+    cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us,
+      async setup(page) {
+        // 图表脚本尚未到达时应先看到报价。
+        await page.route('**/assets/lwc-*.js', async route => {
+          const preview = page.getByText(/QQQ \$51\.00/)
+          if (!await preview.waitFor({ timeout: 5000 }).then(() => true, () => false)) return route.abort()
+          await route.fallback()
+        })
+      },
+      async action(page) {
+        await page.locator('.us-qhead .us-price').waitFor()
+      },
+    })
+    cases.push({ ...p, key: 'us-retry', hash: '#/us?code=QQQ', selector: targets.us,
+      async setup(page) {
+        let calls = 0
+        await page.route('**/api/securities/us/QQQ/intraday?period=1m', async route => {
+          const n = ++calls
+          if (n === 2) {
+            // 第二次请求挂起，确保等待文字在拿到结果之前切换。
+            const pending = page.getByText('正在重试', { exact: true })
+            if (!await pending.waitFor({ timeout: 3000 }).then(() => true, () => false)) return route.abort()
+          }
+          if (n <= 6) return route.fulfill({
+            status: 202, json: { code: 'QQQ', period: '1m', bars: [], sessions: [], trading: false, retryAfterSec: 1 },
+          })
+          if (n === 7) await page.getByRole('tab', { name: '日 K', selected: true }).waitFor({ timeout: 3000 }).catch(() => {})
+          return route.fallback()
+        })
+      },
+      async action(page) {
+        await page.getByText('分时正在排队，1 秒后自动重试').waitFor()
+        const retry = page.getByRole('button', { name: '重试分时' })
+        await retry.waitFor()
+        await Promise.all([page.waitForRequest('**/QQQ/intraday?period=1m'), retry.click()])
+        await page.getByText('正在重试', { exact: true }).waitFor()
+        await Promise.all([
+          page.waitForEvent('requestfailed', r => r.url().includes('/QQQ/intraday') && r.failure()?.errorText.includes('ABORTED')),
+          page.getByRole('tab', { name: '日 K' }).click(),
+        ])
+        await page.getByRole('tab', { name: '分时（1 分）' }).click()
+      },
+    })
   } else {
     cases.push({ ...p, selector: targets[p.key] ?? p.root })
   }

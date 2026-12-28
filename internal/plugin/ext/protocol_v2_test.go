@@ -743,3 +743,18 @@ func TestBrokerPlaceIsNotRetried(t *testing.T) {
 		t.Fatalf("broker.place was retried: plugin saw %d attempts", n)
 	}
 }
+
+func TestUSIntradayLocalRetrySeconds(t *testing.T) {
+	for _, tc := range []struct{ code, seconds, want int }{
+		{-32000, 3, 3}, {-32000, 13, 10}, {-32000, -1, 0}, {-32000, 0, 0},
+		{CodeRateLimited, 45, 0}, {CodeUpstreamDown, 3, 0}, {CodeUnauthorized, 1, 0},
+	} {
+		err := unwrapRPC(&rpcError{Code: tc.code, Data: json.RawMessage(fmt.Sprintf(`{"retryAfterSec":%d}`, tc.seconds))})
+		if got := LocalRetrySeconds(err); got != tc.want {
+			t.Fatalf("%+v: got %d", tc, got)
+		}
+		if tc.code == CodeRateLimited && RetryAfter(err) != 45*time.Second {
+			t.Fatal("上游冷却时间不能缩短")
+		}
+	}
+}

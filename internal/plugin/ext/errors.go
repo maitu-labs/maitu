@@ -11,6 +11,7 @@ import (
 // v1 插件返回这些码时仍按普通业务错误处理（错误文字不变）。
 const (
 	CodeMethodNotFound = -32601 // 方法不存在：记住该能力缺失
+	CodeServerError    = -32000 // 普通业务错误（可带本地额度排队的重试提示）
 	CodeNotConfigured  = -32001 // 未配置（如没填 Key）：整块隐藏，插件页提示填写后启用
 	CodeUnauthorized   = -32002 // 无权限：隐藏对应模块，24 小时后再试
 	CodeUpstreamDown   = -32003 // 上游不可用：按 1、3、10 秒退避重试，连续失败 5 次后冷却 10 分钟
@@ -68,6 +69,18 @@ func (e *rpcError) data() errorData {
 		_ = json.Unmarshal(e.Data, &d)
 	}
 	return d
+}
+
+// LocalRetrySeconds 只接受普通业务错误附带的短重试提示，不覆盖上游限流的冷却时间。
+func LocalRetrySeconds(err error) int {
+	var re *rpcError
+	if !errors.As(err, &re) || re.Code != CodeServerError {
+		return 0
+	}
+	if n := re.data().RetryAfterSec; n > 0 {
+		return min(n, 10)
+	}
+	return 0
 }
 
 // RetryAfter 返回限流错误建议的冷却时间（没有时为 0）。

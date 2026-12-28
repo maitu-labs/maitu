@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { api } from '../../api/endpoints.ts'
 import { PREFETCH_TTL_MS } from '../../api/prefetch.ts'
-import { openUSSymbol, quoteWaitText, startUSLoad } from './usInitial.ts'
+import { createQueryCache } from '../../hooks/queryCacheCore.ts'
+import { usInstalled, usPreviewPrice, openUSSymbol, quoteWaitText, startUSLoad } from './usInitial.ts'
 
 test('quote, preferred minutes and daily start together and the chart reuses its first request', async (t) => {
   const ctrl = new AbortController()
@@ -58,6 +59,39 @@ test('mounting a chart after its first result expires or has already been used m
   t.mock.timers.tick(PREFETCH_TTL_MS + 1)
   await load.daily()
   assert.equal(api.usDaily.mock.callCount(), 2)
+})
+
+test('direct navigation starts the quote before plugin status, without requesting charts for a missing plugin', async t => {
+  const security = Promise.withResolvers()
+  t.mock.method(api, 'securityUS', () => security.promise)
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  const ctrl = new AbortController()
+  const missing = startUSLoad('SPY', '1m', ctrl.signal, Promise.resolve(false))
+  assert.equal(api.securityUS.mock.callCount(), 1)
+  security.resolve({ state: 'plugin_missing' })
+  await missing.status
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.usIntraday.mock.callCount(), 0)
+  assert.equal(api.usDaily.mock.callCount(), 0)
+})
+
+test('a delayed plugin check starts charts while the quote is pending, once and only for the active symbol', async t => {
+  const plugin = Promise.withResolvers()
+  t.mock.method(api, 'securityUS', () => new Promise(() => {}))
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  const old = new AbortController()
+  startUSLoad('SPY', '1m', old.signal, plugin.promise)
+  old.abort()
+  const load = startUSLoad('QQQ', '1m', new AbortController().signal, plugin.promise)
+  plugin.resolve(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.usIntraday.mock.calls[0].arguments[0], 'QQQ')
+  await load.intraday('1m')
+  await load.daily()
+  assert.equal(api.usIntraday.mock.callCount(), 1)
+  assert.equal(api.usDaily.mock.callCount(), 1)
 })
 
 test('a known missing or disabled plugin only requests the security status', async (t) => {
@@ -142,4 +176,20 @@ test('confirmed missing or disabled plugin stops charts, an unknown status does 
     assert.equal(api.usDaily.mock.calls.at(-1).arguments[1].aborted, state !== 'unknown')
     leave()
   }
+})
+
+test('an invalidated installation result never prefetches charts after removal', async t => {
+  const cache = createQueryCache()
+  cache.set('us', { installed: true })
+  t.mock.method(api, 'usStatus', async () => ({ installed: false }))
+  assert.equal(await usInstalled(cache, 'us'), true)
+  cache.invalidate('us')
+  assert.equal(await usInstalled(cache, 'us'), false)
+  assert.equal(api.usStatus.mock.callCount(), 1)
+})
+
+test('index preview uses points while ETFs retain currency', () => {
+  assert.equal(usPreviewPrice('OTHER', '7000.00', 'index'), '7000.00')
+  assert.equal(usPreviewPrice('SPX', '7000.00'), '7000.00')
+  assert.equal(usPreviewPrice('QQQ', '51.00', 'etf'), '$51.00')
 })

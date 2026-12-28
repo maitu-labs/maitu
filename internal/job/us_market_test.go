@@ -80,13 +80,17 @@ func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds
 	return ds.QuoteSnapshot{PollHintSec: f.hint, Items: items}, nil
 }
 
-func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
+func (f *fakeUSSource) DailyBars(ctx context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
 	f.mu.Lock()
 	f.barReqs = append(f.barReqs, symbol+"|"+from+"|"+to)
 	gate := f.gate
 	f.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	if f.failBars[symbol] {
 		return nil, context.DeadlineExceeded
@@ -616,6 +620,51 @@ func TestUSIndexPrevCloseFromLocalBars(t *testing.T) {
 	}
 }
 
+func TestUSPrevCloseSwitchSource(t *testing.T) {
+	now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	u, src, st := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	const date = "2026-12-28"
+	for _, sym := range []string{"TSM", "AAPL", "QQQ"} {
+		if _, err := st.UpsertIntlBars(ctx, USMarketID, sym, "test", []store.IntlBar{{Date: "2026-12-24", Close: 348.11}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for sym, a := range map[string]store.IntlAction{
+		"TSM":  {ExDate: "2026-12-23", CashDiv: 1},
+		"QQQ":  {ExDate: date, CashDiv: 1},
+		"AAPL": {ExDate: date, SplitRatio: 4},
+	} {
+		if _, err := st.UpsertIntlActions(ctx, USMarketID, sym, "test", []store.IntlAction{a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src.items = map[string]ds.Quote{}
+	for sym, prev := range map[string]float64{"TSM": 348.22, "AAPL": 87, "QQQ": 347.11, "JPM": 311} {
+		src.items[sym] = ds.Quote{Symbol: sym, Source: "yahoo", Price: 343.19, PrevClose: prev, TS: now.UnixMilli(), Session: "regular"}
+	}
+	one, _, err := u.Quotes(ctx, []string{"TSM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(15 * time.Second)
+	q := src.items["TSM"]
+	q.Source, q.PrevClose = "tencent", 348.11
+	src.items["TSM"] = q
+	batch, _, err := u.Quotes(ctx, []string{"TSM", "QQQ", "AAPL", "JPM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := one["TSM"], batch["TSM"]
+	if a.Source == b.Source || a.PrevClose != 348.11 || a.PrevClose != b.PrevClose || a.Pct != b.Pct || math.Abs(a.Change+4.92) > 1e-8 {
+		t.Fatalf("换源前后昨收与涨跌应一致：%+v %+v", a, b)
+	}
+	if batch["AAPL"].PrevClose != 87 || batch["QQQ"].PrevClose != 347.11 || batch["JPM"].PrevClose != 311 {
+		t.Fatalf("拆股、除息、缺日线应保留源昨收：%+v", batch)
+	}
+}
+
 // 收盘后 10 分钟内仍取全部在看的股票：页面一直开着才会从“盘中”变成“已收盘”，之后只给新主题补首帧。
 func TestUSQuotePollingAfterClose(t *testing.T) {
 	et := time.FixedZone("EST", -5*3600)
@@ -731,4 +780,140 @@ func TestUSBarsRequirePublishedFinal(t *testing.T) {
 	if last, _ := st.IntlLastBarDate(ctx, USMarketID, "NVDA"); last != "2026-12-17" {
 		t.Errorf("last=%q", last)
 	}
+}
+
+func TestUSEnsureBarsCanceledLeader(t *testing.T) {
+	u, src, st := newUSTest(t, time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai))
+	src.gate = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- u.EnsureBars(ctx, "NVDA") }()
+	for {
+		src.mu.Lock()
+		started := len(src.barReqs) > 0
+		src.mu.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go func() { second <- u.EnsureBars(t.Context(), "NVDA") }()
+	cancel()
+	if err := <-first; err != context.Canceled {
+		t.Fatalf("发起方离开：%v", err)
+	}
+	close(src.gate)
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(t.Context(), "US", "NVDA"); last != "2026-12-17" || len(src.barReqs) != 2 {
+		t.Fatalf("取消不能让等待方读空日线或进入失败冷却：%v %s", src.barReqs, last)
+	}
+}
+
+func TestUSPrevCloseTolerance(t *testing.T) {
+	u, _, st := newUSTest(t, time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	const date = "2026-12-28"
+	var quotes []USQuote
+	for sym, prev := range map[string]float64{"AAPL": 10.01, "MSFT": 9.99, "TSM": 9.989, "QQQ": 10.011, "NVDA": 0, "KO": 9.999, "AXP": 10.001, "SPX": 8, "NDX": 10.0001} {
+		if _, err := st.UpsertIntlBars(ctx, USMarketID, sym, "test", []store.IntlBar{{Date: "2026-12-24", Close: 10}}); err != nil {
+			t.Fatal(err)
+		}
+		quotes = append(quotes, USQuote{Symbol: sym, Date: date, Price: 11, PrevClose: prev})
+	}
+	for sym, action := range map[string]store.IntlAction{
+		"KO": {ExDate: date, CashDiv: 0.001}, "AXP": {ExDate: date, SplitRatio: 2}, "SPX": {ExDate: date, CashDiv: 1},
+	} {
+		if _, err := st.UpsertIntlActions(ctx, USMarketID, sym, "test", []store.IntlAction{action}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := slices.Clone(quotes)
+	u.fixPrevCloses(ctx, quotes)
+	for i, q := range quotes {
+		if slices.Contains([]string{"AAPL", "MSFT", "SPX"}, q.Symbol) {
+			if q.PrevClose != 10 || q.Change != 1 {
+				t.Errorf("应采用本地收盘：%+v", q)
+			}
+		} else if q != before[i] {
+			t.Errorf("应原样保留：%+v -> %+v", before[i], q)
+		}
+	}
+}
+
+type overlappingUSQuotes struct {
+	*fakeUSSource
+	second  chan struct{}
+	release chan struct{}
+}
+
+func (f *overlappingUSQuotes) Quotes(ctx context.Context, market string, syms []string) (ds.QuoteSnapshot, error) {
+	if syms[0] == "MSFT" {
+		close(f.second)
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return ds.QuoteSnapshot{}, ctx.Err()
+		}
+	}
+	return f.fakeUSSource.Quotes(ctx, market, syms)
+}
+
+func TestUSQuoteBatchKeepsNewerTrade(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		now := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+		u, src, _ := newUSTest(t, now)
+		src.batch = 1
+		src.items = map[string]ds.Quote{"AAPL": {Symbol: "AAPL", TS: now.UnixMilli(), Price: 100}}
+		f := &overlappingUSQuotes{src, make(chan struct{}), make(chan struct{})}
+		u.source = func() (ds.MarketSource, string, bool) { return f, "fake-us", true }
+		done := make(chan USQuote, 1)
+		go func() {
+			all, _, _ := u.Quotes(t.Context(), []string{"AAPL", "MSFT"})
+			done <- all["AAPL"]
+		}()
+		<-f.second
+		newer := src.items["AAPL"]
+		newer.Price = 103
+		want := 100.0 // 成交时间相同仍允许最后到达的修正。
+		if !same {
+			newer.TS++
+			want = 103
+		}
+		src.items["AAPL"] = newer
+		one, _, err := u.Quotes(t.Context(), []string{"AAPL"})
+		close(f.release)
+		batch := <-done
+		cached, _, _ := u.Quotes(t.Context(), []string{"AAPL"})
+		if err != nil || one["AAPL"].Price != 103 || batch.Price != want || cached["AAPL"].Price != want {
+			t.Errorf("同一成交时间=%v，单次=%v 批量=%v 缓存=%v，期望 %v：%v", same, one["AAPL"].Price, batch.Price, cached["AAPL"].Price, want, err)
+		}
+	}
+}
+
+func TestUSQuoteFinalCloseWins(t *testing.T) {
+	trade := time.Date(2026, 12, 28, 20, 59, 55, 0, time.UTC)
+	now := trade
+	u, src, _ := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	check := func(ts time.Time, session string, price float64, wantSession string, wantPrice float64) {
+		t.Helper()
+		src.items = map[string]ds.Quote{"AAPL": {Symbol: "AAPL", TS: ts.UnixMilli(), Price: price, Session: session}}
+		all, _, err := u.Quotes(t.Context(), []string{"AAPL"})
+		q := all["AAPL"]
+		if err != nil || q.Session != wantSession || q.Price != wantPrice || u.quotes["AAPL"].q != q {
+			t.Errorf("收到 %s %v，期望 %s %v，得到 %+v：%v", session, price, wantSession, wantPrice, q, err)
+		}
+	}
+	check(trade, "regular", 103, "regular", 103)
+	now = trade.Add(72*time.Minute + 5*time.Second)
+	check(trade.Add(-time.Second), "closed", 102, "closed", 102)
+	now = now.Add(2 * time.Minute)
+	check(trade, "regular", 103, "closed", 102)
+	now = trade.Add(16 * time.Hour)
+	check(now, "closed", 102, "closed", 102) // 次日盘前快照不能锁住新场次
+	now = trade.Add(18 * time.Hour)
+	check(now, "regular", 105, "regular", 105)
 }

@@ -282,6 +282,7 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 	hint := 0
 	batch := ds.MarketBatch(src)
 	var firstErr error
+	fixed := make([]USQuote, 0, len(missing))
 	for start := 0; start < len(missing); start += batch {
 		chunk := missing[start:min(start+batch, len(missing))]
 		cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -294,15 +295,21 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 			continue
 		}
 		hint = max(hint, snap.PollHintSec)
-		fixed := make([]USQuote, len(snap.Items))
-		for i, q := range snap.Items {
-			fixed[i] = u.fixIndexPrevClose(ctx, usQuoteFrom(q))
+		for _, q := range snap.Items {
+			fixed = append(fixed, usQuoteFrom(q))
 		}
+	}
+	if len(fixed) > 0 {
+		u.fixPrevCloses(ctx, fixed)
 		u.mu.Lock()
-		for i, q := range snap.Items {
-			uq := fixed[i]
-			out[q.Symbol] = uq
-			u.quotes[q.Symbol] = usCachedQuote{q: uq, at: now}
+		for _, q := range fixed {
+			// 后续批次还在取时，单只看盘可能已经写入更新的成交。相同时刻仍接受修正。
+			if cached, ok := u.quotes[q.Symbol]; ok && keepUSQuote(cached.q, q) {
+				out[q.Symbol] = cached.q
+				continue
+			}
+			out[q.Symbol] = q
+			u.quotes[q.Symbol] = usCachedQuote{q: q, at: now}
 		}
 		if len(u.quotes) > 2000 { // 只是防御：清掉过期项
 			for k, c := range u.quotes {
@@ -319,28 +326,65 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 	return out, hint, nil
 }
 
-// fixIndexPrevClose 核对核心指数的昨收：Yahoo 的分钟接口有时给的是再前一天的收盘（2026-12-23 标普500 给了 12-21 的，
-// +0.82% 显示成 +0.40%）。本地有报价日期的上一个开市日（按交易日历）那根已定稿的日线，而且和报价给的昨收对不上时，
-// 换成本地收盘并重算涨跌。本地落后、缺那一天、日历对不上时不能确认，保留原值。个股和 ETF 有拆股、除权，不在这里改。
-func (u *USMarket) fixIndexPrevClose(ctx context.Context, q USQuote) USQuote {
-	if !(q.PrevClose > 0) || !slices.Contains(USOvernightIndices, q.Symbol) || !u.Day(ctx, q.Date).Open {
-		return q
+// 同一交易日收盘状态优先于盘中时间戳；盘前带当天时间的 closed 快照不算收盘定稿。
+func keepUSQuote(prev, next USQuote) bool {
+	if prev.Date != "" && prev.Date == next.Date && prev.Session != next.Session {
+		closed := func(q USQuote) bool {
+			t := time.UnixMilli(q.TS).In(market.USMeta.Location())
+			return q.Session == "closed" && t.Hour()*60+t.Minute() >= 9*60+30
+		}
+		if closed(prev) || closed(next) {
+			return prev.Session == "closed"
+		}
 	}
-	d, err := time.Parse(time.DateOnly, q.Date)
-	if err != nil {
-		return q
+	return prev.TS > next.TS
+}
+
+// 单只与批量可能来自不同源。在写入公共报价缓存前按美东报价日统一昨收，
+// 让看盘、推流、列表、告警使用相同的涨跌幅。不同代码的最后一笔成交可能不在同一天。
+func (u *USMarket) fixPrevCloses(ctx context.Context, quotes []USQuote) {
+	if u.st == nil {
+		return
 	}
-	prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
-	if prev > market.USMeta.LatestFinalDate(u.now()) {
-		return q
+	byDate := make(map[string][]string)
+	for _, q := range quotes {
+		if q.PrevClose > 0 {
+			byDate[q.Date] = append(byDate[q.Date], q.Symbol)
+		}
 	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	bars, err := u.st.IntlBars(qctx, USMarketID, q.Symbol, prev, prev)
-	if err != nil || len(bars) != 1 || !(bars[0].Close > 0) || math.Abs(q.PrevClose/bars[0].Close-1) <= usPrevCloseTolerance {
-		return q
+	final := market.USMeta.LatestFinalDate(u.now())
+	for date, symbols := range byDate {
+		d, err := time.Parse(time.DateOnly, date)
+		if err != nil || !u.Day(ctx, date).Open {
+			continue
+		}
+		prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
+		if prev > final {
+			continue
+		}
+		closes, err := u.st.IntlPreviousCloses(ctx, USMarketID, prev, date, symbols)
+		if err != nil {
+			continue
+		}
+		for i, q := range quotes {
+			bar := closes[q.Symbol]
+			if q.Date != date || !(q.PrevClose > 0) || !(bar.Close > 0) {
+				continue
+			}
+			if slices.Contains(USOvernightIndices, q.Symbol) {
+				// 核心指数仍只纠正超过万分之一的偏差（如源给了再前一日的收盘）。
+				if math.Abs(q.PrevClose/bar.Close-1) <= usPrevCloseTolerance {
+					continue
+				}
+			} else if bar.HasAction || q.PrevClose < bar.Close-bar.Close*0.001 || q.PrevClose > bar.Close+bar.Close*0.001 {
+				// 个股和 ETF 只抹平微小差异，避免覆盖尚未登记的拆股、除息调整。
+				continue
+			}
+			quotes[i] = q.withPrevClose(bar.Close)
+		}
 	}
-	return q.withPrevClose(bars[0].Close)
 }
 
 // ErrUSNotInstalled 表示没有安装提供美股数据的插件。
@@ -687,16 +731,15 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 		return nil
 	}
 	u.mu.Lock()
-	if ch, busy := u.inflight[sym]; busy {
+	for u.inflight[sym] != nil {
+		ch := u.inflight[sym]
 		u.mu.Unlock()
 		select {
 		case <-ch:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		return u.ensured[sym].err
+		u.mu.Lock() // 发起方离开页面时没有可复用的结果，重新竞争本次补取。
 	}
 	if st, tried := u.ensured[sym]; tried {
 		wait := usEnsureRetry
@@ -714,7 +757,11 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 	u.mu.Unlock()
 	err = u.fetchBars(ctx, src, name, sym, final)
 	u.mu.Lock()
-	u.ensured[sym] = ensureState{at: u.now(), err: err}
+	if err != nil && ctx.Err() == context.Canceled {
+		delete(u.ensured, sym)
+	} else {
+		u.ensured[sym] = ensureState{at: u.now(), err: err}
+	}
 	delete(u.inflight, sym)
 	u.mu.Unlock()
 	close(ch)
