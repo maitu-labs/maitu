@@ -58,7 +58,8 @@ export type MyDay = {
   sources: Partial<Record<'unusual' | 'quotes' | 'proposals', { available: boolean; reason?: string }>>
   proposals?: MyDayProposal[]
 }
-export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean; quoteNote?: string; close?: number; daily?: boolean; waiting?: boolean }
+export type MyDaySpeed = { at: string; from: string; five?: number; thirty?: number }
+export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean; quoteNote?: string; close?: number; daily?: boolean; waiting?: boolean; speed?: MyDaySpeed }
 export type WatchworthyItem = {
   code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; updating?: boolean; rebalances: number; liveAvailable?: boolean; liveNote?: string; liveN: number; liveExcess: number | null }

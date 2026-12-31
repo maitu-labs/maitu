@@ -1163,6 +1163,8 @@ func (s *Server) mydaySession(ctx context.Context, now time.Time, snap *job.Home
 // mydayQuotes 推送自选报价与持仓估值。实时源不可用时，持仓仍要推送正式日线或待报价状态。
 func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	mine, _, _ := s.loadMine(ctx)
+	prev := s.home.speeds
+	s.home.speeds = make(map[quote.Key]speedSeries, len(mine))
 	if len(mine) == 0 {
 		return nil
 	}
@@ -1172,9 +1174,24 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	}
 	quotes, _ := s.liveQuotesFor(ctx, secs)
 	session := s.mydaySession(ctx, s.now(), s.home.market.Status().Snapshot)
-	var out []map[string]any
+	stamped := s.speedSamples(mine, session)
+	s.home.myday.mu.Lock()
+	base := s.home.myday.base
+	s.home.myday.mu.Unlock()
+	out := make([]map[string]any, 0, len(mine)) // 整批缺报也发空帧，撤掉上次涨速。
+	today := session.now.In(ds.Shanghai).Format(time.DateOnly)
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
+		key := quote.Key{Kind: m.Kind, Code: m.Code}
+		points := prev[key]
+		// 缺报时不推旧涨速，保留当日样本。恢复后由 change 分别判断两个参考点是否够新。
+		if !ok && len(points) > 0 && points[0].at().Format(time.DateOnly) == today {
+			s.home.speeds[key] = points
+		}
+		sample := q
+		if !sample.ExchangeTime {
+			sample = liveQuoteFromEngine(stamped[key])
+		}
 		item := map[string]any{"kind": m.Kind, "code": m.Code}
 		noTrade := ok && noTradeQuote(q)
 		if m.Group == mydayGroupHold {
@@ -1189,6 +1206,18 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 			noTrade = noTrade && reason == "" && !daily
 		} else if !ok || q.Price <= 0 || q.Halted {
 			continue
+		}
+		if ok && !noTrade && !q.Suspect && !q.Halted && q.Price > 0 && session.day == today {
+			ref := base[m.Code].ref(m.Code, session.now, session.cal)
+			if m.Group == mydayGroupHold {
+				ref = holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now, session.cal)
+			}
+			if !markHolding(sample, true, nil, m.Code, ref).Suspect {
+				if speed := points.add(session.now, sample); speed != nil {
+					item["speed"] = speed
+				}
+				s.home.speeds[key] = points
+			}
 		}
 		item["price"], item["preClose"], item["time"] = q.Price, q.PreClose, q.Time
 		if q.PreClose > 0 {

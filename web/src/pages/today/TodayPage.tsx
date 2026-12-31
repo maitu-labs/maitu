@@ -5,6 +5,9 @@ import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeInd
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { readStorage, writeStorage } from '../../safeStorage'
+import { rankSpeed, speedFrame, speedKey, speedWindow, type SpeedFrame, type SpeedWindow } from './speed'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useInitQuery } from '../../hooks/useInitStatus'
@@ -72,6 +75,16 @@ export default function TodayPage() {
   const [marketFailed, setMarketFailed] = useState(false)
   const snapWrittenAt = useRef(0)
   const [myday, setMyDay] = useState<MyDay | null>(null)
+  const [minutes, setMinutes] = useState(() => speedWindow(readStorage(speedKey)))
+  const [frame, setFrame] = useState<SpeedFrame | null>(null)
+  const connected = useStreamStatus() === 'connected'
+  const speedTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(speedTimer.current), [])
+  const selectWindow = (n: SpeedWindow) => {
+    setMinutes(n)
+    writeStorage(speedKey, String(n))
+    setFrame((f) => f && rankSpeed(f, n))
+  }
   const [mydayError, setMyDayError] = useState('')
   const [overview, setOverview] = useState<Overview>()
   const [overviewError, setOverviewError] = useState('')
@@ -213,12 +226,19 @@ export default function TodayPage() {
     home_breadth: (ev) => setMarket((m) => (m ? { ...m, ...ev, sufficient: true, reason: undefined, stale: false, staleReason: undefined, restored: false, snapshotLabel: undefined, note: undefined } : m)),
   }, async () => { await loadMarket(); return {} })
   useLiveStream<MyDayEvents>('myday', {
-    myday_quotes: (ev) => setMyDay((d) => (d ? applyQuotes(d, ev.items ?? []) : d)),
+    myday_quotes: (ev) => {
+      setMyDay((d) => (d ? applyQuotes(d, ev.items ?? []) : d))
+      const ttl = (live ? 15_000 : 75_000) - (Date.now() - Date.parse(ev.asOf))
+      window.clearTimeout(speedTimer.current)
+      if (!(ttl > 0)) { setFrame(null); return }
+      setFrame((f) => speedFrame(f, minutes, ev.items ?? [], ev.asOf))
+      speedTimer.current = window.setTimeout(() => setFrame(null), Math.min(ttl, 75_000))
+    },
     myday_changed: () => {
       window.clearTimeout(mydayTimer.current)
       mydayTimer.current = window.setTimeout(() => { void loadMyDay() }, 800)
     },
-  }, async () => { await loadMyDay(); return {} })
+  }, async () => { await loadMyDay(); return {} }, { onReconnect: () => setFrame(null) })
   // 首轮推送可能早于 bundle 返回。只在尚未拿到本次启动的行情时兜底，失败原因也能及时显示。
   useVisibilityPoll(() => loadMarket(), market && (!market.sufficient || market.restored) ? 10_000 : null)
 
@@ -315,7 +335,8 @@ export default function TodayPage() {
         {hasUS && <OvernightUSLine data={overnight} />}
       </div>
       <div className="today-cols">
-        <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />
+        <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today}
+          minutes={minutes} onWindow={selectWindow} frame={connected && frame?.day === today ? frame : null} />
         <div className="today-col today-market">
           {primed && cloudFix ? (
             <Panel title="行业云图" helpKey="cloud-compact" data-ux-block="cloud-compact" className="today-cloud"
