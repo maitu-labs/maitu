@@ -220,11 +220,22 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	watchBars := false
 	for _, item := range items {
-		if item.WatchEnabled && usesTemperature(customStrategyDef(item)) {
+		if !item.WatchEnabled {
+			continue
+		}
+		if usesTemperature(customStrategyDef(item)) {
 			watcher.enqueue(now)
 			return
 		}
+		if item.Spec.Target.Kind == store.SecStock || item.Spec.Target.Kind == store.SecFund {
+			watchBars = true
+		}
+	}
+	// 队列串行处理，首轮巡检即使还没结束，消费时也能看到它记下的缺数策略。
+	if watchBars {
+		watcher.enqueueMissed(day)
 	}
 }
 

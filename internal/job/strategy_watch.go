@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -15,10 +16,11 @@ import (
 )
 
 type StrategyWatcher struct {
-	runner *Runner
-	dates  chan string
-	missed chan string // 启动检查：只补这天还没发过信号的策略
-	send   func(context.Context, Outgoing)
+	runner      *Runner
+	dates       chan string
+	missed      chan string // 启动检查或日线补齐后的补评，不触发盘后简报
+	waitingBars sync.Map    // 策略 ID → 首轮缺少日线的日期
+	send        func(context.Context, Outgoing)
 }
 
 func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
@@ -45,7 +47,7 @@ func (w *StrategyWatcher) Run(ctx context.Context, afterEvaluation func(context.
 			err := w.evaluateMissed(evalCtx, date)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				log.Printf("启动检查：策略收盘巡检 %s: %v", date, err)
+				log.Printf("补评：策略收盘巡检 %s: %v", date, err)
 			}
 		case date := <-w.dates:
 			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
@@ -81,7 +83,10 @@ func (w *StrategyWatcher) enqueueMissed(date string) {
 }
 
 func (w *StrategyWatcher) evaluateMissed(ctx context.Context, date string) error {
-	return w.evaluate(ctx, date, func(item store.CustomStrategyItem) bool { return missedWatch(item, date) })
+	return w.evaluate(ctx, date, func(item store.CustomStrategyItem) bool {
+		waiting, _ := w.waitingBars.Load(item.ID)
+		return missedWatch(item, date) || waiting == date
+	})
 }
 
 func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
@@ -157,7 +162,18 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 	spec := item.Spec
 	spec.To = date
 	spec.Benchmark = ""
-	res, err := w.runner.RunCustomBacktest(ctx, spec, true)
+	// 重点标的之外的日线可能要等全市场任务才到。补评只读本地，仍缺就等下次重算。
+	waiting, _ := w.waitingBars.Load(item.ID)
+	res, err := w.runner.RunCustomBacktest(ctx, spec, waiting != date)
+	if spec.Target.Kind == store.SecStock || spec.Target.Kind == store.SecFund {
+		if errors.Is(err, errMissingStrategyBars) || (err == nil && res.To < date) {
+			w.waitingBars.Store(item.ID, date)
+			return "", "", nil
+		}
+		if err == nil {
+			w.waitingBars.Delete(item.ID)
+		}
+	}
 	if err != nil || len(res.Position) == 0 || res.To != date {
 		return "", "", err
 	}

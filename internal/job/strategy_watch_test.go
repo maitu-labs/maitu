@@ -158,3 +158,64 @@ func TestStrategyCloseIntentUsesExecutionCost(t *testing.T) {
 		}
 	}
 }
+
+type lateWatchSource struct{ eveningStockSource }
+
+func (s *lateWatchSource) Bars(context.Context, string, string, string) ([]ds.StockBar, error) {
+	s.shown = append(s.shown, "600519")
+	return nil, context.DeadlineExceeded
+}
+
+func TestStrategyWatchRechecksMissingBarsWithoutTemperature(t *testing.T) {
+	ctx, st := t.Context(), openNamesStore(t)
+	const day = "2026-11-30"
+	now := at(day, "17:30")
+	r := NewRunner(st, nil, market.CN, now)
+	r.now = func() time.Time { return now }
+	src := &lateWatchSource{}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	save := func(bars ...ds.StockBar) {
+		t.Helper()
+		if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": bars}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(ds.StockBar{Date: "2026-11-26", Close: 100, Mult: 1}, ds.StockBar{Date: "2026-11-27", Close: 98, Mult: 1})
+	id, err := st.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "均线", Spec: backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "600519"}, From: "2026-11-26",
+		BuyRules: []backtest.CustomRule{{Type: "price_ma", Op: "gt", Param1: 2}}, StopLossPct: 10, ExecLag: 1,
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCustomStrategyWatch(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	w := NewStrategyWatcher(r, nil)
+	r.SetStrategyWatcher(w)
+	var sent []string
+	w.send = func(_ context.Context, out Outgoing) { sent = append(sent, out.Key) }
+	if err := w.Evaluate(ctx, day); err != nil || len(src.shown) != 1 || len(sent) != 0 {
+		t.Fatalf("首轮只读到昨天，不能发信号：%v %v %v", src.shown, sent, err)
+	}
+	recheck := func() {
+		t.Helper()
+		r.followAfterRescore(ctx)
+		select {
+		case date := <-w.missed:
+			if err := w.evaluateMissed(ctx, date); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("只监控均线策略时也应排补评")
+		}
+	}
+	recheck() // 仍缺当天日线，只读本地。
+	save(ds.StockBar{Date: day, Close: 103, Mult: 1})
+	recheck()
+	recheck()
+	items, err := st.ListCustomStrategies(ctx)
+	if err != nil || len(items) != 1 || items[0].LastSignalDate != day || items[0].LastSignalSide != "buy" || len(sent) != 1 || len(src.shown) != 1 {
+		t.Fatalf("本地补评只发一次买入信号：%+v %v calls=%d err=%v", items, sent, len(src.shown), err)
+	}
+}
