@@ -854,7 +854,7 @@ func (r *Runner) commitFollow(ctx context.Context, b store.SimBinding, def Strat
 	if proposal.ID != 0 && !refresh && (proposal.Mode != store.SimFollowAuto || proposal.Status != "pending") {
 		return nil
 	}
-	plan, err := r.planTarget(ctx, b.AccountID, t, StrategyRef{Key: b.StrategyKey, Name: def.Name, AllocPct: b.AllocPct}, now)
+	plan, err := r.planTarget(ctx, b.AccountID, t, StrategyRef{Key: b.StrategyKey, Name: def.Name, AllocPct: b.AllocPct, proposal: true}, now)
 	if err != nil {
 		return err
 	}
