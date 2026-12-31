@@ -20,7 +20,7 @@ import { HelpTip } from '../../ui/HelpTip'
 
 const DAYS_OPTIONS = [1, 7, 30]
 // 时间轴刻度按北京时间（ECharts 默认跟浏览器时区）；1 天视图只标钟点，多天视图非整日刻度带日期。
-const axisTime = (multiDay: boolean) => ({ type: 'time' as const, axisLabel: { fontSize: 10, formatter: (v: number) => bjAxisLabel(v, multiDay) } })
+const axisTime = (multiDay: boolean) => ({ type: 'time' as const, axisLabel: { fontSize: 10, hideOverlap: true, formatter: (v: number) => bjAxisLabel(v, multiDay) } })
 const grid = { left: 48, right: 48, top: 18, bottom: 24 }
 
 // DerivativesBadges：只把 status==='triggered' 的信号渲染成徽标（杠杆过热红 / 冰点蓝），hover 显示 reasons 纯文本。
