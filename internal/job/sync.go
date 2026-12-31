@@ -494,14 +494,14 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 		wg.Wait()
 		for i, err := range results {
 			if err != nil {
-				failed = append(failed, metrics[i].Name)
+				failed = append(failed, syncFailureLabel(metrics[i].Name, err))
 				failedIDs = append(failedIDs, string(metrics[i].ID))
 			}
 		}
 	} else {
 		for _, m := range metrics {
-			if fetch(m) != nil {
-				failed = append(failed, m.Name)
+			if err := fetch(m); err != nil {
+				failed = append(failed, syncFailureLabel(m.Name, err))
 				failedIDs = append(failedIDs, string(m.ID))
 			}
 			if ctx.Err() != nil {
@@ -520,6 +520,17 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 	}
 	r.logf("%s", detail)
 	return state, detail
+}
+
+// 重试成功会清掉数据健康里的上次错误。任务记录保留原因分类，避免写入来源返回的原文。
+func syncFailureLabel(name string, err error) string {
+	if why := PlainError(err.Error()); why != "同步失败" {
+		return name + " · " + why
+	}
+	if strings.Contains(err.Error(), "empty result") {
+		return name + " · 来源返回空数据"
+	}
+	return name
 }
 
 func (r *Runner) finishDailySync(ctx context.Context, id int64, state, detail string, breadthUpdated bool) *Status {

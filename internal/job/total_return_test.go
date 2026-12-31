@@ -155,3 +155,40 @@ func TestSeparateBenchmarkGaps(t *testing.T) {
 		t.Fatal("应先裁掉尚未齐全的尾段，区间内缺值要给出日期")
 	}
 }
+
+func TestTotalReturnWaitsForToday(t *testing.T) {
+	ctx := t.Context()
+	now := at("2026-12-29", "17:30")
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "today.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	pts := []ds.Point{{Date: "2026-12-28", Value: 100}, {Date: "2026-12-29", Value: 101}}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "tdx", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", pts[:1], now); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: trTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"200","data":[]}`))}, nil
+	})}
+	hub, err := ds.NewHub(ds.Env{HTTP: client, Now: func() time.Time { return now }}, []string{"csindex"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, hub, market.CN, now.AddDate(-3, 0, 0))
+	r.now = func() time.Time { return now }
+	if err := r.fillTotalReturn(ctx); err != nil {
+		t.Fatalf("只缺当日实值应等待公布：%v", err)
+	}
+	p := r.TotalReturnProgress()
+	if !p.RetryAt.Equal(now.Add(5*time.Minute)) || !strings.Contains(p.Message, "等待") || DomainError(ctx, st, CoreHealthDomainKey(ds.CNHS300TRClose), "") != nil {
+		t.Fatalf("公布前状态：%+v", p)
+	}
+	now = at("2026-12-29", "22:00")
+	if err := r.fillTotalReturn(ctx); err == nil || r.TotalReturnProgress().Pending {
+		t.Fatalf("截止时仍无实值不能再按等待公布处理：%v", err)
+	}
+}

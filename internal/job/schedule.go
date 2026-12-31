@@ -114,6 +114,7 @@ type Scheduler struct {
 
 	tryMu           sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
 	nextTry         time.Time
+	awaitingBreadth string // 极速同步成功、等待当天全市场重算，仅由 tick 读写
 	weekMu          sync.Mutex
 	nextWeekTry     time.Time
 	nextValuation   time.Time // 只由 runStocks 串行读写，片间让出任务槽
@@ -621,7 +622,19 @@ func (s *Scheduler) tick(ctx context.Context) {
 	today := now.Format("2006-01-02")
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
 	start, dl := s.window(ctx)
-	if now.Before(midnight.Add(start)) || now.Before(s.nextAttempt()) {
+	if now.Before(midnight.Add(start)) {
+		return
+	}
+	// 全市场任务自己会重算。若已补齐当天分数，在下一分钟直接推送，
+	// 不要等半小时再请求一轮已成功的指标。真正的部分失败仍走原重试流程。
+	rescored := false
+	if s.awaitingBreadth == today {
+		if done, _ := s.runner.store.Setting(ctx, settingStocksSuccess); done == today {
+			have, degraded, err := s.complete(ctx, today)
+			rescored = err == nil && have && !degraded
+		}
+	}
+	if !rescored && now.Before(s.nextAttempt()) {
 		return
 	}
 	if done, err := s.runner.store.Setting(ctx, SettingScheduleDone); err != nil || done >= today {
@@ -649,7 +662,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 	if s.fastPartialRetries(ctx, today) > 0 && s.syncCore != nil {
 		syncFn = s.syncCore
 	}
-	syncErr := syncFn(ctx)
+	s.awaitingBreadth = ""
+	var syncErr error
+	if !rescored {
+		syncErr = syncFn(ctx)
+	}
 	if ctx.Err() != nil || s.runner.life.Closing() || errors.Is(syncErr, ErrShuttingDown) {
 		return
 	}
@@ -750,6 +767,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 		s.finish(ctx, today)
 		return
 	default:
+		if have && syncErr == nil && partialErr == nil {
+			s.awaitingBreadth = today
+		}
 		s.logf("调度：%s 数据尚不完整，%v 后重试", today, s.Retry)
 		s.retryLater(ctx, now, deadline)
 		return

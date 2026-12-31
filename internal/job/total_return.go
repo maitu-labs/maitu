@@ -25,6 +25,7 @@ type TotalReturnProgress struct {
 	To       string      `json:"to,omitempty"`
 	Message  string      `json:"message,omitempty"`
 	RetryAt  time.Time   `json:"-"`
+	Pending  bool        `json:"-"`
 }
 
 type totalReturnSync struct {
@@ -40,7 +41,8 @@ const trRetryKey = "sync.hs300tr.retry"
 type trRetry struct {
 	Failures int
 	Next     time.Time
-	Done     int // 只用于显示进度，续补范围以库里的真实缺口为准
+	Pending  bool // 请求成功，仅当日点位尚未返回
+	Done     int  // 只用于显示进度，续补范围以库里的真实缺口为准
 }
 
 func (r *Runner) hasTotalReturnSource(ctx context.Context) bool {
@@ -256,6 +258,10 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 	waiting := func() {
 		p.RetryAt = retry.Next
 		p.Message = "缺沪深300 全收益实值，" + progress() + "，中证暂无可用数据"
+		p.Pending = retry.Pending && p.From == r.now().In(ds.Shanghai).Format(time.DateOnly) && p.From == p.To
+		if p.Pending {
+			p.Message = "等待中证公布 " + p.From + " 的沪深300 全收益实值"
+		}
 		r.tr.mu.Lock()
 		if r.tr.scheduled {
 			p.Message += retry.Next.In(ds.Shanghai).Format("，01-02 15:04 自动再试")
@@ -307,11 +313,17 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 		if readErr == nil {
 			p.From, p.To = after.GapFrom, after.GapTo
 		}
-		if err == nil {
+		now := r.now().In(ds.Shanghai)
+		_, deadline := ScheduleWindow(ctx, r.store, DefaultScheduleStart, DefaultScheduleDeadline)
+		retry.Pending = err == nil && p.From == now.Format(time.DateOnly) && p.From == p.To && now.Before(atShanghai(p.From, deadline))
+		if err == nil && !retry.Pending {
 			err = fmt.Errorf("中证全收益实值仍缺 %s", p.From)
 		}
 		retry.Failures++
-		retry.Next = r.now().Add(min(6*time.Hour, 5*time.Minute<<min(retry.Failures-1, 7)))
+		retry.Next = now.Add(min(6*time.Hour, 5*time.Minute<<min(retry.Failures-1, 7)))
+		if retry.Pending && retry.Next.After(atShanghai(p.From, deadline)) {
+			retry.Next = atShanghai(p.From, deadline)
+		}
 		waiting()
 	}
 	r.noteDomainResult(ctx, CoreHealthDomainKey(ds.CNHS300TRClose), err)

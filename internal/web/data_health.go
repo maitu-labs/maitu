@@ -332,6 +332,9 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string, cal job
 				d.Detail += "。" + d.Note
 				d.Note = p.Message
 			} else if s.runner.TotalReturnAuto() {
+				if p.Pending && p.From == c.GapFrom && p.To == c.GapTo {
+					d.Syncing, d.Detail, d.Note = true, d.Detail+"。"+d.Note, p.Message
+				}
 				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 自动再试")
 			} else {
 				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 后可同步核心指标")

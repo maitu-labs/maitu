@@ -1097,3 +1097,76 @@ func TestGlobalIndicesSkipChristmas(t *testing.T) {
 		t.Fatal("下个交易日缺日线仍应补")
 	}
 }
+
+func TestSchedulerFinishesAfterBreadthRescore(t *testing.T) {
+	ctx := t.Context()
+	const day = "2026-12-30"
+	clock := at(day, "17:30")
+	s, pr := newTestScheduler(t, &clock)
+	pr.have, pr.degraded = true, true
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 0 {
+		t.Fatalf("首次同步：%+v", pr)
+	}
+	clock = at(day, "17:40")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 0 {
+		t.Fatalf("全市场任务完成前重复取数：%+v", pr)
+	}
+	if err := s.runner.store.SetSetting(ctx, settingStocksSuccess, day); err != nil {
+		t.Fatal(err)
+	}
+	pr.degraded = false
+	// 重算已完整。再拉一遍反而可能因市盈率请求失败延后推送。
+	pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNHS300PE)}}
+	clock = at(day, "17:50")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 1 {
+		t.Errorf("重算完整后应直接收尾：%+v", pr)
+	}
+	clock = at(day, "18:00")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 1 {
+		t.Errorf("不应再取数或重复推送：%+v", pr)
+	}
+}
+
+type slowPrioritySource struct{ eveningStockSource }
+
+func (s *slowPrioritySource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
+	if code == "510300" {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(fastWatchBudget + 100*time.Millisecond):
+		}
+	}
+	return s.eveningStockSource.Bars(ctx, code, from, to)
+}
+
+func TestScheduledWatchlistFinishesSlowPage(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "17:30")
+	r, st, _ := newFastSyncRunner(t, clock, clock.AddDate(-3, 0, 0))
+	if _, err := r.RunSyncFast(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	bars := map[string][]ds.StockBar{}
+	for _, fund := range store.CoreThemeETFs() {
+		codes = append(codes, fund.Code)
+		bars[fund.Code] = []ds.StockBar{{Date: "2026-11-30", Close: 9, Mult: 1}}
+	}
+	if err := st.EnsureStocks(ctx, codes, clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	stocks := &slowPrioritySource{}
+	r.SetStocks([]ds.StockSource{stocks}, 4)
+	status, err := r.RunSyncFast(ctx)
+	if err != nil || status.State != "done" || jobLogContains(status, "自动升级") || len(stocks.shown) != len(codes) {
+		t.Fatalf("重点标的应在同一次调度完成：%+v %v (%d/%d)", status, err, len(stocks.shown), len(codes))
+	}
+}
