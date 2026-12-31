@@ -317,6 +317,8 @@ func (s *Server) stockWatchAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kind == "ofund" {
 		_ = s.store.WatchFund(r.Context(), req.Code, s.now())
+	} else {
+		s.home.myday.invalidateMine()
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -330,6 +332,8 @@ func (s *Server) stockWatchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind == "ofund" {
 		_ = s.store.UnwatchFund(r.Context(), code)
+	} else {
+		s.home.myday.invalidateMine()
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

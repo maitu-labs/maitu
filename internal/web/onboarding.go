@@ -16,7 +16,7 @@ import (
 
 // v4 P14：上手清单（方案第 9 节①）与“新功能”已读版本（第 9 节④）。
 //
-// 7 项：加 3 只自选 → 看一只股票的分时和五档 → 读懂仓位建议 → 打开云图看一次 → 跑一个选股方案 → 设置通知阈值 → 配置 AI（可选）。
+// 7 项：加 1 只自选 → 看一只股票的分时和五档 → 读懂仓位建议 → 打开云图看一次 → 跑一个选股方案 → 设置通知阈值 → 配置 AI（可选）。
 // 每项由真实行为自动打勾，不是点“完成”：
 //   - 服务端能看到的（自选数量、告警与通知阈值、AI 配置）在 GET 时现算；
 //   - 只发生在浏览器里的（看了一只股票、点开仓位建议的 ⓘ、打开云图、点了选股方案）由前端观察到后 PUT mark。
@@ -31,8 +31,7 @@ const (
 	onboardNotify    = "notify"
 	onboardAI        = "ai"
 
-	// onboardingWatchTarget：自选达到几只算完成“加 3 只自选”。
-	onboardingWatchTarget = 3
+	onboardingWatchTarget = 1
 )
 
 // onboardingClientMarks 是只能由前端观察并上报的项；服务端现算的项不接受上报。
@@ -45,10 +44,12 @@ var reWhatsNewID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,32}$`)
 
 // onboardingFacts 是服务端现算打勾用到的事实，原样返回给前端显示（例如“已有 8 只自选”）。
 type onboardingFacts struct {
-	WatchCount   int  `json:"watchCount"`
-	AlertCount   int  `json:"alertCount"`
-	NotifyTuned  bool `json:"notifyTuned"`
-	AIConfigured bool `json:"aiConfigured"`
+	WatchCount      int  `json:"watchCount"`
+	SearchReady     bool `json:"searchReady"`
+	ScreenerPending bool `json:"screenerPending"`
+	AlertCount      int  `json:"alertCount"`
+	NotifyTuned     bool `json:"notifyTuned"`
+	AIConfigured    bool `json:"aiConfigured"`
 }
 
 type onboardingView struct {
@@ -105,6 +106,7 @@ func onboardingReady(st job.InitStatus) bool {
 
 func (s *Server) onboardingFacts(ctx context.Context) onboardingFacts {
 	var f onboardingFacts
+	f.SearchReady, _ = s.store.WatchSearchReady(ctx)
 	if n, err := s.store.StockWatchCount(ctx); err == nil {
 		f.WatchCount = n
 	}
@@ -152,7 +154,14 @@ func (s *Server) loadOnboarding(ctx context.Context) (onboardingView, error) {
 	}
 	ready := true
 	if s.opt.Init != nil {
-		ready = onboardingReady(s.opt.Init.Status(ctx))
+		status := s.opt.Init.Status(ctx)
+		ready = onboardingReady(status)
+		facts.ScreenerPending = status.State == job.InitRunning || status.State == job.InitPaused || status.Needed
+		for _, p := range status.Phases {
+			if (p.Key == "prep" || p.Key == "stocks") && p.State == job.PhaseDone {
+				facts.ScreenerPending = false
+			}
+		}
 	}
 	return onboardingView{Onboarding: rec, Facts: facts, Ready: ready, First: !ok}, nil
 }

@@ -33,7 +33,7 @@ import { spriteKey } from './topBarModel'
 // v4 P14：上手清单与帮助面板（v5 W2 起入口在系统菜单 ⚙，面板与 ? 热键由 OnboardingTopbar 常驻挂载）、首页上手条。
 import { OnboardingTopbar } from './onboarding/OnboardingTopbar'
 import { OnboardingStrip } from './onboarding/OnboardingStrip'
-import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
+import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, WATCH_SEARCH_EVENT } from './onboarding/useOnboarding'
 // v4 P16：首屏快照（乐观登录）与路由预取。
 import { clearSnapshots, readShellSnapshot, saveShellSnapshot } from './shellSnapshot'
 import { USRoute } from './pages/us/USRoute'
@@ -166,7 +166,7 @@ export default function App() {
   const mobileDrawer = useRef<HTMLDialogElement>(null)
   const topbarRef = useRef<HTMLElement>(null)
   const mainRef = useRef<HTMLElement>(null)
-  const [cmdOpen, setCmdOpen] = useState(false)
+  const [cmdOpen, setCmdOpen] = useState<boolean | 'watch'>(false)
   // 键盘精灵：命令面板懒加载期间继续敲的字符先攒在这里，面板挂载后一次性带进搜索框。
   const paletteSeed = useRef<string | null>(null)
   // v4 P13：⌘K“设价格告警”可预填对象（target 为空时是空白表单）。
@@ -298,6 +298,12 @@ export default function App() {
   // 登录后重新取一次 bootstrap，外壳首屏照样只发一个请求。
   const loggedIn = () => { resetBootstrap(); queryCache.clear(); void startBootstrap(); saveShellSnapshot(); setAuth('in') }
   const closePalette = useCallback(() => { paletteSeed.current = null; setCmdOpen(false) }, [])
+  useEffect(() => {
+    if (auth !== 'in') return
+    const openWatchSearch = () => { paletteSeed.current = null; setCmdOpen('watch') }
+    window.addEventListener(WATCH_SEARCH_EVENT, openWatchSearch)
+    return () => window.removeEventListener(WATCH_SEARCH_EVENT, openWatchSearch)
+  }, [auth])
 
   const actions: PaletteAction[] = [
     // V8：同步自动进行，手动修复只在数据健康中心（方案第 4 节原则 6）。
@@ -450,7 +456,7 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
+      {cmdOpen && <Suspense fallback={null}><CommandPalette watchOnly={cmdOpen === 'watch'} onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
 
     </div>
     </OverviewDataContext.Provider>

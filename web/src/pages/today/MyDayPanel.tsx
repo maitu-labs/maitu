@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { MyDay, MyDayRowV4 } from '../../api/types'
-import { pageHref } from '../../navigationModel'
+import { EmptyWatchSearch } from '../../onboarding/WatchSearch'
 import { quoteHash } from '../../quoteTargets'
 import { onTabListKeyDown } from '../../ui/tabKeys'
 import { blankBefore, noTradeNote } from '../../quoteChange'
@@ -99,10 +99,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       </div>
       {mine === 0 ? (
         <>
-          <div className="flex flex-wrap gap-2 p-3 text-xs" data-empty="">
-            <a className="btn btn-primary no-underline" href={pageHref('screener')}>从选股方案挑股票 →</a>
-            <a className="btn no-underline" href={pageHref('quote')}>去看盘页加自选</a>
-          </div>
+          <EmptyWatchSearch />
           <GlobalRows />
         </>
       ) : (
@@ -156,7 +153,7 @@ export function MyDayItem({ row, today, blankDay, showImpact }: { row: MyDayRowV
       </div>
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
         ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title={row.quoteNote === '报价待核' ? '各行情源给出的价格都偏离本地收盘过大，暂不显示' : '按上一个收盘价估值，不计入今日盈亏'}>{row.quoteNote}</span>
-        : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
+        : <span className="text-[var(--ink-3)]" title="暂时取不到报价">待报价</span>)}</span>
       <span className={`num mono ${tone}`}>{change.state === 'value' ? pctText(change.pct)
         : change.state === 'noTrade' ? <span className="text-[var(--ink-3)]" title={noTradeNote({ date: row.quoteTime?.slice(0, 10) ?? '', time: row.quoteTime ?? '' }, today).price}>{change.text}</span> : ''}</span>
       {(amount != null || reasons.length > 0) && <div className="reasons">

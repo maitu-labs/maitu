@@ -9,8 +9,9 @@ import { aiPageContext, openAIDrawer } from './aiChat'
 import {
   actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, rankPaletteSecurities, matchScore, nextPaletteMarket, normalizeQuery, palettePageEntries,
   pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, securityTag, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
-  type PalettePage, type PaletteStrategy, type PaletteTarget,
+  watchSearchEntries, type PalettePage, type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
+import { watchAdded } from './onboarding/useOnboarding'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import './ui/shell.css'
@@ -70,7 +71,8 @@ function pageTarget(): PaletteTarget | undefined {
  * seed：键盘精灵（V7）在页面上直接敲的字符。面板懒加载期间 App 继续往里追加，挂载时一次性取走写进搜索框。
  * 写操作（加自选）执行前二次确认；“按建议调仓”只打开模拟盘调仓预览；“问 AI”带当前页面上下文打开抽屉。
  */
-export default function CommandPalette({ onClose, items, actions, seed, onAlert }: {
+export default function CommandPalette({ onClose, items, actions, seed, onAlert, watchOnly = false }: {
+  watchOnly?: boolean
   onClose: () => void
   items: PalettePage[]
   actions: PaletteAction[]
@@ -78,7 +80,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   onAlert: (target?: AlertTarget) => void
 }) {
   const [query, setQuery] = useState(() => seed?.current ?? '')
-  const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
+  const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[]; failed?: boolean }>({ term: '', hits: [] })
   const [indices, setIndices] = useState<StrategyIndex[]>([])
   // v6-W7：策略库里的策略（内置、我的、AI），名称命中时打开策略编辑页。
   const [strategyList, setStrategyList] = useState<PaletteStrategy[]>(() => paletteStrategyCache.peek() ?? [])
@@ -125,9 +127,10 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return () => { el?.close(); before?.focus({ preventScroll: true }) }
   }, [seed])
 
-  const cryptoEnabled = items.some(item => item.path === 'crypto' && !item.off)
-  const libraryEnabled = items.some(item => item.path === 'library' && !item.off)
+  const cryptoEnabled = !watchOnly && items.some(item => item.path === 'crypto' && !item.off)
+  const libraryEnabled = !watchOnly && items.some(item => item.path === 'library' && !item.off)
   useEffect(() => {
+    if (watchOnly) return
     const request = new AbortController()
     api.customStrategies(request.signal).then(({ indices }) => {
       if (!request.signal.aborted) setIndices(indices ?? [])
@@ -136,7 +139,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       if (!request.signal.aborted && result.configured) { setSymbols(result.symbols); setCryptoReady(true) }
     }, () => {})
     return () => request.abort()
-  }, [cryptoEnabled])
+  }, [cryptoEnabled, watchOnly])
 
   const q = normalizeQuery(query)
   // v6-W7：策略名搜索的列表只在有输入时取，并在本次页面会话里缓存（paletteStrategyCache；换页时失效）。
@@ -153,12 +156,12 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (!securityQuery) return
     const request = new AbortController()
     const timer = window.setTimeout(() => {
-      api.searchSecurities(securityQuery, request.signal, /^\d{1,6}$/.test(securityQuery)).then(({ items }) => {
+      api.searchSecurities(securityQuery, request.signal, watchOnly || /^\d{1,6}$/.test(securityQuery)).then(({ items }) => {
         if (!request.signal.aborted) setMatches({ term: securityQuery, hits: items ?? [] })
-      }, () => { if (!request.signal.aborted) setMatches({ term: securityQuery, hits: [] }) })
+      }, () => { if (!request.signal.aborted) setMatches({ term: securityQuery, hits: [], failed: true }) })
     }, 150)
     return () => { request.abort(); window.clearTimeout(timer) }
-  }, [securityQuery])
+  }, [securityQuery, watchOnly])
 
   // v5 W11：交易所交易对搜索（只读，免费公开接口经服务端缓存）；失败时静默，不出“加入关注”结果。
   useEffect(() => {
@@ -173,7 +176,8 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [securityQuery, cryptoReady])
 
   // 方案 U2：装了美股插件时，证券组附上美股（打开美股看盘）；没装时不搜、不出现。
-  const { installed: usInstalled } = useUSMarket()
+  const { installed } = useUSMarket()
+  const usInstalled = installed && !watchOnly
   const [usMatches, setUSMatches] = useState<{ term: string; hits: { code: string; name: string; kind: 'us' }[] }>({ term: '', hits: [] })
   useEffect(() => {
     if (!securityQuery || !usInstalled) return
@@ -194,6 +198,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   const chips = useMemo(() => tryChips({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
 
   const commands = useMemo((): PaletteEntry[] => {
+    if (watchOnly) return securityQuery && matches.term === securityQuery ? watchSearchEntries(matches.hits, securityQuery) : []
     const belongsToEnabledPage = (href: string) => env.pages.has(resolveHash(href).page)
     const pages = palettePageEntries(query, items)
     const commandItems: PaletteEntry[] = actions.flatMap((action) => {
@@ -257,7 +262,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)
-  }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches])
+  }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches, watchOnly])
 
   // v7-W2（方案 5.3）：证券组前 6 只 A 股、ETF、指数带现价与涨跌，取价走看盘页同一条链路（useQuoteFeed / useQuoteSnap）。
   // 结果停稳 300ms 后才订阅；换词换订阅，面板关了（卸载）退订。
@@ -280,10 +285,11 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }
   const addToWatchlist = async (t: PaletteTarget) => {
     const label = targetLabel(t)
-    const ok = await confirm({ title: '加入自选', message: `把 ${label} 加入自选？加入后会出现在“自选与看盘”的列表里，可以随时移除。`, confirmText: '加入自选' })
+    const ok = await confirm({ title: '加入自选', message: `把 ${label} 加入自选？加入后可在今日“我的”查看，随时能移除。`, confirmText: '加入自选' })
     if (!ok) return
     try {
       await api.watchStock(t.kind, t.code)
+      watchAdded()
       toast.success(`已加入自选：${label}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -391,8 +397,8 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     className="mx-auto mt-[min(10vh,5rem)] mb-0 w-[min(38rem,calc(100%-1.5rem))] max-w-none overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-0 text-[var(--ink)] shadow-[var(--shadow-md)] backdrop:bg-black/55 backdrop:backdrop-blur-xs">
     <div className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3">
       <Search aria-hidden className="h-4 w-4 shrink-0 text-[var(--ink-2)]" />
-      <input ref={input} value={query} role="combobox" aria-label="搜索证券、动作、页面、设置项，或问 AI" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeID}
-        onChange={event => { waiting.current = ''; setQuery(event.target.value); setActiveKey('') }} placeholder="搜代码、名称、拼音、动作、页面、设置项，或输入“问 AI …”"
+      <input ref={input} value={query} role="combobox" aria-label={watchOnly ? '搜索股票加入自选' : '搜索证券、动作、页面、设置项，或问 AI'} aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeID}
+        onChange={event => { waiting.current = ''; setQuery(event.target.value); setActiveKey('') }} placeholder={watchOnly ? '输入股票名称、代码或拼音首字母' : '搜代码、名称、拼音、动作、页面、设置项，或输入“问 AI …”'}
         className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
       <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>
@@ -407,7 +413,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         <span className="ml-auto">Tab 切换市场</span>
       </div>
     )}
-    {!q && chips.length > 0 && (
+    {!watchOnly && !q && chips.length > 0 && (
       <div className="palette-try" role="group" aria-label="试搜">
         <span>试搜</span>
         {chips.map((chip) => (
@@ -433,7 +439,10 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         </li>)}
       </ul>
       {searching && <div className="px-3 py-2 text-xs muted" role="status">正在搜索证券…</div>}
+      {watchOnly && q && !searching && !commands.length && <div className="px-3 py-2 text-xs muted" role="status">
+        {matches.failed ? '搜索暂时失败，请稍后再试' : '没有找到对应的股票或场内基金'}
+      </div>}
     </div>
-    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭{markets.length > 1 ? ' · Tab 切换市场' : ''} · 输入“问 AI …”直接提问</div>
+    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">{watchOnly ? '选中股票或场内基金，确认后加入自选' : <>↑↓ 选择 · Enter 执行 · Esc 关闭{markets.length > 1 ? ' · Tab 切换市场' : ''} · 输入“问 AI …”直接提问</>}</div>
   </dialog>
 }
