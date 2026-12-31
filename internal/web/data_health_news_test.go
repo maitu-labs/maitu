@@ -89,3 +89,49 @@ func TestNewsHealthSingleFailureVisibleWithoutBanner(t *testing.T) {
 		t.Fatalf("资讯过期仍应保留失败源名称：%+v", d)
 	}
 }
+
+type blockedNewsSource struct {
+	name   string
+	status int
+}
+
+func (s blockedNewsSource) Name() string { return s.name }
+func (s blockedNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", &ds.HTTPError{Status: s.status}
+}
+
+func TestNewsHealthAccessLimits(t *testing.T) {
+	_, st := newTestServerStore(t)
+	h := job.NewNewsHub(st, []ds.NewsSource{blockedNewsSource{"ths_724", 403}, blockedNewsSource{"coindesk_rss", 429}})
+	_, _ = h.FetchOnce(t.Context())
+	s := &Server{store: st, opt: Options{News: h}}
+	d := s.newsHealth(t.Context(), time.Now())
+	for _, msg := range []string{"同花顺", "拒绝访问", "CoinDesk", "限流", "重试", "设置", "资讯源", "关闭"} {
+		if !strings.Contains(d.Detail+d.Recover, msg) {
+			t.Errorf("缺少 %s：%s", msg, d.Detail)
+		}
+	}
+	if d.Fix == nil || d.Fix.Action != "news.fetch" {
+		t.Fatalf("只在本地退避时应允许手动重试：%+v", d.Fix)
+	}
+}
+
+type newsWithRetryAfter struct{ blockedNewsSource }
+
+func (s newsWithRetryAfter) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", &ds.HTTPError{Status: s.status, RetryAfter: "1800"}
+}
+
+func TestNewsHealthHonorsRetryAfter(t *testing.T) {
+	_, st := newTestServerStore(t)
+	h := job.NewNewsHub(st, []ds.NewsSource{newsWithRetryAfter{blockedNewsSource{"coindesk_rss", 429}}})
+	_, _ = h.FetchOnce(t.Context())
+	s := &Server{store: st, opt: Options{News: h}}
+	now := time.Now()
+	if d := s.newsHealth(t.Context(), now); d.Fix != nil {
+		t.Fatalf("来源要求等待时不提供重试按钮：%+v", d.Fix)
+	}
+	if d := s.newsHealth(t.Context(), now.Add(time.Hour)); d.Fix == nil {
+		t.Fatal("等待结束应允许手动重试")
+	}
+}

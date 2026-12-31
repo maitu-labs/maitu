@@ -2,6 +2,10 @@ import { signedPct } from './fmt.ts'
 
 type LiveSample = { matured?: number; minSamples?: number; excessN?: number; verdict?: string; note?: string }
 
+export function entryCoverage(days?: number): string {
+  return days && days > 0 ? `覆盖 ${days.toLocaleString('zh-CN')} 个入场日` : ''
+}
+
 /** 其他信号仍看到期数。我的策略只看有实际超额的次数，真实零值也计入。 */
 export function liveSamples(live?: LiveSample | null) {
   const need = live?.minSamples || 30

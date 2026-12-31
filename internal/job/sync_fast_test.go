@@ -20,9 +20,10 @@ import (
 
 // recordingCoreSource 记录每个指标的请求起点，并按请求区间返回工作日数据。
 type recordingCoreSource struct {
-	name string
-	mu   sync.Mutex
-	from map[ds.MetricID]time.Time
+	name  string
+	mu    sync.Mutex
+	from  map[ds.MetricID]time.Time
+	peErr error
 }
 
 func (s *recordingCoreSource) Name() string { return s.name }
@@ -35,6 +36,9 @@ func (s *recordingCoreSource) Fetch(_ context.Context, id ds.MetricID, from, to 
 	s.mu.Lock()
 	s.from[id] = from
 	s.mu.Unlock()
+	if id == ds.CNHS300PE && s.peErr != nil {
+		return nil, s.peErr
+	}
 	var pts []ds.Point
 	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
@@ -283,10 +287,11 @@ func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.delay.Store(int64(2800 * time.Millisecond)) // 只有要验证的极速同步这次才慢
-	status, err := r.RunSyncFast(t.Context())
+	ctx, id, err := r.begin(t.Context(), fastSyncKind)
 	if err != nil {
 		t.Fatal(err)
 	}
+	status := r.runSyncFast(ctx, id, true)
 	if jobLogContains(status, "自动升级为完整同步") {
 		t.Fatalf("第二次应是极速同步：%+v", status.Log)
 	}
@@ -306,5 +311,22 @@ func TestMergeCoreResult(t *testing.T) {
 		if s, d := mergeCoreResult(c.state, c.detail, c.lagState, c.lagDetail); s != c.wantState || d != c.wantDetail {
 			t.Errorf("%+v → %s %q", c, s, d)
 		}
+	}
+}
+
+func TestFastSyncFailureReason(t *testing.T) {
+	now := at("2026-12-30", "18:00")
+	r, st, src := newFastSyncRunner(t, now, now.AddDate(-3, 0, 0))
+	r.peFallback = func(context.Context, time.Time, time.Time, time.Time) ([]ds.Point, error) {
+		return nil, errors.New("unavailable")
+	}
+	src.peErr = errors.New("private-detail: context deadline exceeded")
+	status, err := r.RunSyncFast(t.Context())
+	if err != nil || status.State != "partial" {
+		t.Fatalf("status: %+v %v", status, err)
+	}
+	jobs, err := st.RecentJobs(t.Context(), 1)
+	if err != nil || len(jobs) != 1 || !strings.Contains(jobs[0].Detail, "市盈率(TTM) · 长时间无响应（超时）") || strings.Contains(jobs[0].Detail, "private-detail") {
+		t.Fatalf("任务摘要只保留市盈率请求的失败类别：%+v %v", jobs, err)
 	}
 }

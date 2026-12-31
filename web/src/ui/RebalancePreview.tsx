@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { RebalanceHolding, RebalanceScopeInfo, SimOrderInput } from '../api'
 import { bigNum, money, pct } from '../fmt'
+import type { ProposalWeights } from '../proposalWeights'
 import { SecName } from './SecName'
 import { cleanSecName } from './secNameModel'
 
@@ -17,6 +18,8 @@ export type RebalancePreviewProps = {
   names?: Record<string, string>
   /** 委托证券的最新收盘价（估算金额）。 */
   prices?: Record<string, number>
+  /** 只给待确认的提案显示整户占比，null 表示尚无可用回放。 */
+  weights?: ProposalWeights | null
   /** 与 orders 对齐的风控预检结果，通过为空串；没有时写“提交时检查”。 */
   checks?: string[]
   /** 预览说明（plan.note），没有策略名时作为来源一行。 */
@@ -35,11 +38,11 @@ export type RebalancePreviewProps = {
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 
 /** 来源一行：“来自策略「xxx」· 资金上限 30%（约 30.0 万）· 目标仓位 100%”；没有策略时用预览说明。 */
-export function rebalanceSourceText(info: RebalanceScopeInfo, note?: string): string {
+export function rebalanceSourceText(info: RebalanceScopeInfo, note?: string, proposal = false): string {
   if (!info.strategyName) return note ? `来源：${note}` : '来源：按目标权重调仓'
   const parts = [`来自策略「${info.strategyName}」`]
-  if (info.allocPct != null) parts.push(`资金上限 ${pct(info.allocPct, 0)}${info.budget ? `（约 ${bigNum(info.budget)}）` : ''}`)
-  if (info.targetWeight != null) parts.push(`目标仓位 ${pct(info.targetWeight, 0)}`)
+  if (info.allocPct != null) parts.push(`${proposal ? '策略上限' : '资金上限'} ${pct(info.allocPct, 0)}${info.budget ? `（约 ${bigNum(info.budget)}）` : ''}`)
+  if (info.targetWeight != null) parts.push(`${proposal ? '策略目标占预算' : '目标仓位'} ${pct(info.targetWeight, 0)}`)
   return parts.join(' · ')
 }
 
@@ -60,7 +63,7 @@ export function rebalanceConfirmText(sellOthers: boolean, outOfTarget: number): 
   return sellOthers && outOfTarget > 0 ? `确认模拟调仓（含卖出 ${outOfTarget} 只目标之外的持仓）` : '确认模拟调仓'
 }
 
-export function RebalancePreview({ orders, info, names, prices, checks, note, date, sellOthers = false, onSellOthersChange, busy, onConfirm, actions, emptyReason }: RebalancePreviewProps) {
+export function RebalancePreview({ orders, info, names, prices, weights, checks, note, date, sellOthers = false, onSellOthersChange, busy, onConfirm, actions, emptyReason }: RebalancePreviewProps) {
   const untouched = (info.protected ?? []).filter((h) => !h.inScope)
   const unowned = (info.protected ?? []).filter((h) => h.inScope)
   const outside = info.outOfTarget ?? []
@@ -68,24 +71,30 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
   return (
     <div className="grid gap-2 text-xs" data-rebalance-preview>
       <div className="text-[var(--ink)]" data-rebalance-source>
-        {rebalanceSourceText(info, note)}
+        {rebalanceSourceText(info, note, weights !== undefined)}
         {date && <span className="muted">（目标日期 {date}）</span>}
       </div>
+      {!!weights?.pending && <div className="text-[var(--warn)]">{weights.pending} 笔待成交委托未纳入估算</div>}
       {info.buyOnly && <div className="notice" role="note">未保存的策略只会买入、不会卖出，保存后才能按策略管理仓位。</div>}
       {orders.length > 0 ? (
         // 委托清单用可换行的行而不是宽表：同一组件既放在回测结果区（宽），也放在策略参数栏（窄）。
         <ul className="grid gap-1" aria-label="模拟委托清单" data-rebalance-orders>
           {orders.map((o, i) => {
             const price = prices?.[o.code]
+            const weight = weights?.rows.get(o.code)
             const reason = checks?.[i] ?? ''
             return (
               <li key={`${o.code}-${o.side}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5">
                 <span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
                 <SecName className="text-[var(--ink)]" code={o.code} name={names?.[o.code]} href={`#/watch/${o.code}`} />
-                <span className="mono">{qtyText(o.qty)} 股</span>
-                <span className="mono">{price ? `约 ${money(o.qty * price, 0)} 元` : <span className="muted">缺最新价，金额以成交为准</span>}</span>
+                <span className="mono">{qtyText(o.qty)} {o.kind === 'fund' ? '份' : '股'}</span>
+                <span className="mono">{price && price > 0 ? `约 ${money(o.qty * price, 0)} 元` : <span className="muted">缺最新价，金额以成交为准</span>}</span>
                 <span>{checks ? (reason ? <span className="text-[var(--bad)]">风控预检不通过：{reason}</span> : <span className="text-[var(--ok)]">风控预检通过</span>) : <span className="muted">提交时做风控检查</span>}</span>
                 {o.note && <span className="muted">{o.note}</span>}
+                {weight && <details className="basis-full">
+                  <summary className="w-fit cursor-pointer py-1">{weight.text}</summary>
+                  <div className="muted pb-1">{weight.tip}</div>
+                </details>}
               </li>
             )
           })}
@@ -101,7 +110,7 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
       )}
       {unowned.map((h) => (
         <div key={`unowned-${h.code}`} className="muted" data-rebalance-unowned>
-          账户里另有手工或其他策略持有的 {holdingLabel(h, names)} {qtyText(h.qty)} 股，不计入本策略。
+          账户里另有手工或其他策略持有的 {holdingLabel(h, names)} {qtyText(h.qty)} {orders.find(o => o.code === h.code)?.kind === 'fund' ? '份' : '股'}，不计入本策略。
         </div>
       ))}
       {outside.length > 0 && (

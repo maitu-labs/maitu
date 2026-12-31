@@ -19,15 +19,17 @@ import (
 const watchworthyMax = 8
 
 type watchTrack struct {
-	ExcessCAGR float64  `json:"excessCAGR"`
-	CAGR       float64  `json:"cagr"`
-	MaxDD      float64  `json:"maxDD"`
-	From       string   `json:"from"`
-	To         string   `json:"to"`
-	Rebalances int      `json:"rebalances"`
-	Updating   bool     `json:"updating,omitempty"`
-	LiveN      int      `json:"liveN"`
-	LiveExcess *float64 `json:"liveExcess"`
+	ExcessCAGR    float64  `json:"excessCAGR"`
+	CAGR          float64  `json:"cagr"`
+	MaxDD         float64  `json:"maxDD"`
+	From          string   `json:"from"`
+	To            string   `json:"to"`
+	Rebalances    int      `json:"rebalances"`
+	Updating      bool     `json:"updating,omitempty"`
+	LiveAvailable bool     `json:"liveAvailable"`
+	LiveNote      string   `json:"liveNote,omitempty"`
+	LiveN         int      `json:"liveN"`
+	LiveExcess    *float64 `json:"liveExcess"`
 }
 
 type watchItem struct {
@@ -124,13 +126,13 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip, 
 		}
 		tr := watchTrack{ExcessCAGR: cached.ExcessCAGR, CAGR: cached.CAGR, MaxDD: cached.MaxDD, From: cached.From, To: cached.To, Rebalances: cached.Rebalances, Updating: updating}
 		if stats, err := s.store.SignalStats(ctx, store.SignalScreener, p.ID, "", 20); err == nil {
-			tr.LiveN = stats.N
-			if stats.N >= job.TrackMinSamples {
-				tr.LiveExcess = stats.AvgExcess
-				if stats.AvgExcess != nil && *stats.AvgExcess < 0 {
-					skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: "上线以来入选股 20 日平均跑输沪深300"})
-					continue
-				}
+			// 展示与信号表一致，待重算或缺基准时不报超额。淘汰仍按原有效样本判断。
+			live, _ := job.LiveFromStats(stats, 20)
+			tr.LiveAvailable = true
+			tr.LiveN, tr.LiveNote, tr.LiveExcess = live.N, live.Note, live.AvgExcess
+			if stats.N >= job.TrackMinSamples && stats.AvgExcess != nil && *stats.AvgExcess < 0 {
+				skipped = append(skipped, watchSkip{Preset: p.ID, Label: p.Label, Reason: "上线以来入选股 20 日平均跑输沪深300"})
+				continue
 			}
 		}
 		recs, err := s.store.RecentSignals(ctx, store.SignalScreener, p.ID, 2)

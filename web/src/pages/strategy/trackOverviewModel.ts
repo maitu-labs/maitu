@@ -3,7 +3,7 @@
 // 上线样本不足时写“积累中”和首批到期日，不用 0 或“—”冒充比率。数字全部取自接口，这里只做格式化。
 import type { SignalGroup, SignalOverview, SignalRow } from '../../api/types'
 import type { ScreenerFilter, ScreenerSession } from '../../screenerFilters'
-import { liveSamples } from '../../strategyLive.ts'
+import { entryCoverage, liveSamples } from '../../strategyLive.ts'
 import { pageHref } from '../../navigationModel.ts'
 
 function pct(value: number, digits = 1, signed = true): string {
@@ -98,25 +98,33 @@ function strategySampleTip(row: SignalRow, now: Date): string {
 }
 
 export function collectingTip(row: SignalRow, horizon: number, now: Date = new Date()): string {
-  if (row.live.excessN != null && row.live.matured > 0) return strategySampleTip(row, now)
   const lv = row.live
+  if (lv.note) return `上线：已记录 ${group(lv.recorded)} 次。${lv.note}`
+  if (lv.excessN != null && lv.matured > 0) return strategySampleTip(row, now)
   const lines: string[] = []
   if (lv.recorded === 0) lines.push('上线：还没有记录，收盘后开始自动记录。')
-  else lines.push(`上线：已记录 ${group(lv.recorded)} 次，其中 ${group(lv.matured)} 次已满 ${horizon} 个交易日；满 ${lv.minSamples} 次后给出命中率和平均超额。`)
+  else {
+    const progress = lv.matured ? `其中 ${group(lv.matured)} 次已满 ${horizon} 个交易日` : `还没有满 ${horizon} 个交易日的记录`
+    lines.push(`上线：已记录 ${group(lv.recorded)} 次，${progress}。平均超额和命中率各自满 ${lv.minSamples} 次才展示。`)
+  }
+  if (row.kind === 'unusual') lines.push('有方向的异动按方向计算相对沪深300 的超额。')
   if (lv.firstDue && lv.matured === 0) lines.push(`首批约 ${shortDate(lv.firstDue, now)} 到期。`)
   const version = versionLine(row, now)
   if (version) lines.push(version)
   return lines.join('\n')
 }
 
-/** 记录 / 到期格：“记录 563 · 到期 0/30”；择时有观察事件时下一行小字“另有观察事件 n 次，不计入”。 */
+/** 事件次数和覆盖日数分开显示，入场日不参与门槛判断。 */
 export function liveRecordCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
-  const sub = lv.estimated ? `其中 ${group(lv.estimated)} 次按等权估算`
+  const sub = row.group === 'event' ? entryCoverage(lv.entryDays) || undefined
+    : lv.estimated ? `其中 ${group(lv.estimated)} 次按等权估算`
     : lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录', sub }
   const { split, progress } = liveSamples(lv)
-  const text = split ? progress : `记录 ${group(lv.recorded)} · 到期 ${group(lv.matured)}/${lv.minSamples}`
+  const due = lv.matured >= lv.minSamples ? `${group(lv.matured)} 次` : `${group(lv.matured)}/${lv.minSamples}`
+  const text = !lv.matured ? (lv.recorded ? `已记录 ${group(lv.recorded)} 次` : '暂无记录')
+    : split ? progress : `记录 ${group(lv.recorded)} · 到期 ${due}`
   return { text, tip: collectingTip(row, horizon, now), sub }
 }
 
@@ -132,8 +140,11 @@ export function liveSettled(row: SignalRow): boolean {
 export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
-  if (lv.note) return { text: lv.note, tone: 'muted', tip: lv.note }
+  if (lv.note) return { text: lv.note, tone: 'muted', tip: collectingTip(row, horizon, now) }
   if (lv.verdict === 'unknown') {
+    if (lv.avgExcess === 0 && liveSamples(lv).verdict === 'unknown') {
+      return { text: '平均超额 0.0%', tone: 'muted', tip: liveExcessCell(row, now).tip }
+    }
     const tip = [`上线：${lv.excessOf ?? '平均超额'}`, `已有 ${group(lv.matured)} 个到期样本，但和回测同一个基准暂时拿不到（回测还不可用），先不下结论。`, versionLine(row, now)]
     return { text: '算不出', tone: 'muted', sub: '基准暂不可用', tip: tip.filter(Boolean).join('\n') }
   }
@@ -142,7 +153,7 @@ export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = 
   else if (lv.matured === 0 && lv.firstDue) sub = `首批约 ${shortDate(lv.firstDue, now)} 到期`
   else if (lv.excessN != null && lv.excessN < lv.minSamples) sub = `还差 ${group(lv.minSamples - lv.excessN)} 次可比记录`
   else if (lv.matured < lv.minSamples) sub = `还差 ${group(lv.minSamples - lv.matured)} 个到期样本`
-  return { text: '积累中', tone: 'muted', sub, tip: collectingTip(row, horizon, now) }
+  return { text: lv.matured ? '积累中' : '上线记录积累中', tone: 'muted', sub, tip: collectingTip(row, horizon, now) }
 }
 
 export function liveExcessCell(row: SignalRow, now: Date = new Date()): SignalCell {
@@ -163,6 +174,35 @@ export function liveVerdictCell(row: SignalRow, now: Date = new Date()): SignalC
   if (row.live.excessN != null) return { text: win ? '跑赢' : '跑输', tone: win ? undefined : 'warn', tip: strategySampleTip(row, now) }
   const tip = [`上线：满 ${row.live.minSamples} 个到期样本后，平均超额${win ? '不低于' : '低于'} 0`, versionLine(row, now)].filter(Boolean).join('\n')
   return { text: win ? '跑赢' : '跑输', tone: win ? undefined : 'warn', tip }
+}
+
+/** 窄屏沿用桌面判定，优先显示方案年化差或本期限已到期的平均超额。 */
+export function signalEvidence(row: SignalRow, horizon: number, now = new Date()) {
+  const { backtest: bt, live: lv } = row
+  const sample = backtestSamplesCell(row)
+  const backtest = !sample ? (row.group === 'event' ? '没有历史回放' : backtestEmptyText(row))
+    : [sample.text, bt.updating || bt.approx ? sample.sub : '',
+      bt.avgExcess == null ? '超额算不出' : bt.annual ? `年化超额 ${pct(bt.avgExcess).replace('%', ' 点')}` : `平均超额 ${pct(bt.avgExcess)}`,
+    ].filter(Boolean).join(' · ')
+  const record = liveRecordCell(row, horizon, now)
+  const settled = liveSettled(row)
+  const result = settled ? liveExcessCell(row, now) : liveCollectingCell(row, horizon, now)
+  const { split, progress } = liveSamples(lv)
+  const count = !lv.matured ? '' : split ? progress
+    : lv.matured >= lv.minSamples ? `到期 ${group(lv.matured)} 次` : `已记录 ${group(lv.recorded)} 次 · 到期 ${group(lv.matured)}/${lv.minSamples}`
+  const waiting = !lv.matured && lv.verdict === 'collecting' && !lv.note
+  const live = [waiting && '记录积累中', `${horizon} 日`, count, row.group === 'event' && record.sub,
+    !waiting && !settled && (lv.verdict !== 'collecting' || lv.note) && result.text,
+  ].filter(Boolean).join(' · ')
+  const performance = settled ? `平均超额 ${result.text} · ${liveVerdictCell(row, now).text}` : ''
+  const backtestDetail = sample && [
+    bt.from && bt.to && `${bt.from} 至 ${bt.to}`, backtestVerdictCell(row)?.text,
+    bt.hitRate != null && `命中率 ${backtestHitCell(row)?.text}`, bt.maxDD != null && `${bt.maxDDOf || '最大回撤'} ${pct(bt.maxDD)}`,
+    bt.excessOf,
+  ].filter(Boolean).join(' · ')
+  const liveDetail = lv.note ? record.tip
+    : [row.group !== 'event' && record.sub, record.tip, result.tip !== record.tip && result.tip].filter(Boolean).join('\n')
+  return { backtest, live, performance, backtestDetail, liveDetail, warn: settled && lv.verdict === 'lose' }
 }
 
 // ---------- 页面文案 ----------
@@ -190,7 +230,7 @@ export function liveAnswers(data: SignalOverview, now: Date = new Date()): { hit
   if (!row) return null
   const lv = row.live
   const enough = lv.matured >= lv.minSamples
-  const progress = `满 ${data.horizon} 个交易日的有 ${group(lv.matured)} 次，满 ${lv.minSamples} 次才下结论`
+  const progress = lv.matured ? `满 ${data.horizon} 个交易日的有 ${group(lv.matured)} 次，满 ${lv.minSamples} 次才下结论` : '上线记录积累中'
   const due = lv.matured === 0 && lv.firstDue ? `，首批约 ${shortDate(lv.firstDue, now)} 到期` : ''
   let hit: LiveAnswer
   if (lv.recorded === 0) hit = { text: '还没有上线记录', sub: '收盘后开始自动记录' }
@@ -251,6 +291,11 @@ export function zeroSignalReason(degradedDays: number): string {
 
 /** 一行名称的去处：preset 有值时先把选股页的会话换成这个方案（选股页按会话恢复并选中它），再跳过去。 */
 export type SignalRowLink = { href: string; preset?: string }
+
+/** 今日候选指向内置方案。相同 subject 的其他信号不能代替它。 */
+export function presetSignalRow(rows: SignalRow[], preset: string): SignalRow | undefined {
+  return preset ? rows.find(row => row.group === 'screener' && row.subject === preset) : undefined
+}
 
 /**
  * 我的策略 → 策略编辑页；选股方案 → 选股页并选中该方案；仓位建议、择时信号 → 估值与温度计（两者的来源页）。

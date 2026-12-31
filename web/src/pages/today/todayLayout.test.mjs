@@ -71,8 +71,8 @@ test('值得关注：按方案分组，每个方案一个战绩徽章', () => {
   const groups = watchGroups([watchItem('1', 'a'), watchItem('2', 'b'), watchItem('3', 'a')])
   assert.deepEqual(groups.map((g) => [g.preset, g.label, g.items.map((i) => i.code)]), [['a', '方案a', ['1', '3']], ['b', '方案b', ['2']]])
   assert.deepEqual(watchGroups(undefined), [])
-  assert.equal(watchTrackShort(watchItem('1', 'a')), '超额 +4.1% · 上线 +1.2%（12 次）')
-  assert.equal(watchTrackShort(watchItem('1', 'a', { track: { ...watchItem('1', 'a').track, liveExcess: null } })), '超额 +4.1%')
+  assert.equal(watchTrackShort(watchItem('1', 'a')), '回测年化超额 +4.1 点')
+  assert.equal(watchTrackShort(watchItem('1', 'a', { track: { excessCAGR: 0 } })), '回测年化超额 0.0 点')
 })
 
 test('右栏标签：重要资讯、值得关注、涨停连板或盘中异动；收盘后加今日复盘', () => {

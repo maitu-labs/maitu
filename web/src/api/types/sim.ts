@@ -36,6 +36,9 @@ export type SimStats = {
 }
 export type SimView = {
   replayVersion: string
+  /** 从开户日到 cutoff 前，交易日历有而回放曲线没有的日期。 */
+  replayMissingDays?: string[]
+  replayCalendarUnavailable?: boolean
   account: SimAccount
   state: { cash: number; positions: SimPosition[] | null; equity: number; realized: number; fees: number; curve: { date: string; equity: number; cash: number }[] | null; asOf: string }
   stats?: SimStats
@@ -46,7 +49,7 @@ export type SimView = {
   /** V15：当日风控额度占用（与提交时 sim.Checkers 同口径）。 */
   riskUsage?: SimRiskUsage
 }
-export type SimOrderInput = { code: string; side: 'buy' | 'sell'; qty: number; note?: string }
+export type SimOrderInput = { code: string; kind?: string; side: 'buy' | 'sell'; qty: number; note?: string }
 export type SimStrategyInput = { strategyId: number } | { spec: CustomSpec | { rotation: RotationSpec } }
 export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
@@ -58,8 +61,8 @@ export type SimPlan = {
   source?: 'manual' | 'rebalance' | 'strategy'
 }
 export type SimProposal = {
-  id: number; strategyId: number; signalDate: string; mode: SimFollowMode; status: 'pending' | 'submitted' | 'rejected' | 'superseded' | 'dismissed' | 'no_orders'
-  plan: SimPlan['plan']; reason?: string
+  id: number; accountId: number; strategyId: number; signalDate: string; mode: SimFollowMode; status: 'pending' | 'submitted' | 'rejected' | 'superseded' | 'dismissed' | 'no_orders'
+  plan: SimPlan['plan'] & { prices?: Record<string, number>; priceDates?: Record<string, string> }; reason?: string
 }
 export type SimAttribution = {
   asOf: string; equity: number; initialCash: number; baseEquity: number
@@ -144,7 +147,7 @@ export type SimBindingPreview = RebalanceScopeInfo & {
 /** 提案（v6）：带策略 key、名称、出提案时的体检结论与下一次评估时间。 */
 export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
   mode: SimBindingMode; strategyKey: string; strategyName: string; nextEvalAt: string; specVersion?: string; checkStatus?: SimCheckStatus
-  plan: SimPlan['plan'] & RebalanceScopeInfo & { prices?: Record<string, number> }
+  plan: SimProposal['plan'] & RebalanceScopeInfo
 }
 /** 绑定对话框用的策略清单（GET /api/strategies 的子集字段）。 */
 export type SimBindableStrategy = {

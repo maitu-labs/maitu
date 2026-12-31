@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
 )
+
+var errMissingStrategyBars = errors.New("未找到该标的的历史日线数据")
 
 func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec, refresh bool) (backtest.CustomResult, error) {
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {
@@ -181,7 +184,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			}
 		}
 		if len(bars) == 0 {
-			return nil, spec, fmt.Errorf("未找到该标的的历史日线数据")
+			return nil, spec, errMissingStrategyBars
 		}
 		if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
 			spec.ExecutionName = names[kind+":"+code]

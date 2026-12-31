@@ -439,25 +439,63 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMarketSnapshot, error) {
 	var all []tdx.ListQuote
 	pages := 0
-	for page := 0; page < h.maxPages; page++ {
+	// 单连接失效后客户端会丢弃它并避开原主站。只补当前页一次，仍计入单轮请求上限。
+	retried, switching := false, false
+	var baseline map[string]HomeStock
+	for attempt := 0; attempt < h.maxPages; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if page > 0 && h.gap > 0 {
+		if attempt > 0 && h.gap > 0 {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-time.After(h.gap):
 			}
 		}
-		items, err := c.ListPage(uint16(page*tdx.ScanPageSize), tdx.ScanPageSize)
+		start := len(all)
+		if switching && start > 0 {
+			start-- // 换站后从前一页最后一只开始，确认两边的排序位置一致。
+		}
+		items, err := c.ListPage(uint16(start), tdx.ScanPageSize)
 		if err != nil {
+			if !retried && attempt+1 < h.maxPages && tdx.ConnBroken(err) {
+				if start > 0 {
+					h.mu.RLock()
+					if h.snap != nil {
+						baseline = h.snap.Stocks
+					} else if h.restored != nil {
+						baseline = h.restored.Stocks
+					}
+					h.mu.RUnlock()
+					if len(baseline) == 0 {
+						return nil, err // 没有旧清单可核对，不跨站拼接，等下轮从头扫。
+					}
+				}
+				retried, switching = true, true
+				continue
+			}
 			return nil, err
+		}
+		short := len(items) < tdx.ScanPageSize
+		if switching && len(all) > 0 {
+			last := all[len(all)-1]
+			if len(items) < 2 || items[0].Code != last.Code || items[0].Market != last.Market {
+				return nil, fmt.Errorf("换站后无法核对行情页衔接")
+			}
+			items = items[1:]
 		}
 		pages++
 		all = append(all, items...)
-		if len(items) < tdx.ScanPageSize {
+		if short {
+			if baseline != nil && !confirmSwitchedList(all, baseline) {
+				return nil, fmt.Errorf("换站后无法确认全市场清单完整")
+			}
 			break
+		}
+		switching = false
+		if attempt+1 == h.maxPages {
+			return nil, fmt.Errorf("全市场扫描达到请求上限，尚未取完")
 		}
 	}
 	boards, err := c.IndustryBoards()
@@ -480,6 +518,23 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 		return nil, fmt.Errorf("全市场扫描没有有效行情")
 	}
 	return snap, nil
+}
+
+// 排序接口不返回总数。换站后不能漏掉原快照的证券，也不能靠汇总时去重掩盖错页。
+func confirmSwitchedList(all []tdx.ListQuote, baseline map[string]HomeStock) bool {
+	seen := make(map[string]bool, len(all))
+	for _, q := range all {
+		if q.Code == "" || seen[q.Code] {
+			return false
+		}
+		seen[q.Code] = true
+	}
+	for code := range baseline {
+		if !seen[code] {
+			return false
+		}
+	}
+	return true
 }
 
 // summarize 用本地的证券名称与市值基数，把行情汇总进 snap。

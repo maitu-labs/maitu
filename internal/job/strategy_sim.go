@@ -35,6 +35,7 @@ const DefaultStrategyAllocPct = 0.3
 // StrategyRef 标明一次按策略生成的调仓归谁、能用多少资金（方案 v6 §4.5）。
 type StrategyRef struct {
 	previewOnly bool // 仅用于跟踪试算
+	proposal    bool // 生成跟踪提案
 	// Key 由服务端按已保存的策略生成（cs:<id>、mf:<id>），决定能卖哪些持仓；空表示未保存的回测策略，只买不卖。
 	Key      string
 	Name     string
@@ -164,7 +165,7 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 // planTarget 按目标生成一个账户的调仓预览（范围、名下数量、资金上限见 PlanRebalance）。
 func (r *Runner) planTarget(ctx context.Context, id int64, t strategyTarget, ref StrategyRef, now time.Time) (*RebalancePlan, error) {
 	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, slices.Clone(t.Targets), t.Note, now,
-		PlanOptions{Mode: PlanStrategy, Codes: t.Scope, OwnedInScope: t.OwnedScope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct, previewOnly: ref.previewOnly})
+		PlanOptions{Mode: PlanStrategy, Codes: t.Scope, OwnedInScope: t.OwnedScope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct, previewOnly: ref.previewOnly, proposal: ref.proposal})
 	if err != nil {
 		return nil, err
 	}

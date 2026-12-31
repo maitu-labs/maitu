@@ -20,7 +20,7 @@ const LIST_LIMIT = 50
 const SEARCH_LIMIT = 30
 export const EXCHANGE_LIST_DOWN = '交易所列表暂时取不到'
 
-export function CryptoMarketList({ symbols, active, ticks, snapshots, followedItems, venue, listError, palette, controls, onSelect, onFollow, onUnfollow, onReorder }: {
+export function CryptoMarketList({ symbols, active, ticks, snapshots, followedItems, venue, listError, palette, controls, perp, onSelect, onFollow, onUnfollow, onReorder }: {
   /** 已关注（crypto.symbols，按主人排的顺序）。 */
   symbols: string[]
   active: string
@@ -35,6 +35,7 @@ export function CryptoMarketList({ symbols, active, ticks, snapshots, followedIt
   palette: Market
   /** 列表上方的交易所与现货 / 永续切换（页面传入）。 */
   controls?: ReactNode
+  perp: boolean
   onSelect: (symbol: string) => void
   /** 加入关注并打开。 */
   onFollow: (symbol: string) => void
@@ -145,7 +146,10 @@ export function CryptoMarketList({ symbols, active, ticks, snapshots, followedIt
         tab={tab}
         onTabChange={(key) => setTab(key as Tab)}
         search={{ value: query, onChange: setQuery, onSubmit: submit, placeholder: '搜索或添加，如 DOGE', label: '搜索全部交易对' }}
-        header={<>{controls}{down && !exchangeTab && !code && <p className="mlist-note crypto-list-down" role="status">{down}</p>}</>}
+        header={<>{controls}
+          {perp && <span className="px-3 pt-1.5 text-xs text-[var(--ink-2)]">现货参考</span>}
+          {down && !exchangeTab && !code && <p className="mlist-note crypto-list-down" role="status">{down}</p>}
+        </>}
         empty={empty}
         footer={!code && candidates.length > 0
           ? <EmptyQuickStart label="快捷加入" items={candidates.map((it) => ({

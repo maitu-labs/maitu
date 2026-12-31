@@ -332,6 +332,9 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string, cal job
 				d.Detail += "。" + d.Note
 				d.Note = p.Message
 			} else if s.runner.TotalReturnAuto() {
+				if p.Pending && p.From == c.GapFrom && p.To == c.GapTo {
+					d.Syncing, d.Detail, d.Note = true, d.Detail+"。"+d.Note, p.Message
+				}
 				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 自动再试")
 			} else {
 				d.Recover = p.RetryAt.In(ds.Shanghai).Format("01-02 15:04 后可同步核心指标")
@@ -639,6 +642,18 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 			failed++
 			lastErr, failedSource = r.Error, r.Source
 			detail := s.newsSourceLastSeen(ctx, r.Source, now)
+			switch r.LimitStatus {
+			case http.StatusForbidden:
+				detail += "，来源拒绝访问"
+			case http.StatusTooManyRequests:
+				detail += "，来源限流"
+			}
+			if r.LimitStatus != 0 {
+				d.Recover = "已自动放慢重试，可在设置 → 数据与同步 → 资讯源关闭该来源"
+				if !now.Before(r.NotBefore) {
+					d.Fix = &job.HealthFix{Action: "news.fetch", Label: "手动重试", Estimate: "约 10 秒"}
+				}
+			}
 			if r.RetryAt.After(now) {
 				detail += "，" + r.RetryAt.In(ds.Shanghai).Format("01-02 15:04:05") + " 重试"
 			}
@@ -666,7 +681,7 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 	default:
 		d.Status = job.HealthOK
 	}
-	if d.Status != job.HealthOK && !d.Minor {
+	if d.Status != job.HealthOK && !d.Minor && d.Recover == "" {
 		if failed < len(sources) {
 			d.Fix = &job.HealthFix{Action: "news.fetch", Label: "立即拉取", Estimate: "约 10 秒"}
 		}
