@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, collectingTip, GROUP_LABEL, headlineText,
-  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveAnswers, liveVerdictCell, pushHint, shortDate, sortRows, zeroSignalReason,
+  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveAnswers, liveVerdictCell, presetSignalRow, pushHint, shortDate, sortRows, zeroSignalReason,
 } from './trackOverviewModel.ts'
 
 const NOW = new Date('2026-12-19T12:00:00+08:00')
@@ -25,6 +25,14 @@ const row = (patch = {}) => ({
 })
 
 const overview = (patch = {}) => ({ horizon: 20, minSamples: 30, anyMatured: false, rows: [row()], ...patch })
+
+test('按内置方案 ID 定位，不按同名或同 ID 的策略跳转', () => {
+  const preset = row({ group: 'screener', subject: 'big-value' })
+  const rows = [row({ group: 'strategy', subject: 'big-value' }), row({ group: 'screener', subject: 'garp' }), preset]
+  assert.equal(presetSignalRow(rows, 'big-value'), preset)
+  assert.equal(presetSignalRow(rows, 'missing'), undefined)
+  assert.equal(presetSignalRow(rows, ''), undefined)
+})
 
 test('回测段：样本带单位、超额年化写“/年”，结论写“跑赢 / 跑输 + 基准”，口径都在悬停里且带“回测”', () => {
   const r = row()

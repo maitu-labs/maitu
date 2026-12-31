@@ -292,6 +292,11 @@ export function zeroSignalReason(degradedDays: number): string {
 /** 一行名称的去处：preset 有值时先把选股页的会话换成这个方案（选股页按会话恢复并选中它），再跳过去。 */
 export type SignalRowLink = { href: string; preset?: string }
 
+/** 今日候选指向内置方案。相同 subject 的其他信号不能代替它。 */
+export function presetSignalRow(rows: SignalRow[], preset: string): SignalRow | undefined {
+  return preset ? rows.find(row => row.group === 'screener' && row.subject === preset) : undefined
+}
+
 /**
  * 我的策略 → 策略编辑页；选股方案 → 选股页并选中该方案；仓位建议、择时信号 → 估值与温度计（两者的来源页）。
  * 个股事件类信号（告警、异动、资讯）没有单一去处，不做链接。

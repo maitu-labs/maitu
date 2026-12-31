@@ -109,9 +109,25 @@ test('SSE quotes update price, change and holding P&L in place', () => {
   assert.equal(applyQuotes(next, [{ kind: 'stock', code: '600519', price: 1530, preClose: 1500, time: '' }]), next, 'unchanged quotes keep the same object')
 })
 
+test('候选上线记录优先说明重算和缺基准，零到期或已有 30 次都不报超额', () => {
+  for (const liveN of [0, 30]) {
+    const track = { liveAvailable: true, liveN, liveExcess: liveN ? 0.01 : null }
+    assert.equal(watchTrackText({ track: { ...track, liveNote: '规则更新，正在重算' } }, 30), '上线 20 日 · 重算中')
+    assert.equal(watchTrackText({ track: { ...track, liveNote: '缺少沪深300 全收益（含分红）的中证实值' } }, 30), '上线 20 日 · 缺基准')
+  }
+})
+
 test('watchworthy track text and clock text', () => {
   const item = { track: { excessCAGR: 0.041, from: '2014-01-02', to: '2026-12-10', rebalances: 155, liveN: 3, liveExcess: null } }
-  assert.equal(watchTrackText(item), '方案回测年化超额 +4.1%（2014–2026，155 次调仓）')
+  assert.equal(watchTrackText(item, 30), '上线记录暂不可用')
+  item.track.liveAvailable = true
+  assert.equal(watchTrackText(item, 30), '上线 20 日到期 3/30 · 积累中')
+  item.track.liveN = 0
+  assert.equal(watchTrackText(item, 30), '上线记录积累中')
+  item.track.liveAvailable = false
+  assert.equal(watchTrackText(item, 30), '上线记录暂不可用')
+  Object.assign(item.track, { liveN: 30, liveAvailable: true, liveExcess: 0 })
+  assert.equal(watchTrackText(item, 30), '上线 20 日到期 30 次 · 平均超额 0.0%')
   assert.equal(clockText('2026-12-11T10:42:15+08:00', '2026-12-11'), '10:42:15')
   assert.equal(clockText('2026-12-10 15:00:03', '2026-12-11'), '12-10 15:00')
 })
