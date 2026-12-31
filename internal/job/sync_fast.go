@@ -21,17 +21,19 @@ func (r *Runner) StartSyncFast() (*Status, error) {
 		return nil, err
 	}
 	initial := r.Current()
-	go r.runSyncFast(ctx, id)
+	go r.runSyncFast(ctx, id, true)
 	return initial, nil
 }
 
-// RunSyncFast 供每日调度使用，等待极速同步完成。
+// RunSyncFast 供每日调度使用。和后台核心同步共用整轮时限，避免重点标的被前台倒计时截断。
 func (r *Runner) RunSyncFast(ctx context.Context) (*Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, coreSyncTimeout)
+	defer cancel()
 	ctx, id, err := r.begin(ctx, fastSyncKind)
 	if err != nil {
 		return nil, err
 	}
-	return r.runSyncFast(ctx, id), nil
+	return r.runSyncFast(ctx, id, false), nil
 }
 
 // 极速同步的预算只适用于“已有历史、只差今天”：核心指标 4.5 秒、自选与核心 ETF 3 秒。
@@ -43,8 +45,8 @@ const (
 	fastLaggedBudget = 60 * time.Second
 )
 
-func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
-	// 空库或核心历史不全时，4.5 秒内不可能拉完 20 年历史：自动升级为完整同步（不设预算、逐项拉取），
+func (r *Runner) runSyncFast(ctx context.Context, id int64, interactive bool) *Status {
+	// 空库或核心历史不全时，4.5 秒内不可能拉完 20 年历史：自动升级为完整同步（不受前台预算限制），
 	// 而不是只拿到一两项最近数据就照常打分、报“完成”。
 	upgrade := false
 	if inputs, err := CheckCoreInputs(ctx, r.store, r.runtime(ctx).hub, r.mkt, r.now(), r.runtime(ctx).hasStocks()); err == nil && !CoreHistoryReady(inputs) {
@@ -52,9 +54,11 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 		r.logf("核心指标历史不完整（%s），本次自动升级为完整同步", inputSummary(inputs))
 	}
 	var state, detail string
-	if upgrade {
+	if upgrade || !interactive {
 		state, detail = r.syncCoreMetrics(ctx, false, coreParallel)
-		detail = "已自动升级为完整同步：" + detail
+		if upgrade {
+			detail = "已自动升级为完整同步：" + detail
+		}
 	} else {
 		coreCtx, cancelCore := context.WithTimeout(ctx, fastCoreBudget)
 		state, detail = r.syncCoreMetrics(coreCtx, false, coreFast)
@@ -71,7 +75,12 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 		r.update(func(s *Status) { s.Phase, s.Current, s.Done, s.Total = "watchlist", "", 0, 0 })
 		// 新加入、本地还没有日线的自选与持仓要拉完整历史，3 秒预算同样拉不下来：此时不设预算。
 		watchCtx, cancelWatch := ctx, context.CancelFunc(func() {})
-		if !upgrade && !r.watchlistNeedsHistory(ctx) {
+		if !interactive {
+			// 不让取数耗尽整轮时限。尾批写库、模拟盘结算和安排全市场任务仍使用父上下文。
+			deadline, _ := ctx.Deadline()
+			left := time.Until(deadline)
+			watchCtx, cancelWatch = context.WithTimeout(ctx, left-min(30*time.Second, left/2))
+		} else if !upgrade && !r.watchlistNeedsHistory(ctx) {
 			watchCtx, cancelWatch = context.WithTimeout(ctx, fastWatchBudget)
 		}
 		err := r.syncWatchlist(watchCtx, ctx)
@@ -81,7 +90,7 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 			if state == "done" {
 				state = "partial"
 			}
-			detail += "；部分重点标的未更新"
+			detail += "；" + syncFailureLabel("部分重点标的未更新", err)
 		}
 		if ctx.Err() == nil && dailySyncDate(r.now()) == "" {
 			r.mu.Lock()

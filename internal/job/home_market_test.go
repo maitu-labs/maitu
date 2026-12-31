@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -650,5 +652,121 @@ func TestHomeMarketShareWriteRefreshesCaps(t *testing.T) {
 	h.fillBases(ctx)
 	if h.snap.Version() == first || h.snap.Stocks["600519"].TotalMV != 1000 {
 		t.Fatalf("补录送转后仍沿用旧值 %+v", h.snap.Stocks)
+	}
+}
+
+type brokenScanClient struct {
+	fakeScanClient
+	errors []error
+}
+
+func (f *brokenScanClient) ListPage(start, count uint16) ([]tdx.ListQuote, error) {
+	f.calls = append(f.calls, start)
+	if i := len(f.calls) - 1; i < len(f.errors) && f.errors[i] != nil {
+		return nil, f.errors[i]
+	}
+	all := slices.Concat(f.pages...)
+	if int(start) >= len(all) {
+		return nil, nil
+	}
+	return all[start:min(int(start)+int(count), len(all))], nil
+}
+
+func TestHomeScanRetriesOnlyBrokenPage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		errs []error
+		want []uint16
+		ok   bool
+	}{
+		{"池空", []error{nil, errors.New("no available connection")}, []uint16{0, 80, 79, 159}, true},
+		{"读取超时", []error{os.ErrDeadlineExceeded}, []uint16{0, 0, 80, 160}, true},
+		{"一轮只换一次", []error{io.EOF, nil, io.EOF}, []uint16{0, 0, 80}, false},
+		{"内容错误", []error{errors.New("bad code")}, []uint16{0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &brokenScanClient{errors: tc.errs}
+			c.pages = [][]tdx.ListQuote{fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:3]}
+			h := NewHomeMarket(nil)
+			h.gap = 0
+			if tc.errs[0] == nil {
+				h.snap = &HomeMarketSnapshot{}
+				h.snap.Stocks, h.snap.Breadth = SummarizeMarket(slices.Concat(c.pages...), nil, "2026-12-30")
+			}
+			got, err := h.scan(t.Context(), c)
+			if (err == nil) != tc.ok || !slices.Equal(c.calls, tc.want) || tc.ok && (got.Pages != 3 || len(got.Stocks) != 163) {
+				t.Fatalf("requests=%v err=%v", c.calls, err)
+			}
+		})
+	}
+}
+
+type switchedScanClient struct {
+	brokenScanClient
+	replacement []tdx.ListQuote
+}
+
+func (f *switchedScanClient) ListPage(start, count uint16) ([]tdx.ListQuote, error) {
+	if len(f.calls) == 2 {
+		f.pages = [][]tdx.ListQuote{f.replacement}
+	}
+	return f.brokenScanClient.ListPage(start, count)
+}
+
+func TestHomeScanRejectsIncompleteSwitch(t *testing.T) {
+	list := slices.Concat(fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:5])
+	for _, tc := range []struct {
+		name  string
+		next  []tdx.ListQuote
+		limit int
+	}{
+		{"错位", list[1:], 120},
+		{"空页", nil, 120},
+		{"只有重叠行", list[:80], 120},
+		{"中途短页", list[:85], 120},
+		{"下一页截断", list[:161], 120},
+		{"换站计入请求上限", list, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHomeMarket(nil)
+			h.gap, h.maxPages = 0, tc.limit
+			h.logf = func(string, ...any) {}
+			old := &HomeMarketSnapshot{}
+			old.Stocks, old.Breadth = SummarizeMarket(list, nil, "2026-12-30")
+			h.snap = old
+			c := &switchedScanClient{replacement: tc.next}
+			c.pages = [][]tdx.ListQuote{list}
+			c.errors = []error{nil, io.EOF}
+			h.SetNewClient(func() tdx.MarketScanClient { return c })
+			h.ScanNow(t.Context())
+			if got := h.Status(); got.Snapshot != old || got.LastError == "" || len(c.calls) > tc.limit {
+				t.Fatalf("换站后不能发布残缺快照：calls=%v error=%q", c.calls, got.LastError)
+			}
+		})
+	}
+}
+
+func TestHomeScanNoBaselineRequiresSingleServer(t *testing.T) {
+	list := slices.Concat(fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:5])
+	h := NewHomeMarket(nil)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	c := &switchedScanClient{replacement: list[:161]} // 重叠代码和续取页都正确，下一页才提前结束。
+	c.pages = [][]tdx.ListQuote{list}
+	c.errors = []error{nil, io.EOF}
+	h.SetNewClient(func() tdx.MarketScanClient { return c })
+	h.ScanNow(t.Context())
+	if got := h.Status(); got.Snapshot != nil || got.LastError == "" {
+		t.Errorf("无旧清单时不能缓存跨站拼接行情：%v", c.calls)
+	}
+	// 首次请求就失败，换站从零开始，短页也来自同一台服务器。
+	h = NewHomeMarket(nil)
+	h.gap = 0
+	f := &brokenScanClient{errors: []error{io.EOF}}
+	f.pages = [][]tdx.ListQuote{list[:12]}
+	h.SetNewClient(func() tdx.MarketScanClient { return f })
+	h.ScanNow(t.Context())
+	if got := h.Status(); got.Snapshot == nil || len(got.Snapshot.Stocks) != 12 || !slices.Equal(f.calls, []uint16{0, 0}) {
+		t.Errorf("从零换站应能发布单站结果：calls=%v err=%q", f.calls, got.LastError)
 	}
 }
