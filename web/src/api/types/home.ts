@@ -61,7 +61,7 @@ export type MyDay = {
 export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean; quoteNote?: string; close?: number; daily?: boolean; waiting?: boolean }
 export type WatchworthyItem = {
   code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
-  track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; updating?: boolean; rebalances: number; liveN: number; liveExcess: number | null }
+  track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; updating?: boolean; rebalances: number; liveAvailable?: boolean; liveNote?: string; liveN: number; liveExcess: number | null }
 }
 export type Watchworthy = { sufficient: boolean; updating?: boolean; reason?: string; items: WatchworthyItem[]; skipped: { preset: string; label: string; reason: string }[]; minSamples: number }
 
