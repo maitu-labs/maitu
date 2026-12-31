@@ -101,6 +101,7 @@ type Engine struct {
 	focus      []Key             // 焦点证券（按开始时间排序）
 	focusAt    map[Key]time.Time
 	last       map[Key]Quote
+	samples    map[Key]*stampSample
 	lastPub    map[Key]time.Time
 	seq        uint64
 	firstOK    map[Key]bool // 非交易时段已取到首帧
@@ -282,6 +283,7 @@ func (e *Engine) rebuildWantLocked(now time.Time) bool {
 	for k := range e.want {
 		if !want[k] {
 			delete(e.last, k)
+			delete(e.samples, k)
 			delete(e.lastPub, k)
 			delete(e.firstOK, k)
 			delete(e.retry, k)
@@ -494,7 +496,8 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	if lane == LaneFocus {
 		keepAlive = min(keepAlive, every)
 	}
-	result, primaryOK, attempted := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, keepAlive) })
+	stamped := !trading || e.sampleDue(keys, now)
+	result, primaryOK, attempted := e.fetch(ctx, lane, keys, stamped, func(chunk map[Key]Quote) { e.ingest(chunk, trading, keepAlive) })
 	if ctx.Err() != nil {
 		return every
 	}
@@ -728,6 +731,14 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 			q.RecvAt = now.UnixMilli()
 		}
 		e.annotateLocked(k, &q, trading, preferred)
+		// 价格相同的快照会被去重，但交易所时间仍可能向前走。
+		if s := e.samples[k]; s != nil && now.Before(s.until) {
+			if q.Suspect || q.Halted {
+				s.quote = Quote{}
+			} else if q.ExchangeTime && q.Time >= s.quote.Time {
+				s.quote = q
+			}
+		}
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
 		at, prevAt := time.UnixMilli(q.RecvAt), time.UnixMilli(prev.RecvAt)

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { HomeMarket } from '../../api/types'
 import { amountCompareShort, amountWhen, arrow, brokenRate, countText, moneyText, pctText, toneOf } from './todayModel'
 import { isPreOpenQuote } from '../../preOpenQuote'
@@ -16,6 +17,9 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
   onLimit?: () => void
 }) {
   const indices = data?.indices ?? []
+  const [expanded, setExpanded] = useState(false)
+  const extra = (code: string) => code !== '000001' && code !== '000300'
+  const more = indices.filter((q) => extra(q.code)).length
   const b = data?.sufficient ? data.breadth : undefined
   const cmp = amountCompareShort(data?.amount, data?.asOf)
   const scanAt = data?.stale ? '快照' : amountWhen(data?.sufficient ? data.amount : null, data?.asOf, today)
@@ -35,7 +39,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
         const shown = idle && q.preClose > 0 ? q.preClose : q.price // 空报价里的“现价”和昨收可能差几分，写“昨收”就用昨收
         const day = q.time?.slice(0, 10) ?? ''
         return (
-          <div key={q.code} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
+          <div key={q.code} className={!expanded && extra(q.code) ? 'idx-extra' : undefined} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
             {/* v7 W1：指数卡点进该指数的看盘页（整张卡是一个链接，外层 div 留给各列的边框规则）。 */}
             <a className="idx-link" href={quoteHash({ kind: 'index', code: q.code })}>
               <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
@@ -49,6 +53,9 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
           </div>
         )
       })}
+      {more > 0 && <button className="idx-expand" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起指数 ↑' : `其余 ${more} 个指数 ↓`}
+      </button>}
       <div>
         <div className="idx-name"><span>沪深<Term k="turnoverValue">成交额</Term></span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
         {data?.sufficient && data.amount ? <>

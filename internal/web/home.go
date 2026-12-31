@@ -11,6 +11,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/quote"
 )
 
 // V8 首页“今日”（方案第 7 节）：
@@ -25,6 +26,7 @@ type homeState struct {
 	market   *job.HomeMarket
 	loopOnce sync.Once
 	myday    mydayCache
+	speeds   map[quote.Key]speedSeries // homeLoop 独占，按当前名单替换
 	prevAmt  prevAmountCache
 	// dailyMin 替换“本地日线够不够代表全市场”的只数门槛（只给测试用）；0 表示按 dailyAmountNeed 计算。
 	dailyMin int
@@ -95,6 +97,7 @@ func (s *Server) homeLoop(ctx context.Context) {
 		// v4 P8：今日一句话按时段在后台预生成（配置了模型才调；每个时段点最多排队一次），用户打开首页时直接读缓存。
 		s.pregenTodayBrief(now)
 		if !s.liveQuotes.HasSubscribers("myday") {
+			s.home.speeds = nil
 			continue
 		}
 		if now.Sub(lastMine) >= every {

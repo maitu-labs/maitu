@@ -13,6 +13,7 @@ import {
   holdingImpact, holdingsWaiting, impactOrder, pastQuoteDay, reasonLine, reasonText, rowChange, staleDay, type MyDayTab,
 } from './todayModel'
 import { GlobalRows } from './GlobalRows'
+import { rowSpeed, speedRows, type SpeedFrame, type SpeedWindow } from './speed'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
 
@@ -30,7 +31,10 @@ export function holdingNote(h: MyDay['holdings'] | undefined, short = false, mis
  * 每行“名称 代码 · 价 · 涨跌 · 原因徽章”。徽章只用接口给的原因（row.reasons），持仓 / 自选只用接口的 group；
  * 后端合成的一句原因（summary）和完整原因放在悬停里，不常驻。异动标签下未触发重点提醒的只计数，点开再列。
  */
-export function MyDayPanel({ data, error, onRetry, suggested, today }: {
+export function MyDayPanel({ data, error, onRetry, suggested, today, minutes, onWindow, frame }: {
+  minutes: SpeedWindow
+  onWindow: (n: SpeedWindow) => void
+  frame: SpeedFrame | null
   data: MyDay | null
   error: string
   onRetry: () => void
@@ -45,6 +49,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const tab = picked ?? defaultMyDayTab(all)
   const counts = myDayTabCounts(all)
   const view = myDayTabRows(all, tab, showQuiet, order)
+  const rows = minutes && frame ? speedRows(view.rows, frame.order) : view.rows
   const mine = data?.counts?.mine ?? all.length
   const h = data?.holdings
   const pos = positionPair(h?.stockWeight, suggested)
@@ -54,6 +59,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const past = pastQuoteDay(all, today).slice(5)
   const blankDay = blankBefore(all.map((r) => ({ time: r.quoteTime })))
   const byImpact = () => {
+    onWindow(0)
     setPicked('hold')
     setOrder(impactOrder(all, blankDay))
     setShowQuiet(false)
@@ -107,18 +113,26 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         </>
       ) : (
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
-          {tab === 'hold' && counts.hold > 0 && (
-            <div className="myday-sort">
+          <div className="myday-sort">
+            <div className="seg" role="group" aria-label="涨速区间">
+              {([0, 5, 30] as const).map((n) => (
+                <button key={n} type="button" aria-pressed={minutes === n} onClick={() => { setOrder(undefined); onWindow(n) }}>
+                  {n ? `近 ${n} 分` : '今日'}
+                </button>
+              ))}
+            </div>
+            <HoverTip tip="按近 5 或 30 个交易分钟的涨跌从高到低排列。每 30 秒更新顺序，再点一次立即重排。">涨速{minutes ? ' ↓' : ''}</HoverTip>
+            {tab === 'hold' && counts.hold > 0 && <>
               <div className="seg" role="group" aria-label="持仓排序">
-                <button type="button" aria-pressed={!order} onClick={() => setOrder(undefined)}>异动优先</button>
+                <button type="button" aria-pressed={!minutes && !order} onClick={() => { setOrder(undefined); onWindow(0) }}>异动优先</button>
                 <button type="button" aria-pressed={!!order} onClick={byImpact} title="按盈亏绝对值排序，再点一次更新顺序">影响金额</button>
               </div>
-              <span>{h && h.accounts > 1 ? `${h.accounts} 个模拟账户合计` : '模拟持仓'}{past && ` · ${past} 收盘`}</span>
-            </div>
-          )}
+              {h && h.accounts > 1 && <span>{h.accounts} 个模拟账户合计</span>}
+            </>}
+          </div>
           {view.rows.length === 0
             ? <p className="today-empty">{tab === 'hold' ? h?.pending ? h.note : '模拟盘没有持仓' : past ? 'A 股自选和持仓上一交易日以来都没有情况' : 'A 股自选和持仓今天都没有情况'}</p>
-            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} blankDay={blankDay} showImpact={tab === 'hold'} />)}</ul>}
+            : <ul className="myday-list">{rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} blankDay={blankDay} showImpact={tab === 'hold'} speed={rowSpeed(row, minutes, frame)} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
               {showQuiet ? '收起其余证券' : `其余 ${view.quiet} 只未触发重点提醒`}
@@ -134,12 +148,12 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
 }
 
 /** 一行：名称、现价、涨跌、原因。导出供测试直接渲染。 */
-export function MyDayItem({ row, today, blankDay, showImpact }: { row: MyDayRowV4; today: string; blankDay: string; showImpact?: boolean }) {
+export function MyDayItem({ row, today, blankDay, showImpact, speed }: { row: MyDayRowV4; today: string; blankDay: string; showImpact?: boolean; speed?: ReturnType<typeof rowSpeed> }) {
   const amount = showImpact ? holdingImpact(row, blankDay) : null
   const change = rowChange(row, blankDay)
   const tone = toneOf(change.state === 'value' ? change.pct : null)
   const flagged = isFlagged(row)
-  const reasons = row.reasons.slice(0, 2)
+  const reasons = row.reasons.slice(0, speed ? 1 : 2)
   // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
   const stale = staleDay(row.quoteTime, blankDay)
   const said = rowSummary(row)
@@ -159,7 +173,10 @@ export function MyDayItem({ row, today, blankDay, showImpact }: { row: MyDayRowV
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
       <span className={`num mono ${tone}`}>{change.state === 'value' ? pctText(change.pct)
         : change.state === 'noTrade' ? <span className="text-[var(--ink-3)]" title={noTradeNote({ date: row.quoteTime?.slice(0, 10) ?? '', time: row.quoteTime ?? '' }, today).price}>{change.text}</span> : ''}</span>
-      {(amount != null || reasons.length > 0) && <div className="reasons">
+      {(speed || amount != null || reasons.length > 0) && <div className="reasons">
+        {speed && <HoverTip tip={speed.tip} className="myday-speed">
+          {speed.minutes} 分 <b className={`mono ${toneOf(speed.change)}`}>{pctText(speed.change) || '—'}</b>
+        </HoverTip>}
         {amount != null && <span className={`mono myday-amount ${toneOf(amount)}`} title={`${staleDay(row.quoteTime, today) || '今日'}盈亏 ${amount.toFixed(2)} 元`}>{signedMoney(amount)}</span>}
         {reasons.map((r, i) => r.href
           ? <a key={i} data-kind={r.kind} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{reasonText(r, stale)}</a>
