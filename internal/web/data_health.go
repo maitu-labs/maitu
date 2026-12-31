@@ -650,6 +650,9 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 			}
 			if r.LimitStatus != 0 {
 				d.Recover = "已自动放慢重试，可在设置 → 数据与同步 → 资讯源关闭该来源"
+				if !now.Before(r.NotBefore) {
+					d.Fix = &job.HealthFix{Action: "news.fetch", Label: "手动重试", Estimate: "约 10 秒"}
+				}
 			}
 			if r.RetryAt.After(now) {
 				detail += "，" + r.RetryAt.In(ds.Shanghai).Format("01-02 15:04:05") + " 重试"

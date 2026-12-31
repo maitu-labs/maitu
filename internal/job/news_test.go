@@ -608,7 +608,7 @@ func TestNewsPollBackoffRecovery(t *testing.T) {
 		now = now.Add(6 * time.Hour)
 	}
 	now = now.Add(-6*time.Hour + 11*time.Minute)
-	_, _ = h.FetchOnce(t.Context())
+	_, _, _ = h.fetchSource(t.Context(), src, false)
 	if src.calls.Load() != 15 {
 		t.Fatal("long outage still polling after 11 minutes")
 	}
@@ -646,16 +646,22 @@ func TestNewsRetryDelay(t *testing.T) {
 }
 
 type limitedNewsSource struct {
-	status int
+	status     int
+	retryAfter string
+	calls      int
 }
 
 func (s *limitedNewsSource) Name() string { return "ths_724" }
 
 func (s *limitedNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	s.calls++
+	if s.status < 0 {
+		return nil, "", context.DeadlineExceeded
+	}
 	if s.status == 0 {
 		return nil, "", nil
 	}
-	return nil, "", &ds.HTTPError{Status: s.status}
+	return nil, "", &ds.HTTPError{Status: s.status, RetryAfter: s.retryAfter}
 }
 
 func TestNewsRestrictionRecovery(t *testing.T) {
@@ -671,7 +677,7 @@ func TestNewsRestrictionRecovery(t *testing.T) {
 	ask := func(status int, want time.Duration) {
 		t.Helper()
 		src.status = status
-		_, r, err := h.fetchSource(t.Context(), src)
+		_, r, err := h.fetchSource(t.Context(), src, false)
 		if status == 0 {
 			if err != nil || !r.RetryAt.IsZero() || r.Error != "" {
 				t.Fatalf("恢复后仍报错：%+v", r)
@@ -684,11 +690,11 @@ func TestNewsRestrictionRecovery(t *testing.T) {
 		now = r.RetryAt
 	}
 	ask(403, 10*time.Minute)
-	// 重启后手动拉取也不能提前请求。
+	// 重启后自动轮询仍遵守原来的退避时间。
 	h = NewNewsHub(st, []ds.NewsSource{src})
 	h.now = func() time.Time { return now.Add(-time.Minute) }
 	src.status = 0
-	if _, r, err := h.fetchSource(t.Context(), src); err == nil || !r.RetryAt.Equal(now) {
+	if _, r, err := h.fetchSource(t.Context(), src, false); err == nil || !r.RetryAt.Equal(now) {
 		t.Fatalf("重启丢失限流时间：%+v", r)
 	}
 	h.now = func() time.Time { return now }
@@ -696,9 +702,77 @@ func TestNewsRestrictionRecovery(t *testing.T) {
 	now = now.Add(time.Minute)
 	ask(403, 20*time.Minute)
 	ask(0, 0)
+	for range 2 {
+		ask(429, 40*time.Minute)
+		ask(0, 0)
+	}
 	now = now.Add(2 * time.Hour)
 	ask(403, 10*time.Minute)
 	for _, wait := range []int{20, 40, 80, 160, 320, 640, 1280, 1440, 1440} {
 		ask(429, time.Duration(wait)*time.Minute)
+	}
+}
+
+func TestNewsIndependentBackoffAndManualRetry(t *testing.T) {
+	ctx, st := t.Context(), openNamesStore(t)
+	now := at("2026-12-30", "10:00")
+	src := &limitedNewsSource{status: -1}
+	sources := []ds.NewsSource{src}
+	h := NewNewsHub(st, sources)
+	h.now = func() time.Time { return now }
+	for range 8 {
+		_, report, _ := h.fetchSource(ctx, src, false)
+		now = report.RetryAt
+	}
+	src.status = 403
+	_, report, _ := h.fetchSource(ctx, src, false)
+	if delay := report.RetryAt.Sub(now); delay != 10*time.Minute {
+		t.Errorf("网络超时不应延长第一次受限等待：%v", delay)
+	}
+	src.status = 0
+	if _, err := h.FetchOnce(ctx); err != nil || src.calls != 10 {
+		t.Errorf("手动拉取应立即试一次：%v calls=%d", err, src.calls)
+	}
+	src.status = 429
+	_, _, _ = h.fetchSource(ctx, src, false)
+	h.Reconfigure(sources)
+	_, _, _ = h.fetchSource(ctx, src, false)
+	if src.calls != 11 {
+		t.Errorf("未切换开关不能重置轮询：%d", src.calls)
+	}
+	h.Reconfigure(nil)
+	h.Reconfigure(sources)
+	src.status = 0
+	if _, _, err := h.fetchSource(ctx, src, false); err != nil || src.calls != 12 {
+		t.Errorf("重新启用后应立即试一次：%v calls=%d", err, src.calls)
+	}
+}
+
+func TestNewsRetryAfterSurvivesRestartAndManualRetry(t *testing.T) {
+	for _, status := range []int{429, 503} {
+		ctx, st := t.Context(), openNamesStore(t)
+		now := at("2026-12-30", "10:00")
+		src := &limitedNewsSource{status: status, retryAfter: "90"}
+		sources := []ds.NewsSource{src}
+		h := NewNewsHub(st, sources)
+		h.now = func() time.Time { return now }
+		_, _, _ = h.fetchSource(ctx, src, false)
+		h = NewNewsHub(st, sources)
+		h.now = func() time.Time { return now }
+		h.Reconfigure(nil)
+		h.Reconfigure(sources)
+		src.status = 0
+		_, _, _ = h.fetchSource(ctx, src, false)
+		_, _ = h.FetchOnce(ctx)
+		if src.calls != 1 {
+			t.Errorf("%d 重启或手动提前重试：%d", status, src.calls)
+		}
+		now = now.Add(90 * time.Second)
+		if _, err := h.FetchOnce(ctx); err != nil || src.calls != 2 {
+			t.Errorf("%d 上游期限已过应允许手动重试：%v calls=%d", status, err, src.calls)
+		}
+	}
+	if got := newsRetryDelay(time.Now(), time.Minute, 1, &ds.HTTPError{Status: 501}); got != time.Minute {
+		t.Errorf("501 属于普通失败：%v", got)
 	}
 }

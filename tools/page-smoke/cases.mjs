@@ -137,7 +137,8 @@ cases.push(
     async setup(page) {
       const health = { initializing: false, domains: [
         { domain: 'news.sources', label: '资讯源', group: '资讯与行情', status: 'partial', minor: true,
-          detail: 'CoinDesk，来源限流，01-02 18:00 重试', recover: '已自动放慢重试，可在设置 → 数据与同步 → 资讯源关闭该来源' },
+          detail: 'CoinDesk，来源限流，01-02 18:00 重试', fix: { action: 'news.fetch', label: '手动重试' },
+          recover: '已自动放慢重试，可在设置 → 数据与同步 → 资讯源关闭该来源' },
         { domain: 'core.hs300_tr', label: '沪深300 全收益指数', group: '核心指标', status: 'partial', syncing: true,
           detail: '缺当日实值', note: '等待中证公布当日全收益实值，17:35 自动再试' },
       ] }
@@ -151,7 +152,9 @@ cases.push(
     },
     async action(page) {
       await page.getByText(/等待中证公布当日全收益实值/).first().waitFor()
-      await page.locator('[data-domain="news.sources"]').getByText(/来源限流/).waitFor()
+      const row = page.locator('[data-domain="news.sources"]')
+      await row.getByText(/来源限流/).waitFor()
+      await row.getByRole('button', { name: '手动重试' }).waitFor()
     } },
   { key: 'today-restore', hash: '#/today', selector: '[aria-label="初始化进度"] button:has-text("暂停")',
     async setup(page) {

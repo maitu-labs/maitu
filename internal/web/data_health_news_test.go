@@ -111,7 +111,27 @@ func TestNewsHealthAccessLimits(t *testing.T) {
 			t.Errorf("缺少 %s：%s", msg, d.Detail)
 		}
 	}
-	if d.Fix != nil {
-		t.Fatalf("等待期间不应建议立即拉取：%+v", d.Fix)
+	if d.Fix == nil || d.Fix.Action != "news.fetch" {
+		t.Fatalf("只在本地退避时应允许手动重试：%+v", d.Fix)
+	}
+}
+
+type newsWithRetryAfter struct{ blockedNewsSource }
+
+func (s newsWithRetryAfter) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", &ds.HTTPError{Status: s.status, RetryAfter: "1800"}
+}
+
+func TestNewsHealthHonorsRetryAfter(t *testing.T) {
+	_, st := newTestServerStore(t)
+	h := job.NewNewsHub(st, []ds.NewsSource{newsWithRetryAfter{blockedNewsSource{"coindesk_rss", 429}}})
+	_, _ = h.FetchOnce(t.Context())
+	s := &Server{store: st, opt: Options{News: h}}
+	now := time.Now()
+	if d := s.newsHealth(t.Context(), now); d.Fix != nil {
+		t.Fatalf("来源要求等待时不提供重试按钮：%+v", d.Fix)
+	}
+	if d := s.newsHealth(t.Context(), now.Add(time.Hour)); d.Fix == nil {
+		t.Fatal("等待结束应允许手动重试")
 	}
 }
