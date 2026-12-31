@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestBuildNewsSourcesDisabledDoesNotCreateHTTPSources(t *testing.T) {
@@ -160,4 +165,54 @@ func TestBuildNewsSourcesIncludesExternalNewsPlugin(t *testing.T) {
 	if got := names(); len(got) != 2 || got[0] != "plugin_news_test" || got[1] != "eastmoney_101" {
 		t.Fatalf("configured sources %v", got)
 	}
+}
+
+func TestServeNewsStartupKeepsRestriction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		src := fakePluginNews{}
+		m := plugin.Manifest{Name: src.Name(), Kind: plugin.KindNews, Version: "0.1.0"}
+		if err := plugin.Upsert(m); err != nil {
+			t.Fatal(err)
+		}
+		defer plugin.Unregister(m.ID())
+		ds.UpsertNews(src.Name(), func(ds.Env) (ds.NewsSource, error) { return src, nil })
+		defer ds.UnregisterNews(src.Name())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		until := time.Now().Add(24 * time.Hour)
+		if err := st.SaveJSON(ctx, "news.restriction."+src.Name(), map[string]any{"Status": 403, "Failures": 9, "RetryAt": until}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.News.Sources = []string{src.Name()}
+		a := &app{cfg: cfg, store: st}
+		a.news = job.NewNewsHub(st, a.buildNewsSources(cfg))
+		a.applyRuntimeNews(cfg) // setup 默认关闭，serve 随调度重新绑定。
+		if err := a.startServeNews(true, "auto"); err != nil {
+			t.Fatal(err)
+		}
+		go a.news.Run(ctx)
+		synctest.Wait()
+		if reports := a.news.Reports(); len(reports) != 1 || !reports[0].RetryAt.Equal(until) || reports[0].LimitStatus != 403 {
+			t.Fatalf("启动绑定跳过了原有等待：%+v", reports)
+		}
+		// 同一进程运行中主动关闭再开启，才可绕过本地等待试一次。
+		if err := a.startServeNews(false, "off"); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.startServeNews(true, "auto"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if reports := a.news.Reports(); len(reports) != 1 || !reports[0].RetryAt.IsZero() || reports[0].Error != "" {
+			t.Fatalf("运行中重新启用没有立即拉取：%+v", reports)
+		}
+		cancel()
+		synctest.Wait()
+	})
 }

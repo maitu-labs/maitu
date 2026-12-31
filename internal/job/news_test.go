@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -740,12 +741,6 @@ func TestNewsIndependentBackoffAndManualRetry(t *testing.T) {
 	if src.calls != 11 {
 		t.Errorf("未切换开关不能重置轮询：%d", src.calls)
 	}
-	h.Reconfigure(nil)
-	h.Reconfigure(sources)
-	src.status = 0
-	if _, _, err := h.fetchSource(ctx, src, false); err != nil || src.calls != 12 {
-		t.Errorf("重新启用后应立即试一次：%v calls=%d", err, src.calls)
-	}
 }
 
 func TestNewsRetryAfterSurvivesRestartAndManualRetry(t *testing.T) {
@@ -775,4 +770,35 @@ func TestNewsRetryAfterSurvivesRestartAndManualRetry(t *testing.T) {
 	if got := newsRetryDelay(time.Now(), time.Minute, 1, &ds.HTTPError{Status: 501}); got != time.Minute {
 		t.Errorf("501 属于普通失败：%v", got)
 	}
+}
+
+func TestNewsManualRetryReschedulesPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &limitedNewsSource{status: 403}
+		h := NewNewsHub(openNamesStore(t), []ds.NewsSource{src})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go h.Run(ctx)
+		synctest.Wait()
+		if src.calls != 1 {
+			t.Fatalf("首次轮询次数 %d", src.calls)
+		}
+		// 手动请求改为另一类错误，下一次应按 503 的 Retry-After，而非旧的 10 分钟。
+		src.status, src.retryAfter = 503, "150"
+		reports, _ := h.FetchOnce(ctx)
+		if len(reports) != 1 || reports[0].RetryAt.Sub(h.now()) != 150*time.Second {
+			t.Fatalf("手动请求后的重试时间：%+v", reports)
+		}
+		synctest.Wait()
+		time.Sleep(149 * time.Second)
+		synctest.Wait()
+		if src.calls != 2 {
+			t.Fatalf("未到来源指定时间就重试：%d", src.calls)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if src.calls != 3 {
+			t.Fatalf("健康页显示的时间已到，却没有轮询：%d", src.calls)
+		}
+	})
 }

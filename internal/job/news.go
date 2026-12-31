@@ -46,8 +46,7 @@ type NewsHub struct {
 	mu           sync.RWMutex
 	reports      []NewsSourceReport
 	fetchLocks   sync.Map                 // 源名 → *sync.Mutex，手动与定时拉取共享。
-	reenabled    map[string]bool          // 只有从停用切到启用才允许提前试一次
-	resumed      map[string]chan struct{} // 手动拉取恢复后唤醒自动轮询
+	reschedule   map[string]chan struct{} // 手动拉取后让对应的轮询重新读取下一次请求时间
 	configured   []string
 	publish      func(ds.NewsItem)
 	push         *NewsPusher
@@ -80,14 +79,7 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 		return
 	}
 	h.mu.Lock()
-	if h.reenabled == nil {
-		h.reenabled = make(map[string]bool)
-	}
-	for _, src := range sources {
-		if !slices.ContainsFunc(h.sources, func(old ds.NewsSource) bool { return old.Name() == src.Name() }) {
-			h.reenabled[src.Name()] = true
-		}
-	}
+	previous := h.sources
 	h.sources = append([]ds.NewsSource(nil), sources...)
 	running := h.running
 	root := h.runCtx
@@ -103,7 +95,7 @@ func (h *NewsHub) Reconfigure(sources []ds.NewsSource) {
 	}
 	h.mu.Lock()
 	if root.Err() == nil {
-		h.startRunLocked(root)
+		h.startRunLocked(root, previous)
 	}
 	h.mu.Unlock()
 }
@@ -180,6 +172,12 @@ func (h *NewsHub) FetchOnce(ctx context.Context) ([]NewsSourceReport, error) {
 	var firstErr error
 	for _, source := range sources {
 		items, report, err := h.fetchSource(ctx, source, true)
+		h.mu.RLock()
+		select {
+		case h.reschedule[source.Name()] <- struct{}{}:
+		default:
+		}
+		h.mu.RUnlock()
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -218,7 +216,7 @@ func (h *NewsHub) Run(ctx context.Context) {
 	}
 	h.running = true
 	h.runCtx = ctx
-	h.startRunLocked(ctx)
+	h.startRunLocked(ctx, h.sources) // 启动绑定不算用户重新启用，保留落库的等待时间。
 	h.mu.Unlock()
 	cleanupDone := make(chan struct{})
 	go func() { defer close(cleanupDone); h.runCleanup(ctx) }()
@@ -301,53 +299,55 @@ func (h *NewsHub) cleanupOnce(ctx context.Context) {
 	}
 }
 
-func (h *NewsHub) startRunLocked(root context.Context) {
+func (h *NewsHub) startRunLocked(root context.Context, previous []ds.NewsSource) {
 	runCtx, cancel := context.WithCancel(root)
 	h.runCtx, h.runCancel = root, cancel
 	runWG := &sync.WaitGroup{}
 	h.runWG = runWG
-	sources := slices.Clone(h.sources)
-	h.resumed = make(map[string]chan struct{}, len(sources))
-	for i, source := range sources {
-		resumed := make(chan struct{}, 1)
-		h.resumed[source.Name()] = resumed
-		runWG.Add(1)
-		go func(index int, source ds.NewsSource, wg *sync.WaitGroup) {
-			defer wg.Done()
-			stagger := time.Duration(index) * 500 * time.Millisecond
-			timer := time.NewTimer(stagger)
-			select {
-			case <-runCtx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
+	h.reschedule = make(map[string]chan struct{}, len(h.sources))
+	for i, source := range h.sources {
+		name := source.Name()
+		changed := make(chan struct{}, 1)
+		h.reschedule[name] = changed
+		reenabled := !slices.ContainsFunc(previous, func(old ds.NewsSource) bool { return old.Name() == name })
+		runWG.Go(func() {
+			timer := time.NewTimer(time.Duration(i) * 500 * time.Millisecond)
+			defer timer.Stop()
 			for runCtx.Err() == nil {
-				items, report, err := h.fetchSource(runCtx, source, false)
-				if runCtx.Err() != nil {
+				select {
+				case <-runCtx.Done():
 					return
-				}
-				wait := report.RetryAt.Sub(h.now())
-				if err == nil {
-					h.saveFetched(runCtx, source.Name(), items)
-					wait = h.sourceInterval(runCtx, source.Name())
-				}
-				timer.Reset(wait)
-			waiting:
-				for {
-					select {
-					case <-runCtx.Done():
-						timer.Stop()
+				case <-changed:
+					// 多次手动请求只需一次唤醒，下面按最近一次结果安排。
+				case <-timer.C:
+					items, _, err := h.fetchSource(runCtx, source, reenabled)
+					if runCtx.Err() != nil {
 						return
-					case <-resumed:
-						timer.Reset(h.sourceInterval(runCtx, source.Name()))
-					case <-timer.C:
-						break waiting
+					}
+					if err == nil {
+						h.saveFetched(runCtx, name, items)
 					}
 				}
+				reenabled = false
+				if next := h.lastReport(name).RetryAt; !next.IsZero() {
+					timer.Reset(next.Sub(h.now()))
+				} else {
+					timer.Reset(h.sourceInterval(runCtx, name))
+				}
 			}
-		}(i, source, runWG)
+		})
 	}
+}
+
+func (h *NewsHub) lastReport(name string) NewsSourceReport {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, report := range h.reports {
+		if report.Source == name {
+			return report
+		}
+	}
+	return NewsSourceReport{}
 }
 
 func sourceInterval(name string) time.Duration {
@@ -395,24 +395,13 @@ func shanghaiLocation() *time.Location {
 }
 
 // fetchSource 按源串行检查与请求。手动修复和配置热更新也要遵守上游给出的重试时间。
-func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource, manual bool) ([]ds.NewsItem, NewsSourceReport, error) {
+func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource, tryNow bool) ([]ds.NewsItem, NewsSourceReport, error) {
 	name := source.Name()
 	lock, _ := h.fetchLocks.LoadOrStore(name, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	var last NewsSourceReport
-	h.mu.Lock()
-	tryNow := manual || h.reenabled[name]
-	delete(h.reenabled, name)
-	resumed := h.resumed[name]
-	for _, r := range h.reports {
-		if r.Source == name {
-			last = r
-			break
-		}
-	}
-	h.mu.Unlock()
+	last := h.lastReport(name)
 	key := "news.restriction." + name
 	if last.Source == "" {
 		var saved newsRestriction
@@ -476,12 +465,6 @@ func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource, manual 
 		_ = h.store.SetSetting(ctx, key, "")
 	}
 	h.recordReport(report)
-	if manual && err == nil && !last.RetryAt.IsZero() {
-		select {
-		case resumed <- struct{}{}:
-		default:
-		}
-	}
 	return items, report, err
 }
 
