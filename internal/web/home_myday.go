@@ -497,7 +497,7 @@ func (s *Server) buildMyDay(ctx context.Context, gen uint64) *mydayResponse {
 				quotedHold = false
 			}
 		} else {
-			mark = markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now))
+			mark = markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now, session.cal))
 			if mark.Suspect {
 				row.QuoteNote = "报价待核"
 			} else if quoted && q.Halted {

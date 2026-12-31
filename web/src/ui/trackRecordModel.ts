@@ -70,13 +70,15 @@ export function backtestText(data: TrackRecord): string {
 export function liveText(data: TrackRecord, now: Date): string {
   const live = data.live
   if (live.note) return live.note
+  const event = data.kind === 'unusual' || data.kind === 'alert' || data.kind === 'news'
+  if (event && !live.n) return live.count ? `上线记录积累中 · 已记录 ${live.count} 次` : '上线记录积累中'
   if (live.count === 0) return '上线跟踪：收盘后开始自动记录'
   const days = liveDays(live.since, now)
-  const head = days == null ? '上线' : `上线 ${days} 天`
+  const head = event || days == null ? '上线' : `上线 ${days} 天`
   // v5（方案 4.6）：“样本不足”统一显示为进度（已到期 / 需要），不用 0 或“—”冒充比率。
   // v5 W11：进度按到期样本 live.n 算（live.count 是记录次数，没到期的不算样本：“自选异动”记录 563 次、一次都没到期时不能写 563/30）。
   if (!data.sufficient) return data.minSamples > 0 ? `${head} · 到期样本 ${live.n}/${data.minSamples}（已记录 ${live.count} 次，满了才算比率）` : `${head} · 样本不足（已累计 ${live.count} 次）`
-  const parts = [`${head} · ${live.n} 次`]
+  const parts = [event ? `到期 ${live.n} 次` : `${head} · ${live.n} 次`]
   if (live.avgExcess != null) parts.push(`${live.horizon} 日平均超额 ${signedPct(live.avgExcess)}`)
   else if (live.avgRet != null) parts.push(`${live.horizon} 日平均收益 ${signedPct(live.avgRet)}`)
   if (live.hitRate != null) parts.push(`命中 ${Math.round(live.hitRate * 100)}%`)

@@ -200,8 +200,12 @@
   .today-events .today-mini > li { grid-template-columns: minmax(7rem, 1fr) minmax(0, max-content); }
   .today-events .today-mini > li > span:last-child { text-wrap: balance; overflow-wrap: anywhere; }
   .today-watch-group + .today-watch-group { border-top: 1px solid var(--line); }
-  .today-watch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px 2px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
-  .today-watch-head > .mt-track-chip { flex-shrink: 0; font-weight: 400; }
+  .today-watch-group .today-mini > li { grid-template-columns: minmax(0, 1fr) auto 5em; }
+  .today-watch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; }
+  .today-watch-head::-webkit-details-marker { display: none; }
+  .today-watch-head > .mt-track-chip { flex-shrink: 0; height: 26px; font-weight: 400; cursor: pointer; }
+  .today-watch-head:hover .mt-track-chip, details[open] > .today-watch-head .mt-track-chip { color: var(--accent); }
+  details[open] > .today-watch-head svg { transform: rotate(180deg); }
 
   .today-news { margin: 0; padding: 0; list-style: none; }
   .today-news > li {

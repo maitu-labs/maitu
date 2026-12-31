@@ -47,6 +47,9 @@ type SimView struct {
 	Bench   []float64         `json:"bench"` // 与 State.Curve 对齐的沪深300 收盘价
 	Names   map[string]string `json:"names"`
 	Cutoff  string            `json:"cutoff"` // 撮合只用到这一天（不含）之前的日线
+	// 账户详情用独立日历核对回放，缺口不参与撮合或净值计算。
+	ReplayMissingDays         []string `json:"replayMissingDays,omitempty"`
+	ReplayCalendarUnavailable bool     `json:"replayCalendarUnavailable,omitempty"`
 	// Holdings 是各策略名下的持股数（策略 key → 证券 → 股数），由带策略标记的已成交委托回放得出，未和当前持仓取小。
 	Holdings map[string]map[string]float64 `json:"-"`
 	quotes   *simQuotes
@@ -150,7 +153,31 @@ func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 // LoadSim 回放账户，保存新产生的撮合结果，返回视图。extra 为额外需要最新价的证券（下单、调仓时用）。
 func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, extra []string, now time.Time) (*SimView, map[string]float64, error) {
-	return loadSim(ctx, st, hub, mkt, id, extra, now, true)
+	v, prices, err := loadSim(ctx, st, hub, mkt, id, extra, now, true)
+	if err == nil {
+		v.checkReplayCalendar(ctx, st)
+	}
+	return v, prices, err
+}
+
+// 回放和基准都按沪深300的点位排日子。整天缺点时两列仍然等长，除权和已成交委托却可能被跳过。
+func (v *SimView) checkReplayCalendar(ctx context.Context, st *store.Store) {
+	start, err := time.Parse(time.DateOnly, v.Account.Start)
+	end, endErr := time.Parse(time.DateOnly, v.Cutoff)
+	cal, calErr := st.TradingCalendar(ctx, v.Account.Start, v.Cutoff)
+	if err != nil || endErr != nil || calErr != nil {
+		v.ReplayCalendarUnavailable = true
+		return
+	}
+	seen := make(map[string]bool, len(v.State.Curve))
+	for _, p := range v.State.Curve {
+		seen[p.Date] = true
+	}
+	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
+		if d := day.Format(time.DateOnly); !seen[d] && cal.Open(day) {
+			v.ReplayMissingDays = append(v.ReplayMissingDays, d)
+		}
+	}
 }
 
 // PreviewSim 与 LoadSim 相同地在内存中回放账户，但不保存撮合结果（供 AI 只读工具使用，绝不写库）。
@@ -534,9 +561,10 @@ type RebalancePlan struct {
 	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
 	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
 	Prices map[string]float64 `json:"prices,omitempty"`
+	// 试算和提案保留实际取价日，停牌等情况下可能早于信号日。
+	PriceDates map[string]string `json:"priceDates,omitempty"`
 	// 仅跟踪试算使用，正式委托不接受预检结论。
-	PriceDates    map[string]string `json:"priceDates,omitempty"`
-	PreviewChecks []string          `json:"-"`
+	PreviewChecks []string `json:"-"`
 	// ReservedCash 是同账户里别的策略或手工待成交买单预计占用的现金（按策略调仓时从可用资金里扣掉）。
 	ReservedCash float64 `json:"reservedCash,omitempty"`
 	EmptyReason  string  `json:"emptyReason,omitempty"` // 试算无委托时能确定的原因
@@ -585,6 +613,7 @@ const (
 // PlanOptions 描述一次调仓的范围与资金上限。零值为 PlanAll。
 type PlanOptions struct {
 	previewOnly bool // 跟踪试算不把旧挂单的回放结果写回账户
+	proposal    bool // 保存提案时记录取价日
 	Mode        string
 	// SellOthers：目标组合方式下同时卖出目标之外的持仓（用户在预览里勾选确认）。
 	SellOthers bool
@@ -694,11 +723,13 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 			if err != nil {
 				return nil, err
 			}
-			plan.PriceDates = make(map[string]string, len(plan.Orders))
 		}
 	}
+	if opt.previewOnly || opt.proposal {
+		plan.PriceDates = make(map[string]string, len(plan.Orders))
+	}
 	for _, o := range plan.Orders {
-		if opt.previewOnly {
+		if plan.PriceDates != nil {
 			plan.PriceDates[o.Code] = v.quotes.dates[o.Code]
 		}
 		if prices[o.Code] > 0 {

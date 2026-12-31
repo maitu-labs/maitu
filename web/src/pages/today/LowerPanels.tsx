@@ -143,10 +143,32 @@ export function UnusualList({ live, initial }: { live: boolean; initial?: TdxUnu
   )
 }
 
-/**
- * 右栏“值得关注”标签：自选之外、按选股方案过去的表现排序（样本不足或跑输基准的方案不推荐，后端已筛）。
- * 按方案分组：每个方案只放一个紧凑战绩徽章（悬停看完整战绩），行里只留名称、代码、涨跌。
- */
+function WatchHeading({ item, minSamples }: { item: Watchworthy['items'][number]; minSamples: number }) {
+  const { track, tradeDate, preset, presetLabel } = item
+  return <>
+    <details>
+      <summary className="today-watch-head">
+        <span>{presetLabel}</span>
+        <span className="mt-track-chip border-[var(--line-strong)]" data-ux-block="track-record" data-compact="">
+          {watchTrackShort(item)}<ChevronDown size={13} aria-hidden="true" />
+        </span>
+      </summary>
+      <div className="px-3 py-1 text-xs leading-5 text-[var(--ink-2)]">
+        <div>{track.from.slice(0, 4)}–{track.to.slice(0, 4)} · {track.rebalances} 期 · 沪深300 全收益</div>
+        <div>方案最大回撤 {pctText(track.maxDD, 1)}</div>
+        <div>{watchTrackText(item, minSamples)}</div>
+        <a className="inline-block py-1 text-[var(--accent)] underline" href={hashHref(pageHref('signals', { preset }))}>核对上线记录</a>
+      </div>
+    </details>
+    <div className="flex justify-between gap-1 px-3 text-xs text-[var(--ink-3)]">
+      <span>{tradeDate.slice(5)} 名单</span>
+      {track.updating && <span className="text-[var(--warn)]">回测截至 {track.to}，正在更新</span>}
+      <span>行情</span>
+    </div>
+  </>
+}
+
+/** 右栏“值得关注”：每个方案一枚徽章，展开后核对方案回测与上线表现。 */
 export function WatchList({ initial }: { initial?: Watchworthy }) {
   const [data, setData] = useState<Watchworthy | null>(initial ?? null)
   const [error, setError] = useState('')
@@ -171,17 +193,12 @@ export function WatchList({ initial }: { initial?: Watchworthy }) {
             action={{ label: '看选股方案', href: hashHref(pageHref('screener')) }} />
         ) : groups.map((g) => (
           <div key={g.preset} className="today-watch-group">
-            <div className="today-watch-head">
-              <span className="truncate">{g.label}</span>
-              <span className="mt-track-chip border-[var(--line-strong)] text-[var(--ink-2)]" title={watchTrackText(g.items[0])} data-ux-block="track-record" data-compact="">{watchTrackShort(g.items[0])}</span>
-            </div>
-            {g.items[0].track.updating && <div className="flex flex-wrap gap-x-2 px-3 text-xs text-[var(--ink-3)]">
-              <span>名单 {g.items[0].tradeDate}</span><span>回测截至 {g.items[0].track.to}，正在更新</span>
-            </div>}
+            <WatchHeading item={g.items[0]} minSamples={data.minSamples} />
             <ul className="today-mini">{g.items.map((it) => (
-              <li key={it.code} title={`收盘日 ${it.tradeDate} · ${it.newEntry ? '当日新入选' : `方案前 ${it.rank} 名`}`}>
+              <li key={it.code}>
                 <SecName code={it.code} name={it.name} href={quoteHash({ kind: 'stock', code: it.code })} />
-                <span className={`mono text-right ${toneOf(it.pct)}`}>{pctText(it.pct)}</span>
+                <span className="text-[var(--ink-2)]">{it.newEntry && '新进 · '}第 {it.rank}</span>
+                <span className={`mono text-right ${toneOf(it.pct)}`}>{pctText(it.pct) || '待报价'}</span>
               </li>
             ))}</ul>
           </div>

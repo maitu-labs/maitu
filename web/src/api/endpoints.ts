@@ -738,7 +738,7 @@ function cryptoSymbolsSearch(params: import('./types').CryptoSymbolsQuery): stri
 
 // ---- v6-W3：信号表现（两段结构）与每行的推送开关（PUT /api/track-record/push，目前只有择时信号一行可配置）----
 export const signalApi = {
-  overview: (horizon = 20) => request<import('./types').SignalOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
+  overview: (horizon = 20, signal?: AbortSignal) => request<import('./types').SignalOverview>('GET', `/api/track-record/overview?horizon=${horizon}`, undefined, signal),
   setPush: (key: string, enabled: boolean) =>
     request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
 }

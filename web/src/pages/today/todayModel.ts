@@ -347,12 +347,18 @@ export function adviceBasis(paramsVersion: string | undefined, s: HomeStrategySt
   return { note: '首页策略刚换过，仓位和依据还没对上，正在重新取', retry: true }
 }
 
-/** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
-export function watchTrackText(item: Watchworthy['items'][number]): string {
+/** 旧响应和统计失败都不能把 liveN 当作确实没有到期样本。 */
+export function watchTrackText(item: Watchworthy['items'][number], minSamples: number): string {
   const t = item.track
-  const span = t.from && t.to ? `${t.from.slice(0, 4)}–${t.to.slice(0, 4)}` : ''
-  const live = t.liveExcess != null ? `；上线以来入选股 20 日平均超额 ${pctText(t.liveExcess, 1)}（${t.liveN} 次）` : ''
-  return `方案回测年化超额 ${pctText(t.excessCAGR, 1)}${span ? `（${span}，${t.rebalances} 次调仓）` : ''}${live}`
+  if (!t.liveAvailable) return '上线记录暂不可用'
+  if (t.liveNote) {
+    const reason = t.liveNote.includes('重算') ? '重算中' : t.liveNote.includes('全收益') ? '缺基准' : t.liveNote
+    return `上线 20 日 · ${reason}`
+  }
+  if (!t.liveN) return '上线记录积累中'
+  const due = `上线 20 日到期 ${t.liveN}`
+  if (t.liveN < minSamples) return `${due}/${minSamples} · 积累中`
+  return `${due} 次 · ${t.liveExcess == null ? '平均超额暂不可用' : `平均超额 ${pctText(t.liveExcess, 1)}`}`
 }
 
 /** 时间戳（RFC3339 或 “YYYY-MM-DD HH:MM:SS”）→ “10:42:15”；跨日时带日期。带时区的 RFC3339（…Z / …+08:00）先换算成北京时间，不带时区的视为北京时间原样取。 */
@@ -521,7 +527,7 @@ export function weekEvents(rows: MyDayRow[], today: string): WeekEvent[] {
 
 export type WatchGroup = { preset: string; label: string; items: Watchworthy['items'] }
 
-/** 值得关注按方案分组（每个方案只放一个战绩徽章，行里只留名称、代码、涨跌）；保持接口给的先后顺序。 */
+/** 值得关注按方案分组，保持接口给的先后顺序。 */
 export function watchGroups(items: Watchworthy['items'] | null | undefined): WatchGroup[] {
   const groups = new Map<string, WatchGroup>()
   for (const it of items ?? []) {
@@ -532,11 +538,9 @@ export function watchGroups(items: Watchworthy['items'] | null | undefined): Wat
   return [...groups.values()]
 }
 
-/** 值得关注一个方案的紧凑战绩：“超额 +4.1% · 上线 +1.2%（12 次）”；悬停看完整的 watchTrackText。 */
+/** 方案组合相对基准的年化收益差，单位是百分点。 */
 export function watchTrackShort(item: Watchworthy['items'][number]): string {
-  const t = item.track
-  const live = t.liveExcess != null ? ` · 上线 ${pctText(t.liveExcess, 1)}（${t.liveN} 次）` : ''
-  return `超额 ${pctText(t.excessCAGR, 1)}${live}`
+  return `回测年化超额 ${pctText(item.track.excessCAGR, 1).replace('%', ' 点')}`
 }
 
 export type TodoTabKey = 'news' | 'watch' | 'limit' | 'brief'

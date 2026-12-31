@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,52 @@ import (
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
+
+func TestLoadSimMissingReplayDays(t *testing.T) {
+	ctx, st := t.Context(), openNamesStore(t)
+	now := time.Date(2027, 1, 5, 18, 0, 0, 0, ds.Shanghai)
+	hub, _ := ds.NewHub(ds.Env{}, nil, nil, nil)
+	id, err := st.CreateSimAccount(ctx, store.SimAccount{Name: "回放", Start: "2026-12-24", Cash: 10000, Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 单独的日历把 29 日标为休市。元旦和周末沿用内置日历，今天还不能撮合。
+	var month []store.CalendarDay
+	for d := 1; d <= 31; d++ {
+		day := time.Date(2026, 12, d, 0, 0, 0, 0, ds.Shanghai)
+		month = append(month, store.CalendarDay{Date: day.Format(time.DateOnly), Open: d != 29 && store.TradingCalendar(nil).Open(day)})
+	}
+	if _, err := st.ApplyOfficialCalendar(ctx, month, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
+	load := func(dates ...string) *SimView {
+		t.Helper()
+		var points []ds.Point
+		for _, d := range dates {
+			points = append(points, ds.Point{Date: d, Value: 100})
+		}
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, now); err != nil {
+			t.Fatal(err)
+		}
+		v, _, err := LoadSim(ctx, st, hub, market.CN, id, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := load("2026-12-25", "2026-12-30", "2026-12-31")
+	if len(v.State.Curve) != 3 || len(v.Bench) != 3 || v.State.AsOf != "2026-12-31" {
+		t.Fatalf("核对不能填补原有回放：%+v", v.State)
+	}
+	data, err := json.Marshal(v)
+	if err != nil || !strings.Contains(string(data), `"replayMissingDays":["2026-12-24","2026-12-28","2027-01-04"]`) {
+		t.Fatalf("漏报或误报首日、中间或末尾的缺口：%s %v", data, err)
+	}
+	data, err = json.Marshal(load("2026-12-24", "2026-12-28", "2027-01-04"))
+	if err != nil || strings.Contains(string(data), "replayMissingDays") {
+		t.Fatalf("补齐后应省略缺口：%s %v", data, err)
+	}
+}
 
 func TestSimFlow(t *testing.T) {
 	ctx := context.Background()

@@ -363,6 +363,39 @@ func TestTrackOverviewTimingLiveAgainstRandomBuy(t *testing.T) {
 	t.Fatal("no timing row")
 }
 
+func TestTrackOverviewEventCoverage(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ctx := t.Context()
+	start := time.Date(2026, 11, 2, 2, 0, 0, 0, time.UTC)
+	var outcomes []store.SignalOutcome
+	for i := range 30 {
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalUnusual, Subject: "600519",
+			TradeDate: "2026-11-02", EmittedAt: start.Add(time.Duration(i) * time.Minute), DedupKey: strconv.Itoa(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, store.SignalOutcome{SignalID: id, Horizon: 5, EntryDate: "2026-11-02", ExitDate: "2026-11-09", Excess: new(-0.004)})
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes, start.AddDate(0, 0, 7)); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/overview?horizon=5", "", testAdminCookies(t, h), "")
+	var resp trackOverviewResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range resp.Rows {
+		if row.Kind == store.SignalUnusual {
+			lv := row.Live
+			if lv.Matured != 30 || lv.EntryDays != 1 || lv.Verdict != job.TrackLiveLose || lv.AvgExcess == nil || !near(*lv.AvgExcess, -0.004) {
+				t.Fatalf("同一天达到展示门槛，超额仍按事件平均 %+v", lv)
+			}
+			return
+		}
+	}
+	t.Fatal("缺少异动行")
+}
+
 func TestTrackOverviewPositionHitCounts(t *testing.T) {
 	h, st := newTestServerStore(t)
 	ctx := t.Context()
