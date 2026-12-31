@@ -351,6 +351,10 @@ export function adviceBasis(paramsVersion: string | undefined, s: HomeStrategySt
 export function watchTrackText(item: Watchworthy['items'][number], minSamples: number): string {
   const t = item.track
   if (!t.liveAvailable) return '上线记录暂不可用'
+  if (t.liveNote) {
+    const reason = t.liveNote.includes('重算') ? '重算中' : t.liveNote.includes('全收益') ? '缺基准' : t.liveNote
+    return `上线 20 日 · ${reason}`
+  }
   if (!t.liveN) return '上线记录积累中'
   const due = `上线 20 日到期 ${t.liveN}`
   if (t.liveN < minSamples) return `${due}/${minSamples} · 积累中`

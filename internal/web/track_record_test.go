@@ -282,6 +282,45 @@ func TestPresetDataVersionExpiresOnSameDay(t *testing.T) {
 	}
 }
 
+func TestWatchworthyMissingBenchmark(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	t.Cleanup(srv.Close)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-25", "2026-12-25")
+	raw, _ := json.Marshal(job.PresetBacktest{Preset: p.ID, Spec: &spec, Version: job.PresetBacktestVersion, DataVersion: testScreenerVersion(t, st),
+		From: spec.From, To: spec.To, Days: 750, Rebalances: 37, Picked: 37, Eligible: 37, ExcessCAGR: .02})
+	if err := st.SetSetting(ctx, "track.backtest.screener."+p.ID, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	var outcomes []store.SignalOutcome
+	for i := range job.TrackMinSamples + 1 {
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: p.ID, EmittedAt: now,
+			TradeDate: "2026-12-01", DedupKey: strconv.Itoa(i), Payload: json.RawMessage(`{"codes":["600000"]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, store.SignalOutcome{SignalID: id, Horizon: 20, EntryDate: "2026-12-02", ExitDate: "2026-12-30", MissingTotalReturn: i == 0, Excess: f64(.01)})
+	}
+	for _, n := range []int{0, job.TrackMinSamples} {
+		if err := st.SaveSignalOutcomes(ctx, outcomes[:n+1], now.AddDate(0, 0, 29)); err != nil {
+			t.Fatal(err)
+		}
+		ready, _, _ := srv.watchPresets(ctx)
+		if len(ready) != 1 || ready[0].track.LiveN != n || !strings.Contains(ready[0].track.LiveNote, "全收益") || ready[0].track.LiveExcess != nil {
+			t.Fatalf("缺基准时只说明原因，已有 %d 次有效样本：%+v", n, ready)
+		}
+	}
+	outcomes[1].Excess = f64(-.5)
+	if err := st.SaveSignalOutcomes(ctx, outcomes, now.AddDate(0, 0, 29)); err != nil {
+		t.Fatal(err)
+	}
+	if ready, _, _ := srv.watchPresets(ctx); len(ready) != 0 {
+		t.Fatal("缺基准也不能放宽已满 30 次的负超额淘汰条件")
+	}
+}
+
 func TestPresetTracksPartialClose(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)
 	t.Cleanup(srv.Close)
