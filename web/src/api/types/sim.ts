@@ -36,6 +36,9 @@ export type SimStats = {
 }
 export type SimView = {
   replayVersion: string
+  /** 从开户日到 cutoff 前，交易日历有而回放曲线没有的日期。 */
+  replayMissingDays?: string[]
+  replayCalendarUnavailable?: boolean
   account: SimAccount
   state: { cash: number; positions: SimPosition[] | null; equity: number; realized: number; fees: number; curve: { date: string; equity: number; cash: number }[] | null; asOf: string }
   stats?: SimStats

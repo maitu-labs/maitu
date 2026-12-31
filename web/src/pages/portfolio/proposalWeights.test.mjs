@@ -41,15 +41,31 @@ test('按整份提案净变动估算，卖出可以不在目标里，空仓新�
   assert.match(estimate({ orders: [{ ...sell, qty: 31000 }] }).tip, /负/)
 })
 
-test('跨日、价格不齐和回放未齐只报可确认的数量，不能按过期价或别的类型换算', () => {
+test('提案遇到回放缺日、跨日或回放未齐时分列持仓和委托，除权前后不能直接相加', () => {
+  const old = '2026-12-30'
+  const gap = estimate({}, {}, { replayMissingDays: [old] })
+  assert.match(gap.tip, /缺.*2026-12-30/)
+  const stale = { asOf: old, curve: [{ date: old, equity }], positions: [{ ...holding, priceDate: old }] }
+  const sell = estimate({ orders: [{ ...buy, side: 'sell', qty: 2000 }] }, stale)
+  assert.match(sell.tip, /2026-12-30 持有 30,000 份.*本提案 −2,000 份/)
+  assert.doesNotMatch(sell.text + sell.tip, /%|→|28,000/)
+  for (const row of [
+    gap, estimate({}, stale), estimate({}, { curve: [] }), estimate({}, { equity: 0 }),
+    estimate({}, {}, { replayVersion: '' }), estimate({}, {}, { replayCalendarUnavailable: true }),
+  ]) {
+    assert.doesNotMatch(row.text + row.tip, /%|→|103,400/)
+    assert.match(row.tip, /2026-12-3[01] 持有 30,000 份.*本提案 \+73,400 份/)
+  }
+})
+
+test('价格不齐或类型不明时不能按过期价或别的类型换算', () => {
   const old = '2026-12-30'
   for (const row of [
     estimate({ prices: {} }), estimate({ prices: { [code]: 4 } }), estimate({ priceDates: { [code]: old } }),
-    estimate({}, { asOf: old }), estimate({}, { curve: [] }), estimate({}, { equity: 0 }),
-    estimate({}, {}, { replayVersion: '' }), estimate({}, { positions: [holding, { ...holding, code: '600001', priceDate: old }] }),
+    estimate({}, { positions: [holding, { ...holding, code: '600001', priceDate: old }] }),
   ]) {
     assert.doesNotMatch(row.text, /%/)
-    assert.match(row.tip, /30,000 → 103,400 份/)
+    assert.match(row.tip, /2026-12-31 持有 30,000 份.*本提案 \+73,400 份/)
   }
   for (const row of [
     estimate({ orders: [{ ...buy, qty: -1 }] }), estimate({}, { positions: [{ ...holding, qty: -1 }] }),

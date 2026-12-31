@@ -47,6 +47,9 @@ type SimView struct {
 	Bench   []float64         `json:"bench"` // 与 State.Curve 对齐的沪深300 收盘价
 	Names   map[string]string `json:"names"`
 	Cutoff  string            `json:"cutoff"` // 撮合只用到这一天（不含）之前的日线
+	// 账户详情用独立日历核对回放，缺口不参与撮合或净值计算。
+	ReplayMissingDays         []string `json:"replayMissingDays,omitempty"`
+	ReplayCalendarUnavailable bool     `json:"replayCalendarUnavailable,omitempty"`
 	// Holdings 是各策略名下的持股数（策略 key → 证券 → 股数），由带策略标记的已成交委托回放得出，未和当前持仓取小。
 	Holdings map[string]map[string]float64 `json:"-"`
 	quotes   *simQuotes
@@ -150,7 +153,31 @@ func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 
 // LoadSim 回放账户，保存新产生的撮合结果，返回视图。extra 为额外需要最新价的证券（下单、调仓时用）。
 func LoadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, extra []string, now time.Time) (*SimView, map[string]float64, error) {
-	return loadSim(ctx, st, hub, mkt, id, extra, now, true)
+	v, prices, err := loadSim(ctx, st, hub, mkt, id, extra, now, true)
+	if err == nil {
+		v.checkReplayCalendar(ctx, st)
+	}
+	return v, prices, err
+}
+
+// 回放和基准都按沪深300的点位排日子。整天缺点时两列仍然等长，除权和已成交委托却可能被跳过。
+func (v *SimView) checkReplayCalendar(ctx context.Context, st *store.Store) {
+	start, err := time.Parse(time.DateOnly, v.Account.Start)
+	end, endErr := time.Parse(time.DateOnly, v.Cutoff)
+	cal, calErr := st.TradingCalendar(ctx, v.Account.Start, v.Cutoff)
+	if err != nil || endErr != nil || calErr != nil {
+		v.ReplayCalendarUnavailable = true
+		return
+	}
+	seen := make(map[string]bool, len(v.State.Curve))
+	for _, p := range v.State.Curve {
+		seen[p.Date] = true
+	}
+	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
+		if d := day.Format(time.DateOnly); !seen[d] && cal.Open(day) {
+			v.ReplayMissingDays = append(v.ReplayMissingDays, d)
+		}
+	}
 }
 
 // PreviewSim 与 LoadSim 相同地在内存中回放账户，但不保存撮合结果（供 AI 只读工具使用，绝不写库）。

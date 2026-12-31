@@ -32,26 +32,38 @@ export function proposalWeights(p: SimProposal | SimProposalV6, view?: SimView):
     }
     const unit = kind === 'fund' ? '份' : '股'
     const before = held.reduce((sum, h) => sum + h.qty, 0)
-    const after = orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.qty : -o.qty), before)
+    const delta = orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.qty : -o.qty), 0)
     if (held.some(h => !positive(h.qty)) || orders.some(o => !positive(o.qty) || !['buy', 'sell'].includes(o.side)) ||
-        !Number.isFinite(after) || after < 0) {
-      missing('持仓或委托数量异常，或合计后为负，无法估算。')
+        !Number.isFinite(before + delta)) {
+      missing('持仓或委托数量异常，无法估算。')
       continue
     }
     const other = pending.filter(o => o.code === code && o.kind === kind)
       .map(o => `${o.side === 'buy' ? '买入' : '卖出'} ${qty(o.qty)} ${unit}`).join('、')
-    const change = `若本提案成交，全账户 ${qty(before)} → ${qty(after)} ${unit}。${other ? `未纳入待成交的${other}。` : ''}`
+    const excluded = other ? `未纳入待成交的${other}。` : ''
+    // 漏过除权或成交日时，回放数量和提案数量不能相加。
+    const heldAt = state.asOf ? `${state.asOf} 持有 ${qty(before)} ${unit}，` : ''
+    const separate = `${heldAt}本提案 ${delta > 0 ? '+' : delta < 0 ? '−' : ''}${qty(Math.abs(delta))} ${unit}。${excluded}`
     const price = plan.prices?.[code]
     const date = plan.priceDates?.[code] ?? held[0]?.priceDate
-    if (!view.replayVersion || !positive(state.equity) || !last || !positive(last.equity) || last.date !== state.asOf || Math.abs(last.equity - state.equity) >= .005) {
-      missing(change + '账户回放或净资产不完整。')
+    const gaps = view.replayMissingDays
+    if (gaps?.length) {
+      missing(separate + `回放缺少 ${gaps[0]}${gaps.length > 1 ? ` 等 ${gaps.length} 个交易日` : ''}。`)
+    } else if (view.replayCalendarUnavailable) {
+      missing(separate + '暂时无法核对交易日历。')
+    } else if (!view.replayVersion || !positive(state.equity) || !last || !positive(last.equity) || last.date !== state.asOf || Math.abs(last.equity - state.equity) >= .005) {
+      missing(separate + '账户回放或净资产不完整。')
     } else if (!signalDate || state.asOf !== signalDate) {
-      missing(change + '回放日与信号日不同。')
+      missing(separate + '回放日与信号日不同。')
+    } else if (before + delta < 0) {
+      missing(separate + '合计数量为负，无法估算。')
     } else if (!positive(price) || held.some(h => h.price !== price)) {
-      missing(change + '提案缺价或与持仓收盘价不符。')
+      missing(separate + '提案缺价或与持仓收盘价不符。')
     } else if (date !== signalDate || positions.some(h => h.priceDate !== signalDate || !positive(h.price) || !positive(h.qty))) {
-      missing(change + '取价日缺失、与信号日不同或其他持仓估值不完整。')
+      missing(separate + '取价日缺失、与信号日不同或其他持仓估值不完整。')
     } else {
+      const after = before + delta
+      const change = `若本提案成交，全账户 ${qty(before)} → ${qty(after)} ${unit}。${excluded}`
       const weight = (n: number) => pct(n * price / state.equity)
       rows.set(code, {
         text: `全账户占比 ${weight(before)} → ${weight(after)}`,
