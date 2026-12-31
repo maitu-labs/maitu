@@ -20,12 +20,21 @@ import (
 )
 
 type NewsSourceReport struct {
-	Source   string    `json:"source"`
-	Fetched  int       `json:"fetched"`
-	Saved    int       `json:"saved"`
-	Error    string    `json:"error,omitempty"`
-	RetryAt  time.Time `json:"-"`
-	failures int
+	Source      string    `json:"source"`
+	Fetched     int       `json:"fetched"`
+	Saved       int       `json:"saved"`
+	Error       string    `json:"error,omitempty"`
+	RetryAt     time.Time `json:"-"`
+	failures    int
+	LimitStatus int `json:"-"` // 只用于数据健康页解释 403 / 429
+	limits      int
+	limitUntil  time.Time
+}
+
+// 服务重启也应遵守来源的重试时间。只保存状态码和退避进度，不保存错误原文。
+type newsRestriction struct {
+	Status, Failures int
+	RetryAt          time.Time
 }
 
 type NewsHub struct {
@@ -381,6 +390,16 @@ func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource) ([]ds.N
 		}
 	}
 	h.mu.RUnlock()
+	key := "news.restriction." + name
+	if last.Source == "" {
+		var saved newsRestriction
+		if ok, err := h.store.LoadJSON(ctx, key, &saved); err == nil && ok && saved.Status != 0 {
+			last = NewsSourceReport{Source: name, Error: (&ds.HTTPError{Status: saved.Status}).Error(),
+				LimitStatus: saved.Status, failures: saved.Failures, RetryAt: saved.RetryAt,
+				limits: saved.Failures, limitUntil: saved.RetryAt.Add(time.Hour)}
+			h.recordReport(last)
+		}
+	}
 	if h.now().Before(last.RetryAt) {
 		return nil, last, errors.New(last.Error)
 	}
@@ -390,25 +409,49 @@ func (h *NewsHub) fetchSource(ctx context.Context, source ds.NewsSource) ([]ds.N
 		report.Error = ctx.Err().Error()
 		return nil, report, ctx.Err() // 调用方取消或关停不计为源失败。
 	}
+	now := h.now()
+	// 短暂恢复后又拒绝访问的来源，保留一小时的退避记录。成功立即清除页面错误。
+	if now.Before(last.limitUntil) {
+		report.limits, report.limitUntil = last.limits, last.limitUntil
+	}
 	if err != nil {
 		report.Error = err.Error()
 		report.failures = last.failures + 1
-		now := h.now()
-		wait := newsRetryDelay(now, h.sourceInterval(ctx, name), report.failures, err)
+		attempt := report.failures
+		var he *ds.HTTPError
+		if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusTooManyRequests) {
+			report.LimitStatus = he.Status
+			report.limits++
+			// 间歇性受限最多等 40 分钟，连续失败才逐步退到一天。
+			attempt = max(attempt, min(report.limits, 3))
+		}
+		wait := newsRetryDelay(now, h.sourceInterval(ctx, name), attempt, err)
 		report.RetryAt = now.Add(wait)
-		log.Printf("新闻源 %s 失败，%s 后重试：%v", name, wait, err)
+		if report.LimitStatus != 0 {
+			report.limitUntil = report.RetryAt.Add(time.Hour)
+		}
+		if report.LimitStatus == 0 || report.limits == 1 {
+			log.Printf("新闻源 %s 失败，%s 后重试：%v", name, wait, err)
+		}
+	}
+	if report.LimitStatus != 0 {
+		_ = h.store.SaveJSON(ctx, key, newsRestriction{report.LimitStatus, report.failures, report.RetryAt})
+	} else if last.LimitStatus != 0 {
+		_ = h.store.SetSetting(ctx, key, "")
 	}
 	h.recordReport(report)
 	return items, report, err
 }
 
-// 普通失败从正常周期开始，拒绝访问或限流从 10 分钟开始，连续失败最多退到 6 小时。
+// 普通失败从正常周期开始，最多退到 6 小时；拒绝访问或限流从 10 分钟开始，最多退到一天。
 // Retry-After 是上游的下限，即使超过本地上限也不能提前请求。
 func newsRetryDelay(now time.Time, base time.Duration, failures int, err error) time.Duration {
+	ceiling := 6 * time.Hour
 	if ds.IsBlocked(err) {
 		base = max(base, 10*time.Minute)
+		ceiling = 24 * time.Hour
 	}
-	wait := min(6*time.Hour, base<<min(failures-1, 12))
+	wait := min(ceiling, base<<min(failures-1, 12))
 	var he *ds.HTTPError
 	if errors.As(err, &he) {
 		value := strings.TrimSpace(he.RetryAfter)

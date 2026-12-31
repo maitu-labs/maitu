@@ -644,3 +644,61 @@ func TestNewsRetryDelay(t *testing.T) {
 		}
 	}
 }
+
+type limitedNewsSource struct {
+	status int
+}
+
+func (s *limitedNewsSource) Name() string { return "ths_724" }
+
+func (s *limitedNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	if s.status == 0 {
+		return nil, "", nil
+	}
+	return nil, "", &ds.HTTPError{Status: s.status}
+}
+
+func TestNewsRestrictionRecovery(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	src := &limitedNewsSource{}
+	h := NewNewsHub(st, []ds.NewsSource{src})
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, ds.Shanghai)
+	h.now = func() time.Time { return now }
+	ask := func(status int, want time.Duration) {
+		t.Helper()
+		src.status = status
+		_, r, err := h.fetchSource(t.Context(), src)
+		if status == 0 {
+			if err != nil || !r.RetryAt.IsZero() || r.Error != "" {
+				t.Fatalf("恢复后仍报错：%+v", r)
+			}
+			return
+		}
+		if err == nil || r.RetryAt.Sub(now) != want {
+			t.Errorf("http %d: wait %v, want %v", status, r.RetryAt.Sub(now), want)
+		}
+		now = r.RetryAt
+	}
+	ask(403, 10*time.Minute)
+	// 重启后手动拉取也不能提前请求。
+	h = NewNewsHub(st, []ds.NewsSource{src})
+	h.now = func() time.Time { return now.Add(-time.Minute) }
+	src.status = 0
+	if _, r, err := h.fetchSource(t.Context(), src); err == nil || !r.RetryAt.Equal(now) {
+		t.Fatalf("重启丢失限流时间：%+v", r)
+	}
+	h.now = func() time.Time { return now }
+	ask(0, 0)
+	now = now.Add(time.Minute)
+	ask(403, 20*time.Minute)
+	ask(0, 0)
+	now = now.Add(2 * time.Hour)
+	ask(403, 10*time.Minute)
+	for _, wait := range []int{20, 40, 80, 160, 320, 640, 1280, 1440, 1440} {
+		ask(429, time.Duration(wait)*time.Minute)
+	}
+}

@@ -89,3 +89,29 @@ func TestNewsHealthSingleFailureVisibleWithoutBanner(t *testing.T) {
 		t.Fatalf("资讯过期仍应保留失败源名称：%+v", d)
 	}
 }
+
+type blockedNewsSource struct {
+	name   string
+	status int
+}
+
+func (s blockedNewsSource) Name() string { return s.name }
+func (s blockedNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", &ds.HTTPError{Status: s.status}
+}
+
+func TestNewsHealthAccessLimits(t *testing.T) {
+	_, st := newTestServerStore(t)
+	h := job.NewNewsHub(st, []ds.NewsSource{blockedNewsSource{"ths_724", 403}, blockedNewsSource{"coindesk_rss", 429}})
+	_, _ = h.FetchOnce(t.Context())
+	s := &Server{store: st, opt: Options{News: h}}
+	d := s.newsHealth(t.Context(), time.Now())
+	for _, msg := range []string{"同花顺", "拒绝访问", "CoinDesk", "限流", "重试", "设置", "资讯源", "关闭"} {
+		if !strings.Contains(d.Detail+d.Recover, msg) {
+			t.Errorf("缺少 %s：%s", msg, d.Detail)
+		}
+	}
+	if d.Fix != nil {
+		t.Fatalf("等待期间不应建议立即拉取：%+v", d.Fix)
+	}
+}
