@@ -440,7 +440,7 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 	var all []tdx.ListQuote
 	pages := 0
 	// 单连接失效后客户端会丢弃它并避开原主站。只补当前页一次，仍计入单轮请求上限。
-	retried := false
+	retried, switching := false, false
 	for attempt := 0; attempt < h.maxPages; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -452,19 +452,35 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 			case <-time.After(h.gap):
 			}
 		}
-		items, err := c.ListPage(uint16(pages*tdx.ScanPageSize), tdx.ScanPageSize)
+		start := len(all)
+		if switching && start > 0 {
+			start-- // 换站后从前一页最后一只开始，确认两边的排序位置一致。
+		}
+		items, err := c.ListPage(uint16(start), tdx.ScanPageSize)
 		if err != nil {
 			if !retried && attempt+1 < h.maxPages && tdx.ConnBroken(err) {
-				retried = true
+				retried, switching = true, true
 				continue
 			}
 			return nil, err
 		}
+		short := len(items) < tdx.ScanPageSize
+		if switching && len(all) > 0 {
+			last := all[len(all)-1]
+			if len(items) < 2 || items[0].Code != last.Code || items[0].Market != last.Market {
+				return nil, fmt.Errorf("换站后无法核对行情页衔接")
+			}
+			items = items[1:]
+		}
 		pages++
 		all = append(all, items...)
-		if len(items) < tdx.ScanPageSize {
+		if short {
+			if retried && !h.confirmSwitchedList(all, switching) {
+				return nil, fmt.Errorf("换站后无法确认全市场清单完整")
+			}
 			break
 		}
+		switching = false
 		if attempt+1 == h.maxPages {
 			return nil, fmt.Errorf("全市场扫描达到请求上限，尚未取完")
 		}
@@ -489,6 +505,33 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 		return nil, fmt.Errorf("全市场扫描没有有效行情")
 	}
 	return snap, nil
+}
+
+// 排序接口不返回总数。换站后不能漏掉原快照的证券，也不能靠汇总时去重掩盖错页。
+// 首次扫描没有快照可核对，换站即遇短页时等下一轮从头扫。
+func (h *HomeMarket) confirmSwitchedList(all []tdx.ListQuote, immediateShort bool) bool {
+	h.mu.RLock()
+	prev := h.snap
+	if prev == nil {
+		prev = h.restored
+	}
+	h.mu.RUnlock()
+	seen := make(map[string]bool, len(all))
+	for _, q := range all {
+		if q.Code == "" || seen[q.Code] {
+			return false
+		}
+		seen[q.Code] = true
+	}
+	if prev == nil || len(prev.Stocks) == 0 {
+		return !immediateShort
+	}
+	for code := range prev.Stocks {
+		if !seen[code] {
+			return false
+		}
+	}
+	return true
 }
 
 // summarize 用本地的证券名称与市值基数，把行情汇总进 snap。

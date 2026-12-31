@@ -106,12 +106,17 @@ func (m *marketScanClient) ListPage(start, count uint16) ([]ListQuote, error) {
 		m.quote = nil
 		return nil, err
 	}
-	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
+	// 不能过滤坏行再交给调用方，否则短页会被当作清单结尾，下一页偏移也会错。
+	if reply == nil || reply.Count > count || int(reply.Count) != len(reply.List) {
+		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
+		return nil, fmt.Errorf("tdx 行情页条数不符")
+	}
 	out := make([]ListQuote, 0, len(reply.List))
 	for _, it := range reply.List {
 		code := normalizeMemberCode(it.Code)
 		if code == "" {
-			continue
+			ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
+			return nil, fmt.Errorf("tdx 行情页包含无效代码")
 		}
 		price := it.Price
 		if price <= 0 {
@@ -123,6 +128,7 @@ func (m *marketScanClient) ListPage(start, count uint16) ([]ListQuote, error) {
 			High: round4(it.High), Low: round4(it.Low), Amount: it.Amount,
 		})
 	}
+	ds.RecordSourceHealth("tdx-quote", 200, time.Since(t0), false)
 	return out, nil
 }
 
