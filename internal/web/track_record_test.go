@@ -286,7 +286,7 @@ func TestPresetTracksPartialClose(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)
 	t.Cleanup(srv.Close)
 	ck := testAdminCookies(t, h)
-	ctx, now := t.Context(), time.Now()
+	ctx, now := t.Context(), time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC)
 	const prev, today = "2026-12-25", "2026-12-28"
 	must := func(err error) {
 		t.Helper()
@@ -332,6 +332,9 @@ func TestPresetTracksPartialClose(t *testing.T) {
 	watch := readWatch()
 	if len(watch.Items) != 1 || watch.Items[0].TradeDate != today || watch.Items[0].Track.To != prev || !watch.Items[0].Track.Updating {
 		t.Fatalf("当日留档和回测截止日必须分开 %+v", watch)
+	}
+	if it := watch.Items[0]; it.NewEntry || it.Rank != 1 || !it.Track.LiveAvailable || it.Track.LiveN != 0 {
+		t.Fatalf("首次留档没有新进，统计成功但还没有到期样本 %+v", it)
 	}
 	for _, kind := range []string{"", store.SignalScreener} {
 		out, err := (aiToolBackend{s: srv}).TrackRecord(ctx, kind, 20)

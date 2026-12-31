@@ -111,7 +111,15 @@ test('SSE quotes update price, change and holding P&L in place', () => {
 
 test('watchworthy track text and clock text', () => {
   const item = { track: { excessCAGR: 0.041, from: '2014-01-02', to: '2026-12-10', rebalances: 155, liveN: 3, liveExcess: null } }
-  assert.equal(watchTrackText(item), '方案回测年化超额 +4.1%（2014–2026，155 次调仓）')
+  assert.equal(watchTrackText(item, 30), '上线记录暂不可用')
+  item.track.liveAvailable = true
+  assert.equal(watchTrackText(item, 30), '上线 20 日到期 3/30 · 积累中')
+  item.track.liveN = 0
+  assert.equal(watchTrackText(item, 30), '上线记录积累中')
+  item.track.liveAvailable = false
+  assert.equal(watchTrackText(item, 30), '上线记录暂不可用')
+  Object.assign(item.track, { liveN: 30, liveAvailable: true, liveExcess: 0 })
+  assert.equal(watchTrackText(item, 30), '上线 20 日到期 30 次 · 平均超额 0.0%')
   assert.equal(clockText('2026-12-11T10:42:15+08:00', '2026-12-11'), '10:42:15')
   assert.equal(clockText('2026-12-10 15:00:03', '2026-12-11'), '12-10 15:00')
 })

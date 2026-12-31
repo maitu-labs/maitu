@@ -16,6 +16,7 @@
 }
 .track-table-wrap { overflow: visible; }
 .track-overview { width: 100%; }
+.track-overview .track-target > td { background: var(--accent-soft); }
 .track-overview thead {
   position: sticky;
   top: 48px;

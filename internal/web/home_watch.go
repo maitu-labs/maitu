@@ -19,15 +19,16 @@ import (
 const watchworthyMax = 8
 
 type watchTrack struct {
-	ExcessCAGR float64  `json:"excessCAGR"`
-	CAGR       float64  `json:"cagr"`
-	MaxDD      float64  `json:"maxDD"`
-	From       string   `json:"from"`
-	To         string   `json:"to"`
-	Rebalances int      `json:"rebalances"`
-	Updating   bool     `json:"updating,omitempty"`
-	LiveN      int      `json:"liveN"`
-	LiveExcess *float64 `json:"liveExcess"`
+	ExcessCAGR    float64  `json:"excessCAGR"`
+	CAGR          float64  `json:"cagr"`
+	MaxDD         float64  `json:"maxDD"`
+	From          string   `json:"from"`
+	To            string   `json:"to"`
+	Rebalances    int      `json:"rebalances"`
+	Updating      bool     `json:"updating,omitempty"`
+	LiveAvailable bool     `json:"liveAvailable"`
+	LiveN         int      `json:"liveN"`
+	LiveExcess    *float64 `json:"liveExcess"`
 }
 
 type watchItem struct {
@@ -124,6 +125,7 @@ func (s *Server) watchPresets(ctx context.Context) ([]watchPreset, []watchSkip, 
 		}
 		tr := watchTrack{ExcessCAGR: cached.ExcessCAGR, CAGR: cached.CAGR, MaxDD: cached.MaxDD, From: cached.From, To: cached.To, Rebalances: cached.Rebalances, Updating: updating}
 		if stats, err := s.store.SignalStats(ctx, store.SignalScreener, p.ID, "", 20); err == nil {
+			tr.LiveAvailable = true
 			tr.LiveN = stats.N
 			if stats.N >= job.TrackMinSamples {
 				tr.LiveExcess = stats.AvgExcess
