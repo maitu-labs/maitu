@@ -103,7 +103,7 @@ function NavPanel({ period, onRange, onShow }: { period: Period; onRange: (range
         </span>}
       </div>
       {!period.empty && <ReviewGap key={range} period={period} onShow={onShow} />}
-      {period.empty ? <p role="status" className="muted px-4 text-sm">{REVIEW_RANGES[range]}还没有可回放的收盘数据。</p> : option ? <EChart option={option} height={280} />
+      {period.empty ? <p role="status" className="muted px-4 text-sm">{period.calendarIssue || `${REVIEW_RANGES[range]}还没有可回放的收盘数据。`}</p> : option ? <EChart option={option} height={280} />
         : <EmptyState className="py-6" title="净值曲线还没有两天的数据" hint="账户从起始日开始逐日回放，满两个交易日后出现曲线。" action={null} />}
     </section>
   )
@@ -138,7 +138,7 @@ export function ReviewGap({ period, onShow }: { period: Period; onShow?: () => v
     </div>
     {open && <p className="muted m-0 basis-full py-1">
       同仓位沪深300 {signedPct(split.weighted, 2)}。按前一收盘的持仓比例逐日计算并复利，现金收益按零计。
-      仓位影响为同仓位收益减去指数收益，其余为账户收益减去同仓位收益，含标的差异、交易、成本及估值差异。两项均为百分点。
+      仓位影响为同仓位收益减去指数收益，其余为账户收益减去同仓位收益，含标的差异、交易、成本及估值差异。各项分别四舍五入，合计可能差 0.01 个百分点。
     </p>}
   </div>
 }

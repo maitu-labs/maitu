@@ -26,8 +26,13 @@ export function reviewPeriod(view: SimView, range: ReviewRange) {
   const last = bench[bench.length - 1]
   const benchRet = curve.length > 1 && curve.length === bench.length && bench[0] > 0 && last > 0 ? last / bench[0] - 1 : null
   const excess = ret != null && benchRet != null ? ret - benchRet : null
-  const split = splitExcess(view, curve, bench, base, ret, benchRet)
-  return { range, base, baseDate, from, curve, bench, ret, benchRet, excess, split, empty: first < 0 }
+  // 上期末本身可能缺失，此时 baseDate 会退到更早一天。末尾也可能缺失，不能只查到曲线末日。
+  const since = first < 0 ? start : baseDate
+  const gaps = view.replayMissingDays?.filter(d => d >= since && d < view.cutoff)
+  const calendarIssue = view.replayCalendarUnavailable ? '暂时无法核对交易日历。'
+    : gaps?.length ? `回放缺少 ${gaps.join('、')} 的沪深300 收盘点位。` : ''
+  const split = calendarIssue ? { reason: calendarIssue } : splitExcess(view, curve, bench, base, ret, benchRet)
+  return { range, base, baseDate, from, curve, bench, ret, benchRet, excess, split, empty: first < 0, calendarIssue }
 }
 
 type Split = { reason: string } | { weighted: number; position: number; other: number }

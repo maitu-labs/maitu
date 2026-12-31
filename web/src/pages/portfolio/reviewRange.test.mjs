@@ -79,6 +79,33 @@ test('逐日用上一收盘仓位连乘，途中调仓不追溯；全现金、�
   closeTo(down.split.other, .07)
 })
 
+test('曲线和基准同时缺一天，恒半仓不能把 100 → 110 → 100 算成零收益', () => {
+  const full = replay([100,100,100], [50,50,50], [100,110,100])
+  closeTo(reviewPeriod(full, 'week').split.weighted, 1.05 * (1 - .5 / 11) - 1)
+  const p = reviewPeriod({
+    ...full, replayMissingDays: [dates[1]], bench: [100,100],
+    state: { ...full.state, curve: [full.state.curve[0], full.state.curve[2]] },
+  }, 'week')
+  assert.equal(p.ret, 0)
+  assert.equal(p.benchRet, 0)
+  assert.equal(p.split.weighted, undefined)
+  assert.match(p.split.reason, /2026-12-28/)
+})
+
+test('区间核对包括漏掉的上期末和末尾交易日，早于共同起点的缺口不影响本周', () => {
+  const week = { ...sample, state: { ...sample.state, curve: [{ ...sample.state.curve[0], date: '2026-12-24' }, ...sample.state.curve.slice(1)] } }
+  assert.match(reviewPeriod({ ...week, replayMissingDays: [dates[0]] }, 'week').split.reason, /2026-12-25/)
+  const earlier = { ...sample, replayMissingDays: ['2026-12-24'] }
+  closeTo(reviewPeriod(earlier, 'week').split.weighted, .00726704)
+  assert.match(reviewPeriod(earlier, 'all').split.reason, /2026-12-24/)
+  const short = replay([100,101,102], [50,50,50], [100,101,102])
+  assert.match(reviewPeriod({ ...short, replayMissingDays: dates.slice(3) }, 'week').split.reason, /2026-12-30.*2026-12-31/)
+  const empty = reviewPeriod({ ...replay([100], [50], [100]), replayMissingDays: [dates[1]] }, 'week')
+  assert.equal(empty.empty, true)
+  assert.match(empty.calendarIssue, /2026-12-28/)
+  assert.match(reviewPeriod({ ...sample, replayCalendarUnavailable: true }, 'week').split.reason, /交易日历/)
+})
+
 test('缺中间基准保留原首尾收益；非法仓位、不同回放终点和不足两点不拆解', () => {
   const valid = replay([100,110,130], [50,0,0], [100,110,121])
   for (const bench of [[100,0,121],[100,null,121],[100,NaN,121],[100,Infinity,121],[100,121]]) {
