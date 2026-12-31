@@ -211,7 +211,20 @@ func (s *Store) PrevTradingDay(ctx context.Context, date string) (string, error)
 type TradingCalendar map[string]bool
 
 func (s *Store) TradingCalendar(ctx context.Context, from, to string) (TradingCalendar, error) {
-	rows, err := s.readDB.QueryContext(ctx, "SELECT trade_date,is_open FROM trade_calendar WHERE trade_date>=? AND trade_date<=?", from, to)
+	return s.readTradingCalendar(ctx, from, to, false)
+}
+
+// ConfirmedCalendar 用于核对相邻交易日。以前按工作日推算并保存的行不能证明当天确实开市。
+func (s *Store) ConfirmedCalendar(ctx context.Context, from, to string) (TradingCalendar, error) {
+	return s.readTradingCalendar(ctx, from, to, true)
+}
+
+func (s *Store) readTradingCalendar(ctx context.Context, from, to string, confirmed bool) (TradingCalendar, error) {
+	query := "SELECT trade_date,is_open FROM trade_calendar WHERE trade_date>=? AND trade_date<=?"
+	if confirmed {
+		query += " AND source<>'builtin'"
+	}
+	rows, err := s.readDB.QueryContext(ctx, query, from, to)
 	if err != nil {
 		return nil, err
 	}

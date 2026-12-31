@@ -32,6 +32,7 @@ const (
 )
 
 type refEntry struct {
+	lag   int
 	day   string // 查询那天（北京时间日期），每天重查一次
 	close float64
 	date  string
@@ -47,7 +48,8 @@ type refInfo struct {
 
 // priceGuard 缓存每只证券的本地参考收盘，并记录被拒的快照。
 type priceGuard struct {
-	ref RefCloser
+	ref          RefCloser
+	isTradingDay func(context.Context, string) bool
 
 	mu       sync.Mutex
 	cache    map[Key]refEntry
@@ -72,12 +74,20 @@ func (g *priceGuard) refClose(k Key, now time.Time) (refInfo, bool) {
 	g.mu.Unlock()
 	if !hit || e.day != day {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
 		c, d, err := g.ref(ctx, k)
-		cancel()
 		if err != nil {
 			return refInfo{}, false // 查询出错：这一轮不核对，也不缓存
 		}
 		e = refEntry{day: day, close: c, date: d, ok: c > 0}
+		if at, err := time.ParseInLocation(time.DateOnly, d, Shanghai); e.ok && err == nil && now.Sub(at) <= refMaxAge {
+			e.lag = MissingSessions(d, now, func(day time.Time) bool {
+				if g.isTradingDay == nil {
+					return day.Weekday() != time.Saturday && day.Weekday() != time.Sunday
+				}
+				return g.isTradingDay(ctx, day.Format(time.DateOnly))
+			})
+		}
 		g.mu.Lock()
 		g.cache[k] = e
 		g.mu.Unlock()
@@ -89,7 +99,7 @@ func (g *priceGuard) refClose(k Key, now time.Time) (refInfo, bool) {
 	if err != nil || now.Sub(at) > refMaxAge {
 		return refInfo{}, false
 	}
-	return refInfo{close: e.close, lag: MissingSessions(e.date, now), limit: DailyLimit(k.Market(), k.Symbol())}, true
+	return refInfo{close: e.close, lag: e.lag, limit: DailyLimit(k.Market(), k.Symbol())}, true
 }
 
 // DailyLimit 返回一只个股或场内基金的日涨跌幅限制（小数）：北交所 30%，创业板（30 开头）与科创板（688/689）20%，
@@ -105,8 +115,7 @@ func DailyLimit(market uint8, code string) float64 {
 }
 
 // MissingSessions 返回本地日线最后一根（refDate）之后、今天之前还缺几个交易日：refDate 是上一个交易日时为 0。
-// 按工作日计数（节假日也算进去），只会多算、让核对更宽松。
-func MissingSessions(refDate string, now time.Time) int {
+func MissingSessions(refDate string, now time.Time, open func(time.Time) bool) int {
 	ref, err := time.ParseInLocation("2006-01-02", refDate, Shanghai)
 	if err != nil {
 		return 0
@@ -115,7 +124,7 @@ func MissingSessions(refDate string, now time.Time) int {
 	end := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, Shanghai)
 	n := 0
 	for d := ref.AddDate(0, 0, 1); d.Before(end); d = d.AddDate(0, 0, 1) {
-		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+		if open(d) {
 			n++
 		}
 	}
