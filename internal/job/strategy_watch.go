@@ -7,7 +7,6 @@ import (
 	"log"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -16,11 +15,10 @@ import (
 )
 
 type StrategyWatcher struct {
-	runner      *Runner
-	dates       chan string
-	missed      chan string // 启动检查或日线补齐后的补评，不触发盘后简报
-	waitingBars sync.Map    // 策略 ID → 首轮缺少日线的日期
-	send        func(context.Context, Outgoing)
+	runner *Runner
+	dates  chan string
+	missed chan string // 启动检查或日线补齐后的补评，不触发盘后简报
+	send   func(context.Context, Outgoing)
 }
 
 func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
@@ -83,18 +81,15 @@ func (w *StrategyWatcher) enqueueMissed(date string) {
 }
 
 func (w *StrategyWatcher) evaluateMissed(ctx context.Context, date string) error {
-	return w.evaluate(ctx, date, func(item store.CustomStrategyItem) bool {
-		waiting, _ := w.waitingBars.Load(item.ID)
-		return missedWatch(item, date) || waiting == date
-	})
+	return w.evaluate(ctx, date, true)
 }
 
 func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
-	return w.evaluate(ctx, date, func(store.CustomStrategyItem) bool { return true })
+	return w.evaluate(ctx, date, false)
 }
 
-// evaluate 只巡检 want 选中的策略。
-func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(store.CustomStrategyItem) bool) error {
+// 补评只读本地行情，按已落库的信号日期筛选，重启不影响判断。
+func (w *StrategyWatcher) evaluate(ctx context.Context, date string, missedOnly bool) error {
 	items, err := w.runner.store.ListCustomStrategies(ctx)
 	if err != nil {
 		return err
@@ -104,7 +99,7 @@ func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !item.WatchEnabled || !want(item) || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
+		if !item.WatchEnabled || (missedOnly && !missedWatch(item, date)) || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
 			continue // 加密策略不参与收盘巡检（开启时已拒绝，这里防御旧数据）
 		}
 		// v7：用到温度、当天分数降级或没算出的先不判断：按不完整的分数推一次，补齐后方向变了又会再推一次。
@@ -116,7 +111,7 @@ func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(s
 			log.Printf("策略收盘巡检 %s：策略 %d 先不判断，%s", date, item.ID, gap.Text)
 			continue
 		}
-		side, summary, err := w.signal(ctx, item, date)
+		side, summary, err := w.signal(ctx, item, date, !missedOnly)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("策略 %d: %w", item.ID, err))
 			continue
@@ -137,11 +132,11 @@ func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(s
 	return errors.Join(failures...)
 }
 
-func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyItem, date string) (string, string, error) {
+func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyItem, date string, refresh bool) (string, string, error) {
 	if item.Spec.Rotation != nil {
 		spec := *item.Spec.Rotation
 		spec.To = date
-		res, err := w.runner.RunRotationBacktest(ctx, spec, true)
+		res, err := w.runner.RunRotationBacktest(ctx, spec, refresh)
 		if err != nil || !res.TargetChanged || res.TargetDate != date {
 			return "", "", err
 		}
@@ -162,17 +157,9 @@ func (w *StrategyWatcher) signal(ctx context.Context, item store.CustomStrategyI
 	spec := item.Spec
 	spec.To = date
 	spec.Benchmark = ""
-	// 重点标的之外的日线可能要等全市场任务才到。补评只读本地，仍缺就等下次重算。
-	waiting, _ := w.waitingBars.Load(item.ID)
-	res, err := w.runner.RunCustomBacktest(ctx, spec, waiting != date)
-	if spec.Target.Kind == store.SecStock || spec.Target.Kind == store.SecFund {
-		if errors.Is(err, errMissingStrategyBars) || (err == nil && res.To < date) {
-			w.waitingBars.Store(item.ID, date)
-			return "", "", nil
-		}
-		if err == nil {
-			w.waitingBars.Delete(item.ID)
-		}
+	res, err := w.runner.RunCustomBacktest(ctx, spec, refresh)
+	if errors.Is(err, errMissingStrategyBars) {
+		return "", "", nil
 	}
 	if err != nil || len(res.Position) == 0 || res.To != date {
 		return "", "", err

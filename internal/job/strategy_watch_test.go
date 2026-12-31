@@ -152,7 +152,7 @@ func TestStrategyCloseIntentUsesExecutionCost(t *testing.T) {
 		if err != nil || target.Date != tt.date || target.Weight() != tt.weight {
 			t.Errorf("%s target=%+v err=%v", tt.date, target, err)
 		}
-		side, summary, err := watcher.signal(ctx, item, tt.date)
+		side, summary, err := watcher.signal(ctx, item, tt.date, true)
 		if err != nil || side != tt.side {
 			t.Errorf("%s signal=%s %s err=%v", tt.date, side, summary, err)
 		}
@@ -166,7 +166,7 @@ func (s *lateWatchSource) Bars(context.Context, string, string, string) ([]ds.St
 	return nil, context.DeadlineExceeded
 }
 
-func TestStrategyWatchRechecksMissingBarsWithoutTemperature(t *testing.T) {
+func TestStrategyWatchRechecksMissingBarsAfterRestart(t *testing.T) {
 	ctx, st := t.Context(), openNamesStore(t)
 	const day = "2026-11-30"
 	now := at(day, "17:30")
@@ -198,9 +198,14 @@ func TestStrategyWatchRechecksMissingBarsWithoutTemperature(t *testing.T) {
 	if err := w.Evaluate(ctx, day); err != nil || len(src.shown) != 1 || len(sent) != 0 {
 		t.Fatalf("首轮只读到昨天，不能发信号：%v %v %v", src.shown, sent, err)
 	}
-	recheck := func() {
+	// 首次巡检和全市场补齐之间重启，进程内不会保留第一轮的缺数记录。
+	send := w.send
+	w = NewStrategyWatcher(r, nil)
+	w.send = send
+	r.SetStrategyWatcher(w)
+	recheck := func(trigger func(context.Context)) {
 		t.Helper()
-		r.followAfterRescore(ctx)
+		trigger(ctx)
 		select {
 		case date := <-w.missed:
 			if err := w.evaluateMissed(ctx, date); err != nil {
@@ -210,10 +215,15 @@ func TestStrategyWatchRechecksMissingBarsWithoutTemperature(t *testing.T) {
 			t.Fatal("只监控均线策略时也应排补评")
 		}
 	}
-	recheck() // 仍缺当天日线，只读本地。
+	recheck(r.RecheckHeldFollows)
+	if len(src.shown) != 1 || len(sent) != 0 {
+		t.Fatalf("启动补评不能联网或用昨天的行情发信号：%v %v", src.shown, sent)
+	}
 	save(ds.StockBar{Date: day, Close: 103, Mult: 1})
-	recheck()
-	recheck()
+	recheck(r.followAfterRescore)
+	if err := w.evaluateMissed(ctx, day); err != nil {
+		t.Fatal(err)
+	}
 	items, err := st.ListCustomStrategies(ctx)
 	if err != nil || len(items) != 1 || items[0].LastSignalDate != day || items[0].LastSignalSide != "buy" || len(sent) != 1 || len(src.shown) != 1 {
 		t.Fatalf("本地补评只发一次买入信号：%+v %v calls=%d err=%v", items, sent, len(src.shown), err)
