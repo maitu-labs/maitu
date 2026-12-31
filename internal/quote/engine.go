@@ -72,7 +72,8 @@ type Options struct {
 	Trading func(time.Time) bool
 	Now     func() time.Time
 	// RefClose 返回本地日线最近收盘，用于核对行情源价格（偏离过大的快照不采用、交给下一个源）；为空时不核对。
-	RefClose RefCloser
+	RefClose     RefCloser
+	IsTradingDay func(context.Context, string) bool // 本地日历，核对昨收时排除休市日
 }
 
 type retryState struct {
@@ -133,6 +134,7 @@ func New(opt Options) *Engine {
 		wake: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)},
 		ctx:  ctx, cancel: cancel,
 	}
+	e.guard.isTradingDay = opt.IsTradingDay
 	if e.trading == nil {
 		e.trading = InSession
 	}

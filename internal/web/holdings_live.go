@@ -39,19 +39,30 @@ const holdingRefMaxAge = 15 * 24 * time.Hour
 // holdingRef 是核对实时价用的本地参考：最近收盘（不复权）、它之后到今天缺的交易日数与这只证券的涨跌幅限制。
 // Close 为 0 表示不核对。
 type holdingRef struct {
-	Close float64
-	Lag   int
-	Limit float64
+	Close     float64
+	Lag       int
+	uncertain bool
+	Limit     float64
 }
 
 // holdingRefFor 返回一只证券的核对参考：没有日线或太旧时 Close 为 0（不核对，上市头几天的新股因此不会被误拦）。
 // 落后天数与涨跌幅限制与行情引擎的护栏同一套（quote.MissingSessions、quote.DailyLimit），本地日线晚同步几天的连板股不会被误拦。
-func holdingRefFor(kind, code string, close float64, date string, now time.Time) holdingRef {
+func holdingRefFor(kind, code string, close float64, date string, now time.Time, cal store.TradingCalendar) holdingRef {
 	at, err := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
 	if !(close > 0) || err != nil || now.Sub(at) > holdingRefMaxAge {
 		return holdingRef{}
 	}
-	ref := holdingRef{Close: close, Lag: quote.MissingSessions(date, now)}
+	ref := holdingRef{Close: close}
+	// 日历缺失的工作日可能是临时休市，不能据此认定日线落后，也不能断言除权。
+	ref.Lag = quote.MissingSessions(date, now, func(day time.Time) bool {
+		if open, known := cal[day.Format(time.DateOnly)]; known {
+			return open
+		}
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			ref.uncertain = true
+		}
+		return cal.Open(day)
+	})
 	if k, ok := quote.ParseKey(kind, code); ok {
 		ref.Limit = quote.DailyLimit(k.Market(), k.Symbol())
 	}
@@ -59,11 +70,11 @@ func holdingRefFor(kind, code string, close float64, date string, now time.Time)
 }
 
 // ref 是“我的今天”核对实时价用的本地参考：closes 前复权到最后一根，最后一个就是最后一根的不复权收盘。
-func (b mydayBase) ref(code string, now time.Time) holdingRef {
+func (b mydayBase) ref(code string, now time.Time, cal store.TradingCalendar) holdingRef {
 	if len(b.closes) == 0 {
 		return holdingRef{}
 	}
-	return holdingRefFor(b.kind, code, b.closes[len(b.closes)-1], b.lastDay, now)
+	return holdingRefFor(b.kind, code, b.closes[len(b.closes)-1], b.lastDay, now, cal)
 }
 
 // markHolding 按“实时报价 → 报价待核 → 全市场扫描”的顺序取一只证券的估值价。
@@ -322,8 +333,13 @@ func atCloseReason(mark holdingMark, q LiveQuote, quoted bool, ref holdingRef, t
 		return "suspect"
 	case !(mark.Price > 0) || !(mark.PreClose > 0) || mark.Day == "" && q.Date == "":
 		return "missing"
-	case ref.Close > 0 && ref.Lag == 0 && mark.PreClose < ref.Close*exRightsDrop:
-		return "exrights"
+	case ref.Close > 0 && mark.PreClose < ref.Close*exRightsDrop:
+		if ref.uncertain {
+			return "suspect"
+		}
+		if ref.Lag == 0 {
+			return "exrights"
+		}
 	}
 	return ""
 }
@@ -379,6 +395,7 @@ type holdingSession struct {
 	day        string
 	afterClose bool
 	snap       *job.HomeMarketSnapshot
+	cal        store.TradingCalendar
 }
 
 func (s *Server) holdingSession(ctx context.Context, now time.Time, phase string, snap *job.HomeMarketSnapshot) holdingSession {
@@ -390,7 +407,9 @@ func (s *Server) holdingSession(ctx context.Context, now time.Time, phase string
 	if snap != nil && (s.snapQuoteDay(snap) != day || phase == "closed" && minuteOfDay(snap.AsOf) < 15*60) {
 		snap = nil
 	}
-	return holdingSession{now, day, phase == "closed", snap}
+	from := now.In(ds.Shanghai).Add(-holdingRefMaxAge).Format(time.DateOnly)
+	cal, _ := s.store.ConfirmedCalendar(ctx, from, day)
+	return holdingSession{now, day, phase == "closed", snap, cal}
 }
 
 // 停牌、除权和报价待核按回放收盘估值，不参与日盈亏。缺报或跨日时整组等待。
@@ -400,7 +419,7 @@ func holdingWaiting(reason string) bool {
 
 // holdingPrice 同时供持仓页、今日页和推送使用。核对基准取模拟回放的收盘，不能用今天刚入库的价格代替昨收。
 func (s *Server) holdingPrice(ctx context.Context, session holdingSession, m mydaySec, q LiveQuote, quoted bool) (mark holdingMark, reason string, daily bool) {
-	ref := holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now)
+	ref := holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now, session.cal)
 	if q.Date == "" && len(q.Time) >= 10 {
 		q.Date = q.Time[:10]
 	}

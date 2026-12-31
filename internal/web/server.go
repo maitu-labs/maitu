@@ -552,6 +552,12 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	latestFinal := ds.LatestFinalDate(now)
+	days, err := s.store.TradingCalendar(r.Context(), "", latestFinal)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	cal := job.HealthCalendar{TradingCalendar: days}
 
 	out := []metricView{}
 	for _, m := range ds.Metrics() {
@@ -593,21 +599,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		if len(points) > 0 {
 			first, bestLast = points[0].Date, points[len(points)-1].Date
 		}
-		behind := 0
-		if bestLast != "" && bestLast < latestFinal {
-			// 计算交易日滞后（跳过周末，减去指标自身披露延迟 LagDays）
-			if t1, e1 := time.Parse("2006-01-02", bestLast); e1 == nil {
-				if t2, e2 := time.Parse("2006-01-02", latestFinal); e2 == nil {
-					weekdays := 0
-					for d := t1.AddDate(0, 0, 1); !d.After(t2); d = d.AddDate(0, 0, 1) {
-						if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
-							weekdays++
-						}
-					}
-					behind = max(0, weekdays-m.LagDays)
-				}
-			}
-		}
+		behind := max(0, cal.TradingDaysBehind(bestLast, latestFinal)-m.LagDays)
 
 		out = append(out, metricView{
 			Metric:            m,

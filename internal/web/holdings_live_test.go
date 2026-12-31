@@ -86,22 +86,23 @@ func TestTodaySnapshot(t *testing.T) {
 
 func TestHoldingRefFor(t *testing.T) {
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, ds.Shanghai)
-	if got := holdingRefFor("fund", "510300", 4.05, "2026-12-18", now); got != (holdingRef{Close: 4.05, Lag: 0, Limit: 0.10}) {
+	cal := store.TradingCalendar{"2026-12-17": true, "2026-12-18": true}
+	if got := holdingRefFor("fund", "510300", 4.05, "2026-12-18", now, cal); got != (holdingRef{Close: 4.05, Lag: 0, Limit: 0.10}) {
 		t.Fatalf("recent ref = %+v", got)
 	}
-	if got := holdingRefFor("stock", "300750", 200, "2026-12-16", now); got != (holdingRef{Close: 200, Lag: 2, Limit: 0.20}) {
+	if got := holdingRefFor("stock", "300750", 200, "2026-12-16", now, cal); got != (holdingRef{Close: 200, Lag: 2, Limit: 0.20}) {
 		t.Fatalf("ChiNext ref two sessions behind = %+v", got)
 	}
-	if got := holdingRefFor("fund", "510300", 4.05, "2026-11-30", now); got.Close != 0 {
+	if got := holdingRefFor("fund", "510300", 4.05, "2026-11-30", now, cal); got.Close != 0 {
 		t.Fatalf("stale ref (21 days) must not be used: %+v", got)
 	}
-	if got := holdingRefFor("stock", "600000", 0, "2026-12-18", now); got.Close != 0 {
+	if got := holdingRefFor("stock", "600000", 0, "2026-12-18", now, cal); got.Close != 0 {
 		t.Fatalf("no close: %+v", got)
 	}
-	if got := (mydayBase{kind: "fund", closes: []float64{3.9, 4.05}, lastDay: "2026-12-18"}).ref("510300", now); got.Close != 4.05 || got.Limit != 0.10 {
+	if got := (mydayBase{kind: "fund", closes: []float64{3.9, 4.05}, lastDay: "2026-12-18"}).ref("510300", now, cal); got.Close != 4.05 || got.Limit != 0.10 {
 		t.Fatalf("base ref = %+v", got)
 	}
-	if got := (mydayBase{}).ref("600000", now); got.Close != 0 {
+	if got := (mydayBase{}).ref("600000", now, cal); got.Close != 0 {
 		t.Fatalf("empty base ref = %+v", got)
 	}
 }
@@ -138,15 +139,8 @@ func TestNextMatchDate(t *testing.T) {
 	}
 }
 
-// liveClock 返回 fixture 最后一个收盘日之后的第一个交易日（工作日且不在内置休市表里）的 hh:mm（北京时间）。
-func liveClock(days []string, hh, mm int) time.Time {
-	d, _ := time.ParseInLocation(time.DateOnly, days[len(days)-1], ds.Shanghai)
-	for {
-		d = d.AddDate(0, 0, 1)
-		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday && !store.IsBuiltInClosure(d.Format(time.DateOnly)) {
-			return time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, ds.Shanghai)
-		}
-	}
+func liveClock(hh, mm int) time.Time {
+	return time.Date(2027, 1, 4, hh, mm, 0, 0, ds.Shanghai)
 }
 
 func (f *holdingsFixture) live(t *testing.T) map[string]any {
@@ -162,7 +156,7 @@ func liveRowsByCode(resp map[string]any) map[string]map[string]any {
 // 方案 7.1 下表第 2 条：盘中估值——正常一只、10 倍价一只（进 suspect，合计不含它）；缺报价一只（missing，合计不含它）。
 func TestSimLiveDuringSession(t *testing.T) {
 	f := newHoldingsFixture(t)
-	view, err := job.PreviewSim(t.Context(), f.st, f.srv.hub, market.CN, f.account, time.Now())
+	view, err := job.PreviewSim(t.Context(), f.st, f.srv.hub, market.CN, f.account, f.srv.now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,8 +164,8 @@ func TestSimLiveDuringSession(t *testing.T) {
 	for _, p := range view.State.Positions {
 		cost[p.Code] = p.Cost
 	}
-	days := recentWeekdays(time.Now(), 3)
-	now := liveClock(days, 10, 0)
+	days := holdingDays()
+	now := liveClock(10, 0)
 	f.srv.now = func() time.Time { return now }
 	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
 	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: now.Format(time.DateTime), Date: now.Format(time.DateOnly), Trading: true}
@@ -265,8 +259,7 @@ func TestSimLiveDuringSession(t *testing.T) {
 // 取不到报价时的提示只写固定文案（Fable 评审 #153 第 2 条）。
 func TestSimLiveQuoteErrorNotLeaked(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
-	now := liveClock(days, 10, 0)
+	now := liveClock(10, 0)
 	f.srv.now = func() time.Time { return now }
 	f.srv.home.quotes = func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error) {
 		return nil, errors.New("dial tcp 10.0.0.1:7709: connection refused")
@@ -311,10 +304,10 @@ func TestAtCloseReason(t *testing.T) {
 // 收盘后：estimated=false，金额按收盘报价（basis=close），可卖数量与成交日照给；待成交的卖单从可卖里扣掉（与 sim.Checkers 同口径）。
 func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
-	now := liveClock(days, 16, 0)
+	days := holdingDays()
+	now := liveClock(16, 0)
 	f.srv.now = func() time.Time { return now }
-	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 15:00:00", Date: now.Format(time.DateOnly)}
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: now.Format(time.DateOnly) + " 15:00:00", Date: now.Format(time.DateOnly)}
 	resp := f.live(t)
 	// v9 L13-A：收盘后用收盘报价给当天的数；这只夹具里 510300 没有报价，按上一个收盘价计
 	if resp["estimated"] != false || resp["phase"] != "closed" || resp["basis"] != "close" || resp["missing"] != float64(1) {
@@ -345,7 +338,7 @@ func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 // 休市日（周六）同样不估算。
 func TestSimLiveHoliday(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
+	days := holdingDays()
 	d, _ := time.ParseInLocation(time.DateOnly, days[2], ds.Shanghai)
 	for d.Weekday() != time.Saturday {
 		d = d.AddDate(0, 0, 1)
@@ -361,7 +354,7 @@ func TestSimLiveHoliday(t *testing.T) {
 
 func TestSimReplayVersion(t *testing.T) {
 	f := newHoldingsFixture(t)
-	now := liveClock(recentWeekdays(time.Now(), 3), 16, 0)
+	now := liveClock(16, 0)
 	f.srv.now = func() time.Time { return now }
 	h := f.srv.Handler()
 	account := getJSON(t, h, testAdminCookies(t, h), fmt.Sprintf("/api/sim/accounts/%d", f.account)).(map[string]any)
@@ -381,5 +374,41 @@ func TestSimReplayVersion(t *testing.T) {
 	now = now.AddDate(0, 0, 1)
 	if next == f.live(t)["replayVersion"] {
 		t.Fatal("cutoff changed")
+	}
+}
+
+func TestHoldingPriceAroundClosures(t *testing.T) {
+	f := newHoldingsFixture(t)
+	for _, tc := range []struct {
+		name, closeDay, day string
+		first, last         int
+		want                string
+	}{
+		{"春节前", "2026-02-12", "2026-02-13", 15, 23, "exrights"},
+		{"春节后", "2026-02-13", "2026-02-24", 15, 23, "exrights"},
+		{"国庆后", "2026-09-30", "2026-10-08", 1, 7, "exrights"},
+		{"临时休市", "2026-12-10", "2026-12-14", 11, 11, "exrights"},
+		{"确实缺一天", "2026-12-09", "2026-12-14", 11, 11, ""},
+		{"只隔周末", "2026-11-06", "2026-11-09", 0, 0, "exrights"},
+		{"日历缺失", "2026-11-05", "2026-11-09", 0, 0, "suspect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d, err := time.ParseInLocation(time.DateOnly, tc.day, ds.Shanghai)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.first > 0 {
+				installHoldingMonth(t, f.st, d, tc.first, tc.last)
+			} else if _, err := f.st.IsTradingDay(ctx, "2026-11-06"); err != nil {
+				t.Fatal(err) // 按工作日推算过也不能当成官方日历
+			}
+			sess := f.srv.holdingSession(ctx, d.Add(10*time.Hour), "open", nil)
+			m := mydaySec{Kind: ds.KindStock, Code: "600000", Close: 10, CloseDate: tc.closeDay}
+			_, reason, _ := f.srv.holdingPrice(ctx, sess, m, LiveQuote{Date: tc.day, Price: 10.1, PreClose: 9.8}, true)
+			if reason != tc.want {
+				t.Fatalf("reason = %q, want %q", reason, tc.want)
+			}
+		})
 	}
 }

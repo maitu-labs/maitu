@@ -40,10 +40,11 @@ func newQuoteEngine(cfg config.Realtime, isTradingDay tradingDayChecker, refClos
 			CalibrateEvery: time.Duration(cfg.CalibrateSec) * time.Second,
 			MaxFocus:       cfg.MaxFocus,
 		},
-		Sources:  sources,
-		Detail:   tdx,
-		Trading:  cachedTrading(isTradingDay),
-		RefClose: refClose,
+		Sources:      sources,
+		Detail:       tdx,
+		Trading:      cachedTrading(isTradingDay),
+		RefClose:     refClose,
+		IsTradingDay: isTradingDay,
 	})
 	engine.Start()
 	return engine

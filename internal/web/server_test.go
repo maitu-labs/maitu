@@ -269,3 +269,22 @@ func TestCryptoPMUnconfigured(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricLagExcludesHoliday(t *testing.T) {
+	f := newHoldingsFixture(t)
+	h := f.srv.Handler()
+	w := do(h, http.MethodGet, "/api/metrics", "", testAdminCookies(t, h), "")
+	var metrics []metricView
+	if err := json.Unmarshal(w.Body.Bytes(), &metrics); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range metrics {
+		if m.ID == ds.CNHS300Close {
+			if m.Last != "2026-12-31" || m.BehindTradingDays != 0 {
+				t.Fatalf("元旦后首日盘中，上次收盘未滞后：%+v", m)
+			}
+			return
+		}
+	}
+	t.Fatal("缺沪深300收盘")
+}
