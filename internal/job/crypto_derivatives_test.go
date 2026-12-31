@@ -192,6 +192,48 @@ func TestLoadCryptoDerivatives(t *testing.T) {
 	if err != nil || len(empty.Funding) != 0 || len(empty.OI) != 0 || len(empty.Basis) != 0 || len(empty.LSR) != 0 {
 		t.Fatalf("无数据应空数组 empty=%+v err=%v", empty, err)
 	}
+
+	// 同币不同所的结算方向相反，另一币种无结算。固定时钟对照告警与各档曲线，断更后分别撤下。
+	if err := st.SaveFundingRates(ctx, "binance", "BTCUSDT", []ds.FundingRate{{T: n, Rate: -0.0003}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		venue, symbol string
+		rate          *float64
+		hours         int
+		want          string
+	}{
+		{"okx", "BTCUSDT", new(0.0004), 0, "overheat"},
+		{"okx", "BTCUSDT", new(0.0004), 4, ""},
+		{"okx", "BTCUSDT", nil, 13, ""},
+		{"binance", "BTCUSDT", new(-0.0003), 0, "freeze"},
+		{"binance", "BTCUSDT", new(-0.0003), 4, "freeze"},
+		{"binance", "BTCUSDT", nil, 13, ""},
+		{"binance", "ETHUSDT", nil, 0, ""},
+	} {
+		at := now.Add(time.Duration(tc.hours) * time.Hour)
+		alert, err := ComputePerpMetrics(ctx, st, tc.venue, tc.symbol, "1H", at)
+		want := map[string]float64{"overheat": 1, "freeze": -1}[tc.want]
+		if err != nil || (alert.Signal == nil) != (tc.rate == nil) || (alert.Signal != nil && *alert.Signal != want) {
+			t.Fatalf("%+v 告警不符: %+v %v", tc, alert, err)
+		}
+		for _, days := range []int{1, 7, 30} {
+			view, err := LoadCryptoDerivatives(ctx, st, tc.venue, tc.symbol, "1H", days, at)
+			got := view.Settled
+			if err != nil || (got == nil) != (tc.rate == nil) || (got != nil && (got.Rate != *tc.rate || got.T != n)) {
+				t.Fatalf("%+v %d 天结算不符: %+v %v", tc, days, got, err)
+			}
+			var lit string
+			for _, signal := range view.Signals {
+				if signal.Status == signalTriggered {
+					lit += signal.Kind
+				}
+			}
+			if lit != tc.want {
+				t.Fatalf("%+v %d 天信号不符: %+v", tc, days, view.Signals)
+			}
+		}
+	}
 }
 
 // RQ4：资金费率只有一个点（年化为 null）且缺 OI/基差时，信号均为 insufficient，不能当作触发。
