@@ -5,10 +5,12 @@ import EChart, { type EChartsOption } from '../../EChart'
 import { cssVar } from '../../cssVar'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { marketPalette, type Market } from '../../marketPalette'
-import { bjAxisLabel, fmtNumber } from '../../fmt'
+import { pairLabel } from '../../cryptoListModel'
+import { venueLabel } from './cryptoVenue'
+import { bjAxisLabel, fmtNumber, signedPct } from '../../fmt'
 import {
   basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, historyOnly, insufficientSignals, signalTimes,
-  liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
+  liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from '../../PriceAlerts'
 import { perpAlertPreset } from '../../compositeConditions'
@@ -59,34 +61,45 @@ function ChartCard({ title, note, empty, footer, children, block, asOf }: {
   </div>
 }
 
-export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, pageVenue, market }: {
-  symbol: string; perpEnabled: boolean; perpSymbols: string[]; perpVenues: string[]; pageVenue: string; market: Market
+export function Settlement({ symbol, venue, perpVenue, settled }: {
+  symbol: string; venue: string; perpVenue?: string; settled: CryptoDerivatives['settled']
+}) {
+  return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs" role="group" aria-label="最近资金费率结算">
+    {perpVenue && venue !== perpVenue && <strong className="text-[var(--warn)]">当前对照{venueLabel(venue)}，主图 {venueLabel(perpVenue)}</strong>}
+    <span>{venueLabel(venue)} · {pairLabel(symbol)}</span>
+    {settled && Number.isFinite(settled.rate) && Number.isFinite(settled.t) && settled.t > 0
+      ? <>
+        <strong className="mono">已结算 {signedPct(settled.rate, 4)}</strong>
+        <span className="mono text-[var(--ink-2)]">北京时间 {chartTimeLabel(settled.t)}</span>
+      </>
+      : <span className="text-[var(--ink-2)]">暂无有效结算</span>}
+  </div>
+}
+
+export function CryptoPerpPanel({ symbol, venue, perpVenue, perpVenues, onVenue, market }: {
+  symbol: string; venue: string; perpVenue?: string; perpVenues: string[]; onVenue: (venue: string) => void; market: Market
 }) {
   const colors = marketPalette(market)
-  const perpOk = perpEnabled && !!symbol && perpSymbols.includes(symbol)
-  const perpVenuesKey = perpVenues.join(',')
-  const [venue, setVenue] = useState(() => panelVenue(pageVenue, perpVenues))
   const [days, setDays] = useState(7)
-  const [data, setData] = useState<CryptoDerivatives | null>(null)
+  const [response, setData] = useState<CryptoDerivatives | null>(null)
   const [error, setError] = useState('')
   const [liqRows, setLiqRows] = useState<LiqRow[]>([])
   const [liqUnavailable, setLiqUnavailable] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
-  // 面板交易所默认跟随页面选择；页面 venue / 品种变化时重置（面板内切换不改页面 venue、不写 URL）。
-  useEffect(() => {
-    setVenue(panelVenue(pageVenue, perpVenuesKey.split(',').filter(Boolean)))
-  }, [pageVenue, perpVenuesKey, symbol])
-
+  // 父级按品种与面板交易所重建，旧请求和强平推送不能带到新合约。
   // 切换交易所 / 天数 / 品种只发一个 derivatives 请求；依赖只用原始值。
   useEffect(() => {
-    if (!perpOk || !venue || !symbol) { setData(null); return }
     const ctrl = new AbortController()
-    setData(null)
     setError('')
     const poll = startVisibilityPoll(({ active }) => api.cryptoPerpDerivatives(symbol, venue, days, ctrl.signal).then(
       r => {
         if (!active()) return
+        if (r.symbol !== symbol || r.venue !== venue || r.days !== days) {
+          setData(historyOnly)
+          setError('返回数据与当前合约或周期不符')
+          return
+        }
         setData(r)
         setError('')
       },
@@ -97,18 +110,12 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       },
     ), 5 * 60_000, { immediate: true })
     return () => { poll.stop(); ctrl.abort() }
-  }, [symbol, venue, days, perpOk])
-
-  // 切换交易所 / 品种时清空强平列表与不可用标记（useLiveStream 随 topic 变化重建唯一订阅）。
-  useEffect(() => {
-    setLiqRows([])
-    setLiqUnavailable(false)
-  }, [venue, symbol])
+  }, [symbol, venue, days])
 
   // 5 分钟合计随时间衰减，低频刷新。
   useVisibilityPoll(() => setNow(Date.now()), 30_000)
 
-  const liqTopic = perpOk && venue && symbol ? `crypto:liq:${venue}:${symbol}` : null
+  const liqTopic = `crypto:liq:${venue}:${symbol}`
   useLiveStream<LiqEvents>(liqTopic, {
     crypto_liquidation: liq => {
       if (liq.venue !== venue || liq.symbol !== symbol) return
@@ -122,11 +129,12 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
   }, async () => ({}))
 
   const totals = useMemo(() => liqTotals(liqRows, now), [liqRows, now])
+  const data = response?.days === days ? response : null
   const funding = useMemo(() => data?.funding ?? [], [data])
   const oi = useMemo(() => data?.oi ?? [], [data])
   const basis = useMemo(() => data?.basis ?? [], [data])
   const lsr = useMemo(() => data?.lsr ?? [], [data])
-  const latestFunding = data?.settled
+  const latestFunding = response?.settled
   // v8-G5：主动买卖比、大户持仓多空比。服务端已按 6 小时规则筛过：没有或过期时是空数组，这时整块不出现。
   const flow = data as (CryptoDerivatives & CryptoDerivativesFlow) | null
   const taker = useMemo(() => flow?.taker ?? [], [flow])
@@ -246,37 +254,31 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
     series: [{ type: 'line', name: '多空账户比', symbol: 'none', data: lsr.map(p => [p.t, p.ratio]) }],
   }), [lsr, days])
 
-  if (!perpOk) {
-    return <section className="panel px-4 py-3 text-xs text-[var(--ink-2)]" aria-label="合约指标">
-      未启用永续或该品种未配置：在右栏“资金费率”卡里一键开启。
-    </section>
-  }
-
-  const venueList = perpVenuesKey.split(',').filter(Boolean)
-  const insufficient = insufficientSignals(data?.signals)
+  const insufficient = insufficientSignals(response?.signals)
   const missing = [...new Set(insufficient.flatMap(s => s.reasons))]
 
   return <section className="panel overflow-hidden" aria-label="合约指标" data-ux-block="crypto-perp-panel">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2">
+      <div className="w-full" role="status">
+        {!response && !error ? <span className="text-xs">正在读取 {venueLabel(venue)} · {pairLabel(symbol)} 结算…</span>
+          : <Settlement symbol={symbol} venue={venue} perpVenue={perpVenue} settled={latestFunding ?? null} />}
+      </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <strong className="text-sm font-semibold">合约指标</strong>
         <HelpTip helpKey="crypto-perp-panel" label="合约指标" />
-        <DerivativesBadges signals={data?.signals} />
-        {data && !error && <HoverTip tip={`${signalTimes(data.asOf)}。当前判断与告警都用最近 3 天的结算间隔估算年化。切换天数只影响图表。过热和冰点仅说明拥挤，未验证涨跌。`}>
+        <DerivativesBadges signals={response?.signals} />
+        {response && !error && <HoverTip tip={`${latestFunding?.annualized != null ? `年化 ${fmtAnnualPct(latestFunding.annualized)}。` : ''}${signalTimes(response.asOf)}。当前判断与告警都用最近 3 天的结算间隔估算年化。切换天数只影响图表。过热和冰点仅说明拥挤，未验证涨跌。`}>
           <span className="text-xs text-[var(--ink-2)] mono">
-            {latestFunding && <>本地结算 {fmtRatePct(latestFunding.rate)}{latestFunding.annualized != null && `（年化 ${fmtAnnualPct(latestFunding.annualized)}）`}</>}
-            {!data.signals.length && ' · 未触发'}
+            {!response.signals.length && latestFunding && '未触发'}
             {' ⓘ'}
           </span>
         </HoverTip>}
-        {perpOk && venue && <>
-          <SetCompositeAlertButton label="过热设为告警" preset={perpAlertPreset(symbol, venue, 'overheat')} />
-          <SetCompositeAlertButton label="冰点设为告警" preset={perpAlertPreset(symbol, venue, 'freeze')} />
-        </>}
+        <SetCompositeAlertButton label="过热设为告警" preset={perpAlertPreset(symbol, venue, 'overheat')} />
+        <SetCompositeAlertButton label="冰点设为告警" preset={perpAlertPreset(symbol, venue, 'freeze')} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="seg" role="group" aria-label="合约交易所">
-          {venueList.map(v => <button key={v} className={v === venue ? 'on' : ''} onClick={() => setVenue(v)}>{v === 'okx' ? 'OKX' : '币安'}</button>)}
+          {perpVenues.map(v => <button key={v} className={v === venue ? 'on' : ''} onClick={() => onVenue(v)}>{v === 'okx' ? 'OKX' : '币安'}</button>)}
         </div>
         <div className="seg" role="group" aria-label="天数">
           {DAYS_OPTIONS.map(d => <button key={d} className={d === days ? 'on' : ''} onClick={() => setDays(d)}>{d} 天</button>)}
