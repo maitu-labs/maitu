@@ -126,6 +126,9 @@ export default function Crypto() {
   // X3：交易所 / 市场选择（URL 优先于本地设置）、实际来源元数据与实时不可用提示。
   const [venue, setVenue] = useState('auto')
   const [market, setMarket] = useState('spot')
+  const [comparison, setComparison] = useState<{ key: string; venue: string } | null>(null)
+  const comparisonKey = `${symbol}:${venue}:${market}`
+  useEffect(() => { setComparison(null) }, [comparisonKey])
   const [venueReady, setVenueReady] = useState(false)
   const [venueNotice, setVenueNotice] = useState('')
   const [stored, setStored] = useState<StoredVenueMarket>(() => readStoredVenueMarket(safeLocalStorage))
@@ -365,6 +368,13 @@ export default function Crypto() {
   const history = useRef(bars)
   useEffect(() => { history.current = bars }, [bars])
   const actual = effectiveVenue(meta)
+  const perpVenue = market === 'perp' ? actual : undefined
+  const perpAnchor = useRef<HTMLDivElement>(null)
+  const openPerp = () => {
+    setComparison(null)
+    setBottomTab('perp')
+    requestAnimationFrame(() => perpAnchor.current?.scrollIntoView({ block: 'start' }))
+  }
   const syncTail = useCallback(async () => {
     const key = activeKeyRef.current
     if (!actual || !key || syncing.current) return
@@ -748,6 +758,7 @@ export default function Crypto() {
         {liveOn && head.stale && !unavailable && <span className="tag tag-warn">报价已过期</span>}
         {unavailable && matchesChartSource(unavailable, meta, market, symbol) && <span className="tag tag-bad" title={unavailable.reason}>实时不可用</span>}
         {/* v7-W2：设告警从“…”里提到报价头，和 A 股看盘一样一步打开 */}
+        {market === 'perp' && perpOk && <button type="button" className="btn h-7 px-2 text-xs lg:hidden" onClick={openPerp}>查看最近结算 ›</button>}
         {symbol && <span className="crypto-qhead-act" title="监控默认交易所的现货价格"><SetAlertButton label="设现货告警" target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs max-[1366px]:gap-0 max-[1366px]:px-1.5 max-[1366px]:text-[0px]" /></span>}
       </div>
 
@@ -844,13 +855,18 @@ export default function Crypto() {
     </div>
   )
 
-  const bottom = !state?.configured || !symbol ? null : shownTab === 'overview'
+  const bottom = !state?.configured || !symbol || !venueReady ? null : shownTab === 'overview'
     ? <OverviewPanel data={overview} unit="天" market="crypto" palette={palette} />
     : shownTab === 'notes'
     ? <NotesBox target={`crypto:${symbol}`} label={pairLabel(symbol)} />
     : shownTab === 'perp'
-    ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
-      pageVenue={venue} market={palette} onChanged={loadState} />
+    ? <div ref={perpAnchor} className="max-lg:scroll-mt-20">
+      {market === 'perp' && !meta && !error
+        ? <p className="p-3 text-xs text-[var(--ink-2)]" role="status">正在确认主图交易所…</p>
+        : <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
+          pageVenue={venue} perpVenue={perpVenue} comparison={comparison?.key === comparisonKey ? comparison.venue : ''}
+          onCompare={v => setComparison({ key: comparisonKey, venue: v })} market={palette} onChanged={loadState} />}
+    </div>
     : (
       <section data-ux-block="crypto-archive" aria-label="本地后台归档状态">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
@@ -892,15 +908,15 @@ export default function Crypto() {
       <TerminalLayout storageKey="crypto" mainMin={380} leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
         // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
         left={state?.configured
-          ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
+          ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList perp={market === 'perp'} symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
             listError={itemsError} palette={palette} controls={venueControls} onSelect={selectSymbol} onFollow={(s) => { void follow(s) }} onUnfollow={(s) => { void unfollow(s) }}
             onReorder={(id, target) => { void reorder(id, target) }} /></>
           // 配置还没取到时左右栏先占好宽度，取到后中间的图表不横着跳
           : booting ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><p className="mlist-note" role="status">正在加载…</p></> : undefined}
         main={main}
-        right={state?.configured && symbol
-          ? <CryptoRail key={symbol} symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
-            item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
+        right={state?.configured && symbol && venueReady
+          ? <CryptoRail key={symbol} symbol={symbol} perpVenue={perpVenue} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
+            item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={openPerp} />
           : booting || (state?.configured && state.symbols.length > 0) ? <div /> : undefined}
         bottomBar={bottomBar}
         bottom={bottom ?? <div />} />
