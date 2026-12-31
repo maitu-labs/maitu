@@ -40,7 +40,7 @@ export type TrackRecord = {
     picked?: number
     spec?: Partial<MultiFactorSpec>
   } | null
-  live: { note?: string; count: number; n: number; excessN?: number; hitN?: number; hits?: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
+  live: { note?: string; count: number; n: number; entryDays?: number; excessN?: number; hitN?: number; hits?: number; since?: string; horizon: number; hitRate: number | null; avgRet: number | null; avgExcess: number | null; maxDD: number | null }
   sufficient: boolean
   verdict: TrackRecordVerdict
   minSamples: number
@@ -197,7 +197,7 @@ export type SignalBacktest = {
 }
 /** 上线段：到期样本不足 minSamples 时比率为 null。firstDue 是最早一条记录的预计到期日（未来日历按工作日估算）。 */
 export type SignalLive = {
-  since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
+  since?: string; recorded: number; matured: number; entryDays?: number; minSamples: number; firstDue?: string
   /** 有方向的到期次数与其中的命中次数。旧响应不含这两个字段。 */
   hitN?: number; hits?: number; excessN?: number
   hitRate: number | null; avgExcess: number | null; maxDD: number | null

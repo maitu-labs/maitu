@@ -9,6 +9,15 @@ const { TrackRecordChipView } = await import('./TrackRecordChip.tsx')
 
 const NOW = new Date('2026-12-10T10:00:00+08:00')
 
+test('个股事件用到期次数，与覆盖日数分开，不把上线自然天数当作覆盖日数', () => {
+  const live = { count: 31, n: 30, horizon: 5, since: '2026-10-12', avgExcess: -.004, entryDays: 1 }
+  const data = { kind: 'unusual', sufficient: true, minSamples: 30, live }
+  assert.equal(liveText(data, NOW), '到期 30 次 · 5 日平均超额 −0.4%')
+  const waiting = { ...data, sufficient: false, live: { ...live, n: 0 } }
+  assert.equal(liveText(waiting, NOW), '上线记录积累中 · 已记录 31 次')
+  assert.equal(liveText({ ...waiting, live: { ...waiting.live, note: '正在重算' } }, NOW), '正在重算')
+})
+
 const position = (patch = {}) => ({
   kind: 'position',
   subject: 'CN',

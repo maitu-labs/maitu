@@ -67,6 +67,7 @@ type trackOverviewLive struct {
 	Since      string   `json:"since,omitempty"` // 计入样本的最早一条记录的交易日
 	Recorded   int      `json:"recorded"`        // 已记录（含未到期）
 	Matured    int      `json:"matured"`         // 已满前瞻期并评估
+	EntryDays  int      `json:"entryDays,omitempty"`
 	MinSamples int      `json:"minSamples"`
 	FirstDue   string   `json:"firstDue,omitempty"` // 最早一条记录的预计到期日（未来日历按工作日估算，界面写“约”）
 	ExcessN    *int     `json:"excessN,omitempty"`
@@ -296,7 +297,7 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind string) trackOverviewLive {
 	h := strconv.Itoa(horizon)
 	out := trackOverviewLive{Note: live.Note, Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
-		HitN: live.HitN, Hits: live.Hits, ExcessN: live.ExcessN, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
+		EntryDays: live.EntryDays, HitN: live.HitN, Hits: live.Hits, ExcessN: live.ExcessN, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
 		HitOf: "满 " + h + " 个交易日后方向对了的比例", MaxDDOf: "持有 " + h + " 个交易日内的最大回撤（平均）"}
 	switch kind {
 	case store.SignalPosition:

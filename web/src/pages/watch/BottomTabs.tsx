@@ -26,6 +26,7 @@ import { isBeijingShare } from '../../dailySource'
 import { Term } from '../../ui/Term'
 import type { GlossaryKey } from '../../glossary'
 import { liveText } from '../../ui/trackRecordModel'
+import { entryCoverage } from '../../strategyLive'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
@@ -318,7 +319,8 @@ function TrackTab({ code }: { code: string }) {
   const enough = rows.filter((r) => r?.sufficient)
   return (
     <div data-ux-block="track-record">
-      <p className="wconcl"><b>{total === 0 ? '这里还没有记录到信号' : enough.length ? `${enough.length} 类信号样本已够，可参考下表` : `已记录 ${total} 次信号，样本都还不够，暂不下结论`}</b></p>
+      <p className="wconcl"><b>{enough.length ? `${enough.length} 类信号已达到展示门槛`
+        : rows.some(r => !r) ? '部分战绩暂时读不到' : total ? `已记录 ${total} 次信号，未达到展示门槛` : '这里还没有记录到信号'}</b></p>
       <ul className="wlist">
         {TRACK_KINDS.map((k, i) => {
           const r = rows[i]
@@ -327,6 +329,7 @@ function TrackTab({ code }: { code: string }) {
               <span className="font-semibold">{k.label}</span>
               <span className={r?.verdict === 'lags_baseline' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}>
                 {!r ? '战绩暂时读不到' : liveText(r, now)}
+                {!!r?.live.entryDays && <small className="block text-[var(--ink-2)]">{entryCoverage(r.live.entryDays)}</small>}
               </span>
             </li>
           )

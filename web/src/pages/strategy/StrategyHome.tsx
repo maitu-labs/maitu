@@ -2,7 +2,10 @@ import { Fragment, useCallback, useEffect, useMemo, useId, useState, type ReactN
 import { BellOff, BellRing } from 'lucide-react'
 import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
+import { useLatest } from '../../hooks/useLatest'
+import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { SignalEvidence } from './SignalEvidence'
 import Signals from './Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
 import { ChannelHint } from '../../ui/ChannelHint'
@@ -77,6 +80,7 @@ function PushToggle({ row, onChange }: { row: SignalRow; onChange: (row: SignalR
  */
 function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: SignalRow, enabled: boolean) => void }) {
   const rows = sortRows(data.rows)
+  const narrow = useNarrowTable()
   const h = data.horizon
   let lastGroup = ''
   return (
@@ -116,20 +120,22 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
                 <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}>
                   <td className="align-top"><SignalName row={row} /></td>
                   {bt.available
-                    ? <>
+                    ? !narrow && <>
                       <Cell cell={backtestSamplesCell(row)} evidence="backtest" num />
                       <Cell cell={backtestHitCell(row)} evidence="backtest" num />
                       <Cell cell={backtestExcessCell(row)} evidence="backtest" num />
                       <Cell cell={backtestVerdictCell(row)} evidence="backtest" />
                     </>
-                    : <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{backtestEmptyText(row)}</td>}
-                  <Cell cell={liveRecordCell(row, h)} evidence="live" num />
-                  {liveSettled(row)
-                    ? <>
-                      <Cell cell={liveExcessCell(row)} evidence="live" num />
-                      <Cell cell={liveVerdictCell(row)} evidence="live" trailing={push} />
-                    </>
-                    : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} trailing={push} />}
+                    : !narrow && <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{backtestEmptyText(row)}</td>}
+                  {narrow ? <td colSpan={COLS - 1}><SignalEvidence row={row} horizon={h} push={push} /></td> : <>
+                    <Cell cell={liveRecordCell(row, h)} evidence="live" num />
+                    {liveSettled(row)
+                      ? <>
+                        <Cell cell={liveExcessCell(row)} evidence="live" num />
+                        <Cell cell={liveVerdictCell(row)} evidence="live" trailing={push} />
+                      </>
+                      : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} trailing={push} />}
+                  </>}
                 </tr>
               </Fragment>
             )
@@ -162,17 +168,25 @@ export default function StrategyHome() {
   const [error, setError] = useState('')
   const [pushError, setPushError] = useState('')
 
-  const load = useCallback((h: number) => {
-    setError('')
-    setData(null)
-    signalApi.overview(h).then(setData, (e: Error) => setError(e.message))
-  }, [])
-  useEffect(() => { load(horizon) }, [load, horizon])
+  const requests = useLatest()
+  const load = useCallback(async (h: number, active?: () => boolean) => {
+    const task = requests.start()
+    if (!active) {
+      setError('')
+      setData(null)
+    }
+    try {
+      const next = await signalApi.overview(h, task.signal)
+      if (!task.current() || (active && !active())) return
+      if (next.horizon !== h) throw new Error('信号表现期限不符，请重试')
+      setData(next)
+    } catch (e) {
+      if (task.current() && !active) setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [requests])
+  useEffect(() => { void load(horizon) }, [load, horizon])
   const updating = data?.rows.filter(row => row.backtest.updating).map(row => row.key).join(',')
-  useVisibilityPoll(async ({ active }) => {
-    const next = await signalApi.overview(horizon)
-    if (active()) setData(next)
-  }, updating ? 60_000 : null, { key: horizon })
+  useVisibilityPoll(({ active }) => load(horizon, active), updating ? 60_000 : null, { key: horizon })
 
   const onPush = useCallback((row: SignalRow, enabled: boolean) => {
     setPushError('')
@@ -189,7 +203,8 @@ export default function StrategyHome() {
       <PageHeader title="信号表现" page="signals" actions={
         <div className="seg" role="group" aria-label="看几个交易日后的表现">
           {HORIZONS.map((h) => (
-            <button key={h} type="button" className={h === horizon ? 'on' : ''} aria-pressed={h === horizon} onClick={() => setHorizon(h)}>{h} 日</button>
+            <button key={h} type="button" className={h === horizon ? 'on' : ''} aria-pressed={h === horizon}
+              onClick={() => { if (h !== horizon) { requests.cancel(); setData(null); setHorizon(h) } }}>{h} 日</button>
           ))}
         </div>
       } />
