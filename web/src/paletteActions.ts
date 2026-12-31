@@ -182,6 +182,18 @@ export function targetLabel(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: s
   return `${name} ${t.code}`.trim()
 }
 
+/** 上手清单只列能加入“我的”的场内证券，排除同码指数和退市股票。 */
+export function watchSearchEntries(hits: (PaletteTarget & { watched?: boolean; delisted?: boolean })[], query: string): PaletteEntry[] {
+  const listed = hits.filter((t) => (t.kind === 'stock' || t.kind === 'fund') && !t.delisted)
+  return rankPaletteSecurities(listed, query, 'stock').slice(0, 14).map(t => ({
+    key: `watch:${t.kind}:${t.code}`, section: '证券', title: targetLabel(t), tag: securityTag(t), score: 0,
+    detail: t.watched ? '已在自选 · 看盘' : '加入自选', sec: { kind: t.kind, code: t.code },
+    effect: t.watched
+      ? { type: 'href', href: pageHref('quote', { kind: t.kind, code: t.code }) }
+      : { type: 'watch-add', target: t },
+  }))
+}
+
 /** v7-W2：名称上的交易所状态前缀（XD、XR、DR、N、C）；没有为空串。 */
 export function securityTag(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: string }): string {
   return splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).prefix

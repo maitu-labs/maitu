@@ -101,6 +101,13 @@ func (s *Store) PublishPrepScreener(ctx context.Context, day string, rows []Scre
 	})
 }
 
+// PrepScreenerDay 只检查已发布的日期，首页不用解码整份选股截面。
+func (s *Store) PrepScreenerDay(ctx context.Context) (string, error) {
+	var asOf string
+	err := s.duckRead.QueryRowContext(ctx, `SELECT COALESCE(MAX(as_of),'') FROM screener_snapshot WHERE as_of LIKE 'prep:%'`).Scan(&asOf)
+	return strings.TrimPrefix(asOf, prepSnapshotPrefix), err
+}
+
 // LoadPrepScreener 读出已发布的预备截面和它的日期；没有时 ok=false。
 func (s *Store) LoadPrepScreener(ctx context.Context) (out []ScreenerRow, day string, ok bool, err error) {
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT as_of, row_json FROM screener_snapshot WHERE as_of LIKE 'prep:%' ORDER BY code`)

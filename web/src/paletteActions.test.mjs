@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  watchSearchEntries,
   ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
   PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, palettePageEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, strategyDraftEntry, strategyEntries, tryChips,
 } from './paletteActions.ts'
@@ -11,6 +12,20 @@ import { SETTING_ITEMS } from './settings/settingsIndex.ts'
 const allPages = new Set(PAGE_META.map((p) => p.path))
 const env = (extra = {}) => ({ pages: allPages, ...extra })
 const maotai = { kind: 'stock', code: '600519', name: '贵州茅台' }
+
+test('上手搜索仅对在市股票和场内基金给出加自选确认，同码指数排除，重复结果直达看盘', () => {
+  const stock = { kind: 'stock', code: '000001', name: '平安银行' }
+  const hits = [
+    { kind: 'fund', code: '510300', name: '沪深300ETF', watched: true },
+    { ...stock, kind: 'index', name: '上证指数' }, { ...stock, kind: 'ofund' }, stock,
+    { ...maotai, delisted: true },
+  ]
+  const results = watchSearchEntries(hits, '000001')
+  assert.deepEqual(results.map(r => r.title), ['平安银行 000001', '沪深300ETF 510300'])
+  assert.deepEqual(results[0].effect, { type: 'watch-add', target: stock })
+  assert.equal(results[1].effect.type, 'href')
+  assert.match(results[1].effect.href, /kind=fund&code=510300/)
+})
 
 test('匹配打分：标题开头 < 标题包含 < 搜索词 < 去掉“这只”后命中', () => {
   assert.equal(matchScore('回测', '回测这只', ''), 0)

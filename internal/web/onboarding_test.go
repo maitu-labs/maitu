@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -37,13 +38,12 @@ func decodeOnboarding(t *testing.T, code int, body []byte) onboardingResp {
 	return out
 }
 
-// 已有数据的实例第一次打开：清单出现（first=true），已完成的项（自选 ≥3、设过告警）直接打勾；
-// 打过的勾只增不减，自选删到 2 只也不会消失。
+// 已有数据的实例第一次打开：清单出现，已有一只自选即打勾。删除后保留进度。
 func TestOnboardingAutoTicksFromRealState(t *testing.T) {
 	h, st := newTestServerStore(t)
 	cookies := testAdminCookies(t, h)
 	ctx := t.Context()
-	now := time.Now()
+	now := liveClock(10, 0)
 
 	w := do(h, "GET", "/api/onboarding", "", cookies, "")
 	first := decodeOnboarding(t, w.Code, w.Body.Bytes())
@@ -54,14 +54,8 @@ func TestOnboardingAutoTicksFromRealState(t *testing.T) {
 		t.Fatal("second read must not be first")
 	}
 
-	for _, code := range []string{"600519", "000001", "510300"} {
-		kind := store.SecStock
-		if code == "510300" {
-			kind = store.SecFund
-		}
-		if err := st.WatchStock(ctx, kind, code, now); err != nil {
-			t.Fatal(err)
-		}
+	if err := st.WatchStock(ctx, store.SecStock, "000001", now); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "stock", Code: "600519", Name: "贵州茅台", Metric: "pe_pct", Op: "lte", Threshold: 20, Enabled: true, CooldownMin: 60}, now); err != nil {
 		t.Fatal(err)
@@ -71,7 +65,7 @@ func TestOnboardingAutoTicksFromRealState(t *testing.T) {
 	if got.Done[onboardWatchlist] == "" || got.Done[onboardNotify] == "" || got.Done[onboardAI] != "" {
 		t.Fatalf("derived ticks: %+v", got.Done)
 	}
-	if got.Facts.WatchCount != 3 || got.Facts.AlertCount != 1 {
+	if got.Facts.WatchCount != 1 || got.Facts.AlertCount != 1 {
 		t.Fatalf("facts: %+v", got.Facts)
 	}
 
@@ -79,7 +73,7 @@ func TestOnboardingAutoTicksFromRealState(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = do(h, "GET", "/api/onboarding", "", cookies, "")
-	if got := decodeOnboarding(t, w.Code, w.Body.Bytes()); got.Done[onboardWatchlist] == "" || got.Facts.WatchCount != 2 {
+	if got := decodeOnboarding(t, w.Code, w.Body.Bytes()); got.Done[onboardWatchlist] == "" || got.Facts.WatchCount != 0 {
 		t.Fatalf("ticks must be sticky: %+v", got)
 	}
 }
@@ -145,6 +139,67 @@ func TestOnboardingReadyWaitsForCorePhasesOnly(t *testing.T) {
 	}
 }
 
+func onboardingScreenerFixture(t *testing.T, prep, stocks string) *Server {
+	t.Helper()
+	s, _, st := newTestServerWithStore(t)
+	s.now = func() time.Time { return at("2026-12-31", 15, 29) }
+	status := job.InitStatus{State: job.InitDone, Phases: []job.InitPhase{
+		{Key: "prep", State: prep}, {Key: "stocks", State: stocks},
+		{Key: "valuation", State: job.PhaseSkipped}, {Key: "fundamentals", State: job.PhaseSkipped},
+	}}
+	if err := st.SaveJSON(t.Context(), job.SettingInitState, status); err != nil {
+		t.Fatal(err)
+	}
+	s.opt.Init = job.NewInitializer(s.runner)
+	return s
+}
+
+func checkOnboardingScreener(t *testing.T, s *Server, pending bool, reason string) {
+	t.Helper()
+	v, err := s.loadOnboarding(t.Context())
+	if err != nil || v.Facts.ScreenerPending != pending || !strings.Contains(v.Facts.ScreenerNote, reason) {
+		t.Fatalf("选股等待=%t，提示应含 %q，得到 %+v，错误 %v", pending, reason, v.Facts, err)
+	}
+}
+
+func TestOnboardingManualEmptyScreener(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseSkipped, job.PhaseSkipped)
+	if err := s.store.SetSetting(t.Context(), job.SettingFullStocksMode, job.FullStocksManual); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, true, "手动同步")
+}
+
+func TestOnboardingExpiredPrep(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseDone, job.PhaseSkipped)
+	const day = "2026-12-30"
+	if err := s.store.PublishPrepScreener(t.Context(), day, []store.ScreenerRow{{Kind: store.SecStock, Code: "600001", Date: day, Close: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, false, "")
+	s.now = func() time.Time { return at("2026-12-31", 15, 30) }
+	checkOnboardingScreener(t, s, true, "过期")
+}
+
+func TestOnboardingFormalAfterFailure(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseFailed, job.PhaseFailed)
+	checkOnboardingScreener(t, s, true, "失败")
+	rows := make(map[string][]ds.StockBar)
+	var stocks []ds.Stock
+	for i := range store.StockUniverseMin {
+		code := fmt.Sprintf("60%04d", i)
+		stocks = append(stocks, ds.Stock{Kind: ds.KindStock, Code: code})
+		rows[code] = []ds.StockBar{{Date: "2026-12-30", Close: 10, Mult: 1}}
+	}
+	if err := s.store.UpsertStockList(t.Context(), stocks, s.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SaveStockBars(t.Context(), "fixture", rows); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, false, "")
+}
+
 func TestOnboardingNotifyTuned(t *testing.T) {
 	cfg := config.Default()
 	if notifyTuned(cfg) {
@@ -159,8 +214,8 @@ func TestOnboardingNotifyTuned(t *testing.T) {
 	if !notifyTuned(cfg) {
 		t.Fatal("bot push enabled counts as tuned")
 	}
-	if !reflect.DeepEqual(derivedOnboardingDone(onboardingFacts{WatchCount: 2}), []string(nil)) {
-		t.Fatal("2 watched is not enough")
+	if !reflect.DeepEqual(derivedOnboardingDone(onboardingFacts{}), []string(nil)) {
+		t.Fatal("empty watchlist must not count")
 	}
 	if got := derivedOnboardingDone(onboardingFacts{WatchCount: 3, NotifyTuned: true, AIConfigured: true}); !reflect.DeepEqual(got, []string{onboardWatchlist, onboardNotify, onboardAI}) {
 		t.Fatalf("derived: %v", got)
@@ -188,11 +243,28 @@ func TestParsePastedCodes(t *testing.T) {
 	}
 }
 
+func TestFirstWatchSearchNeedsNamedStocks(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	ctx, now := t.Context(), liveClock(10, 0)
+	if err := st.SaveNames(ctx, map[string]string{"000001": "平安银行"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if s.onboardingFacts(ctx).SearchReady {
+		t.Fatal("有名称、没有证券名录时还不能搜索")
+	}
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "000001", Kind: "stock"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if !s.onboardingFacts(ctx).SearchReady {
+		t.Fatal("搜索就绪不需要等待选股日线")
+	}
+}
+
 func TestOnboardingWatchPreview(t *testing.T) {
 	h, st := newTestServerStore(t)
 	cookies := testAdminCookies(t, h)
 	ctx := t.Context()
-	now := time.Now()
+	now := liveClock(10, 0)
 	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: "stock"}, {Code: "000001", Kind: "stock"}, {Code: "510300", Kind: "fund"}, {Code: "600087", Kind: "stock", Delisted: true}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +306,7 @@ func TestOnboardingWatchPreview(t *testing.T) {
 func TestOnboardingWatchPreviewByName(t *testing.T) {
 	h, st := newTestServerStore(t)
 	cookies := testAdminCookies(t, h)
-	ctx, now := t.Context(), time.Now()
+	ctx, now := t.Context(), liveClock(10, 0)
 	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: "stock"}, {Code: "600036", Kind: "stock"}, {Code: "000002", Kind: "stock"},
 		{Code: "600087", Kind: "stock", Delisted: true}, {Code: "510300", Kind: "fund"}, {Code: "159919", Kind: "fund"}}, now); err != nil {
 		t.Fatal(err)

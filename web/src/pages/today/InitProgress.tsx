@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { changeInit } from '../../hooks/useInitStatus'
+import { useOnboarding } from '../../onboarding/useOnboarding'
 import { type InitPhase, type InitStatus } from '../../api'
 import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initScreenerReady, initVisible } from '../../initModel'
 import { ErrorState } from '../../ui/StateViews'
@@ -26,6 +27,8 @@ function PhaseIcon({ phase, status }: { phase: InitPhase; status: InitStatus }) 
 export function InitProgress({ variant, status }: { variant: 'full' | 'compact'; status: InitStatus }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { data } = useOnboarding(initVisible(status))
+  const canScreen = initScreenerReady(status, data?.facts.screenerPending === false)
 
   const act = async (action: 'start' | 'pause' | 'resume') => {
     setBusy(true)
@@ -85,7 +88,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
             </li>
           ))}
         </ol>
-        {initScreenerReady(status) && <span className="text-xs">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></span>}
+        {canScreen && <span className="text-xs">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></span>}
         {(waiting || initNow(status)) && <span className="muted text-xs tabular-nums">{waiting || initNow(status)}</span>}
         <div className="ml-auto">{controls}</div>
         {error && <span className="error text-xs" role="alert">{error}</span>}
@@ -102,7 +105,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
             {status.state === 'paused' ? '点击“继续”从上次的进度接着补齐数据。'
               : '不需要点任何按钮：系统会自动分阶段补齐数据，每完成一个阶段就解锁对应功能，本页自动刷新。'}
           </p>
-          {initScreenerReady(status) && <p className="mt-1.5 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}
+          {canScreen && <p className="mt-1.5 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}
         </div>
         {controls}
       </div>

@@ -35,6 +35,7 @@
   .onb-strip .onb-bar { width: 72px; }
   .onb-strip-next { display: inline-flex; min-width: 0; flex: 1 1 260px; align-items: center; gap: 6px; }
   .onb-strip-next span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .onb-strip-next:has(.onb-wait) { flex-wrap: wrap; }
   .onb-strip-actions { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; margin-left: auto; }
   .onb-strip .btn { height: 26px; padding: 0 8px; font-size: 12px; }
 

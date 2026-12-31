@@ -13,6 +13,14 @@ export const OPEN_ONBOARDING_EVENT = 'mt-open-onboarding'
 export const LEGACY_GUIDE_EVENT = 'mt-open-guide'
 /** 打开“帮助与新功能”（顶栏 ?、⌘K）。 */
 export const OPEN_HELP_EVENT = 'mt-open-help'
+export const WATCH_SEARCH_EVENT = 'mt-watch-search'
+export const WATCH_ADDED_EVENT = 'mt-watch-added'
+
+/** 只在确认写入成功后通知。首页没挂载时，下一次进入会读新名单。 */
+export function watchAdded() {
+  refreshOnboarding()
+  window.dispatchEvent(new Event(WATCH_ADDED_EVENT))
+}
 
 const STALE_MS = 5 * 60_000
 

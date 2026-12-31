@@ -2,10 +2,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import {
+  stripShowsWatchSearch,
   AI_SETTINGS_HREF, CLIENT_MARKS, DAILY_ROUTINE, NOTIFY_SETTINGS_HREF, ONBOARDING_ITEMS, POSITION_HELP_KEYS,
   RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, QUOTE_MARK_RETRIES, shouldRefreshOnReturn, shouldRetryRouteMark, visibleItems, withMarks, checklistTitle } from './onboardingModel.ts'
 
 const state = (done = {}, extra = {}) => ({ done, ready: true, facts: { watchCount: 0, alertCount: 0, notifyTuned: false, aiConfigured: false }, ...extra })
+
+test('第一步只加一只，收起、隐藏和已完成时不重复上手条动作', () => {
+  const next = onboardingProgress(state()).next
+  assert.equal(next.title, '加 1 只自选')
+  assert.equal(next.hrefLabel, '搜一只熟悉的股票')
+  assert.doesNotMatch(next.href, /screener/)
+  assert.equal(stripShowsWatchSearch(state()), true)
+  for (const extra of [{ collapsed: true }, { dismissed: true }, { ready: false }]) {
+    assert.equal(stripShowsWatchSearch(state({}, extra)), false)
+  }
+  assert.equal(stripShowsWatchSearch(state({ watchlist: '2026-12-31' })), false)
+})
 
 test('checklist has the 7 items of plan section 9 in order, AI optional', () => {
   assert.deepEqual(ONBOARDING_ITEMS.map((item) => item.key), ['watchlist', 'quote', 'position', 'cloud', 'screener', 'notify', 'ai'])

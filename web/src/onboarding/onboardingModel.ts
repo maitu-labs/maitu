@@ -8,7 +8,7 @@ export type OnboardingKey = 'watchlist' | 'quote' | 'position' | 'cloud' | 'scre
 /** 只能由前端观察并上报的项（与 internal/web/onboarding.go 的 onboardingClientMarks 一致）。 */
 export const CLIENT_MARKS: readonly OnboardingKey[] = ['quote', 'position', 'cloud', 'screener']
 
-export type OnboardingFacts = { watchCount: number; alertCount: number; notifyTuned: boolean; aiConfigured: boolean }
+export type OnboardingFacts = { watchCount: number; searchReady: boolean; screenerPending: boolean; screenerNote?: string; alertCount: number; notifyTuned: boolean; aiConfigured: boolean }
 
 export type OnboardingState = {
   firstSeenAt?: string
@@ -36,14 +36,15 @@ export type OnboardingItem = {
 
 export const AI_SETTINGS_HREF = settingHref('ai.provider')
 export const NOTIFY_SETTINGS_HREF = settingHref('news.notify.thresholds')
-export const WATCH_TARGET = 3
+export const WATCH_TARGET = 1
+export const WATCH_SEARCH_LABEL = '搜一只熟悉的股票'
 
 /** 清单 7 项（方案第 9 节①的顺序）。 */
 export const ONBOARDING_ITEMS: readonly OnboardingItem[] = [
   {
     key: 'watchlist', title: `加 ${WATCH_TARGET} 只自选`,
     why: '告诉系统你关心哪些股票：首页“我的”、资讯“与我相关”、异动和公告提醒都围绕自选和持仓。',
-    href: pageHref('screener'), hrefLabel: '从选股方案添加',
+    href: pageHref('quote'), hrefLabel: WATCH_SEARCH_LABEL,
   },
   {
     key: 'quote', title: '看一只股票的分时和五档',
@@ -129,6 +130,10 @@ export function onboardingProgress(state: Pick<OnboardingState, 'done'> | undefi
 export function onboardingPlacement(state: OnboardingState | undefined): 'hidden' | 'chip' | 'strip' {
   if (!state || !state.ready || state.dismissed) return 'hidden'
   return state.collapsed ? 'chip' : 'strip'
+}
+
+export function stripShowsWatchSearch(state?: OnboardingState) {
+  return onboardingPlacement(state) === 'strip' && onboardingProgress(state).next?.key === 'watchlist'
 }
 
 /** 第几项的进度说明（例如“已有 2 只”）；没有可说的返回空串。 */

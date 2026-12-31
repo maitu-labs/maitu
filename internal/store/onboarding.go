@@ -61,6 +61,15 @@ func (s *Store) SaveOnboarding(ctx context.Context, v Onboarding, now time.Time)
 	return err
 }
 
+// WatchSearchReady 与搜索使用同一份名单。仅有零星补录的名称、还没有股票清单时不能引导用户搜索。
+func (s *Store) WatchSearchReady(ctx context.Context) (bool, error) {
+	var ready bool
+	err := s.readDB.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM stock_list l JOIN security_name n ON l.code=n.code
+		WHERE l.kind='stock' AND l.delisted=0 AND n.name<>'')`).Scan(&ready)
+	return ready, err
+}
+
 // StockWatchCount 返回 A 股自选（股票、场内基金、场外基金）数量；美股自选（kind=us）不算，上手引导只看 A 股自选。
 func (s *Store) StockWatchCount(ctx context.Context) (int, error) {
 	var n int
