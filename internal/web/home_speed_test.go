@@ -98,3 +98,71 @@ func TestMyDaySpeedCloseAndMidnight(t *testing.T) {
 		t.Fatal("跨日仍保留昨天的记录")
 	}
 }
+
+func TestMyDaySpeedTradingSeconds(t *testing.T) {
+	for _, start := range []time.Time{liveClock(10, 0), liveClock(11, 28)} {
+		var series speedSeries
+		// 首笔在第 55 秒，此后每秒一笔，第二组跨过午休。
+		for sec := 55; sec <= 1855; sec++ {
+			now := start.Add(time.Duration(sec) * time.Second)
+			if now.After(liveClock(11, 30)) {
+				now = now.Add(90 * time.Minute)
+			}
+			s := series.add(now, speedQuote(now, float64(sec)))
+			if s == nil || (s.Five != nil) != (sec >= 355) || (s.Thirty != nil) != (sec >= 1855) {
+				t.Fatalf("首笔 %v: 第 %d 秒的区间错误 %+v", start, sec, s)
+			}
+			if sec == 355 && math.Abs(*s.Five-(355.0/55-1)) > 1e-9 ||
+				sec == 1855 && math.Abs(*s.Thirty-(1855.0/55-1)) > 1e-9 {
+				t.Fatal("不能用同一分钟较晚的报价覆盖首笔", s)
+			}
+		}
+		if len(series) > 143 {
+			t.Fatal("保留样本过多", len(series))
+		}
+	}
+}
+
+func TestMyDaySpeedReferenceAge(t *testing.T) {
+	var series speedSeries
+	for _, sec := range []int{0, 15, 45, 105, 165, 225, 285, 331, 345, 376} {
+		now := liveClock(10, 0).Add(time.Duration(sec) * time.Second)
+		s := series.add(now, speedQuote(now, 100+float64(sec)))
+		if sec == 331 && (s.Five == nil || math.Abs(*s.Five-(431.0/115-1)) > 1e-9) {
+			t.Fatal("要取目标时刻之前最近一笔", s)
+		}
+		if sec == 376 && s.Five != nil {
+			t.Fatal("早于目标 31 秒的报价不能代替基准")
+		}
+	}
+}
+
+func TestMyDaySpeedSettledPush(t *testing.T) {
+	f := newHoldingsFixture(t)
+	for _, end := range []time.Time{liveClock(11, 30), liveClock(15, 0)} {
+		now := end.Add(-5 * time.Minute)
+		f.srv.now = func() time.Time { return now }
+		for ; !now.After(end); now = now.Add(time.Minute) {
+			f.quotes["600000"] = speedQuote(now, 10)
+			f.stockPush(t)
+		}
+		// 终值已核实，后续报价只有接收时间，不能拿来重算。
+		for _, d := range []time.Duration{time.Minute, time.Hour} {
+			now = end.Add(d)
+			q := speedQuote(now, 10.1)
+			q.ExchangeTime = false
+			f.quotes["600000"] = q
+			s, _ := f.stockPush(t)["speed"].(*mydaySpeed)
+			if s == nil || s.At != end.Format("15:04:05") || s.Five == nil || *s.Five != 0 {
+				t.Fatalf("%v 终值丢失或变化 %+v", now, s)
+			}
+		}
+		now = liveClock(13, 0)
+		if end.Hour() == 15 {
+			now = now.AddDate(0, 0, 1)
+		}
+		if f.stockPush(t)["speed"] != nil {
+			t.Fatal("沿用上一交易段的终值")
+		}
+	}
+}
