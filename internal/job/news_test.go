@@ -649,13 +649,13 @@ func TestNewsRetryDelay(t *testing.T) {
 type limitedNewsSource struct {
 	status     int
 	retryAfter string
-	calls      int
+	calls      atomic.Int32
 }
 
 func (s *limitedNewsSource) Name() string { return "ths_724" }
 
 func (s *limitedNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
-	s.calls++
+	s.calls.Add(1)
 	if s.status < 0 {
 		return nil, "", context.DeadlineExceeded
 	}
@@ -731,15 +731,15 @@ func TestNewsIndependentBackoffAndManualRetry(t *testing.T) {
 		t.Errorf("网络超时不应延长第一次受限等待：%v", delay)
 	}
 	src.status = 0
-	if _, err := h.FetchOnce(ctx); err != nil || src.calls != 10 {
-		t.Errorf("手动拉取应立即试一次：%v calls=%d", err, src.calls)
+	if _, err := h.FetchOnce(ctx); err != nil || src.calls.Load() != 10 {
+		t.Errorf("手动拉取应立即试一次：%v calls=%d", err, src.calls.Load())
 	}
 	src.status = 429
 	_, _, _ = h.fetchSource(ctx, src, false)
 	h.Reconfigure(sources)
 	_, _, _ = h.fetchSource(ctx, src, false)
-	if src.calls != 11 {
-		t.Errorf("未切换开关不能重置轮询：%d", src.calls)
+	if src.calls.Load() != 11 {
+		t.Errorf("未切换开关不能重置轮询：%d", src.calls.Load())
 	}
 }
 
@@ -759,12 +759,12 @@ func TestNewsRetryAfterSurvivesRestartAndManualRetry(t *testing.T) {
 		src.status = 0
 		_, _, _ = h.fetchSource(ctx, src, false)
 		_, _ = h.FetchOnce(ctx)
-		if src.calls != 1 {
-			t.Errorf("%d 重启或手动提前重试：%d", status, src.calls)
+		if src.calls.Load() != 1 {
+			t.Errorf("%d 重启或手动提前重试：%d", status, src.calls.Load())
 		}
 		now = now.Add(90 * time.Second)
-		if _, err := h.FetchOnce(ctx); err != nil || src.calls != 2 {
-			t.Errorf("%d 上游期限已过应允许手动重试：%v calls=%d", status, err, src.calls)
+		if _, err := h.FetchOnce(ctx); err != nil || src.calls.Load() != 2 {
+			t.Errorf("%d 上游期限已过应允许手动重试：%v calls=%d", status, err, src.calls.Load())
 		}
 	}
 	if got := newsRetryDelay(time.Now(), time.Minute, 1, &ds.HTTPError{Status: 501}); got != time.Minute {
@@ -780,8 +780,8 @@ func TestNewsManualRetryReschedulesPoll(t *testing.T) {
 		defer cancel()
 		go h.Run(ctx)
 		synctest.Wait()
-		if src.calls != 1 {
-			t.Fatalf("首次轮询次数 %d", src.calls)
+		if src.calls.Load() != 1 {
+			t.Fatalf("首次轮询次数 %d", src.calls.Load())
 		}
 		// 手动请求改为另一类错误，下一次应按 503 的 Retry-After，而非旧的 10 分钟。
 		src.status, src.retryAfter = 503, "150"
@@ -792,13 +792,13 @@ func TestNewsManualRetryReschedulesPoll(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(149 * time.Second)
 		synctest.Wait()
-		if src.calls != 2 {
-			t.Fatalf("未到来源指定时间就重试：%d", src.calls)
+		if src.calls.Load() != 2 {
+			t.Fatalf("未到来源指定时间就重试：%d", src.calls.Load())
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if src.calls != 3 {
-			t.Fatalf("健康页显示的时间已到，却没有轮询：%d", src.calls)
+		if src.calls.Load() != 3 {
+			t.Fatalf("健康页显示的时间已到，却没有轮询：%d", src.calls.Load())
 		}
 	})
 }
