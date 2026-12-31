@@ -689,6 +689,10 @@ func TestHomeScanRetriesOnlyBrokenPage(t *testing.T) {
 			c.pages = [][]tdx.ListQuote{fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:3]}
 			h := NewHomeMarket(nil)
 			h.gap = 0
+			if tc.errs[0] == nil {
+				h.snap = &HomeMarketSnapshot{}
+				h.snap.Stocks, h.snap.Breadth = SummarizeMarket(slices.Concat(c.pages...), nil, "2026-12-30")
+			}
 			got, err := h.scan(t.Context(), c)
 			if (err == nil) != tc.ok || !slices.Equal(c.calls, tc.want) || tc.ok && (got.Pages != 3 || len(got.Stocks) != 163) {
 				t.Fatalf("requests=%v err=%v", c.calls, err)
@@ -739,5 +743,30 @@ func TestHomeScanRejectsIncompleteSwitch(t *testing.T) {
 				t.Fatalf("换站后不能发布残缺快照：calls=%v error=%q", c.calls, got.LastError)
 			}
 		})
+	}
+}
+
+func TestHomeScanNoBaselineRequiresSingleServer(t *testing.T) {
+	list := slices.Concat(fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:5])
+	h := NewHomeMarket(nil)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	c := &switchedScanClient{replacement: list[:161]} // 重叠代码和续取页都正确，下一页才提前结束。
+	c.pages = [][]tdx.ListQuote{list}
+	c.errors = []error{nil, io.EOF}
+	h.SetNewClient(func() tdx.MarketScanClient { return c })
+	h.ScanNow(t.Context())
+	if got := h.Status(); got.Snapshot != nil || got.LastError == "" {
+		t.Errorf("无旧清单时不能缓存跨站拼接行情：%v", c.calls)
+	}
+	// 首次请求就失败，换站从零开始，短页也来自同一台服务器。
+	h = NewHomeMarket(nil)
+	h.gap = 0
+	f := &brokenScanClient{errors: []error{io.EOF}}
+	f.pages = [][]tdx.ListQuote{list[:12]}
+	h.SetNewClient(func() tdx.MarketScanClient { return f })
+	h.ScanNow(t.Context())
+	if got := h.Status(); got.Snapshot == nil || len(got.Snapshot.Stocks) != 12 || !slices.Equal(f.calls, []uint16{0, 0}) {
+		t.Errorf("从零换站应能发布单站结果：calls=%v err=%q", f.calls, got.LastError)
 	}
 }

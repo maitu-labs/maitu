@@ -441,6 +441,7 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 	pages := 0
 	// 单连接失效后客户端会丢弃它并避开原主站。只补当前页一次，仍计入单轮请求上限。
 	retried, switching := false, false
+	var baseline map[string]HomeStock
 	for attempt := 0; attempt < h.maxPages; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -459,6 +460,18 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 		items, err := c.ListPage(uint16(start), tdx.ScanPageSize)
 		if err != nil {
 			if !retried && attempt+1 < h.maxPages && tdx.ConnBroken(err) {
+				if start > 0 {
+					h.mu.RLock()
+					if h.snap != nil {
+						baseline = h.snap.Stocks
+					} else if h.restored != nil {
+						baseline = h.restored.Stocks
+					}
+					h.mu.RUnlock()
+					if len(baseline) == 0 {
+						return nil, err // 没有旧清单可核对，不跨站拼接，等下轮从头扫。
+					}
+				}
 				retried, switching = true, true
 				continue
 			}
@@ -475,7 +488,7 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 		pages++
 		all = append(all, items...)
 		if short {
-			if retried && !h.confirmSwitchedList(all, switching) {
+			if baseline != nil && !confirmSwitchedList(all, baseline) {
 				return nil, fmt.Errorf("换站后无法确认全市场清单完整")
 			}
 			break
@@ -508,14 +521,7 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 }
 
 // 排序接口不返回总数。换站后不能漏掉原快照的证券，也不能靠汇总时去重掩盖错页。
-// 首次扫描没有快照可核对，换站即遇短页时等下一轮从头扫。
-func (h *HomeMarket) confirmSwitchedList(all []tdx.ListQuote, immediateShort bool) bool {
-	h.mu.RLock()
-	prev := h.snap
-	if prev == nil {
-		prev = h.restored
-	}
-	h.mu.RUnlock()
+func confirmSwitchedList(all []tdx.ListQuote, baseline map[string]HomeStock) bool {
 	seen := make(map[string]bool, len(all))
 	for _, q := range all {
 		if q.Code == "" || seen[q.Code] {
@@ -523,10 +529,7 @@ func (h *HomeMarket) confirmSwitchedList(all []tdx.ListQuote, immediateShort boo
 		}
 		seen[q.Code] = true
 	}
-	if prev == nil || len(prev.Stocks) == 0 {
-		return !immediateShort
-	}
-	for code := range prev.Stocks {
+	for code := range baseline {
 		if !seen[code] {
 			return false
 		}
