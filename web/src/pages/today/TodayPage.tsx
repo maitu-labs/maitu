@@ -12,6 +12,7 @@ import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useInitQuery } from '../../hooks/useInitStatus'
 import { initSettledSignature } from '../../initModel'
+import { refreshOnboarding, WATCH_ADDED_EVENT } from '../../onboarding/useOnboarding'
 import { InitProgress } from './InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
 import { pageHref } from '../../navigationModel'
@@ -110,7 +111,18 @@ export default function TodayPage() {
 
   const loadStatus = useCallback(() => api.marketStatus().then(setStatus, () => {}), [])
   const loadMarket = useCallback(() => api.homeMarket().then((m) => { setMarket(m); setMarketFailed(false) }, () => setMarketFailed(true)), [])
-  const loadMyDay = useCallback(() => api.homeMyDay().then((d) => { setMyDay(d); setMyDayError('') }, (e) => setMyDayError(errText(e))), [])
+  const mineSeq = useRef(0)
+  const loadMyDay = useCallback(() => {
+    const seq = ++mineSeq.current
+    return api.homeMyDay().then((d) => {
+      if (seq === mineSeq.current) { setMyDay(d); setMyDayError('') }
+    }, (e) => { if (seq === mineSeq.current) setMyDayError(errText(e)) })
+  }, [])
+  useEffect(() => {
+    const refresh = () => { void loadMyDay() }
+    window.addEventListener(WATCH_ADDED_EVENT, refresh)
+    return () => window.removeEventListener(WATCH_ADDED_EVENT, refresh)
+  }, [loadMyDay])
   // 仓位卡只用近 60 个交易日（研究页的估值走势照常取全量）。
   const loadOverview = useCallback(() => api.overviewRecent(60).then((d) => { setOverview(d); publishOverview(d); setOverviewError('') }, (e) => setOverviewError(errText(e))), [publishOverview])
   // 仓位建议的依据：首页在用的那条策略，和策略库同一份数据。404 是首页参数没有对应的策略，不写依据。
@@ -134,6 +146,7 @@ export default function TodayPage() {
   useEffect(() => {
     const ctrl = new AbortController()
     let alive = true
+    const seq = mineSeq.current
     api.homeBundle(ctrl.signal).then((b) => {
       if (!alive) return
       const it = b.items ?? {}
@@ -144,7 +157,9 @@ export default function TodayPage() {
       if (mk) setMarket(mk)
       else void loadMarket()
       const md = bundleData(it.myday)
-      if (md) { setMyDay(md); setMyDayError('') } else void loadMyDay()
+      if (seq === mineSeq.current) {
+        if (md) { setMyDay(md); setMyDayError('') } else void loadMyDay()
+      }
       const ov = bundleData(it.overview)
       if (ov) { setOverview(ov); publishOverview(ov); setOverviewError('') } else void loadOverview()
       const sg = bundleData(it.strategy)
@@ -183,8 +198,9 @@ export default function TodayPage() {
     saveMarketSnapshot(market, now)
   }, [market])
   // 任何后台同步结束（初始化阶段、修复、收盘同步）都刷新首页；云图原来缺行业板块时看看现在能不能画了。
-  useJobFinished(() => {
+  useJobFinished(({ kind }) => {
     reloadAll()
+    if (['sync', 'sync-fast', 'backfill', 'breadth-backfill', 'gapfill'].includes(kind)) refreshOnboarding()
     if (cloudFix) void retryCloud()
   })
   // v9 L13-C：行业分类由后台单独同步，没有任务结束事件：缺的时候定时看，进度随之更新，取完自动换成云图。
@@ -265,11 +281,21 @@ export default function TodayPage() {
   useEffect(() => {
     if (!init) return
     const signature = initSettledSignature(init)
-    if (settled.current !== null && signature !== settled.current) reloadAll()
+    if (settled.current !== null && signature !== settled.current) {
+      reloadAll()
+      refreshOnboarding()
+    }
     settled.current = signature
   }, [init, reloadAll])
   const phase = todayPhase(status, init ? init.state === 'running' : !!health?.initializing)
   const today = status?.date ?? ''
+  // 保持打开时跨过日线定稿时间，也要重新核对预备截面。沿用市场时钟，不另开轮询。
+  const cutoff = today + (status?.now && status.now.slice(11, 16) >= '15:30' ? ':close' : '')
+  const lastCutoff = useRef('')
+  useEffect(() => {
+    if (lastCutoff.current && cutoff && cutoff !== lastCutoff.current) refreshOnboarding()
+    lastCutoff.current = cutoff
+  }, [cutoff])
   const suggested = overview?.position ? overview.position.weight : null
   const events = useMemo(() => weekEvents(myday?.rows ?? [], today), [myday, today])
   const conclusion = market?.stale ? '' : marketConclusion(market)

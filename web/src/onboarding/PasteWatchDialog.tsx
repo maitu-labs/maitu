@@ -5,7 +5,7 @@ import type { WatchPreviewItem, WatchPreviewResp } from '../api/types'
 import { useToast } from '../ui/Feedback'
 import { Modal } from '../ui/Modal'
 import { ErrorState } from '../ui/StateViews'
-import { refreshOnboarding } from './useOnboarding'
+import { watchAdded } from './useOnboarding'
 
 const PLACEHOLDER = `每行一个，或用逗号、空格隔开，例如：
 600519
@@ -46,7 +46,7 @@ export default function PasteWatchDialog({ onClose, onAdded }: { onClose: () => 
     try {
       const res = await api.watchStocks(fresh.map(({ kind, code }) => ({ kind, code })))
       toast.success(`已加入 ${res.added} 只自选`)
-      refreshOnboarding()
+      watchAdded()
       onAdded?.(fresh)
       onClose()
     } catch (err) {

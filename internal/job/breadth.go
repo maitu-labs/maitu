@@ -584,6 +584,7 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		return nil
 	}
 	var failed []string
+	var firstFailure error
 	failedStocks, stockTasks, streak, handled := 0, 0, 0, 0
 	for _, t := range tasks {
 		if t.kind == ds.KindStock {
@@ -607,6 +608,9 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		}
 		switch {
 		case res.err != nil:
+			if firstFailure == nil {
+				firstFailure = res.err
+			}
 			failed = append(failed, res.code)
 			if res.kind == ds.KindStock {
 				failedStocks++
@@ -660,7 +664,7 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 	}
 	r.logf("%s", msg)
 	if priority && len(failed) > 0 {
-		return fmt.Errorf("%d 只重点标的未能更新", len(failed))
+		return fmt.Errorf("%d 只重点标的未能更新：%w", len(failed), firstFailure)
 	}
 	// 只按股票判断：股票缺数会让市场广度失真；基金失败只影响基金本身，下次同步重试
 	if stockTasks > 0 && failedStocks*20 > stockTasks {

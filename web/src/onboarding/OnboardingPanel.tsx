@@ -6,6 +6,7 @@ import { useHelpRegistry } from '../ui/helpLoader'
 import { useToast } from '../ui/Feedback'
 import { DAILY_ROUTINE, isDone, itemDetail, checklistTitle, onboardingProgress, visibleItems, type OnboardingItem, type OnboardingState } from './onboardingModel'
 import { markOnboarding, refreshOnboarding, updateOnboarding } from './useOnboarding'
+import { WatchSearch } from './WatchSearch'
 
 const PasteWatchDialog = lazy(() => import('./PasteWatchDialog'))
 
@@ -69,7 +70,10 @@ export default function OnboardingPanel({ state, openPaste, anchor, onClose }: {
     const go = <a className={`btn ${done ? 'btn-ghost' : 'btn-primary'}`} href={hashHref(item.href)} onClick={onClose}>{item.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>
     switch (item.key) {
       case 'watchlist':
-        return <>{go}<button type="button" className="btn btn-ghost" onClick={() => setPaste(true)}>粘贴代码批量添加</button></>
+        return <><WatchSearch ready={state.facts.searchReady} muted={done} onClose={onClose} />
+          <button type="button" className="btn btn-ghost" onClick={() => setPaste(true)}>粘贴代码批量添加</button></>
+      case 'screener':
+        return state.facts.screenerPending ? <span className="muted text-xs">{state.facts.screenerNote}</span> : go
       case 'position':
         return <>
           <button type="button" className={`btn ${done ? 'btn-ghost' : 'btn-primary'}`} aria-expanded={positionHelp} onClick={showPositionHelp}>{positionHelp ? '收起说明' : '看仓位建议的说明'}</button>

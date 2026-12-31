@@ -1,8 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useId, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useId, useRef, useState, type ReactNode } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
+import { useLatest } from '../../hooks/useLatest'
+import { useNarrowTable } from '../../hooks/useNarrowTable'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { SignalEvidence } from './SignalEvidence'
 import Signals from './Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
 import { ChannelHint } from '../../ui/ChannelHint'
@@ -12,7 +15,7 @@ import { PageHeader } from '../../ui/PageHeader'
 import { Panel } from '../../ui/Panel'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, GROUP_LABEL, headlineText, liveCollectingCell,
-  liveAnswers, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, pushHint, sessionWithPreset, shortDate, signalRowLink, sortRows, type LiveAnswer, type SignalCell,
+  liveAnswers, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, presetSignalRow, pushHint, sessionWithPreset, shortDate, signalRowLink, sortRows, type LiveAnswer, type SignalCell,
 } from './trackOverviewModel'
 import { findPreset } from '../../screenerPresets'
 import { SCREENER_INIT, readScreenerSession, writeScreenerSession } from '../../screenerFilters'
@@ -20,6 +23,7 @@ import { hashHref } from '../../ui/stateViewsModel'
 import './strategy.css'
 
 const HORIZONS = [5, 20, 60] as const
+const readPreset = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('preset') ?? ''
 
 const TONE_TEXT: Record<NonNullable<SignalCell['tone']>, string> = {
   up: 'up', down: 'down', warn: 'text-[var(--warn)]', muted: 'text-[var(--ink-3)]',
@@ -75,12 +79,19 @@ function PushToggle({ row, onChange }: { row: SignalRow; onChange: (row: SignalR
  * v6-W3（方案 6.4）：信号表现表。表头分“历史回测”“上线以来”两组，没有一格同时出现两种来源；
  * 每个数字悬停写口径（对比谁、样本怎么数）。上线不满 30 个到期样本时平均超额和结论合成一格“积累中”。
  */
-function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: SignalRow, enabled: boolean) => void }) {
+function OverviewTable({ data, onPush, preset, locate }: {
+  data: SignalOverview; onPush: (row: SignalRow, enabled: boolean) => void
+  preset: string; locate: (el: HTMLTableRowElement | null) => void
+}) {
   const rows = sortRows(data.rows)
+  const narrow = useNarrowTable()
   const h = data.horizon
+  const target = presetSignalRow(rows, preset)
+  const asOf = target ? readScreenerSession().filter.asOf : ''
   let lastGroup = ''
   return (
     <div className="track-table-wrap" data-ux-block="signal-table">
+      {preset && !target && <p role="status" className="px-3 text-sm">没有找到这个选股方案的上线记录。</p>}
       <table className="table static track-overview">
         <thead>
           <tr>
@@ -113,23 +124,29 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
                     <th colSpan={COLS} scope="colgroup" className="text-xs font-semibold text-[var(--ink-2)]">{GROUP_LABEL[row.group]}</th>
                   </tr>
                 )}
-                <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}>
-                  <td className="align-top"><SignalName row={row} /></td>
+                <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}
+                  className={row === target ? 'track-target' : undefined} ref={row === target && h === 20 ? locate : undefined}>
+                  <td className="align-top">
+                    <SignalName row={row} />
+                    {row === target && <div className="text-xs text-[var(--ink-2)]">选股截面：{asOf || '最新'}，请核对日期</div>}
+                  </td>
                   {bt.available
-                    ? <>
+                    ? !narrow && <>
                       <Cell cell={backtestSamplesCell(row)} evidence="backtest" num />
                       <Cell cell={backtestHitCell(row)} evidence="backtest" num />
                       <Cell cell={backtestExcessCell(row)} evidence="backtest" num />
                       <Cell cell={backtestVerdictCell(row)} evidence="backtest" />
                     </>
-                    : <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{backtestEmptyText(row)}</td>}
-                  <Cell cell={liveRecordCell(row, h)} evidence="live" num />
-                  {liveSettled(row)
-                    ? <>
-                      <Cell cell={liveExcessCell(row)} evidence="live" num />
-                      <Cell cell={liveVerdictCell(row)} evidence="live" trailing={push} />
-                    </>
-                    : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} trailing={push} />}
+                    : !narrow && <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{backtestEmptyText(row)}</td>}
+                  {narrow ? <td colSpan={COLS - 1}><SignalEvidence row={row} horizon={h} push={push} /></td> : <>
+                    <Cell cell={liveRecordCell(row, h)} evidence="live" num />
+                    {liveSettled(row)
+                      ? <>
+                        <Cell cell={liveExcessCell(row)} evidence="live" num />
+                        <Cell cell={liveVerdictCell(row)} evidence="live" trailing={push} />
+                      </>
+                      : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} trailing={push} />}
+                  </>}
                 </tr>
               </Fragment>
             )
@@ -158,21 +175,46 @@ function Answer({ question, answer }: { question: string; answer: LiveAnswer }) 
 /** 策略 · 信号表现（#/strategy/signals）：先答两个问题（对错、比拿着沪深300 多赚还是少赚），再是两段表；其下是“AI 解读这张表”和默认折叠的择时信号明细。读表说明在 ⓘ 里（L3）。 */
 export default function StrategyHome() {
   const [horizon, setHorizon] = useState<(typeof HORIZONS)[number]>(20)
+  const [preset, setPreset] = useState(readPreset)
+  const located = useRef(false)
+  useEffect(() => {
+    const onHash = () => {
+      located.current = false
+      setPreset(readPreset())
+      setHorizon(20)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const locate = useCallback((el: HTMLTableRowElement | null) => {
+    if (!el || located.current) return
+    located.current = true
+    el.scrollIntoView({ block: 'center', inline: 'nearest' })
+    el.querySelector('a')?.focus({ preventScroll: true })
+  }, [])
   const [data, setData] = useState<SignalOverview | null>(null)
   const [error, setError] = useState('')
   const [pushError, setPushError] = useState('')
 
-  const load = useCallback((h: number) => {
-    setError('')
-    setData(null)
-    signalApi.overview(h).then(setData, (e: Error) => setError(e.message))
-  }, [])
-  useEffect(() => { load(horizon) }, [load, horizon])
+  const requests = useLatest()
+  const load = useCallback(async (h: number, active?: () => boolean) => {
+    const task = requests.start()
+    if (!active) {
+      setError('')
+      setData(null)
+    }
+    try {
+      const next = await signalApi.overview(h, task.signal)
+      if (!task.current() || (active && !active())) return
+      if (next.horizon !== h) throw new Error('信号表现期限不符，请重试')
+      setData(next)
+    } catch (e) {
+      if (task.current() && !active) setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [requests])
+  useEffect(() => { void load(horizon) }, [load, horizon])
   const updating = data?.rows.filter(row => row.backtest.updating).map(row => row.key).join(',')
-  useVisibilityPoll(async ({ active }) => {
-    const next = await signalApi.overview(horizon)
-    if (active()) setData(next)
-  }, updating ? 60_000 : null, { key: horizon })
+  useVisibilityPoll(({ active }) => load(horizon, active), updating ? 60_000 : null, { key: horizon })
 
   const onPush = useCallback((row: SignalRow, enabled: boolean) => {
     setPushError('')
@@ -189,7 +231,8 @@ export default function StrategyHome() {
       <PageHeader title="信号表现" page="signals" actions={
         <div className="seg" role="group" aria-label="看几个交易日后的表现">
           {HORIZONS.map((h) => (
-            <button key={h} type="button" className={h === horizon ? 'on' : ''} aria-pressed={h === horizon} onClick={() => setHorizon(h)}>{h} 日</button>
+            <button key={h} type="button" className={h === horizon ? 'on' : ''} aria-pressed={h === horizon}
+              onClick={() => { if (h !== horizon) { requests.cancel(); setData(null); setHorizon(h) } }}>{h} 日</button>
           ))}
         </div>
       } />
@@ -214,7 +257,7 @@ export default function StrategyHome() {
       <Panel title="各类信号" meta={`看 ${horizon} 日后`} className="track-panel" aria-label="信号表现" data-ux-block="track-overview" helpKey="signal-overview"
         error={error || undefined} onRetry={() => load(horizon)}
         loading={!error && !data} loadingLabel="正在汇总信号表现…">
-        {data && <OverviewTable data={data} onPush={onPush} />}
+        {data && <OverviewTable data={data} onPush={onPush} preset={preset} locate={locate} />}
         <ChannelHint feature="timing" active={!!data?.rows.some((row) => row.push.configurable && row.push.enabled && row.push.master)} className="px-3 py-2" />
         {pushError && <p role="alert" className="m-0 px-3 py-2 text-xs text-[var(--warn)]">推送开关没改成：{pushError}</p>}
       </Panel>

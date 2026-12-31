@@ -202,7 +202,7 @@ func (r *Runner) followClosed(ctx context.Context, day string, now time.Time) bo
 }
 
 // followAfterRescore 在同步以外的任务重算分数之后调用（全市场日线与广度补齐、补缺口等，它们不走 finishDailySync）：
-// 今天有策略因缺数据被拦下就重新评估；开着收盘巡检、用到温度的策略也再巡检一次（巡检被拦时没有推送过）。
+// 今天有策略因缺数据被拦下就重新评估；只用本地数据补查尚未发出当天信号的策略。
 func (r *Runner) followAfterRescore(ctx context.Context) {
 	now := r.now()
 	day := dailySyncDate(now)
@@ -210,21 +210,15 @@ func (r *Runner) followAfterRescore(ctx context.Context) {
 		return
 	}
 	r.resumeHeldFollows(ctx, day, now)
+	r.enqueueMissedWatch(day)
+}
+
+func (r *Runner) enqueueMissedWatch(day string) {
 	r.mu.Lock()
 	watcher := r.strategyWatcher
 	r.mu.Unlock()
-	if watcher == nil {
-		return
-	}
-	items, err := r.store.ListCustomStrategies(ctx)
-	if err != nil {
-		return
-	}
-	for _, item := range items {
-		if item.WatchEnabled && usesTemperature(customStrategyDef(item)) {
-			watcher.enqueue(now)
-			return
-		}
+	if watcher != nil {
+		watcher.enqueueMissed(day)
 	}
 }
 
@@ -271,8 +265,21 @@ func (r *Runner) RecheckHeldFollows(ctx context.Context) {
 		return
 	}
 	held := r.hasFollowHold(ctx, day)
-	watch := slices.ContainsFunc(items, func(item store.CustomStrategyItem) bool { return missedWatch(item, day) })
-	if !held && !watch {
+	var watchBars, watchTemperature bool
+	for _, item := range items {
+		if !missedWatch(item, day) {
+			continue
+		}
+		if usesTemperature(customStrategyDef(item)) {
+			watchTemperature = true
+		} else {
+			watchBars = true
+		}
+	}
+	if !held && !watchTemperature {
+		if watchBars {
+			r.enqueueMissedWatch(day) // 普通策略只需要本地日线，不必重算温度。
+		}
 		return
 	}
 	jobCtx, id, err := r.begin(ctx, followRecheckKind)
@@ -291,17 +298,16 @@ func (r *Runner) RecheckHeldFollows(ctx context.Context) {
 	}
 	status := r.finish(id, state, detail)
 	log.Printf("启动检查：%s（%s）", detail, status.State)
-	r.mu.Lock()
-	watcher := r.strategyWatcher
-	r.mu.Unlock()
-	if watch && watcher != nil && status.State == "done" {
-		watcher.enqueueMissed(day)
+	if watchBars || (watchTemperature && status.State == "done") {
+		r.enqueueMissedWatch(day)
 	}
 }
 
-// missedWatch：开着收盘巡检、用到温度、date 这天还没发过信号的策略。
+// 普通股票和场内基金策略也可能在首轮巡检时只读到昨天的日线。
 func missedWatch(item store.CustomStrategyItem, date string) bool {
-	return item.WatchEnabled && item.LastSignalDate != date && usesTemperature(customStrategyDef(item))
+	kind := item.Spec.Target.Kind
+	return item.WatchEnabled && item.LastSignalDate != date &&
+		(usesTemperature(customStrategyDef(item)) || (item.Spec.Rotation == nil && (kind == store.SecStock || kind == store.SecFund)))
 }
 
 // customStrategyDef 只带判断数据依赖要用的字段。

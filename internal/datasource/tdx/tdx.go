@@ -174,7 +174,7 @@ func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Cl
 		ferr := fn(c)
 		broken := c.CurrentAddress()
 		s.release(c, ferr)
-		if ferr == nil || !connBroken(ferr) || ctx.Err() != nil {
+		if ferr == nil || !ConnBroken(ferr) || ctx.Err() != nil {
 			return ferr
 		}
 		if try >= attempts {
@@ -186,9 +186,9 @@ func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Cl
 	}
 }
 
-// connBroken 判断错误是否来自连接或这台主站（换一台可能成功），而不是数据内容的问题。
+// ConnBroken 判断错误是否来自连接或这台主站（换一台可能成功），而不是数据内容的问题。
 // ErrBadData 也算：个别主站返回不压缩的清单页（1600 条约 59 KB），超过 gotdx 的单帧上限（2026-12-22 实测遇到）。
-func connBroken(err error) bool {
+func ConnBroken(err error) bool {
 	var ne net.Error
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, types.ErrBadData) ||

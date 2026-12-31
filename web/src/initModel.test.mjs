@@ -75,13 +75,16 @@ test('the screener prep phase shows how many stocks it has fetched', () => {
   assert.equal(initPhaseNote(phase('prep', 'done', { detail: '选股可以先用' }), first), '选股可以先用')
 })
 
-test('the progress says the screener is usable once the prep is published, and stops when init ends', () => {
-  assert.equal(initScreenerReady(status('running', [phase('prep', 'running'), phase('stocks', 'pending')])), false)
-  assert.equal(initScreenerReady(status('running', [phase('prep', 'done'), phase('stocks', 'running')])), true)
-  assert.equal(initScreenerReady(status('paused', [phase('prep', 'done'), phase('stocks', 'running')])), true)
-  assert.equal(initScreenerReady(status('running', [phase('prep', 'skipped'), phase('stocks', 'running')])), false, 'given up: nothing was published')
-  assert.equal(initScreenerReady(status('done', [phase('prep', 'done'), phase('stocks', 'done')])), false)
-  assert.equal(initScreenerReady(status('running', [phase('stocks', 'running')])), false, 'upgraded instance without the phase')
+test('选股预备已过期时进度带撤掉入口，有正式数据后恢复', () => {
+  const phases = [phase('prep', 'done'), phase('stocks', 'running')]
+  for (const state of ['running', 'paused']) {
+    assert.equal(initScreenerReady(status(state, phases), true), true)
+    assert.equal(initScreenerReady(status(state, phases), false), false)
+  }
+  const skipped = status('running', [phase('prep', 'skipped'), phase('stocks', 'skipped')])
+  assert.equal(initScreenerReady(skipped, false), false)
+  assert.equal(initScreenerReady(skipped, true), true)
+  assert.equal(initScreenerReady(status('done', phases), true), false)
 })
 
 test('今日页只给正在取数的那一步显示剩余时间', () => {

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import { api } from '../../api'
-import type { MyDayProposal } from '../../api/types'
+import type { MyDayProposal, SimView } from '../../api/types'
 import { simLiveApi } from '../../api/endpoints'
 import { useToast } from '../../ui/Feedback'
 import type { SourcedProposal } from '../portfolio/portfolioModel'
@@ -8,7 +8,7 @@ import { proposalLabel, proposalTodoText } from './todayModel'
 
 const ProposalPreview = lazy(() => import('../../ProposalPreview').then((m) => ({ default: m.ProposalPreview })))
 
-type Opened = { item: MyDayProposal; proposal: SourcedProposal; names: Record<string, string>; matchDate?: string }
+type Opened = { item: MyDayProposal; proposal: SourcedProposal; view?: SimView | null; matchDate?: string }
 
 /**
  * v11-P2：等主人处理的调仓提案，一行，点了直接开预览（和持仓页“今日待办”同一个预览）。没有提案时什么都不渲染。
@@ -31,10 +31,10 @@ export function ProposalTodo({ items, onChanged }: { items: MyDayProposal[]; onC
         onChanged()
         return
       }
-      setOpened({ item, proposal, names: {} })
-      // 证券名称和成交日随后补上，取不到时清单只写代码、成交日写“下一交易日”。
+      setOpened({ item, proposal })
+      // 名称、全账户占比和成交日随后补上，切换时不复用上一份的回放。
       const patch = (p: Partial<Opened>) => { if (n === seq.current) setOpened((o) => (o ? { ...o, ...p } : o)) }
-      api.simAccount(item.accountId).then((v) => patch({ names: v.names }), () => {})
+      api.simAccount(item.accountId).then((v) => patch({ view: v.account.id === item.accountId ? v : null }), () => patch({ view: null }))
       simLiveApi.get(item.accountId).then((v) => patch({ matchDate: v.nextMatchDate }), () => {})
     } catch (e) {
       if (n === seq.current) toast.error(e instanceof Error ? e.message : String(e))
@@ -52,7 +52,7 @@ export function ProposalTodo({ items, onChanged }: { items: MyDayProposal[]; onC
       </button>
     )}
     {opened && <Suspense fallback={null}>
-      <ProposalPreview account={{ id: opened.item.accountId, name: opened.item.accountName }} proposal={opened.proposal} names={opened.names} matchDate={opened.matchDate}
+      <ProposalPreview account={{ id: opened.item.accountId, name: opened.item.accountName }} proposal={opened.proposal} view={opened.view} matchDate={opened.matchDate}
         loading={loading} onChanged={onChanged} onClose={close}
         switcher={choices.length > 1 ? (busy) => (
           <label className="flex min-w-0 items-center gap-2 text-xs text-[var(--ink-2)]">

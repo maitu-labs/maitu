@@ -182,6 +182,14 @@ func (c *mydayCache) invalidate() {
 
 func (c *mydayCache) invalidateQuotes() { c.invalidate() }
 
+// 自选变化要同时撤掉 60 秒的证券名单和页面响应，旧一代的读取不能把它们写回来。
+func (c *mydayCache) invalidateMine() {
+	c.mu.Lock()
+	c.gen++
+	c.mine, c.resp = nil, nil
+	c.mu.Unlock()
+}
+
 // loadMine 读取自选、组合成分与模拟盘持仓（60 秒缓存）。持仓来自模拟盘（只读回放，不写库）。
 func (s *Server) loadMine(ctx context.Context) ([]mydaySec, float64, mydayHoldings) {
 	c := &s.home.myday

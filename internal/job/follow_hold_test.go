@@ -248,9 +248,9 @@ func TestFollowWaitsForCompleteScoreThenProposesOnce(t *testing.T) {
 	e.clock = at("2026-12-01", "18:05")
 	e.fillBreadth(t)
 	select {
-	case date := <-watcher.dates:
+	case date := <-watcher.missed:
 		for range 2 {
-			if err := watcher.Evaluate(ctx, date); err != nil {
+			if err := watcher.evaluateMissed(ctx, date); err != nil {
 				t.Fatal(err)
 			}
 		}

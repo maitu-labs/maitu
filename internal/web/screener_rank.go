@@ -71,6 +71,9 @@ func (s *Server) stockWatchAddMany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "批量加入自选失败")
 		return
 	}
+	if added > 0 {
+		s.home.myday.invalidateMine()
+	}
 	writeJSON(w, http.StatusOK, map[string]int64{"added": added})
 }
 

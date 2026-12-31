@@ -3,11 +3,11 @@ import { Power } from 'lucide-react'
 import { api } from '../../api'
 import { CryptoPerpPanel } from './CryptoPerpPanel'
 import { panelVenue, perpEnableValue, perpInsightSubject, perpViewState } from './cryptoPerp'
+import { venueLabel } from './cryptoVenue'
 import { pairLabel } from '../../cryptoListModel'
 import { useConfigPatch } from '../../hooks/useConfigPatch'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import type { Market } from '../../marketPalette'
-import { AIInsightCard } from '../../ui/AIInsight'
 import { useToast } from '../../ui/Feedback'
 
 // v4 P15 → v5 W5：永续不再是单独一页（方案 5.3、6.4）。这里提供三样东西给加密页：
@@ -94,9 +94,9 @@ export function PerpEnableButton({ symbol, perpEnabled, perpSymbols, onChanged, 
 }
 
 /** 下方面板“合约指标”：永续可用时显示一句话解读与合约指标面板；否则一行原因 + 开启按钮。 */
-export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, pageVenue, market, onChanged }: {
+export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, pageVenue, perpVenue, comparison, onCompare, market, onChanged }: {
   symbol: string; perpEnabled: boolean; perpSymbols: string[]; perpVenues: string[]; pageVenue: string; market: Market
-  onChanged: () => void
+  perpVenue?: string; comparison: string; onCompare: (venue: string) => void; onChanged: () => void
 }) {
   const state = perpViewState(symbol, perpEnabled, perpSymbols)
   if (state !== 'ready') {
@@ -108,14 +108,19 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
     )
   }
 
-  const venue = panelVenue(pageVenue, perpVenues)
+  const primary = panelVenue(pageVenue, perpVenues, perpVenue)
+  if (!primary) {
+    const source = perpVenue || (pageVenue !== 'auto' ? pageVenue : '')
+    return <p className="p-3 text-xs text-[var(--ink-2)]" role="status">
+      {source ? `暂无 ${venueLabel(source)} · ${pairLabel(symbol)} 永续合约数据` : '主图交易所尚未确定，暂无合约数据'}
+    </p>
+  }
+  const venue = perpVenues.includes(comparison) ? comparison : primary
+  const subject = perpInsightSubject(symbol, venue)
   return (
     <div className="grid gap-2 p-2">
-      {/* 引用悬停浮层是隐藏的绝对定位元素，靠右的引用会把窄屏页面撑出横向滚动；横向裁掉（ui/AIInsight 的问题已报给 P2）。 */}
-      <div className="overflow-x-clip">
-        <AIInsightCard kind="crypto_derivatives" subject={perpInsightSubject(symbol, venue)} title="资金费率与多空比说明了什么" />
-      </div>
-      <CryptoPerpPanel symbol={symbol} perpEnabled={perpEnabled} perpSymbols={perpSymbols} perpVenues={perpVenues} pageVenue={pageVenue} market={market} />
+      <CryptoPerpPanel key={`${perpVenue ?? 'spot'}:${subject}`} symbol={symbol} venue={venue} perpVenue={perpVenue}
+        perpVenues={perpVenues} onVenue={onCompare} market={market} />
     </div>
   )
 }

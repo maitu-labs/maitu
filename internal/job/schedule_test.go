@@ -1097,3 +1097,136 @@ func TestGlobalIndicesSkipChristmas(t *testing.T) {
 		t.Fatal("下个交易日缺日线仍应补")
 	}
 }
+
+func TestSchedulerFinishesAfterBreadthRescore(t *testing.T) {
+	ctx := t.Context()
+	const day = "2026-12-30"
+	clock := at(day, "17:30")
+	s, pr := newTestScheduler(t, &clock)
+	pr.have, pr.degraded = true, true
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 0 {
+		t.Fatalf("首次同步：%+v", pr)
+	}
+	clock = at(day, "17:40")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 0 {
+		t.Fatalf("全市场任务完成前重复取数：%+v", pr)
+	}
+	if err := s.runner.store.SetSetting(ctx, settingStocksSuccess, day); err != nil {
+		t.Fatal(err)
+	}
+	pr.degraded = false
+	// 重算已完整。再拉一遍反而可能因市盈率请求失败延后推送。
+	pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNHS300PE)}}
+	clock = at(day, "17:50")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 1 {
+		t.Errorf("重算完整后应直接收尾：%+v", pr)
+	}
+	clock = at(day, "18:00")
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 1 {
+		t.Errorf("不应再取数或重复推送：%+v", pr)
+	}
+}
+
+type slowPrioritySource struct{ eveningStockSource }
+
+func (s *slowPrioritySource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
+	if code == "510300" {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(fastWatchBudget + 100*time.Millisecond):
+		}
+	}
+	return s.eveningStockSource.Bars(ctx, code, from, to)
+}
+
+func TestScheduledWatchlistFinishesSlowPage(t *testing.T) {
+	ctx := t.Context()
+	clock := at("2026-12-01", "17:30")
+	r, st, _ := newFastSyncRunner(t, clock, clock.AddDate(-3, 0, 0))
+	if _, err := r.RunSyncFast(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	bars := map[string][]ds.StockBar{}
+	for _, fund := range store.CoreThemeETFs() {
+		codes = append(codes, fund.Code)
+		bars[fund.Code] = []ds.StockBar{{Date: "2026-11-30", Close: 9, Mult: 1}}
+	}
+	if err := st.EnsureStocks(ctx, codes, clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	stocks := &slowPrioritySource{}
+	r.SetStocks([]ds.StockSource{stocks}, 4)
+	status, err := r.RunSyncFast(ctx)
+	if err != nil || status.State != "done" || jobLogContains(status, "自动升级") || len(stocks.shown) != len(codes) {
+		t.Fatalf("重点标的应在同一次调度完成：%+v %v (%d/%d)", status, err, len(stocks.shown), len(codes))
+	}
+}
+
+type exhaustedPrioritySource struct{ eveningStockSource }
+
+func (s *exhaustedPrioritySource) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar, error) {
+	if len(s.shown) > 0 {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.eveningStockSource.Bars(ctx, code, from, to)
+}
+
+func TestScheduledWatchlistSavesTailOnTimeout(t *testing.T) {
+	ctx := t.Context()
+	const day = "2026-12-01"
+	clock := at(day, "17:30")
+	r, st, _ := newFastSyncRunner(t, clock, clock.AddDate(-3, 0, 0))
+	stocks := &exhaustedPrioritySource{}
+	r.SetStocks([]ds.StockSource{stocks}, 1)
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return clock }
+	s.complete = func(context.Context, string) (bool, bool, error) { return true, true, nil }
+	s.sync = func(ctx context.Context) error {
+		short, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		return syncStatusErr(r.RunSyncFast(short))
+	}
+	s.tick(ctx)
+	if cur := r.Current(); cur == nil || cur.State != "partial" || len(stocks.shown) != 1 {
+		t.Fatalf("核心已成功，重点标的取数超时应部分完成：%+v", cur)
+	}
+	if rows, err := st.StockBars(ctx, stocks.shown[0], ""); err != nil || len(rows) != 1 || rows[0].Date != day {
+		t.Fatalf("超时丢失了不足一批的日线：%v %v", rows, err)
+	}
+	if scheduled, err := st.Setting(ctx, settingFullStocksDate); err != nil || scheduled != day {
+		t.Fatalf("未安排全市场同步：%q %v", scheduled, err)
+	}
+}
+
+func TestSchedulerWaitsThroughBusyAndRestart(t *testing.T) {
+	ctx := t.Context()
+	const day = "2026-12-30"
+	clock := at(day, "17:30")
+	s, pr := newTestScheduler(t, &clock)
+	pr.have, pr.degraded = true, true
+	s.tick(ctx)
+	clock = at(day, "18:00")
+	pr.syncErr = ErrBusy
+	s.tick(ctx)
+	if err := s.runner.store.SetSetting(ctx, settingStocksSuccess, day); err != nil {
+		t.Fatal(err)
+	}
+	clock = at(day, "18:01")
+	pr.degraded = false
+	restarted := NewScheduler(s.runner, nil)
+	restarted.now, restarted.sync, restarted.complete, restarted.dispatch = s.now, s.sync, s.complete, s.dispatch
+	restarted.tick(ctx)
+	if pr.syncs != 2 || pr.dispatches != 1 {
+		t.Fatalf("重启后应直接使用全市场重算结果：%+v", pr)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -106,6 +107,44 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	}
 }
 
+func TestSignalEntryDays(t *testing.T) {
+	s, ctx := openTestStore(t), t.Context()
+	now := time.Date(2026, 11, 2, 6, 30, 0, 0, time.UTC)
+	var outcomes []SignalOutcome
+	add := func(entry, version, source string, horizon int, replaces int64) int64 {
+		t.Helper()
+		i := len(outcomes)
+		id, ok, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalUnusual, Subject: "600519", TradeDate: "2026-11-02",
+			EmittedAt: now.Add(time.Duration(i) * time.Minute), DedupKey: strconv.Itoa(i), ParamsVersion: version, Source: source, Supersedes: replaces})
+		if err != nil || !ok {
+			t.Fatalf("append %d: %v", i, err)
+		}
+		outcomes = append(outcomes, SignalOutcome{SignalID: id, Horizon: horizon, EntryDate: entry,
+			ExitDate: "2026-12-01", Excess: new(-0.004), Hit: new(i%2 == 0)})
+		return id
+	}
+	for range 30 {
+		add("2026-11-02", "v1", SignalSourceLive, 5, 0)
+	}
+	old := add("2026-11-04", "v1", SignalSourceLive, 5, 0)
+	add("2026-11-03", "v1", SignalSourceLive, 5, old)
+	add("2026-11-05", "v2", SignalSourceLive, 5, 0)
+	add("2026-11-06", "v1", SignalSourceBacktest, 5, 0)
+	add("2026-11-09", "v1", SignalSourceLive, 20, 0)
+	if err := s.SaveSignalOutcomes(ctx, outcomes, now.AddDate(0, 1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version          string
+		horizon, n, days int
+	}{{"v1", 5, 31, 2}, {"", 5, 32, 3}, {"v1", 20, 1, 1}, {"v1", 60, 0, 0}} {
+		got, err := s.SignalStats(ctx, SignalUnusual, "600519", tc.version, tc.horizon)
+		if err != nil || got.N != tc.n || got.EntryDays != tc.days || got.HitN != tc.n || got.ExcessN != tc.n {
+			t.Fatalf("%+v: %+v %v", tc, got, err)
+		}
+	}
+}
+
 func TestPendingSignalsPagingAndVersionStats(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
@@ -190,7 +229,7 @@ func TestStrategyOutcomesRequeueOldMethod(t *testing.T) {
 
 func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 	s, ctx := openTestStore(t), t.Context()
-	now := time.Now()
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	var ids []int64
 	for _, r := range []SignalRecord{{Kind: SignalScreener, Subject: "garp", DedupKey: "a"}, {Kind: SignalStrategy, Subject: "mf:1", DedupKey: "b", Payload: json.RawMessage(`{"kind":"multifactor"}`)}, {Kind: SignalStrategy, Subject: "cs:1", DedupKey: "c", Payload: json.RawMessage(`{"kind":"rotation"}`)}} {
 		r.EmittedAt = now.AddDate(-2, 0, 0)
@@ -213,7 +252,7 @@ func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 			zero := 0.0
 			var results []SignalOutcome
 			for _, id := range ids[:2] {
-				results = append(results, SignalOutcome{SignalID: id, Horizon: 20, Ret: .03, Excess: &zero, MissingTotalReturn: phase == "missing"})
+				results = append(results, SignalOutcome{SignalID: id, Horizon: 20, EntryDate: "2024-01-02", ExitDate: "2024-01-30", Ret: .03, Excess: &zero, MissingTotalReturn: phase == "missing"})
 			}
 			if err := s.SaveSignalOutcomes(ctx, results, now); err != nil {
 				t.Fatal(err)
@@ -225,7 +264,7 @@ func TestRecomputeTotalReturnOutcomes(t *testing.T) {
 			t.Fatalf("%s %+v %v", phase, st, err)
 		}
 		mf, err := s.SignalStats(ctx, SignalStrategy, "mf:1", "", 20)
-		if err != nil || st.ExcessN != st.N || mf.ExcessN != st.N || (mf.AvgExcess != nil) != (phase == "new") {
+		if err != nil || st.EntryDays != st.N || mf.EntryDays != st.N || st.ExcessN != st.N || mf.ExcessN != st.N || (mf.AvgExcess != nil) != (phase == "new") {
 			t.Fatalf("%s: screener=%+v strategy=%+v err=%v", phase, st, mf, err)
 		}
 		if phase != "new" && st.AvgRet != nil {
