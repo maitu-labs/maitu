@@ -6,10 +6,10 @@ export type LiqRow =
   | { kind: 'liq'; time: number; side: 'long' | 'short'; price: number; qty: number | null; qtyUsd: number | null }
   | { kind: 'summary'; count: number; qtyUsd: number; qtyUsdMissing: number; from: number; to: number }
 
-// panelVenue：面板默认交易所（跟随页面选择）。页面 venue 为 okx/binance 且在 perp.venues 里时用之；
-// 否则（自动或不在列表）用 perp.venues[0]。perp.venues 为空返回 ''。
-export function panelVenue(pageVenue: string, perpVenues: string[] | undefined | null): string {
+// 现货页沿用配置顺序。永续页只认主图实际来源，空串表示尚未确定，不能猜一家。
+export function panelVenue(pageVenue: string, perpVenues: string[] | undefined | null, perpVenue?: string): string {
   const list = Array.isArray(perpVenues) ? perpVenues.filter(v => v === 'okx' || v === 'binance') : []
+  if (perpVenue !== undefined) return list.find(v => v === perpVenue) ?? ''
   if (list.length === 0) return ''
   if ((pageVenue === 'okx' || pageVenue === 'binance') && list.includes(pageVenue)) return pageVenue
   return list[0]
@@ -45,6 +45,11 @@ export function liqTimeLabel(ms: number): string {
 export function chartTimeLabel(ms: number): string {
   const p = Object.fromEntries(shStamp.formatToParts(new Date(ms)).map(x => [x.type, x.value]))
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`
+}
+
+// 切曲线区间不改变当前解读，结算、年化或信号状态改变时让旧解读失效。
+export function perpInsightKey({ settled, signals }: CryptoDerivatives): string {
+  return JSON.stringify([settled?.t, settled?.rate, settled?.annualized, signals.map(s => [s.kind, s.status])])
 }
 
 // 刷新失败不复用旧灯或旧结算数字，历史曲线仍可核对。

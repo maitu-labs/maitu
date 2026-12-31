@@ -25,6 +25,7 @@ func cdSample(now time.Time, rate float64, annual float64, ratio float64) job.Cr
 		}
 		d.Funding = append(d.Funding, job.DerivativesFunding{T: end - int64(i)*8*h, Rate: r, Annualized: &a})
 	}
+	d.Settled = &d.Funding[len(d.Funding)-1]
 	long := ratio / (1 + ratio)
 	short := 1 - long
 	for i := 48; i >= 0; i-- {
@@ -91,7 +92,7 @@ func TestCryptoDerivFactsEmptyAndPartial(t *testing.T) {
 	}
 	// 只有多空比（例如资金费率还没同步到）：结论写清缺资金费率，其余照常引用。
 	d := cdSample(now, 0.0001, 0.1, 1.3)
-	d.Funding, d.Basis = nil, nil
+	d.Settled, d.Funding, d.Basis = nil, nil, nil
 	p = cryptoDerivFacts(d, now)
 	text := cryptoDerivRule(p)
 	if p.Empty || !strings.Contains(text, "还没有资金费率数据") || !strings.Contains(text, "多空账户比") {
@@ -128,5 +129,48 @@ func TestCryptoDerivPackPerpOff(t *testing.T) {
 	p, err := s.cryptoDerivPack(t.Context(), "BTCUSDT:okx")
 	if err != nil || !p.Empty || !strings.Contains(p.Reason, "永续合约行情还没开启") {
 		t.Fatalf("永续没开时应返回空事实包并说明：%+v %v", p, err)
+	}
+}
+
+func TestCryptoDerivSettlementAndExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	d := cdSample(now, 0.0004, 0.438, 1.85)
+	d.Settled = &job.DerivativesFunding{T: now.UnixMilli(), Rate: -0.0003, Annualized: new(-0.3285)}
+	d.Signals = []job.DerivativesSignal{{Kind: "freeze", Status: "triggered", Venue: "okx"}}
+	current := cryptoDerivRule(cryptoDerivFacts(d, now))
+	if !strings.Contains(current, "−0.0300%") || !strings.Contains(current, "−32.85%") || !strings.Contains(current, "冰点") {
+		t.Fatalf("未按有效结算解读：%s", current)
+	}
+	d.Settled = nil
+	d.Signals = nil
+	p := cryptoDerivFacts(d, now.Add(13*time.Hour))
+	for _, f := range p.Facts {
+		if f.Label == cdFundingRate || f.Label == cdFundingAnnual || f.Label == cdSignal {
+			t.Fatalf("历史数据冒充当前结算：%+v", f)
+		}
+	}
+	text := cryptoDerivRule(p)
+	if !strings.Contains(text, "暂无有效结算") || !strings.Contains(text, "近 7 天 21 期") ||
+		strings.Contains(text, "拥挤") || strings.Contains(text, "持续付费") {
+		t.Fatalf("断更后费率只列历史统计：%s", text)
+	}
+}
+
+func TestCryptoDerivOutdated(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	d := cdSample(now, 0.0004, 0.438, 1.85)
+	d.Signals = []job.DerivativesSignal{{Kind: "overheat", Status: "triggered", Venue: "okx"}}
+	old := cryptoDerivFacts(d, now)
+	if cryptoDerivOutdated(old.Facts, cryptoDerivFacts(d, now.Add(time.Minute))) {
+		t.Fatal("仅刷新时间变化不应撤掉解读")
+	}
+	d.Signals[0].Status = "insufficient"
+	next := cryptoDerivFacts(d, now.Add(time.Minute))
+	if !cryptoDerivOutdated(old.Facts, next) {
+		t.Fatal("过热失效后仍沿用旧解读")
+	}
+	d.Settled = nil
+	if !cryptoDerivOutdated(next.Facts, cryptoDerivFacts(d, now.Add(13*time.Hour))) {
+		t.Fatal("结算失效后仍沿用旧解读")
 	}
 }
