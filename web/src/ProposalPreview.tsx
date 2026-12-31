@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Scale } from 'lucide-react'
-import { api } from './api'
+import { api, type SimView } from './api'
+import { proposalWeights } from './proposalWeights'
 import { matchDateText, planScopeInfo, proposalCheckNote, proposalTitle, type SourcedProposal } from './pages/portfolio/portfolioModel'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 import { useToast } from './ui/Feedback'
@@ -11,8 +12,8 @@ import { RebalancePreview } from './ui/RebalancePreview'
  * 一份调仓提案的预览和批准 / 忽略，持仓页“今日待办”和今日页共用。
  * 标题固定写明是哪个账户；批准和忽略按 account.id 和 proposal.id 走。清单与范围来自已经生成的提案（plan_json 里的 protected / strategyName）；批准走原来的接口，照常经过核心风控。
  */
-export function ProposalPreview({ account, proposal, names, matchDate, strategyNames, loading = false, switcher, onChanged, onClose }: {
-  account: { id: number; name: string }; proposal: SourcedProposal; names: Record<string, string>; matchDate?: string
+export function ProposalPreview({ account, proposal, view, matchDate, strategyNames, loading = false, switcher, onChanged, onClose }: {
+  account: { id: number; name: string }; proposal: SourcedProposal; view?: SimView | null; matchDate?: string
   strategyNames?: Record<number, string>
   /** 正在换到另一份：换好之前不能批准或忽略。 */
   loading?: boolean
@@ -60,7 +61,9 @@ export function ProposalPreview({ account, proposal, names, matchDate, strategyN
         {proposal.reason && <p className="muted m-0 whitespace-pre-line text-xs">{proposal.reason}</p>}
         {checkNote && <p className="m-0 text-xs text-[var(--warn)]">{checkNote}</p>}
         {error && <div className="error" role="alert" data-ux-block="order-feedback">{error}</div>}
-        <RebalancePreview orders={orders} info={info} names={names} prices={(proposal.plan as { prices?: Record<string, number> }).prices} note={proposal.plan.note} date={proposal.signalDate} busy={busy} />
+        {view === null && <p className="muted m-0 text-xs">账户回放读取失败，暂时算不出全账户占比。</p>}
+        <RebalancePreview orders={orders} info={info} names={view?.names} prices={proposal.plan.prices} note={proposal.plan.note} date={proposal.signalDate} busy={busy}
+          weights={!loading && view?.account.id === account.id ? proposalWeights(proposal, view) : null} />
       </div>
     </Modal>
   )

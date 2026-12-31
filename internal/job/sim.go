@@ -534,9 +534,10 @@ type RebalancePlan struct {
 	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
 	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
 	Prices map[string]float64 `json:"prices,omitempty"`
+	// 试算和提案保留实际取价日，停牌等情况下可能早于信号日。
+	PriceDates map[string]string `json:"priceDates,omitempty"`
 	// 仅跟踪试算使用，正式委托不接受预检结论。
-	PriceDates    map[string]string `json:"priceDates,omitempty"`
-	PreviewChecks []string          `json:"-"`
+	PreviewChecks []string `json:"-"`
 	// ReservedCash 是同账户里别的策略或手工待成交买单预计占用的现金（按策略调仓时从可用资金里扣掉）。
 	ReservedCash float64 `json:"reservedCash,omitempty"`
 	EmptyReason  string  `json:"emptyReason,omitempty"` // 试算无委托时能确定的原因
@@ -585,6 +586,7 @@ const (
 // PlanOptions 描述一次调仓的范围与资金上限。零值为 PlanAll。
 type PlanOptions struct {
 	previewOnly bool // 跟踪试算不把旧挂单的回放结果写回账户
+	proposal    bool // 保存提案时记录取价日
 	Mode        string
 	// SellOthers：目标组合方式下同时卖出目标之外的持仓（用户在预览里勾选确认）。
 	SellOthers bool
@@ -694,11 +696,13 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 			if err != nil {
 				return nil, err
 			}
-			plan.PriceDates = make(map[string]string, len(plan.Orders))
 		}
 	}
+	if opt.previewOnly || opt.proposal {
+		plan.PriceDates = make(map[string]string, len(plan.Orders))
+	}
 	for _, o := range plan.Orders {
-		if opt.previewOnly {
+		if plan.PriceDates != nil {
 			plan.PriceDates[o.Code] = v.quotes.dates[o.Code]
 		}
 		if prices[o.Code] > 0 {

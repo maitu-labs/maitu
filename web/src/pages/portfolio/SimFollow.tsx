@@ -10,6 +10,7 @@ import { AIScreenButton } from '../../ui/AIWorkflowButtons'
 import BindStrategyDialog, { BIND_MODES, nextEvalText } from '../../ui/BindStrategyDialog'
 import { RebalancePreview } from '../../ui/RebalancePreview'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
+import { proposalWeights } from '../../proposalWeights'
 
 // v6-W1b：持仓页“策略跟踪”分段（方案 6.5）。每条绑定一行：策略名、类型、资金上限、方式、当前目标仓位、名下市值、
 // 下次评估时间、上线以来表现、体检标记；行内操作：立即试算、修改、暂停（改为只记录）、停止跟踪。下面是提案历史。
@@ -244,6 +245,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
             {p.reason && <p className="muted my-2 whitespace-pre-line text-xs">{p.reason}</p>}
             {p.plan.orders.length > 0 && <div className="mt-2">
               <RebalancePreview orders={p.plan.orders} info={p.plan} names={view.names} prices={p.plan.prices} note={p.plan.note} busy={busy}
+                weights={proposalWeights(p, view)}
                 onConfirm={pending ? () => resolve(p, true) : undefined}
                 actions={pending ? <>
                   {difference && <p role="status" className="m-0 basis-full text-xs text-[var(--warn)]">{difference}</p>}
