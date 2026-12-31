@@ -26,8 +26,7 @@ func (f *holdingsFixture) syncBars(t *testing.T, bars map[string][]ds.StockBar) 
 // 一天各时段：哪些时段给金额、写什么口径。
 func TestSimLiveBasisByPhase(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
-	day := liveClock(days, 0, 0)
+	day := liveClock(0, 0)
 	today := day.Format(time.DateOnly)
 	saturday := day
 	for saturday.Weekday() != time.Saturday {
@@ -67,7 +66,7 @@ func TestSimLiveBasisByPhase(t *testing.T) {
 // 同步前后逐项相等：停牌、除权、小额派息各带一只；一只先入库时也不变，全部入库后口径换成 daily。
 func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
+	days := holdingDays()
 	ctx := t.Context()
 	flat := func(close float64) []ds.StockBar {
 		out := make([]ds.StockBar, 0, len(days))
@@ -81,10 +80,10 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	for _, code := range []string{"600001", "600002", "600003"} {
 		orders = append(orders, sim.Order{Code: code, Kind: ds.KindStock, Side: sim.Buy, Qty: 100, PlacedDate: days[0], Source: "manual"})
 	}
-	if _, err := f.st.InsertSimOrders(ctx, f.account, orders, time.Now()); err != nil {
+	if _, err := f.st.InsertSimOrders(ctx, f.account, orders, f.srv.now()); err != nil {
 		t.Fatal(err)
 	}
-	clock := liveClock(days, 16, 0)
+	clock := liveClock(16, 0)
 	f.srv.now = func() time.Time { return clock }
 	today := clock.Format(time.DateOnly)
 	at15 := today + " 15:00:03"
@@ -129,7 +128,7 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	}
 
 	// 只同步到一只：逐只切换，合计不变，口径仍是收盘报价
-	clock = liveClock(days, 17, 40)
+	clock = liveClock(17, 40)
 	f.syncBars(t, map[string][]ds.StockBar{"600000": todayBar(clock, 10.5, 1)})
 	part := f.live(t)
 	if part["basis"] != "close" || liveRowsByCode(part)["600000"]["daily"] != true || liveRowsByCode(part)["510300"]["daily"] != nil {
@@ -138,7 +137,7 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 	same("同步到一只", part)
 
 	// 全部入库（停牌的没有当天日线）：口径换成日线，数字不变
-	clock = liveClock(days, 19, 0)
+	clock = liveClock(19, 0)
 	f.syncBars(t, map[string][]ds.StockBar{"510300": todayBar(clock, 4.1, 1), "600002": todayBar(clock, 10.2, 1.3), "600003": todayBar(clock, 10.1, 10/9.97)})
 	full := f.live(t)
 	if full["basis"] != "daily" || full["estimated"] != false {
@@ -162,8 +161,7 @@ func TestSimLiveCloseMatchesDaily(t *testing.T) {
 // 报价待核：入库前按上一个收盘价计、今日盈亏不计（盘中规则）；当天日线入库后以日线为准。
 func TestSimLiveCloseSuspect(t *testing.T) {
 	f := newHoldingsFixture(t)
-	days := recentWeekdays(time.Now(), 3)
-	clock := liveClock(days, 16, 0)
+	clock := liveClock(16, 0)
 	f.srv.now = func() time.Time { return clock }
 	today := clock.Format(time.DateOnly)
 	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Date: today, Time: today + " 15:00:03"}
@@ -173,7 +171,7 @@ func TestSimLiveCloseSuspect(t *testing.T) {
 		t.Fatalf("suspect row = %v", row)
 	}
 	wantNum(t, "待核不计今日盈亏", resp["dayPnL"], 300)
-	clock = liveClock(days, 19, 0)
+	clock = liveClock(19, 0)
 	f.syncBars(t, map[string][]ds.StockBar{"600000": todayBar(clock, 10.5, 1), "510300": todayBar(clock, 4.1, 1)})
 	resp = f.live(t)
 	if resp["basis"] != "daily" || len(resp["suspect"].([]any)) != 0 {
@@ -190,7 +188,7 @@ func TestSimLiveCloseSuspect(t *testing.T) {
 // 收盘后一只报价都没有、日线也没入库：不给合计，写明原因；盘中那一轮扫描的价不当收盘价。
 func TestSimLiveCloseNoQuotes(t *testing.T) {
 	f := newHoldingsFixture(t)
-	now := liveClock(recentWeekdays(time.Now(), 3), 16, 0)
+	now := liveClock(16, 0)
 	f.srv.now = func() time.Time { return now }
 	resp := f.live(t)
 	if resp["basis"] != nil || resp["equity"] != nil || resp["note"] != "今天的收盘报价暂时取不到，金额按上一个收盘价显示" {
@@ -200,7 +198,7 @@ func TestSimLiveCloseNoQuotes(t *testing.T) {
 
 func TestHoldingClosePushMatchesBothPages(t *testing.T) {
 	f := newHoldingsFixture(t)
-	now := liveClock(recentWeekdays(time.Now(), 3), 16, 0)
+	now := liveClock(16, 0)
 	f.srv.now = func() time.Time { return now }
 	day := now.Format(time.DateOnly)
 	stamp := day + " 15:00:03"

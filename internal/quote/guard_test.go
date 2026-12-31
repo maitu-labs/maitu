@@ -211,7 +211,7 @@ func TestDailyLimitAndMissingSessions(t *testing.T) {
 		ref  string
 		want int
 	}{{"2026-12-18", 0}, {"2026-12-17", 1}, {"2026-12-14", 4}, {"2026-12-21", 0}, {"bad", 0}} {
-		if got := MissingSessions(c.ref, mon); got != c.want {
+		if got := MissingSessions(c.ref, mon, func(d time.Time) bool { return d.Weekday() != time.Saturday && d.Weekday() != time.Sunday }); got != c.want {
 			t.Errorf("MissingSessions(%s)=%d want %d", c.ref, got, c.want)
 		}
 	}
@@ -228,5 +228,15 @@ func TestEngineGuardToleratesStaleLocalBars(t *testing.T) {
 	qs := h.rec.quotes(h.rec.take())
 	if len(qs) != 1 || qs[0].Suspect || qs[0].Source != "tdx" || qs[0].Price != 20.7 {
 		t.Fatalf("limit-up stock with stale local bars must pass: %+v", qs)
+	}
+}
+
+func TestGuardCalendarLag(t *testing.T) {
+	now := time.Date(2027, 1, 4, 10, 0, 0, 0, Shanghai)
+	g := newPriceGuard(func(context.Context, Key) (float64, string, error) { return 10, "2026-12-30", nil })
+	g.isTradingDay = func(_ context.Context, day string) bool { return day == "2026-12-31" }
+	ref, ok := g.refClose(Key{KindStock, "600000"}, now)
+	if !ok || ref.lag != 1 {
+		t.Fatalf("元旦休市，只有 12 月 31 日缺收盘：%+v", ref)
 	}
 }
