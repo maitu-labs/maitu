@@ -68,11 +68,11 @@ test('回测段：样本带单位、超额年化写“/年”，结论写“跑�
 test('上线段：积累中写“记录 n · 到期 m/30”和首批到期日，不给比率；悬停写清楚怎么算', () => {
   const r = row({ live: live({ recorded: 7, since: '2026-12-10', firstDue: '2027-01-08', versioned: true }) })
   assert.equal(liveSettled(r), false)
-  assert.equal(liveRecordCell(r, 20, NOW).text, '记录 7 · 到期 0/30')
+  assert.equal(liveRecordCell(r, 20, NOW).text, '已记录 7 次')
   const c = liveCollectingCell(r, 20, NOW)
-  assert.deepEqual([c.text, c.sub, c.tone], ['积累中', '首批约 2027-01-08 到期', 'muted'])
+  assert.deepEqual([c.text, c.sub, c.tone], ['上线记录积累中', '首批约 2027-01-08 到期', 'muted'])
   assert.equal(collectingTip(r, 20, NOW),
-    '上线：已记录 7 次，其中 0 次已满 20 个交易日；满 30 次后给出命中率和平均超额。\n首批约 2027-01-08 到期。\n按当前参数版本统计，自 12-10 起。')
+    '上线：已记录 7 次，还没有满 20 个交易日的记录。平均超额和命中率各自满 30 次才展示。\n首批约 2027-01-08 到期。\n按当前参数版本统计，自 12-10 起。')
   // 已有到期但不满 30：写还差几个
   const half = row({ live: live({ recorded: 563, matured: 12, since: '2026-11-01', firstDue: '2026-11-30' }) })
   assert.equal(liveRecordCell(half, 20, NOW).text, '记录 563 · 到期 12/30')

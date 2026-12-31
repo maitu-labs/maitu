@@ -834,6 +834,7 @@ type TrackLive struct {
 	Estimated int      `json:"estimated,omitempty"`
 	Count     int      `json:"count"` // 已累计次数（含未到期）
 	N         int      `json:"n"`     // 该期限已到期、已评估的次数
+	EntryDays int      `json:"entryDays,omitempty"`
 	Since     string   `json:"since,omitempty"`
 	Horizon   int      `json:"horizon"`
 	ExcessN   *int     `json:"excessN,omitempty"` // 我的策略单独统计可比次数，0 也要返回
@@ -891,7 +892,8 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 
 // LiveFromStats 单条和批量徽章共用到期样本门槛。
 func LiveFromStats(stats store.SignalStats, horizon int) (TrackLive, bool) {
-	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, HitN: stats.HitN, Hits: stats.Hits, Since: stats.Since, Horizon: horizon}
+	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, EntryDays: stats.EntryDays,
+		HitN: stats.HitN, Hits: stats.Hits, Since: stats.Since, Horizon: horizon}
 	if stats.MissingTotalReturn > 0 {
 		live.Note = "缺少沪深300 全收益（含分红）的中证实值"
 	} else if stats.Recomputing > 0 {

@@ -57,7 +57,7 @@ func TestTrackRecordEndpoint(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil {
 		t.Fatalf("news: %d %s (%v)", w.Code, w.Body, err)
 	}
-	if resp.Live.Count != 2 || resp.Live.N != 2 || resp.Live.AvgRet != nil || resp.Live.Since != "2026-11-18" || resp.Verdict != verdictInsufficient || resp.Backtest != nil {
+	if resp.Live.Count != 2 || resp.Live.N != 2 || resp.Live.EntryDays != 2 || resp.Live.AvgRet != nil || resp.Live.Since != "2026-11-18" || resp.Verdict != verdictInsufficient || resp.Backtest != nil {
 		t.Fatalf("news = %+v", resp)
 	}
 	// 选股预设：回测还没算出来时说明原因

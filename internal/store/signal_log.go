@@ -342,6 +342,7 @@ type SignalStats struct {
 	Count                           int      // 已累计的信号次数（含尚未到期的）
 	Since                           string   // 最早一条的交易日；没有记录时为空
 	N                               int      // 该前瞻期已到期、已评估的次数
+	EntryDays                       int      // 上述结果覆盖的不同入场日数，同日多条仍按原次数计算收益
 	AvgRet                          *float64 // 平均收益
 	ExcessN                         int      // 参与平均超额的次数（含真实零值）
 	AvgExcess                       *float64 // 平均超额（只统计有超额的信号）
