@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { liveRecordCell, signalEvidence } from './trackOverviewModel.ts'
+import { collectingTip, liveCollectingCell, liveRecordCell, signalEvidence } from './trackOverviewModel.ts'
 
 const { SignalEvidence } = await import('./SignalEvidence.tsx')
 const now = new Date('2026-12-31T01:00:00Z')
@@ -43,6 +43,22 @@ test('30 条同日事件仍按 30 次判断，29 次不展示比率，旧响应�
   const zero = signalEvidence(event({ avgExcess: 0, verdict: 'unknown' }), 5, now)
   assert.match(zero.live, /平均超额 0.0%/)
   assert.doesNotMatch(zero.live, /跑赢|跑输|基准暂不可用/)
+})
+
+test('待重算或缺基准时，悬停和更多指标只报记录数和原因', () => {
+  for (const note of ['规则更新，正在重算', '缺少沪深300 全收益（含分红）的中证实值']) {
+    const live = { recorded: 31, matured: 0, note, firstDue: '2026-06-09', minSamples: 30, verdict: 'unknown' }
+    const expected = `上线：已记录 31 次。${note}`
+    for (const row of [
+      { ...preset, live },
+      { ...preset, group: 'strategy', kind: 'strategy', live: { ...live, matured: 30, excessN: 30, estimated: 2 } },
+    ]) {
+      assert.equal(collectingTip(row, 20, now), expected)
+      assert.equal(liveRecordCell(row, 20, now).tip, expected)
+      assert.equal(liveCollectingCell(row, 20, now).tip, expected)
+      assert.equal(signalEvidence(row, 20, now).liveDetail, expected)
+    }
+  }
 })
 
 test('零到期、重算、策略可比不足不混成结论', () => {

@@ -98,8 +98,9 @@ function strategySampleTip(row: SignalRow, now: Date): string {
 }
 
 export function collectingTip(row: SignalRow, horizon: number, now: Date = new Date()): string {
-  if (row.live.excessN != null && row.live.matured > 0) return strategySampleTip(row, now)
   const lv = row.live
+  if (lv.note) return `上线：已记录 ${group(lv.recorded)} 次。${lv.note}`
+  if (lv.excessN != null && lv.matured > 0) return strategySampleTip(row, now)
   const lines: string[] = []
   if (lv.recorded === 0) lines.push('上线：还没有记录，收盘后开始自动记录。')
   else {
@@ -139,7 +140,7 @@ export function liveSettled(row: SignalRow): boolean {
 export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
-  if (lv.note) return { text: lv.note, tone: 'muted', tip: lv.note }
+  if (lv.note) return { text: lv.note, tone: 'muted', tip: collectingTip(row, horizon, now) }
   if (lv.verdict === 'unknown') {
     if (lv.avgExcess === 0 && liveSamples(lv).verdict === 'unknown') {
       return { text: '平均超额 0.0%', tone: 'muted', tip: liveExcessCell(row, now).tip }
@@ -199,7 +200,8 @@ export function signalEvidence(row: SignalRow, horizon: number, now = new Date()
     bt.hitRate != null && `命中率 ${backtestHitCell(row)?.text}`, bt.maxDD != null && `${bt.maxDDOf || '最大回撤'} ${pct(bt.maxDD)}`,
     bt.excessOf,
   ].filter(Boolean).join(' · ')
-  const liveDetail = [row.group !== 'event' && record.sub, record.tip, result.tip !== record.tip && result.tip].filter(Boolean).join('\n')
+  const liveDetail = lv.note ? record.tip
+    : [row.group !== 'event' && record.sub, record.tip, result.tip !== record.tip && result.tip].filter(Boolean).join('\n')
   return { backtest, live, performance, backtestDetail, liveDetail, warn: settled && lv.verdict === 'lose' }
 }
 
