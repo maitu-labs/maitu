@@ -19,13 +19,14 @@ import (
 func TestScreenerPageUsesPublishedPrepSection(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)
 	ctx := t.Context()
-	latest := ds.LatestFinalDate(time.Now())
+	srv.now = func() time.Time { return at("2026-12-31", 15, 29) }
+	latest := ds.LatestFinalDate(srv.now())
 	at, _ := time.Parse(time.DateOnly, latest)
 	day, err := st.PrevTradingDay(ctx, at.AddDate(0, 0, 1).Format(time.DateOnly))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, time.Now()); err != nil {
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, srv.now()); err != nil {
 		t.Fatal(err)
 	}
 	// 正式数据里只有一只场内基金（核心 ETF 在预备之前就取了）

@@ -2,10 +2,12 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
@@ -135,6 +137,67 @@ func TestOnboardingReadyWaitsForCorePhasesOnly(t *testing.T) {
 			t.Fatalf("%+v: got %v", tc.st, got)
 		}
 	}
+}
+
+func onboardingScreenerFixture(t *testing.T, prep, stocks string) *Server {
+	t.Helper()
+	s, _, st := newTestServerWithStore(t)
+	s.now = func() time.Time { return at("2026-12-31", 15, 29) }
+	status := job.InitStatus{State: job.InitDone, Phases: []job.InitPhase{
+		{Key: "prep", State: prep}, {Key: "stocks", State: stocks},
+		{Key: "valuation", State: job.PhaseSkipped}, {Key: "fundamentals", State: job.PhaseSkipped},
+	}}
+	if err := st.SaveJSON(t.Context(), job.SettingInitState, status); err != nil {
+		t.Fatal(err)
+	}
+	s.opt.Init = job.NewInitializer(s.runner)
+	return s
+}
+
+func checkOnboardingScreener(t *testing.T, s *Server, pending bool, reason string) {
+	t.Helper()
+	v, err := s.loadOnboarding(t.Context())
+	if err != nil || v.Facts.ScreenerPending != pending || !strings.Contains(v.Facts.ScreenerNote, reason) {
+		t.Fatalf("选股等待=%t，提示应含 %q，得到 %+v，错误 %v", pending, reason, v.Facts, err)
+	}
+}
+
+func TestOnboardingManualEmptyScreener(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseSkipped, job.PhaseSkipped)
+	if err := s.store.SetSetting(t.Context(), job.SettingFullStocksMode, job.FullStocksManual); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, true, "手动同步")
+}
+
+func TestOnboardingExpiredPrep(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseDone, job.PhaseSkipped)
+	const day = "2026-12-30"
+	if err := s.store.PublishPrepScreener(t.Context(), day, []store.ScreenerRow{{Kind: store.SecStock, Code: "600001", Date: day, Close: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, false, "")
+	s.now = func() time.Time { return at("2026-12-31", 15, 30) }
+	checkOnboardingScreener(t, s, true, "过期")
+}
+
+func TestOnboardingFormalAfterFailure(t *testing.T) {
+	s := onboardingScreenerFixture(t, job.PhaseFailed, job.PhaseFailed)
+	checkOnboardingScreener(t, s, true, "失败")
+	rows := make(map[string][]ds.StockBar)
+	var stocks []ds.Stock
+	for i := range store.StockUniverseMin {
+		code := fmt.Sprintf("60%04d", i)
+		stocks = append(stocks, ds.Stock{Kind: ds.KindStock, Code: code})
+		rows[code] = []ds.StockBar{{Date: "2026-12-30", Close: 10, Mult: 1}}
+	}
+	if err := s.store.UpsertStockList(t.Context(), stocks, s.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SaveStockBars(t.Context(), "fixture", rows); err != nil {
+		t.Fatal(err)
+	}
+	checkOnboardingScreener(t, s, false, "")
 }
 
 func TestOnboardingNotifyTuned(t *testing.T) {

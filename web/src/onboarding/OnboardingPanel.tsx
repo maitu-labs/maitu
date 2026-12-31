@@ -73,7 +73,7 @@ export default function OnboardingPanel({ state, openPaste, anchor, onClose }: {
         return <><WatchSearch ready={state.facts.searchReady} muted={done} onClose={onClose} />
           <button type="button" className="btn btn-ghost" onClick={() => setPaste(true)}>粘贴代码批量添加</button></>
       case 'screener':
-        return state.facts.screenerPending ? <span className="muted text-xs">等待选股数据</span> : go
+        return state.facts.screenerPending ? <span className="muted text-xs">{state.facts.screenerNote}</span> : go
       case 'position':
         return <>
           <button type="button" className={`btn ${done ? 'btn-ghost' : 'btn-primary'}`} aria-expanded={positionHelp} onClick={showPositionHelp}>{positionHelp ? '收起说明' : '看仓位建议的说明'}</button>

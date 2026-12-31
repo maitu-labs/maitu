@@ -8,7 +8,7 @@ export type OnboardingKey = 'watchlist' | 'quote' | 'position' | 'cloud' | 'scre
 /** 只能由前端观察并上报的项（与 internal/web/onboarding.go 的 onboardingClientMarks 一致）。 */
 export const CLIENT_MARKS: readonly OnboardingKey[] = ['quote', 'position', 'cloud', 'screener']
 
-export type OnboardingFacts = { watchCount: number; searchReady: boolean; screenerPending: boolean; alertCount: number; notifyTuned: boolean; aiConfigured: boolean }
+export type OnboardingFacts = { watchCount: number; searchReady: boolean; screenerPending: boolean; screenerNote?: string; alertCount: number; notifyTuned: boolean; aiConfigured: boolean }
 
 export type OnboardingState = {
   firstSeenAt?: string

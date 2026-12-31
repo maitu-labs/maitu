@@ -142,6 +142,17 @@ type screenPage struct {
 	ranked bool
 }
 
+// 选股页与上手清单共用收盘定稿时间和交易日历。
+func (s *Server) latestScreenerDay(ctx context.Context) string {
+	latest := ds.LatestFinalDate(s.now())
+	if t, perr := time.Parse(time.DateOnly, latest); perr == nil {
+		if open, oerr := s.store.PrevTradingDay(ctx, t.AddDate(0, 0, 1).Format(time.DateOnly)); oerr == nil {
+			return open
+		}
+	}
+	return latest
+}
+
 // usePrepScreener：正式数据还建不出最新一个交易日的完整截面、而新装时发布的预备截面正是这一天的，就用它的股票行，
 // 同一天的场内基金仍取正式数据并进来。预备截面只对它自己的日期有效：过了这一天、或正式截面已经够全（股票数和
 // 有市值的股票数都达到预备截面的 95%）就不再用，顺手删掉。
@@ -150,12 +161,7 @@ func (s *Server) usePrepScreener(ctx context.Context, res *screenResult, filter 
 	if err != nil || !ok {
 		return
 	}
-	latest := ds.LatestFinalDate(s.now())
-	if t, perr := time.Parse(time.DateOnly, latest); perr == nil {
-		if open, oerr := s.store.PrevTradingDay(ctx, t.AddDate(0, 0, 1).Format(time.DateOnly)); oerr == nil {
-			latest = open
-		}
-	}
+	latest := s.latestScreenerDay(ctx)
 	count := func(rows []store.ScreenerRow) (stocks, valued int) {
 		for _, r := range rows {
 			if r.Kind == store.SecStock {

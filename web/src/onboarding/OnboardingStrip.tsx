@@ -38,7 +38,7 @@ export function OnboardingStrip() {
           <span className="onb-strip-next">
             <span>下一步：<strong>{next.title}</strong></span>
             {next.key === 'watchlist' ? <WatchSearch ready={state.facts.searchReady} />
-              : next.key === 'screener' && state.facts.screenerPending ? <span>等待选股数据</span>
+              : next.key === 'screener' && state.facts.screenerPending ? <span className="onb-wait">{state.facts.screenerNote}</span>
                 : <a className="inline-flex shrink-0 items-center gap-0.5" href={hashHref(next.href)}>{next.hrefLabel}<ArrowRight className="h-3 w-3" aria-hidden /></a>}
           </span>
         )}

@@ -44,12 +44,13 @@ var reWhatsNewID = regexp.MustCompile(`^[0-9A-Za-z._-]{1,32}$`)
 
 // onboardingFacts 是服务端现算打勾用到的事实，原样返回给前端显示（例如“已有 8 只自选”）。
 type onboardingFacts struct {
-	WatchCount      int  `json:"watchCount"`
-	SearchReady     bool `json:"searchReady"`
-	ScreenerPending bool `json:"screenerPending"`
-	AlertCount      int  `json:"alertCount"`
-	NotifyTuned     bool `json:"notifyTuned"`
-	AIConfigured    bool `json:"aiConfigured"`
+	WatchCount      int    `json:"watchCount"`
+	SearchReady     bool   `json:"searchReady"`
+	ScreenerPending bool   `json:"screenerPending"`
+	ScreenerNote    string `json:"screenerNote,omitempty"`
+	AlertCount      int    `json:"alertCount"`
+	NotifyTuned     bool   `json:"notifyTuned"`
+	AIConfigured    bool   `json:"aiConfigured"`
 }
 
 type onboardingView struct {
@@ -125,6 +126,45 @@ func (s *Server) onboardingFacts(ctx context.Context) onboardingFacts {
 	return f
 }
 
+// 初始化结束也可能是跳过或失败。先核实全市场日线或有效预备截面，再用阶段状态解释缺数。
+func (s *Server) onboardingScreenerNote(ctx context.Context, status job.InitStatus) string {
+	if day, err := s.store.FullMarketDay(ctx); err == nil && day != "" {
+		return ""
+	}
+	day, err := s.store.PrepScreenerDay(ctx)
+	if err != nil {
+		return "暂时无法读取选股数据"
+	}
+	if day != "" {
+		if day == s.latestScreenerDay(ctx) {
+			return ""
+		}
+		return "预备数据已过期，需补齐全市场日线"
+	}
+	if mode, _ := s.store.Setting(ctx, job.SettingFullStocksMode); mode == job.FullStocksManual {
+		return "请先手动同步全市场日线"
+	}
+	note := "等待选股数据"
+	for _, p := range status.Phases {
+		switch p.Key {
+		case "stocks":
+			if p.State == job.PhaseFailed {
+				return "全市场日线同步失败，请到数据健康中心重试"
+			}
+			if p.State == job.PhaseSkipped {
+				return "已跳过全市场日线，请检查个股数据源"
+			}
+		case "prep":
+			if p.State == job.PhaseSkipped {
+				note = "预备已跳过，等待全市场日线"
+			} else if p.State == job.PhaseFailed {
+				note = "预备失败，等待全市场日线"
+			}
+		}
+	}
+	return note
+}
+
 // loadOnboarding 读进度、补上首次时间与现算的勾，有变化时写回。调用方持有 onboardingMu。
 func (s *Server) loadOnboarding(ctx context.Context) (onboardingView, error) {
 	rec, ok, err := s.store.LoadOnboarding(ctx)
@@ -152,18 +192,13 @@ func (s *Server) loadOnboarding(ctx context.Context) (onboardingView, error) {
 			return onboardingView{}, err
 		}
 	}
-	ready := true
+	var status job.InitStatus
 	if s.opt.Init != nil {
-		status := s.opt.Init.Status(ctx)
-		ready = onboardingReady(status)
-		facts.ScreenerPending = status.State == job.InitRunning || status.State == job.InitPaused || status.Needed
-		for _, p := range status.Phases {
-			if (p.Key == "prep" || p.Key == "stocks") && p.State == job.PhaseDone {
-				facts.ScreenerPending = false
-			}
-		}
+		status = s.opt.Init.Snapshot(ctx)
 	}
-	return onboardingView{Onboarding: rec, Facts: facts, Ready: ready, First: !ok}, nil
+	facts.ScreenerNote = s.onboardingScreenerNote(ctx, status)
+	facts.ScreenerPending = facts.ScreenerNote != ""
+	return onboardingView{Onboarding: rec, Facts: facts, Ready: onboardingReady(status), First: !ok}, nil
 }
 
 func (s *Server) onboardingGet(w http.ResponseWriter, r *http.Request) {
