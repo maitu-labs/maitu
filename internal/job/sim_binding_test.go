@@ -237,6 +237,9 @@ func TestMultipleBindingsEachGetTheirOwnProposal(t *testing.T) {
 			t.Fatalf("提案：%+v", p)
 		}
 		for _, o := range plan.Orders {
+			if plan.PriceDates[o.Code] != p.SignalDate {
+				t.Fatalf("提案未保留委托收盘价的实际日期：%v", plan.PriceDates)
+			}
 			if !strings.Contains(plan.Scope.Codes[0], o.Code) {
 				t.Fatalf("提案里出现范围外的委托：%+v", o)
 			}
