@@ -31,9 +31,51 @@ func TestMyDaySpeedMinutes(t *testing.T) {
 	if len(series) > 36 {
 		t.Fatal("保留了过长的历史", len(series))
 	}
-	now := start.Add(135 * time.Minute)
-	if s := series.add(now, speedQuote(now, 30)); s.Five != nil || s.From != "13:19" {
-		t.Fatal("断流后重新积累", s)
+}
+
+func TestMyDaySpeedTwoMinuteGap(t *testing.T) {
+	var series speedSeries
+	// 10:00 至 10:02 断流。两个区间的参考点先后经过缺口，互不影响。
+	for i := -30; i <= 32; i++ {
+		if i == 1 {
+			continue
+		}
+		now := liveClock(10, 0).Add(time.Duration(i) * time.Minute)
+		price := 100 + float64(i)
+		s := series.add(now, speedQuote(now, price))
+		if i < 2 {
+			continue
+		}
+		for minutes, change := range map[int]*float64{5: s.Five, 30: s.Thirty} {
+			ref := i - minutes
+			if ref == 1 {
+				if change != nil {
+					t.Fatalf("%v 近 %d 分的参考点落在缺口，应缺数", now, minutes)
+				}
+			} else if change == nil || math.Abs(*change-(price/(100+float64(ref))-1)) > 1e-9 {
+				t.Fatalf("%v 近 %d 分应能使用缺口外的报价", now, minutes)
+			}
+		}
+	}
+}
+
+func TestMyDaySpeedMissingPushKeepsHistory(t *testing.T) {
+	f := newHoldingsFixture(t)
+	now := liveClock(10, 0)
+	f.srv.now = func() time.Time { return now }
+	for i := 0; i <= 5; i++ {
+		f.quotes["600000"] = speedQuote(now, 10)
+		if i == 4 {
+			delete(f.quotes, "600000")
+		}
+		s, _ := f.stockPush(t)["speed"].(*mydaySpeed)
+		if i == 4 && s != nil {
+			t.Fatal("缺报时不应推送旧涨速")
+		}
+		if i == 5 && (s == nil || s.Five == nil || *s.Five != 0) {
+			t.Fatal("恢复报价后应能使用缺报前的有效样本")
+		}
+		now = now.Add(time.Minute)
 	}
 }
 

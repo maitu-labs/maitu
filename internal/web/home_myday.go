@@ -1171,9 +1171,15 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	base := s.home.myday.base
 	s.home.myday.mu.Unlock()
 	out := make([]map[string]any, 0, len(mine)) // 整批缺报也发空帧，撤掉上次涨速。
+	today := session.now.In(ds.Shanghai).Format(time.DateOnly)
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
 		key := quote.Key{Kind: m.Kind, Code: m.Code}
+		points := prev[key]
+		// 缺报时不推旧涨速，保留当日样本。恢复后由 change 分别判断两个参考点是否够新。
+		if !ok && len(points) > 0 && points[0].at().Format(time.DateOnly) == today {
+			s.home.speeds[key] = points
+		}
 		sample := q
 		if !sample.ExchangeTime {
 			sample = liveQuoteFromEngine(stamped[key])
@@ -1193,13 +1199,12 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 		} else if !ok || q.Price <= 0 || q.Halted {
 			continue
 		}
-		if ok && !noTrade && !q.Suspect && !q.Halted && q.Price > 0 && session.day == session.now.In(ds.Shanghai).Format(time.DateOnly) {
+		if ok && !noTrade && !q.Suspect && !q.Halted && q.Price > 0 && session.day == today {
 			ref := base[m.Code].ref(m.Code, session.now, session.cal)
 			if m.Group == mydayGroupHold {
 				ref = holdingRefFor(m.Kind, m.Code, m.Close, m.CloseDate, session.now, session.cal)
 			}
 			if !markHolding(sample, true, nil, m.Code, ref).Suspect {
-				points := prev[key]
 				if speed := points.add(session.now, sample); speed != nil {
 					item["speed"] = speed
 				}

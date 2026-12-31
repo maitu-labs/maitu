@@ -92,8 +92,6 @@ func (series *speedSeries) add(now time.Time, q LiveQuote) *mydaySpeed {
 		}
 		gap := sec - speedSecond(last)
 		switch {
-		case gap > 60 && !(sec == 14400 && minuteOfDay(last) == 896):
-			points = nil
 		case gap == 0:
 			points = points[:len(points)-1]
 		case gap < 15 && !speedSettled(now, at):
