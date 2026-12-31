@@ -439,25 +439,34 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMarketSnapshot, error) {
 	var all []tdx.ListQuote
 	pages := 0
-	for page := 0; page < h.maxPages; page++ {
+	// 单连接失效后客户端会丢弃它并避开原主站。只补当前页一次，仍计入单轮请求上限。
+	retried := false
+	for attempt := 0; attempt < h.maxPages; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if page > 0 && h.gap > 0 {
+		if attempt > 0 && h.gap > 0 {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-time.After(h.gap):
 			}
 		}
-		items, err := c.ListPage(uint16(page*tdx.ScanPageSize), tdx.ScanPageSize)
+		items, err := c.ListPage(uint16(pages*tdx.ScanPageSize), tdx.ScanPageSize)
 		if err != nil {
+			if !retried && attempt+1 < h.maxPages && tdx.ConnBroken(err) {
+				retried = true
+				continue
+			}
 			return nil, err
 		}
 		pages++
 		all = append(all, items...)
 		if len(items) < tdx.ScanPageSize {
 			break
+		}
+		if attempt+1 == h.maxPages {
+			return nil, fmt.Errorf("全市场扫描达到请求上限，尚未取完")
 		}
 	}
 	boards, err := c.IndustryBoards()

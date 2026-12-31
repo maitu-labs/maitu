@@ -3,6 +3,7 @@ package tdx
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,17 +54,25 @@ type MarketScanClient interface {
 type marketScanClient struct {
 	mu    sync.Mutex
 	quote *gotdx.Client
+	avoid string // 上次断开的行情主站
 	mac   *gotdx.Client
 }
 
 // NewMarketScanClient 构造扫描客户端（不立即联网，首次调用各接口时懒连接对应主站）。
 func NewMarketScanClient() MarketScanClient { return &marketScanClient{} }
 
+func scanHosts(hosts []string, avoid string) []string {
+	if avoid == "" {
+		return hosts
+	}
+	return slices.DeleteFunc(slices.Clone(hosts), func(host string) bool { return host == avoid })
+}
+
 func (m *marketScanClient) ensureQuote() (*gotdx.Client, error) {
 	if m.quote != nil {
 		return m.quote, nil
 	}
-	addrs := gotdx.MainHostAddresses()
+	addrs := scanHosts(gotdx.MainHostAddresses(), m.avoid)
 	if len(addrs) == 0 {
 		return nil, fmt.Errorf("tdx: 没有行情主站地址")
 	}
@@ -77,7 +86,7 @@ func (m *marketScanClient) ensureQuote() (*gotdx.Client, error) {
 		_ = c.Disconnect()
 		return nil, fmt.Errorf("tdx 行情连接：%w", err)
 	}
-	m.quote = c
+	m.quote, m.avoid = c, ""
 	return c, nil
 }
 
@@ -92,6 +101,7 @@ func (m *marketScanClient) ListPage(start, count uint16) ([]ListQuote, error) {
 	reply, err := c.GetQuotesList(types.CategoryA, start, count, types.SortCode, false, 0)
 	if err != nil {
 		ds.RecordSourceHealth("tdx-quote", 0, time.Since(t0), true)
+		m.avoid = c.CurrentAddress()
 		_ = c.Disconnect()
 		m.quote = nil
 		return nil, err

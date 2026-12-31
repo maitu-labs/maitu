@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -650,5 +652,43 @@ func TestHomeMarketShareWriteRefreshesCaps(t *testing.T) {
 	h.fillBases(ctx)
 	if h.snap.Version() == first || h.snap.Stocks["600519"].TotalMV != 1000 {
 		t.Fatalf("补录送转后仍沿用旧值 %+v", h.snap.Stocks)
+	}
+}
+
+type brokenScanClient struct {
+	fakeScanClient
+	errors []error
+}
+
+func (f *brokenScanClient) ListPage(start, count uint16) ([]tdx.ListQuote, error) {
+	page, err := f.fakeScanClient.ListPage(start, count)
+	if i := len(f.calls) - 1; i < len(f.errors) && f.errors[i] != nil {
+		return nil, f.errors[i]
+	}
+	return page, err
+}
+
+func TestHomeScanRetriesOnlyBrokenPage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		errs []error
+		want []uint16
+		ok   bool
+	}{
+		{"池空", []error{nil, errors.New("no available connection")}, []uint16{0, 80, 80, 160}, true},
+		{"读取超时", []error{os.ErrDeadlineExceeded}, []uint16{0, 0, 80, 160}, true},
+		{"一轮只换一次", []error{io.EOF, nil, io.EOF}, []uint16{0, 0, 80}, false},
+		{"内容错误", []error{errors.New("bad code")}, []uint16{0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &brokenScanClient{errors: tc.errs}
+			c.pages = [][]tdx.ListQuote{fullPage(tdx.MarketSH, 0), fullPage(tdx.MarketSH, 100), fullPage(tdx.MarketSH, 200)[:3]}
+			h := NewHomeMarket(nil)
+			h.gap = 0
+			got, err := h.scan(t.Context(), c)
+			if (err == nil) != tc.ok || !slices.Equal(c.calls, tc.want) || tc.ok && (got.Pages != 3 || len(got.Stocks) != 163) {
+				t.Fatalf("requests=%v err=%v", c.calls, err)
+			}
+		})
 	}
 }
