@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { startVisibilityPoll, useVisibilityPoll } from '../../hooks/useVisibilityPoll'
-import { api, type CryptoDerivatives, type CryptoDerivativesFlow, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from '../../api'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { type CryptoDerivatives, type CryptoDerivativesFlow, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
 import { cssVar } from '../../cssVar'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -9,7 +9,7 @@ import { pairLabel } from '../../cryptoListModel'
 import { venueLabel } from './cryptoVenue'
 import { bjAxisLabel, fmtNumber, signedPct } from '../../fmt'
 import {
-  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, historyOnly, insufficientSignals, signalTimes,
+  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals, perpInsightKey, perpInsightSubject, signalTimes,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from '../../PriceAlerts'
@@ -17,6 +17,8 @@ import { perpAlertPreset } from '../../compositeConditions'
 import { ErrorState } from '../../ui/StateViews'
 import { HoverTip } from '../../ui/Term'
 import { HelpTip } from '../../ui/HelpTip'
+import { AIInsightCard } from '../../ui/AIInsight'
+import { watchPerp, type PerpState } from './perpRefresh'
 
 const DAYS_OPTIONS = [1, 7, 30]
 // 时间轴刻度按北京时间（ECharts 默认跟浏览器时区）；1 天视图只标钟点，多天视图非整日刻度带日期。
@@ -81,36 +83,13 @@ export function CryptoPerpPanel({ symbol, venue, perpVenue, perpVenues, onVenue,
 }) {
   const colors = marketPalette(market)
   const [days, setDays] = useState(7)
-  const [response, setData] = useState<CryptoDerivatives | null>(null)
-  const [error, setError] = useState('')
+  const [{ response, error, pending }, update] = useState<PerpState>({ response: null, error: '', pending: true })
   const [liqRows, setLiqRows] = useState<LiqRow[]>([])
   const [liqUnavailable, setLiqUnavailable] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
   // 父级按品种与面板交易所重建，旧请求和强平推送不能带到新合约。
-  // 切换交易所 / 天数 / 品种只发一个 derivatives 请求；依赖只用原始值。
-  useEffect(() => {
-    const ctrl = new AbortController()
-    setError('')
-    const poll = startVisibilityPoll(({ active }) => api.cryptoPerpDerivatives(symbol, venue, days, ctrl.signal).then(
-      r => {
-        if (!active()) return
-        if (r.symbol !== symbol || r.venue !== venue || r.days !== days) {
-          setData(historyOnly)
-          setError('返回数据与当前合约或周期不符')
-          return
-        }
-        setData(r)
-        setError('')
-      },
-      e => {
-        if (!active()) return
-        setData(historyOnly)
-        setError((e as Error).message)
-      },
-    ), 5 * 60_000, { immediate: true })
-    return () => { poll.stop(); ctrl.abort() }
-  }, [symbol, venue, days])
+  useEffect(() => watchPerp(symbol, venue, days, update), [symbol, venue, days])
 
   // 5 分钟合计随时间衰减，低频刷新。
   useVisibilityPoll(() => setNow(Date.now()), 30_000)
@@ -257,17 +236,17 @@ export function CryptoPerpPanel({ symbol, venue, perpVenue, perpVenues, onVenue,
   const insufficient = insufficientSignals(response?.signals)
   const missing = [...new Set(insufficient.flatMap(s => s.reasons))]
 
-  return <section className="panel overflow-hidden" aria-label="合约指标" data-ux-block="crypto-perp-panel">
+  const panel = <section key="panel" className="panel overflow-hidden" aria-label="合约指标" data-ux-block="crypto-perp-panel">
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2">
       <div className="w-full" role="status">
-        {!response && !error ? <span className="text-xs">正在读取 {venueLabel(venue)} · {pairLabel(symbol)} 结算…</span>
+        {pending ? <span className="text-xs">正在读取 {venueLabel(venue)} · {pairLabel(symbol)} 结算…</span>
           : <Settlement symbol={symbol} venue={venue} perpVenue={perpVenue} settled={latestFunding ?? null} />}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <strong className="text-sm font-semibold">合约指标</strong>
         <HelpTip helpKey="crypto-perp-panel" label="合约指标" />
         <DerivativesBadges signals={response?.signals} />
-        {response && !error && <HoverTip tip={`${latestFunding?.annualized != null ? `年化 ${fmtAnnualPct(latestFunding.annualized)}。` : ''}${signalTimes(response.asOf)}。当前判断与告警都用最近 3 天的结算间隔估算年化。切换天数只影响图表。过热和冰点仅说明拥挤，未验证涨跌。`}>
+        {response && !pending && !error && <HoverTip tip={`${latestFunding?.annualized != null ? `年化 ${fmtAnnualPct(latestFunding.annualized)}。` : ''}${signalTimes(response.asOf)}。当前判断与告警都用最近 3 天的结算间隔估算年化。切换天数只影响图表。过热和冰点仅说明拥挤，未验证涨跌。`}>
           <span className="text-xs text-[var(--ink-2)] mono">
             {!response.signals.length && latestFunding && '未触发'}
             {' ⓘ'}
@@ -342,4 +321,20 @@ export function CryptoPerpPanel({ symbol, venue, perpVenue, perpVenues, onVenue,
       </div>
     </div>
   </section>
+
+  if (!response || error || pending) return panel
+  const subject = perpInsightSubject(symbol, venue)
+  const key = perpInsightKey(response)
+  const insight = <AIInsightCard key={key} kind="crypto_derivatives" subject={subject} title="资金费率与多空比说明了什么" />
+  if (!perpVenue) return <><div className="overflow-x-clip">{insight}</div>{panel}</>
+  return <>{panel}{response.settled && <PerpInsight key={key}>{insight}</PerpInsight>}</>
+}
+
+// 收起即卸载。结算或信号改变时收起旧解读，下次展开再加载。
+function PerpInsight({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <details className="overflow-x-clip" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer px-2 py-1 text-xs text-[var(--ink-2)]">资金费率与多空比解读</summary>
+    {open && children}
+  </details>
 }

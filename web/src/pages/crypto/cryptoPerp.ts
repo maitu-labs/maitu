@@ -47,6 +47,11 @@ export function chartTimeLabel(ms: number): string {
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`
 }
 
+// 切曲线区间不改变当前解读，结算、年化或信号状态改变时让旧解读失效。
+export function perpInsightKey({ settled, signals }: CryptoDerivatives): string {
+  return JSON.stringify([settled?.t, settled?.rate, settled?.annualized, signals.map(s => [s.kind, s.status])])
+}
+
 // 刷新失败不复用旧灯或旧结算数字，历史曲线仍可核对。
 export function historyOnly(prev: CryptoDerivatives | null): CryptoDerivatives | null {
   return prev ? { ...prev, settled: null, signals: [] } : null

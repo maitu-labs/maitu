@@ -8,7 +8,6 @@ import { pairLabel } from '../../cryptoListModel'
 import { useConfigPatch } from '../../hooks/useConfigPatch'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import type { Market } from '../../marketPalette'
-import { AIInsightCard } from '../../ui/AIInsight'
 import { useToast } from '../../ui/Feedback'
 
 // v4 P15 → v5 W5：永续不再是单独一页（方案 5.3、6.4）。这里提供三样东西给加密页：
@@ -120,21 +119,8 @@ export function CryptoPerpView({ symbol, perpEnabled, perpSymbols, perpVenues, p
   const subject = perpInsightSubject(symbol, venue)
   return (
     <div className="grid gap-2 p-2">
-      {!perpVenue && <div className="overflow-x-clip">
-        <AIInsightCard key={subject} kind="crypto_derivatives" subject={subject} title="资金费率与多空比说明了什么" />
-      </div>}
       <CryptoPerpPanel key={`${perpVenue ?? 'spot'}:${subject}`} symbol={symbol} venue={venue} perpVenue={perpVenue}
         perpVenues={perpVenues} onVenue={onCompare} market={market} />
-      {perpVenue && <PerpInsight key={subject} subject={subject} />}
     </div>
   )
-}
-
-// 解读会引用生成时的费率，收起时不加载，避免与最新结算并列。
-function PerpInsight({ subject }: { subject: string }) {
-  const [requested, setRequested] = useState(false)
-  return <details className="overflow-x-clip" onToggle={e => { if (e.currentTarget.open) setRequested(true) }}>
-    <summary className="cursor-pointer px-2 py-1 text-xs text-[var(--ink-2)]">资金费率与多空比解读</summary>
-    {requested && <AIInsightCard kind="crypto_derivatives" subject={subject} title="资金费率与多空比说明了什么" />}
-  </details>
 }
