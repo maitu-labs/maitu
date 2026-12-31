@@ -181,7 +181,7 @@ func cmdServe(args []string) error {
 	// U2 美股：数据由插件（market_source，markets 含 US）提供；没装插件时同步循环什么都不做。
 	usMarket := job.NewUSMarket(a.store, ds.Env{Now: time.Now})
 	quoteEngine := newQuoteEngine(a.cfg.Realtime, func(ctx context.Context, date string) bool {
-		open, err := a.store.IsTradingDay(ctx, date)
+		open, err := a.store.IsTradingDayReadOnly(ctx, date)
 		return err != nil || open // 查日历失败按交易日处理（宁可多轮询，不能盘中停推）
 	}, localRefClose(a.store))
 	cninfoClient := cninfo.New(directHTTP(20 * time.Second))

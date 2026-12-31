@@ -21,9 +21,9 @@ import (
 // v7 W6：今日页“我的今天”的持仓合计（市值、今日盈亏、总资产、仓位）在抽成共享函数前后逐字段不变。
 // 这组用例先在未改动的代码上跑绿，再做抽取（方案 5.1 第 1 条）。
 
-// holdingsFixture 建一个模拟盘账户：今天之前倒数第 3 个工作日提交买入 600000 1000 股、510300 10000 份，下一个工作日收盘成交；
-// 本地最近收盘（今天之前最后一个工作日）分别是 10.2 与 4.05。日期取最近几天，好让估值护栏拿本地收盘核对（超过 15 天不核对）。
-// 报价由 quotes 决定（可在用例里替换）。
+// 固定在元旦后的首个交易日，最近三根日线分别用于下单、成交和核对昨收。
+func holdingDays() []string { return []string{"2026-12-29", "2026-12-30", "2026-12-31"} }
+
 type holdingsFixture struct {
 	srv     *Server
 	st      *store.Store
@@ -47,7 +47,10 @@ func holdingsWithStock(t *testing.T, qty, closePrice float64) *holdingsFixture {
 		t.Fatal(err)
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
-	srv := New(Options{PasswordHash: string(hash)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	days := holdingDays()
+	now := liveClock(10, 0)
+	srv := New(Options{PasswordHash: string(hash)}, st, hub, job.NewRunner(st, hub, market.CN, now))
+	srv.now = func() time.Time { return now }
 	// 全市场扫描不启动（快照为空），涨跌只来自注入的报价
 	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeHomeScan{} })
 	srv.home.market.Start(func(func(context.Context)) bool { return true })
@@ -63,8 +66,7 @@ func holdingsWithStock(t *testing.T, qty, closePrice float64) *holdingsFixture {
 		return out, nil
 	}
 	ctx := t.Context()
-	now := time.Now()
-	days := recentWeekdays(time.Now(), 3)
+	installHoldingMonth(t, st, now, 1, 3)
 	var bench []ds.Point
 	for i, d := range days {
 		bench = append(bench, ds.Point{Date: d, Value: 4000 + float64(i)})
@@ -94,23 +96,23 @@ func holdingsWithStock(t *testing.T, qty, closePrice float64) *holdingsFixture {
 	return f
 }
 
-// recentWeekdays 返回今天（北京时间）之前最近 n 个工作日，升序。交易日历取自沪深300 的日期，所以节假日不影响回放。
-func recentWeekdays(now time.Time, n int) []string {
-	var out []string
-	d := now.In(ds.Shanghai)
-	for len(out) < n {
-		d = d.AddDate(0, 0, -1)
-		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
-			out = append([]string{d.Format(time.DateOnly)}, out...)
-		}
+// 整月日历走真实写入接口，包含内置休市表没有的临时休市。
+func installHoldingMonth(t *testing.T, st *store.Store, now time.Time, first, last int) {
+	t.Helper()
+	var month []store.CalendarDay
+	for d := now.AddDate(0, 0, 1-now.Day()); d.Month() == now.Month(); d = d.AddDate(0, 0, 1) {
+		open := d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && (d.Day() < first || d.Day() > last)
+		month = append(month, store.CalendarDay{Date: d.Format(time.DateOnly), Open: open})
 	}
-	return out
+	if _, err := st.ApplyOfficialCalendar(t.Context(), month, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // cash 是回放后的可用现金（费用按账户参数算，不在测试里手算）。
 func (f *holdingsFixture) cash(t *testing.T) float64 {
 	t.Helper()
-	v, err := job.PreviewSim(t.Context(), f.st, f.srv.hub, market.CN, f.account, time.Now())
+	v, err := job.PreviewSim(t.Context(), f.st, f.srv.hub, market.CN, f.account, f.srv.now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +146,7 @@ func wantNum(t *testing.T, label string, got any, want float64) {
 }
 
 func (f *holdingsFixture) marketOpen() time.Time {
-	now := liveClock(recentWeekdays(time.Now(), 3), 10, 0)
+	now := liveClock(10, 0)
 	f.srv.now = func() time.Time { return now }
 	return now
 }
@@ -291,8 +293,8 @@ func TestMyDayHoldsPreviousDate(t *testing.T) {
 
 func TestMyDaySameValuation(t *testing.T) {
 	f := holdingsWithStock(t, 100, 10)
-	days := recentWeekdays(time.Now(), 3)
-	now := liveClock(days, 10, 0)
+	days := holdingDays()
+	now := liveClock(10, 0)
 	f.srv.now = func() time.Time { return now }
 	day := now.Format(time.DateOnly)
 	q := LiveQuote{Price: 10.1, PreClose: 9.8, Time: now.Format(time.DateTime), Date: day}
