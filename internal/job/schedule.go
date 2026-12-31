@@ -42,6 +42,7 @@ const (
 	fullStocksRetryDelay   = 30 * time.Minute
 
 	// v7 W1：极速同步部分失败（例如 10 年国债、两融没取到）时按 Retry 间隔重试，最多这么多次，之后按已有数据继续推送、收尾。
+	settingAwaitingBreadth  = "schedule.daily_retry.awaiting_breadth"
 	settingDailyRetryDue    = "schedule.daily_retry.due" // 前台同步或推送失败的下一次尝试时间
 	settingFastPartialRetry = "schedule.fast.partial"    // 值是“日期:已重试次数”
 	settingCoreRetryDue     = "schedule.core_retry.due"  // 不影响当天打分的部分失败：原交易日|后台同步时刻（RFC3339）
@@ -150,6 +151,7 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 			s.logf("调度：读取每日重试时间失败：%v", err)
 		}
 		s.nextTry, _ = time.Parse(time.RFC3339Nano, stamp)
+		s.awaitingBreadth, _ = r.store.Setting(context.Background(), settingAwaitingBreadth)
 	}
 	s.sync = func(ctx context.Context) error {
 		st, err := r.RunSyncFast(ctx)
@@ -662,10 +664,12 @@ func (s *Scheduler) tick(ctx context.Context) {
 	if s.fastPartialRetries(ctx, today) > 0 && s.syncCore != nil {
 		syncFn = s.syncCore
 	}
-	s.awaitingBreadth = ""
 	var syncErr error
 	if !rescored {
 		syncErr = syncFn(ctx)
+	}
+	if !errors.Is(syncErr, ErrBusy) {
+		s.awaitingBreadth = ""
 	}
 	if ctx.Err() != nil || s.runner.life.Closing() || errors.Is(syncErr, ErrShuttingDown) {
 		return
@@ -1005,7 +1009,7 @@ func (s *Scheduler) retryAfter(ctx context.Context, now, deadline time.Time, d t
 	s.tryMu.Lock()
 	s.nextTry = due
 	s.tryMu.Unlock()
-	if err := s.runner.store.SetSettings(ctx, map[string]string{settingDailyRetryDue: due.Format(time.RFC3339Nano), settingCoreRetryDue: ""}); err != nil {
+	if err := s.runner.store.SetSettings(ctx, map[string]string{settingDailyRetryDue: due.Format(time.RFC3339Nano), settingCoreRetryDue: "", settingAwaitingBreadth: s.awaitingBreadth}); err != nil {
 		s.logf("调度：保存每日重试时间失败：%v", err)
 	}
 }
@@ -1036,7 +1040,8 @@ func (s *Scheduler) NextSync(ctx context.Context) (at time.Time, ok bool) {
 }
 
 func (s *Scheduler) finish(ctx context.Context, today string) {
-	if err := s.runner.store.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingDailyRetryDue: ""}); err != nil {
+	s.awaitingBreadth = ""
+	if err := s.runner.store.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingDailyRetryDue: "", settingAwaitingBreadth: ""}); err != nil {
 		s.logf("调度：保存状态失败：%v", err)
 	}
 }

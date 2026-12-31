@@ -75,7 +75,12 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64, interactive bool) *S
 		r.update(func(s *Status) { s.Phase, s.Current, s.Done, s.Total = "watchlist", "", 0, 0 })
 		// 新加入、本地还没有日线的自选与持仓要拉完整历史，3 秒预算同样拉不下来：此时不设预算。
 		watchCtx, cancelWatch := ctx, context.CancelFunc(func() {})
-		if interactive && !upgrade && !r.watchlistNeedsHistory(ctx) {
+		if !interactive {
+			// 不让取数耗尽整轮时限。尾批写库、模拟盘结算和安排全市场任务仍使用父上下文。
+			deadline, _ := ctx.Deadline()
+			left := time.Until(deadline)
+			watchCtx, cancelWatch = context.WithTimeout(ctx, left-min(30*time.Second, left/2))
+		} else if !upgrade && !r.watchlistNeedsHistory(ctx) {
 			watchCtx, cancelWatch = context.WithTimeout(ctx, fastWatchBudget)
 		}
 		err := r.syncWatchlist(watchCtx, ctx)
