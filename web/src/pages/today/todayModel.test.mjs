@@ -123,7 +123,7 @@ test('watchworthy track text and clock text', () => {
   item.track.liveAvailable = true
   assert.equal(watchTrackText(item, 30), '上线 20 日到期 3/30 · 积累中')
   item.track.liveN = 0
-  assert.equal(watchTrackText(item, 30), '上线记录积累中')
+  assert.equal(watchTrackText(item, 30), '上线 20 日 · 暂无到期')
   item.track.liveAvailable = false
   assert.equal(watchTrackText(item, 30), '上线记录暂不可用')
   Object.assign(item.track, { liveN: 30, liveAvailable: true, liveExcess: 0 })

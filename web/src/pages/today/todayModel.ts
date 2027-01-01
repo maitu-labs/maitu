@@ -355,7 +355,7 @@ export function watchTrackText(item: Watchworthy['items'][number], minSamples: n
     const reason = t.liveNote.includes('重算') ? '重算中' : t.liveNote.includes('全收益') ? '缺基准' : t.liveNote
     return `上线 20 日 · ${reason}`
   }
-  if (!t.liveN) return '上线记录积累中'
+  if (!t.liveN) return '上线 20 日 · 暂无到期'
   const due = `上线 20 日到期 ${t.liveN}`
   if (t.liveN < minSamples) return `${due}/${minSamples} · 积累中`
   return `${due} 次 · ${t.liveExcess == null ? '平均超额暂不可用' : `平均超额 ${pctText(t.liveExcess, 1)}`}`

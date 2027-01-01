@@ -120,7 +120,7 @@ cases.push(
       if (await toggle.isChecked()) throw new Error('查看说明不应开启提醒')
       await page.keyboard.press('Escape')
     } },
-  { key: 'signals-updating', hash: '#/strategy/signals',
+  { key: 'signals-updating', hash: '#/strategy/signals?preset=big-value',
     selector: '[data-row="screener:big-value"] td:has-text("37 期 · 正在更新"):has-text("截至 2026-12-25")',
     async setup(page) {
       await page.route('**/api/track-record/overview?*', async route => {
@@ -131,6 +131,16 @@ cases.push(
           annual: true, avgExcess: 0.02, verdict: 'win', baseline: '沪深300 全收益（含分红）' }
         return route.fulfill({ response, json: data })
       })
+    },
+    async action(page) {
+      const row = page.locator('.track-target[data-row="screener:big-value"]')
+      if (!await row.evaluate(el => el === document.activeElement)) throw new Error('候选跳转应聚焦方案行')
+      await row.getByText(/选股截面/).waitFor()
+      if (await page.getByRole('tooltip').count()) throw new Error('自动定位不应打开说明')
+      await page.keyboard.press('Tab')
+      const id = await row.locator('a:focus').getAttribute('aria-describedby')
+      await page.getByRole('tooltip').and(page.locator('[id="' + id + '"]')).waitFor()
+      await page.keyboard.press('Escape')
     } },
   { key: 'data-waiting', hash: '#/system/data',
     selector: '[data-domain="news.sources"] [data-recover]:has-text("关闭该来源")',
