@@ -665,7 +665,8 @@ export default function Crypto() {
 
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
-    if (bars.length === 0) return null
+    // 切周期的首帧仍有上一轮 bars，不能把同一天的小时线当成多根同日期的日线。
+    if (!meta || bars.length === 0) return null
     const daily = interval === '1d'
     const close = bars.map((b) => b.c)
     return withTechnicalIndicators({
@@ -682,7 +683,7 @@ export default function Crypto() {
       volUnit: baseOf(symbol),
       currency: splitPair(symbol)?.quote, // 悬停信息框注明价格单位（USDT 等计价币）
     }, technical, undefined, palette)
-  }, [bars, interval, symbol, market, chartTheme, technical, palette])
+  }, [meta, bars, interval, symbol, market, chartTheme, technical, palette])
 
   const sync = () => {
     setBusy(true)

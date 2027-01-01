@@ -55,6 +55,22 @@ for (const p of CENSUS_PAGES) {
       cases.push({ key: 'settings-' + key, hash: p.hash + '?tab=' + key,
         selector: `#settings-panel[aria-label="${SETTINGS_TAB_LABEL[key]}"] [data-setting-key]` })
     }
+  } else if (p.key === 'crypto') {
+    cases.push({ ...p, selector: targets.crypto,
+      async setup(page) {
+        await page.route('**/api/crypto/klines?*interval=1d&*', route => route.fulfill({ json: {
+          venue: 'binance', source: 'binance', more: false,
+          klines: [{ t: Date.UTC(2026, 11, 17), o: 100, h: 106, l: 95, c: 105, v: 100, q: 10500 }],
+        } }))
+      },
+      async action(page) {
+        await page.locator(targets.crypto).first().waitFor()
+        await page.getByRole('group', { name: '周期', exact: true }).getByRole('button', { name: '日线' }).click()
+        await page.locator('.crypto-qhead .crypto-price').filter({ hasText: '105' }).waitFor()
+        await page.locator('.crypto-live').filter({ hasText: '仅有收盘价' }).waitFor()
+        if (await page.locator('.crypto-live .is-ok').count()) throw new Error('无实时报价不能亮绿点')
+      },
+    })
   } else if (p.key === 'us') {
     cases.push({ ...p, key: 'us-missing', hash: '#/us?code=SPY', selector: '[data-ux-block="us-unavailable"] [data-empty]' })
     cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us,
