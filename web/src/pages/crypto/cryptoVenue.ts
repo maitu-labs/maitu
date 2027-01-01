@@ -110,7 +110,7 @@ export function cryptoTopic(meta: CryptoKlineMeta | null, market: string, symbol
 
 // 与后端回退条件一致：所选交易所在这个市场、币种和周期下已有本地 K 线。
 export function venueRecovered(coverage: KlineCoverage[], venue: string, market: string, symbol: string, interval: string): boolean {
-  return coverage.some(c => c.venue === venue && c.market === market && c.symbol === symbol && c.interval === interval && c.count > 0)
+  return coverage.some(c => (venue === 'auto' || c.venue === venue) && c.market === market && c.symbol === symbol && c.interval === interval && c.count > 0)
 }
 
 // effectiveVenue：图表实际数据来源。venue=auto（含回退）时取返回里的 source；无数据为空。

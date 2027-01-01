@@ -80,6 +80,8 @@ test('恢复只看原选交易所的同市场、币种和周期', () => {
   assert.equal(recovered({ ...row, venue: 'okx' }, { ...row, market: 'spot' }, { ...row, symbol: 'ETHUSDT' },
     { ...row, interval: '1d' }, { ...row, count: 0 }), false)
   assert.equal(recovered(row), true)
+  assert.equal(venueRecovered([row], 'auto', 'perp', 'BTCUSDT', '1h'), true)
+  assert.equal(venueRecovered([row], 'auto', 'perp', 'BTCUSDT', '1d'), false)
 })
 
 test('effectiveVenue：auto 取实际 source，单一 venue 取 venue', () => {

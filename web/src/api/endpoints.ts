@@ -589,10 +589,10 @@ export const api = {
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
   cryptoMinuteDay: (symbol: string, date: string, venue = 'auto', signal?: AbortSignal) =>
     request<MinuteDayResp>('GET', `/api/crypto/minute-day?symbol=${encodeURIComponent(symbol)}&date=${encodeURIComponent(date)}&venue=${encodeURIComponent(venue)}`, undefined, signal),
-  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false, venue = 'auto', market = 'spot') =>
+  cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live: boolean | 'local' = false, venue = 'auto', market = 'spot') =>
     request<CryptoKlinesResponse>(
       'GET',
-      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live ? '&live=1' : ''}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`,
+      `/api/crypto/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&to=${to}&limit=${limit}${live === 'local' ? '&local=1' : live ? '&live=1' : ''}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`,
     ),
   cryptoPrice: (symbol: string) => request<CryptoTick>('GET', `/api/crypto/price?symbol=${encodeURIComponent(symbol)}`),
   cryptoBackfillStart: (body: { venue: string; market: string; symbol: string; interval: string; days: number }) =>

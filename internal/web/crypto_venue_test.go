@@ -110,6 +110,16 @@ func TestCryptoKlinesVenueSelection(t *testing.T) {
 		}
 	}
 
+	// 来源恢复检查只读已落库数据，即使过期或缺失也不补拉。
+	decode(get("/api/crypto/klines?symbol=BTCUSDT&interval=1h&venue=okx&local=1"))
+	if len(body.Klines) != 2 || body.Venue != "okx" {
+		t.Fatal("本地检查应返回已有的图")
+	}
+	decode(get("/api/crypto/klines?symbol=BTCUSDT&interval=1d&venue=binance&local=1"))
+	if len(body.Klines) != 0 || !body.Fallback || len(calls) != 0 {
+		t.Fatalf("空来源不应访问交易所：%+v %v", body, calls)
+	}
+
 	// venue=okx：只返回 okx 的 2 根，缺口不用 binance 补，也不调用 binance 源。
 	decode(get("/api/crypto/klines?symbol=BTCUSDT&interval=1h&venue=okx"))
 	if len(body.Klines) != 2 || body.Venue != "okx" || body.RequestedVenue != "okx" || body.Fallback || body.LastT != now.UnixMilli()-2*hour || body.Source != "okx" {
