@@ -28,7 +28,7 @@ export type HealthGroups = {
   problems: DataHealthDomain[]
   /** 正在由后台任务补齐的问题：显示进度，不给修复按钮。 */
   syncing: DataHealthDomain[]
-  /** 影响很小的问题：只在数据健康页的异常表里列出，不计数，首页横幅与顶栏不提示。 */
+  /** 影响很小的问题：不触发横幅或顶栏警示，展开后再显示数量。 */
   minor: DataHealthDomain[]
   /** 正常、未启用或暂无样本：默认折叠。 */
   healthy: DataHealthDomain[]
@@ -74,11 +74,12 @@ export function healthProgress(health: DataHealth | null | undefined, job?: JobS
 /** 首页与数据健康页顶部的一行摘要。 */
 export function healthSummary(health: DataHealth | null | undefined): string {
   if (!health) return ''
-  const { problems, syncing } = groupDomains(health.domains)
+  const { problems, syncing, minor } = groupDomains(health.domains)
   if (problems.length === 0) {
     if (health.initPaused) return '初始化已暂停，到数据健康页继续初始化'
     if (health.initializing) return `首次初始化中${health.initPhase ? `（${health.initPhase}）` : ''}，完成的部分会自动解锁`
     if (syncing.length > 0) return `${syncing.map((d) => d.label).join('、')} 正在后台补齐`
+    if (minor.length) return `${minor.length} 项轻微异常 · 截至 ${health.expected}`
     return `数据完整 · 截至 ${health.expected}`
   }
   const first = problems[0]

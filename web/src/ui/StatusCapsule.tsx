@@ -41,6 +41,7 @@ export function StatusCapsule() {
     live: status?.live,
     clock: beijingHM(serverNow),
     problems: feed.problems.length,
+    minor: feed.minor.length > 0,
     critical: feed.health?.critical === true,
     healthFailed: feed.failed && !feed.health,
     initializing: feed.health?.initializing === true,

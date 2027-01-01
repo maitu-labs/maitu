@@ -1,15 +1,14 @@
 import { beijingStamp, signedPct } from '../../fmt'
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNow } from '../../hooks/quoteStore'
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { MoreHorizontal, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import {
-  api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoSymbolItem, type CryptoTick, type CryptoTickerSnapshot,
-  type CryptoUnavailable, type Kline,
+  api, ApiError, type CryptoBackfillStatus, type CryptoState, type CryptoSymbolItem, type CryptoTick, type CryptoTickerSnapshot,
 } from '../../api'
 import { useChartTheme } from '../../hooks/useChartTheme'
-import { mergeTail, recoverClosedTail } from '../../kline/recoverTail'
+import { createCryptoChart } from './cryptoChart'
 import { RENDERERS, knownVolume, useKlineRenderer, type KlineData } from '../../kline/kline'
 import { useToast } from '../../ui/Feedback'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -29,8 +28,8 @@ import { cryptoHash, rememberPaletteVisit } from '../../paletteRoutes'
 import { marketPalette, useCryptoPalette } from '../../marketPalette'
 import { safeLocalStorage } from '../../safeStorage'
 import {
-  acceptChartTick, applyVenueMarket, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice, hashVenueMarketChange, matchesChartSource,
-  perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
+  applyVenueMarket, backfillDays, backfillVenue, chartQuote, effectiveVenue, fallbackNotice, hashVenueMarketChange, matchesChartSource,
+  perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, venueRecovered, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from '../../cryptoListModel'
@@ -53,7 +52,6 @@ const IV_MS: Record<string, number> = {
   '4h': 14_400_000,
   '1d': 86_400_000,
 }
-type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean; venue?: string; market?: string }
 type BottomTab = CryptoBottomKey // v8-G2：概况 / 合约指标 / 笔记 / 归档状态（ui/bottomTabsModel）
 
 // v4 P18（复评 P2-7）：图表与“最新”一律北京时间（原来是 UTC 且不标时区，和顶栏时钟差 8 小时）。
@@ -97,13 +95,10 @@ export default function Crypto() {
   const [state, setState] = useState<CryptoState | null>(null)
   const [symbol, setSymbol] = useState('')
   const [interval, setInterval_] = useState('1h')
-  const [bars, setBars] = useState<Kline[]>([])
-  const [barsLoading, setBarsLoading] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
   const [ticks, setTicks] = useState<Record<string, CryptoTick>>({})
   const [liveOn, setLiveOn] = useState(true)
   const streamStatus = useStreamStatus()
-  const [error, setError] = useState('')
+  const [pageError, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [renderer, setRenderer] = useKlineRenderer()
   const [technical, setTechnical] = useTechnicalSettings()
@@ -133,12 +128,21 @@ export default function Crypto() {
   const [venueNotice, setVenueNotice] = useState('')
   const [stored, setStored] = useState<StoredVenueMarket>(() => readStoredVenueMarket(safeLocalStorage))
   const now = useNow(5000)
-  const [loadedMeta, setMeta] = useState<(CryptoKlineMeta & { key: string }) | null>(null)
-  const meta = loadedMeta?.key === `${symbol}:${interval}:${venue}:${market}` ? loadedMeta : null
-  const lastChartTick = useRef<CryptoTick | null>(null)
-  const [liveTick, setLiveTick] = useState<CryptoTick | null>(null)
-  const [unavailable, setUnavailable] = useState<CryptoUnavailable | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
+  const intervalMs = IV_MS[interval] ?? 60_000
+  const chart = useMemo(() => createCryptoChart({ symbol, interval, venue, market, duration: intervalMs }, api.cryptoKlines, toast.error),
+    [symbol, interval, venue, market, intervalMs, toast])
+  const { bars, closed, meta, topic, liveTick, unavailable, loading: barsLoading, loadingMore, historyGap, error: chartError } =
+    useSyncExternalStore(chart.subscribe, chart.get, chart.get)
+  const error = chartError || pageError
+  useEffect(() => {
+    if (!symbol || !venueReady) return
+    setError('')
+    void chart.reload()
+    return chart.stop
+  }, [chart, symbol, venueReady])
+  useEffect(() => {
+    if (streamStatus !== 'connected' && chart.get().liveTick?.pushed) chart.clearTick()
+  }, [streamStatus, chart])
   const [backfill, setBackfill] = useState<CryptoBackfillStatus | null>(null)
   const [backfillBusy, setBackfillBusy] = useState(false)
   // v8-G2：下方“概况”（本地 1d K 线，服务端算；交易所和市场跟页面当前选择）
@@ -153,11 +157,6 @@ export default function Crypto() {
   const [pendingSelect, setPendingSelect] = useState('')
   const refreshedFor = useRef('')
 
-  const moreRef = useRef(false)
-  const loadingMoreRef = useRef(false)
-  const earliestRef = useRef(0)
-  const activeKeyRef = useRef('')
-  const formedRef = useRef({ key: '', bucket: 0, exactMinute: 0 })
   const [backfillPolling, setBackfillPolling] = useState(false)
   // RP2：selectionRef 保存最新 venue/market；同一事件循环连续点选基于它拼 URL，避免闭包旧值丢失第一次选择。
   const selectionRef = useRef({ venue: 'auto', market: 'spot' })
@@ -354,19 +353,7 @@ export default function Crypto() {
     if (active()) setSnapshots(Object.fromEntries(items.map((item) => [item.symbol, item])))
   }, () => {}), 5 * 60_000, { immediate: true, key: symbolsKey })
 
-  // 同步一轮结束后，当前交易对如果还没有 K 线（刚加入、回填中），重新取一次。
-  const wasRunning = useRef(false)
-  useEffect(() => {
-    if (wasRunning.current && !running && bars.length === 0) setReloadKey((k) => k + 1)
-    wasRunning.current = !!running
-  }, [running, bars.length])
-
-  // 订阅恢复时从实际交易所补到断线前，最新未收盘的一根仍由推送维护。
-  const syncing = useRef<AbortController | null>(null)
-  const missingFrom = useRef(0)
-  const [historyGap, setHistoryGap] = useState(false)
-  const history = useRef(bars)
-  useEffect(() => { history.current = bars }, [bars])
+  // 空来源也复查本地覆盖。取到有效新图再切订阅，复查本身不访问交易所。
   const actual = effectiveVenue(meta)
   const perpVenue = market === 'perp' ? actual : undefined
   const perpAnchor = useRef<HTMLDivElement>(null)
@@ -375,78 +362,18 @@ export default function Crypto() {
     setBottomTab('perp')
     requestAnimationFrame(() => perpAnchor.current?.scrollIntoView({ block: 'start' }))
   }
-  const syncTail = useCallback(async () => {
-    const key = activeKeyRef.current
-    if (!actual || !key || syncing.current) return
-    const controller = new AbortController()
-    syncing.current = controller
-    const before = history.current
-    const duration = IV_MS[interval] ?? 60_000
-    const anchor = missingFrom.current || before.at(-1)?.t || 0
-    missingFrom.current = anchor
-    try {
-      const result = await recoverClosedTail(anchor, duration, async to => {
-        const r = await api.cryptoKlines(symbol, interval, to, to ? 500 : 20, !to, actual, market)
-        if (controller.signal.aborted || activeKeyRef.current !== key || effectiveVenue(r) !== actual) throw new Error()
-        return { bars: r.klines, more: r.more, next: r.klines[0]?.t ?? 0 }
-      }, { signal: controller.signal })
-      if (controller.signal.aborted || activeKeyRef.current !== key) return
-      const tail = result.bars
-      const last = tail.at(-1)?.t
-      missingFrom.current = result.nextAnchor
-      if (result.historyGap) setHistoryGap(true)
-      else if (result.gap) toast.error('交易所 K 线尚未更新到最近收盘')
-      if (last) {
-        setMeta(prev => prev?.key === key ? { ...prev, lastT: last } : prev)
-        if (!earliestRef.current) earliestRef.current = tail[0].t
-        setBars(prev => mergeTail(prev, before, tail))
-      }
-    } catch {
-      if (!controller.signal.aborted && activeKeyRef.current === key) toast.error('未能从当前交易所补齐 K 线')
-    } finally { if (syncing.current === controller) syncing.current = null }
-  }, [actual, symbol, interval, market, toast])
-
+  const wasRunning = useRef(false)
   useEffect(() => {
-    if (!symbol || !venueReady) return
-    let valid = true
-    const reqKey = `${symbol}:${interval}:${venue}:${market}`
-    activeKeyRef.current = reqKey
-    setHistoryGap(false)
-    formedRef.current = { key: reqKey, bucket: 0, exactMinute: 0 }
-    moreRef.current = false
-    loadingMoreRef.current = false
-    earliestRef.current = 0
-    setLoadingMore(false)
-    setBars([])
-    setError('')
-    setMeta(null)
-    lastChartTick.current = null
-    setLiveTick(null)
-    setUnavailable(null)
-    setBarsLoading(true)
-    api.cryptoKlines(symbol, interval, 0, 600, true, venue, market).then(
-      (r) => {
-        if (!valid || activeKeyRef.current !== reqKey) return
-        setBarsLoading(false)
-        setBars(r.klines)
-        moreRef.current = r.more
-        earliestRef.current = r.klines[0]?.t ?? 0
-        setMeta({ key: reqKey, venue: r.venue, source: r.source, requestedVenue: r.requestedVenue, fallback: r.fallback, lastT: r.lastT })
-      },
-      (e: Error) => {
-        if (!valid || activeKeyRef.current !== reqKey) return
-        setBarsLoading(false)
-        setError(e.message)
-      },
-    )
-    return () => {
-      valid = false
-      activeKeyRef.current = ''
-      syncing.current?.abort()
-      syncing.current = null
-      missingFrom.current = 0
+    if (wasRunning.current && !running && !actual && symbol && venueReady) void chart.reload(true)
+    wasRunning.current = !!running
+  }, [running, actual, symbol, venueReady, chart])
+  useVisibilityPoll(async ({ active }) => {
+    const snapshot = await api.crypto()
+    if (active() && snapshot.configured && venueRecovered(snapshot.coverage, actual ? venue : 'auto', market, symbol, interval)) {
+      await chart.reload(true)
     }
-  }, [symbol, interval, venue, market, venueReady, reloadKey])
+  }, liveOn && venueReady && symbol && !barsLoading && (meta?.fallback || !actual) ? 60_000 : null,
+  { key: `${symbol}:${interval}:${venue}:${market}` })
 
   // 左栏现价：沿用旧主题（首选交易所现货），只更新列表，不参与图表合并。
   const applyStripTick = (tick: CryptoTick) => {
@@ -455,75 +382,22 @@ export default function Crypto() {
     setTicks(prev => prev[tick.symbol] && Date.parse(prev[tick.symbol].time) > time ? prev : { ...prev, [tick.symbol]: tick })
   }
 
-  // 图表实时价：只接收与当前实际来源（venue/market/symbol）一致的事件。
-  const applyChartTick = (tick: CryptoTick) => {
-    if (!acceptChartTick(tick, lastChartTick.current, meta, market, symbol)) return
-    const time = Date.parse(tick.time)
-    const key = `${symbol}:${interval}:${venue}:${market}`
-    if (activeKeyRef.current !== key) return
-    const duration = IV_MS[interval] ?? 60_000
-    const bucket = Math.floor(time / duration) * duration
-    if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
-    const formed = formedRef.current
-    if (bucket < formed.bucket) return
-    // 同批推流在 React 提交前就可能乱序，三个显示位置共用同步记录的时间。
-    lastChartTick.current = tick
-    setLiveTick(tick)
-    setUnavailable(null)
-    if (formed.bucket && bucket > formed.bucket && (interval !== '1m' || formed.exactMinute !== formed.bucket)) {
-      void syncTail()
-    }
-    formed.bucket = bucket
-    if (interval === '1m' && formed.exactMinute >= bucket) return
-    setBars((prev) => {
-      const last = prev.at(-1)
-      if (!last || bucket < last.t) return prev
-      if (bucket === last.t) {
-        return [...prev.slice(0, -1), { ...last, c: tick.price, h: Math.max(last.h, tick.price), l: Math.min(last.l, tick.price) }]
-      }
-      const open = bucket - last.t === duration ? last.c : tick.price
-      // 实时价拼出来的这根还没收盘，交易所没给量：量记为 NaN（图上不画、图例不显示），收盘后补拉的真实 K 线会替换它。
-      return [...prev, { t: bucket, o: open, h: Math.max(open, tick.price), l: Math.min(open, tick.price), c: tick.price, v: Number.NaN, q: Number.NaN }]
-    })
-  }
-  const applyMinute = (event: CryptoBar) => {
-    const key = `${symbol}:${interval}:${venue}:${market}`
-    if (interval !== '1m' || activeKeyRef.current !== key) return
-    if (!matchesChartSource(event, meta, market, symbol)) return
-    setUnavailable(null)
-    const { bar } = event
-    if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
-    formedRef.current.exactMinute = Math.max(formedRef.current.exactMinute, bar.t)
-    setBars((prev) => {
-      const last = prev.at(-1)
-      if (!last || bar.t > last.t) return [...prev, bar]
-      if (last.t === bar.t) return [...prev.slice(0, -1), bar]
-      if (!event.closed || prev.at(-2)?.t !== bar.t) return prev
-      return [...prev.slice(0, -2), bar, last]
-    })
-  }
-  // RO6：只在事件 venue 等于当前显示的数据来源时提示「实时不可用」。
-  const applyUnavailable = (u: CryptoUnavailable) => {
-    if (matchesChartSource(u, meta, market, symbol)) setUnavailable(u)
-  }
-
   const stripTopics = state?.configured ? [...new Set(state.symbols)].sort().map(code => `crypto:${code}`).join(',') : ''
   useLiveStream<{ crypto_tick: CryptoTick }>(
     stripTopics && liveOn ? stripTopics : null,
     { crypto_tick: applyStripTick },
     async () => symbol ? { crypto_tick: await api.cryptoPrice(symbol) } : {},
   )
-  const chartTopic = state?.configured && symbol ? cryptoTopic(venue, market, symbol) : ''
-  useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar; crypto_unavailable: CryptoUnavailable }>(
-    chartTopic && liveOn ? chartTopic : null,
-    { crypto_tick: applyChartTick, crypto_bar: applyMinute, crypto_unavailable: applyUnavailable },
+  useLiveStream(
+    state?.configured && liveOn && topic ? topic : null,
+    chart.handlers,
     async () => {
       // REST 兜底只有「自动 + 现货」语义与首选现货价一致；其余组合宁缺毋滥。
       if (!symbol || venue !== 'auto' || market !== 'spot') return {}
       const t = await api.cryptoPrice(symbol)
       return { crypto_tick: { ...t, venue: t.source, market: 'spot' } }
     },
-    { onResume: () => void syncTail(), onReconnect: ({ first }) => { if (!first) void syncTail() } },
+    { onResume: () => void chart.syncTail(), onReconnect: ({ first }) => { if (!first) void chart.syncTail() } },
   )
 
   // X3：回填更早历史（单一 venue，POST 不传 auto）。运行中每 2 秒轮询进度，可取消。
@@ -538,7 +412,7 @@ export default function Crypto() {
         stopBackfillPoll()
         if (st.state === 'done') {
           toast.success(`回填完成：${st.rows} 根 / ${st.pages} 页`)
-          setReloadKey(k => k + 1)
+          void chart.reload()
         } else if (st.state === 'failed') {
           toast.error(st.error || '回填失败')
         }
@@ -596,51 +470,6 @@ export default function Crypto() {
     }
   }
 
-  const loadOlder = useCallback(() => {
-    const reqKey = `${symbol}:${interval}:${venue}:${market}`
-    if (!symbol || !moreRef.current || loadingMoreRef.current || earliestRef.current <= 0) return
-    loadingMoreRef.current = true
-    setLoadingMore(true)
-    const beforeT = earliestRef.current
-    api
-      .cryptoKlines(symbol, interval, beforeT, 500, false, venue, market)
-      .then(
-        (r) => {
-          if (activeKeyRef.current !== reqKey) return
-          if (actual && r.klines.length && effectiveVenue(r) !== actual) {
-            setError('更早的 K 线来自其他交易所，未拼入当前图表')
-            return
-          }
-          if (r.klines.length === 0) {
-            moreRef.current = false
-            return
-          }
-          setBars((prev) => {
-            const seen = new Set(prev.map((x) => x.t))
-            const fresh = r.klines.filter((x) => !seen.has(x.t))
-            if (fresh.length === 0) {
-              moreRef.current = false
-              return prev
-            }
-            const next = [...fresh, ...prev]
-            earliestRef.current = next[0].t
-            moreRef.current = r.more
-            return next
-          })
-        },
-        (e: Error) => {
-          if (activeKeyRef.current !== reqKey) return
-          setError(e.message)
-        },
-      )
-      .finally(() => {
-        if (activeKeyRef.current === reqKey) {
-          loadingMoreRef.current = false
-          setLoadingMore(false)
-        }
-      })
-  }, [symbol, interval, venue, market, actual])
-
   // 日 K（现货）双击某一根：弹出这一天（UTC 日）的 1 分钟走势卡片；换品种、周期、交易所或市场时关掉。
   const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
   useEffect(() => { setDayCard(null) }, [symbol, interval, venue, market])
@@ -650,7 +479,8 @@ export default function Crypto() {
 
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
-    if (bars.length === 0) return null
+    // 切周期的首帧仍有上一轮 bars，不能把同一天的小时线当成多根同日期的日线。
+    if (!meta || bars.length === 0) return null
     const daily = interval === '1d'
     const close = bars.map((b) => b.c)
     return withTechnicalIndicators({
@@ -667,7 +497,7 @@ export default function Crypto() {
       volUnit: baseOf(symbol),
       currency: splitPair(symbol)?.quote, // 悬停信息框注明价格单位（USDT 等计价币）
     }, technical, undefined, palette)
-  }, [bars, interval, symbol, market, chartTheme, technical, palette])
+  }, [meta, bars, interval, symbol, market, chartTheme, technical, palette])
 
   const sync = () => {
     setBusy(true)
@@ -705,16 +535,18 @@ export default function Crypto() {
   }
 
   const last = meta ? bars.at(-1) : undefined
-  const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
   const perpOk = perpSupported(symbol, !!state?.perpEnabled, state?.perpSymbols ?? [])
   const bottomTabs = cryptoBottomTabs({ overview: overviewAvailable(overview), perp: perpOk })
   const shownTab = pickBottomTab(bottomTab, bottomTabs) ?? 'archive'
   const quote = splitPair(symbol)?.quote
   const item = followedItems[symbol] ?? null
-  const intervalMs = IV_MS[interval] ?? 60_000
-  const closed = last && last.t + intervalMs > Date.now() ? bars.at(-2) : last
-  const head = chartQuote({ symbol, market, meta, tick: liveTick, bar: closed, now })
+  // 共用 SSE 连接打开不等于本合约有报价。现货断线时的 REST 兜底也不能点亮推流。
+  const connected = streamStatus === 'connected'
+  const tick = liveTick?.pushed === connected ? liveTick.tick : null
+  const head = chartQuote({ symbol, market, meta, tick, bar: closed, current: last, now })
+  const chg = head.change
+  const status = !liveOn ? '已暂停' : head.status ?? STREAM_STATUS_TEXT[streamStatus]
   const { price: shownPrice, pct24h: pct24, source: priceSource } = head
   const chartMode = chartState(bars.length, symbol, state?.configured ? state.coverage : [], !!running || syncQueue.queued || pendingSelect === symbol)
   const up = colors.upClass
@@ -748,11 +580,11 @@ export default function Crypto() {
         {market === 'perp' && <span className="tag tag-muted">永续</span>}
         <span className="crypto-price mono">{fmtPairPrice(shownPrice, quote) || '—'}</span>
         {pct24 != null && <span className={`mono text-xs ${pct24 >= 0 ? up : down}`}>{pct24 >= 0 ? '+' : '−'}{Math.abs(pct24).toFixed(2)}% · 24h</span>}
-        {chg !== null && <span className={`mono text-xs ${chg >= 0 ? up : down}`} title="当前这根 K 线的开盘到现在">本根 {signedPct(chg, 2)}</span>}
-        <button type="button" onClick={() => setLiveOn((v) => !v)} className="crypto-live"
-          title={liveOn && (market !== 'spot' || venue !== 'auto') ? '仅使用图表对应的推流，断线时等待恢复（点击暂停）' : liveOn ? `${STREAM_STATUS_TEXT[streamStatus]}：${streamStatus === 'connected' ? '图表与现价由推流实时刷新' : '推流未连接，每 12 秒兜底刷新'}（点击暂停）` : '实时刷新已暂停（点击恢复）'}>
-          <span className={`crypto-dot ${!liveOn ? '' : streamStatus === 'connected' ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
-          {liveOn ? STREAM_STATUS_TEXT[streamStatus] : '已暂停'}
+        {chg !== null && <span className={`mono text-xs ${chg >= 0 ? up : down}`} title={head.tickTime ? '当前这根 K 线的开盘到现在' : '已收盘这根 K 线的开盘到收盘'}>本根 {signedPct(chg, 2)}</span>}
+        <button type="button" onClick={() => { chart.clearTick(); setLiveOn(v => !v) }} className="crypto-live"
+          title={!liveOn ? '实时刷新已暂停（点击恢复）' : head.status ? '正在等待主图交易所的实时报价（点击暂停）' : `${status}（点击暂停）`}>
+          <span className={`crypto-dot ${!liveOn || head.status ? '' : connected ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
+          {status}
         </button>
         {(priceSource || stamp.text) ? <span className="crypto-meta mono" title={[[priceSource, stamp.text].filter(Boolean).join(' · '), stamp.title || '时间均为北京时间'].join('\n')}>{[priceSource, stamp.text].filter(Boolean).join(' · ')}</span> : null}
         {liveOn && head.stale && !unavailable && <span className="tag tag-warn">报价已过期</span>}
@@ -820,8 +652,8 @@ export default function Crypto() {
               data={kline}
               height={chartHeight}
               fill // TradingView 渲染器撑满图表区（OHLC 信息条换行、底部署名都算在内）；ECharts 渲染器按 height
-              seriesKey={`${symbol}:${interval}:${venue}:${market}`}
-              onReachLeft={loadOlder}
+              seriesKey={`${topic}:${interval}`}
+              onReachLeft={chart.older}
               loadingMore={loadingMore}
               onBarActivate={dayCardOn ? openDay : undefined}
             />

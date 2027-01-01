@@ -25,6 +25,7 @@ type exchangeFeed struct {
 	urls    []string
 	args    any
 	decode  func([]byte) (string, LiveEvent)
+	barOnly bool // OKX 现货分钟线与报价分开连接
 	liq     bool // X4 强平流（如币安 forceOrder）：订阅成功即视为可用，无强平消息属正常，不触发解析 watchdog
 }
 
@@ -100,7 +101,7 @@ func cryptoFeeds(venue string, symbols []string) []exchangeFeed {
 			for _, symbol := range symbols {
 				channels = append(channels, map[string]string{"channel": spec.channel, "instId": okx.InstID(symbol)})
 			}
-			feeds = append(feeds, exchangeFeed{source: venue, market: "spot", symbols: symbols, urls: []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, args: map[string]any{"op": "subscribe", "args": channels}, decode: func(raw []byte) (string, LiveEvent) {
+			feeds = append(feeds, exchangeFeed{source: venue, market: "spot", symbols: symbols, barOnly: spec.channel == "candle1m", urls: []string{"wss://ws.okx.com:8443/ws/v5/" + spec.path}, args: map[string]any{"op": "subscribe", "args": channels}, decode: func(raw []byte) (string, LiveEvent) {
 				return decodeOKXLive(raw, byInst, nil)
 			}})
 		}
@@ -182,13 +183,13 @@ func (h *LiveQuoteHub) readExchange(ctx context.Context, feed exchangeFeed, prox
 			continue
 		}
 		if !received {
-			h.publishUnavailable(feed.source, feed.market, feed.symbols, "连接失败或无数据")
+			h.publishUnavailable(feed, "连接失败或无数据")
 		}
 		return received
 	}
 	// 全部候选短路：等到最早到期时刻再探测，不发请求也不空转重试。
 	if until := h.venueGate.NextAllowed(feed.urls, time.Now()); !until.IsZero() {
-		h.publishUnavailable(feed.source, feed.market, feed.symbols, "451/403 短路")
+		h.publishUnavailable(feed, "451/403 短路")
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Until(until)):
@@ -257,7 +258,7 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 	if !feed.liq {
 		timer = time.AfterFunc(watchdog, func() {
 			if ctx.Err() == nil {
-				h.publishUnavailable(feed.source, feed.market, feed.symbols, "已连接但无可解析行情")
+				h.publishUnavailable(feed, "已连接但无可解析行情")
 				ds.RecordSourceHealth(url, http.StatusOK, watchdog, true)
 				log.Printf("live: %s %s 已连接但 %s 内无可解析行情", feed.source, url, watchdog)
 			}
@@ -330,7 +331,7 @@ func (h *LiveQuoteHub) watchOKXTickers(ctx context.Context, conn *ws.Conn, symbo
 				var channels []map[string]string
 				for _, symbol := range missing {
 					h.publishCrypto("okx", "perp", symbol, LiveEvent{"crypto_unavailable", CryptoUnavailable{
-						Venue: "okx", Market: "perp", Symbol: symbol, Reason: "报价停更，正在重新订阅",
+						Venue: "okx", Market: "perp", Symbol: symbol, Purpose: "quote", Reason: "报价停更，正在重新订阅",
 					}})
 					channels = append(channels, map[string]string{"channel": "tickers", "instId": okx.PerpInstID(symbol)})
 				}

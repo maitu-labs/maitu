@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   acceptChartTick, applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice,
   hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
-  venueOptions, writeStoredVenueMarket,
+  venueOptions, venueRecovered, writeStoredVenueMarket,
 } from './cryptoVenue.ts'
 
 const memStorage = () => {
@@ -64,9 +64,24 @@ test('perpSupported 与 venueOptions', () => {
   assert.deepEqual(venueOptions(null), ['auto'])
 })
 
-test('cryptoTopic 拼接（含 auto）', () => {
-  assert.equal(cryptoTopic('binance', 'perp', 'BTCUSDT'), 'crypto:binance:perp:BTCUSDT')
-  assert.equal(cryptoTopic('auto', 'spot', 'ETHUSDT'), 'crypto:auto:spot:ETHUSDT')
+test('主图订阅跟随实际交易所，等待新周期时不猜来源，恢复、切币和切现货都换主题', () => {
+  const fallback = { requestedVenue: 'binance', venue: 'okx', fallback: true }
+  assert.equal(cryptoTopic(fallback, 'perp', 'BTCUSDT'), 'crypto:okx:perp:BTCUSDT')
+  assert.equal(cryptoTopic(fallback, 'perp', 'ETHUSDT'), 'crypto:okx:perp:ETHUSDT')
+  assert.equal(cryptoTopic(null, 'perp', 'ETHUSDT'), '')
+  assert.equal(cryptoTopic({ venue: 'binance' }, 'perp', 'ETHUSDT'), 'crypto:binance:perp:ETHUSDT')
+  assert.equal(cryptoTopic({ venue: 'auto', source: 'okx' }, 'spot', 'BTCUSDT'), 'crypto:okx:spot:BTCUSDT')
+  assert.equal(cryptoTopic({ venue: 'auto' }, 'spot', 'BTCUSDT'), '')
+})
+
+test('恢复只看原选交易所的同市场、币种和周期', () => {
+  const row = { venue: 'binance', market: 'perp', symbol: 'BTCUSDT', interval: '1h', count: 1 }
+  const recovered = (...rows) => venueRecovered(rows, 'binance', 'perp', 'BTCUSDT', '1h')
+  assert.equal(recovered({ ...row, venue: 'okx' }, { ...row, market: 'spot' }, { ...row, symbol: 'ETHUSDT' },
+    { ...row, interval: '1d' }, { ...row, count: 0 }), false)
+  assert.equal(recovered(row), true)
+  assert.equal(venueRecovered([row], 'auto', 'perp', 'BTCUSDT', '1h'), true)
+  assert.equal(venueRecovered([row], 'auto', 'perp', 'BTCUSDT', '1d'), false)
 })
 
 test('effectiveVenue：auto 取实际 source，单一 venue 取 venue', () => {
@@ -257,4 +272,22 @@ test('同一 5 分钟桶的旧 tick 不能更新报价、可用状态或本根�
   assert.equal(acceptChartTick(older, tick, meta, 'perp', tick.symbol), false)
   assert.equal(acceptChartTick(tick, null, meta, 'spot', tick.symbol), false)
   assert.ok(acceptChartTick(older, { ...tick, venue: 'binance' }, meta, 'perp', tick.symbol))
+})
+
+test('只有同所同合约新报价才能亮绿点，过期或未收到时只显示收盘价及该根涨跌', () => {
+  const now = Date.UTC(2026, 11, 31, 16)
+  const data = { symbol: 'BTCUSDT', market: 'perp', meta: { venue: 'okx' }, now, bar: { o: 100, c: 101, t: now - 3600000 } }
+  const tick = { symbol: data.symbol, time: new Date(now).toISOString(), price: 99, market: 'perp', venue: 'okx' }
+  for (const other of [null, { ...tick, market: 'spot' }, { ...tick, venue: 'binance' }, { ...tick, time: new Date(now - 30000).toISOString() }]) {
+    const q = chartQuote({ ...data, tick: other })
+    assert.equal(q.price, 101)
+    assert.equal(q.tickTime, undefined)
+    assert.equal(q.status, '仅有收盘价')
+    assert.ok(q.change > 0)
+  }
+  const live = chartQuote({ ...data, tick, current: { o: 100, c: 99 } })
+  assert.equal(live.price, 99)
+  assert.equal(live.tickTime, tick.time)
+  assert.ok(live.change < 0)
+  assert.equal(chartQuote({ ...data, tick: null, bar: undefined }).status, '等待报价')
 })

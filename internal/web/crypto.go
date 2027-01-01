@@ -168,7 +168,8 @@ func (s *Server) cryptoKlines(w http.ResponseWriter, r *http.Request) {
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
-		if last == 0 || nowMs-last >= 2*ivMs || (q.Get("live") == "1" && nowMs-last >= ivMs+1500) {
+		// 页面复查本地覆盖时不能触发交易所补拉。
+		if q.Get("local") != "1" && (last == 0 || nowMs-last >= 2*ivMs || (q.Get("live") == "1" && nowMs-last >= ivMs+1500)) {
 			fetchFrom := nowMs - int64(min(limit, 500))*ivMs
 			if last > 0 {
 				fetchFrom = last - 2*ivMs

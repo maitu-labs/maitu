@@ -73,20 +73,20 @@ export function useDataHealthFeed() {
       setFixing('')
     }
   }
-  const { problems, syncing } = groupDomains(health?.domains)
-  return { health, failed, problems, syncing, fix, fixing, notes }
+  const { problems, syncing, minor } = groupDomains(health?.domains)
+  return { health, failed, problems, syncing, minor, fix, fixing, notes }
 }
 
 export type DataHealthFeed = ReturnType<typeof useDataHealthFeed>
 
 /** 数据状态浮层的正文：有问题的数据域、白话原因与影响，每项一个一键修复按钮；最下面链到数据健康页。 */
 export function HealthProblems({ feed, onNavigate }: { feed: DataHealthFeed; onNavigate: () => void }) {
-  const { health, failed, problems, syncing, fix, fixing, notes } = feed
+  const { health, failed, problems, syncing, minor, fix, fixing, notes } = feed
   return (
     <>
       <div className="status-pop-head">
         <strong>数据状态</strong>
-        <span>{health ? (problems.length ? `${problems.length} 项需要处理` : health.initPaused ? '初始化已暂停' : health.initializing ? '首次初始化中' : syncing.length ? '正在后台补齐' : '全部正常') : failed ? '读取失败' : '读取中…'}</span>
+        <span>{health ? (problems.length ? `${problems.length} 项需要处理` : health.initPaused ? '初始化已暂停' : health.initializing ? '首次初始化中' : syncing.length ? '正在后台补齐' : minor.length ? '核心数据正常' : '全部正常') : failed ? '读取失败' : '读取中…'}</span>
       </div>
       {health && problems.length === 0 && <p className="m-0 text-xs text-[var(--ink-2)]">{healthSummary(health)}</p>}
       {failed && !health && <p className="m-0 text-xs text-[var(--ink-2)]">暂时读不到数据状态，稍后会自动重试。</p>}

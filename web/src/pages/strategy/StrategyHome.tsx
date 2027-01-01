@@ -125,7 +125,7 @@ function OverviewTable({ data, onPush, preset, locate }: {
                   </tr>
                 )}
                 <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}
-                  className={row === target ? 'track-target' : undefined} ref={row === target && h === 20 ? locate : undefined}>
+                  tabIndex={row === target ? -1 : undefined} className={row === target ? 'track-target' : undefined} ref={row === target && h === 20 ? locate : undefined}>
                   <td className="align-top">
                     <SignalName row={row} />
                     {row === target && <div className="text-xs text-[var(--ink-2)]">选股截面：{asOf || '最新'}，请核对日期</div>}
@@ -190,7 +190,8 @@ export default function StrategyHome() {
     if (!el || located.current) return
     located.current = true
     el.scrollIntoView({ block: 'center', inline: 'nearest' })
-    el.querySelector('a')?.focus({ preventScroll: true })
+    // 定位时不触发名称的说明。按 Tab 仍可进入链接查看。
+    el.focus({ preventScroll: true })
   }, [])
   const [data, setData] = useState<SignalOverview | null>(null)
   const [error, setError] = useState('')

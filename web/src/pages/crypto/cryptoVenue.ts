@@ -1,6 +1,6 @@
 // X3：加密页交易所/市场切换纯逻辑——URL 与本地设置优先级、永续退回、主题拼接、
 // 实时事件按 venue/market 过滤、回退提示文案与回填参数。UI 组件只消费这些结果。
-import type { CryptoKlineMeta, CryptoTick, Kline } from '../../api'
+import type { CryptoKlineMeta, CryptoTick, Kline, KlineCoverage } from '../../api'
 
 export type { CryptoKlineMeta }
 export type StoredVenueMarket = { venue: string | null; market: string | null }
@@ -102,9 +102,15 @@ export function hashVenueMarketChange(current: { venue: string; market: string }
   return { venue, market, notice, changed: venue !== current.venue || market !== current.market }
 }
 
-// cryptoTopic：SSE 主题 crypto:VENUE:MARKET:SYM（venue=auto 即 crypto:auto:MARKET:SYM）。
-export function cryptoTopic(venue: string, market: string, symbol: string): string {
-  return `crypto:${venue}:${market}:${symbol}`
+// 订阅与事件过滤共用主图来源。新一轮 K 线未到时先退订旧主题。
+export function cryptoTopic(meta: CryptoKlineMeta | null, market: string, symbol: string): string {
+  const venue = effectiveVenue(meta)
+  return venue && symbol ? `crypto:${venue}:${market}:${symbol}` : ''
+}
+
+// 与后端回退条件一致：所选交易所在这个市场、币种和周期下已有本地 K 线。
+export function venueRecovered(coverage: KlineCoverage[], venue: string, market: string, symbol: string, interval: string): boolean {
+  return coverage.some(c => (venue === 'auto' || c.venue === venue) && c.market === market && c.symbol === symbol && c.interval === interval && c.count > 0)
 }
 
 // effectiveVenue：图表实际数据来源。venue=auto（含回退）时取返回里的 source；无数据为空。
@@ -143,16 +149,19 @@ export function acceptChartTick(
 }
 
 // 报价头只使用当前图表的数据。同一笔报价没有 24h 涨跌时留空，不能从现货目录补。
-export function chartQuote({ symbol, market, meta, tick, bar, now }: {
-  symbol: string; market: string; meta: CryptoKlineMeta | null; tick: CryptoTick | null; bar?: Kline; now: number
+export function chartQuote({ symbol, market, meta, tick, bar, current, now }: {
+  symbol: string; market: string; meta: CryptoKlineMeta | null; tick: CryptoTick | null; bar?: Kline; current?: Kline; now: number
 }) {
   const venue = effectiveVenue(meta)
-  if (tick && matchesChartSource(tick, meta, market, symbol)) {
+  const matched = tick !== null && acceptChartTick(tick, null, meta, market, symbol)
+  const stale = matched && now - Date.parse(tick.time) >= 30_000
+  if (matched && !stale) {
     return { price: tick.price, pct24h: tick.pct24h, tickTime: tick.time, source: venueLabel(venue),
-      stale: now - Date.parse(tick.time) >= 30_000 }
+      change: current && current.o > 0 ? tick.price / current.o - 1 : null }
   }
-  if (venue && bar) return { price: bar.c, lastT: bar.t, source: `${venueLabel(venue)} K 线收盘` }
-  return { price: null, source: '' }
+  if (venue && bar) return { price: bar.c, lastT: bar.t, source: `${venueLabel(venue)} K 线收盘`, stale,
+    status: '仅有收盘价', change: bar.o > 0 ? bar.c / bar.o - 1 : null }
+  return { price: null, source: '', stale, status: '等待报价', change: null }
 }
 
 // BACKFILL_DAYS：各周期「回填更早历史」默认天数；不支持的周期（如 4h）返回 null，隐藏入口。

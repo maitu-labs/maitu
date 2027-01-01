@@ -55,6 +55,22 @@ for (const p of CENSUS_PAGES) {
       cases.push({ key: 'settings-' + key, hash: p.hash + '?tab=' + key,
         selector: `#settings-panel[aria-label="${SETTINGS_TAB_LABEL[key]}"] [data-setting-key]` })
     }
+  } else if (p.key === 'crypto') {
+    cases.push({ ...p, selector: targets.crypto,
+      async setup(page) {
+        await page.route('**/api/crypto/klines?*interval=1d&*', route => route.fulfill({ json: {
+          venue: 'binance', source: 'binance', more: false,
+          klines: [{ t: Date.UTC(2026, 11, 17), o: 100, h: 106, l: 95, c: 105, v: 100, q: 10500 }],
+        } }))
+      },
+      async action(page) {
+        await page.locator(targets.crypto).first().waitFor()
+        await page.getByRole('group', { name: '周期', exact: true }).getByRole('button', { name: '日线' }).click()
+        await page.locator('.crypto-qhead .crypto-price').filter({ hasText: '105' }).waitFor()
+        await page.locator('.crypto-live').filter({ hasText: '仅有收盘价' }).waitFor()
+        if (await page.locator('.crypto-live .is-ok').count()) throw new Error('无实时报价不能亮绿点')
+      },
+    })
   } else if (p.key === 'us') {
     cases.push({ ...p, key: 'us-missing', hash: '#/us?code=SPY', selector: '[data-ux-block="us-unavailable"] [data-empty]' })
     cases.push({ ...p, hash: '#/us?code=QQQ', selector: targets.us,
@@ -120,7 +136,7 @@ cases.push(
       if (await toggle.isChecked()) throw new Error('查看说明不应开启提醒')
       await page.keyboard.press('Escape')
     } },
-  { key: 'signals-updating', hash: '#/strategy/signals',
+  { key: 'signals-updating', hash: '#/strategy/signals?preset=big-value',
     selector: '[data-row="screener:big-value"] td:has-text("37 期 · 正在更新"):has-text("截至 2026-12-25")',
     async setup(page) {
       await page.route('**/api/track-record/overview?*', async route => {
@@ -131,6 +147,16 @@ cases.push(
           annual: true, avgExcess: 0.02, verdict: 'win', baseline: '沪深300 全收益（含分红）' }
         return route.fulfill({ response, json: data })
       })
+    },
+    async action(page) {
+      const row = page.locator('.track-target[data-row="screener:big-value"]')
+      if (!await row.evaluate(el => el === document.activeElement)) throw new Error('候选跳转应聚焦方案行')
+      await row.getByText(/选股截面/).waitFor()
+      if (await page.getByRole('tooltip').count()) throw new Error('自动定位不应打开说明')
+      await page.keyboard.press('Tab')
+      const id = await row.locator('a:focus').getAttribute('aria-describedby')
+      await page.getByRole('tooltip').and(page.locator('[id="' + id + '"]')).waitFor()
+      await page.keyboard.press('Escape')
     } },
   { key: 'data-waiting', hash: '#/system/data',
     selector: '[data-domain="news.sources"] [data-recover]:has-text("关闭该来源")',

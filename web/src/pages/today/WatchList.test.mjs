@@ -14,7 +14,7 @@ test('名单、行情和名次常显，样本和上线记录只在展开内，�
   }
   const items = [item, { ...item, code: '601456', name: '国联民生', newEntry: true, rank: 4 }]
   const html = renderToStaticMarkup(React.createElement(WatchList, { initial: { sufficient: true, items, minSamples: 30 } }))
-  assert.match(html, /<details><summary[^]*便宜的大公司[^]*回测年化超额 \+8.6 点[^]*<\/summary>[^]*2024–2026 · 36 期 · 沪深300 全收益[^]*上线记录积累中[^]*href="#\/strategy\/signals\?preset=big-value"[^]*核对上线记录[^]*<\/details>/)
+  assert.match(html, /<details><summary[^]*便宜的大公司[^]*回测年化超额 \+8.6 点[^]*<\/summary>[^]*2024–2026 · 36 期 · 沪深300 全收益[^]*上线 20 日 · 暂无到期[^]*href="#\/strategy\/signals\?preset=big-value"[^]*核对上线记录[^]*<\/details>/)
   assert.match(html, /12-31 名单[^]*回测截至 2026-12-30，正在更新[^]*行情/)
   assert.match(html, /href="[^"]*601997"[^]*贵阳银行[^]*601997[^]*第 1[^]*\+2.50%[^]*国联民生[^]*新进 · 第 4/)
   assert.doesNotMatch(html, /0\/30|新进 · 第 1/)
