@@ -79,14 +79,16 @@ test('today temperature row only shows up in the anomaly table when it is not co
   assert.deepEqual(groupDomains([missing]).problems.map((d) => d.domain), ['core.temperature'])
 })
 
-test('影响很小的项（minor）只进数据健康页：不算问题，横幅、摘要都不提', async () => {
+test('轻微异常不触发横幅，展开状态显示数量，不报数据完整', async () => {
   const { bannerProblems } = await import('./ui/dataBannerModel.ts')
   const us = d('us.earnings', 'partial', { minor: true, fix: { action: 'sync.us-earnings', label: '立即重试' } })
   const groups = groupDomains([d('a', 'ok'), us])
   assert.deepEqual([groups.problems.length, groups.minor.map((x) => x.domain), groups.healthy.length], [0, ['us.earnings'], 1])
   const health = { domains: [d('a', 'ok'), us], status: 'ok', problems: 0, critical: false, initializing: false, expected: '2026-12-22', generatedAt: '' }
   assert.deepEqual(bannerProblems(health), [])
-  assert.match(healthSummary(health), /^数据完整/)
+  assert.equal(healthSummary(health), '1 项轻微异常 · 截至 2026-12-22')
+  assert.match(healthSummary({ ...health, domains: [us, { ...us, domain: 'news.sources' }] }), /^2 项轻微异常/)
+  assert.match(healthSummary({ ...health, initializing: true }), /首次初始化中/)
   assert.deepEqual(groupDomains([{ ...us, syncing: true }]).syncing.length, 1)
   assert.deepEqual(groupDomains([{ ...us, minor: false }]).problems.length, 1)
 })

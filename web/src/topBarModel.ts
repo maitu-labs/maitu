@@ -92,6 +92,7 @@ export type StatusCapsuleInput = {
   clock: string
   /** 数据健康：需要处理的数据域个数（与数据健康页、系统菜单同一口径 groupDomains().problems）。 */
   problems: number
+  minor?: boolean
   /** 有仓位建议依赖的数据缺失（红）。 */
   critical?: boolean
   /** 数据健康读取失败。 */
@@ -125,7 +126,7 @@ export function statusCapsuleView(input: StatusCapsuleInput): StatusCapsuleView 
   if (input.problems > 0) parts.push(`${input.problems} 项数据需要处理${input.critical ? '（仓位建议依赖的数据缺失）' : ''}`)
   else if (input.healthFailed) parts.push('暂时读不到数据状态')
   else if (input.initializing) parts.push('数据首次初始化中')
-  else parts.push('数据正常')
+  else parts.push(input.minor ? '核心数据正常' : '数据正常')
   if (input.job) parts.push(`后台任务：${input.job.phase}${input.job.progress ? ` ${input.job.progress}` : ''}`)
   return { text: input.marketLabel ? `A 股${input.marketLabel}` : '', clock: input.clock, warn, warnTone, label: `${parts.join('；')}。点开看详情与修复` }
 }
