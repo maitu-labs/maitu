@@ -30,7 +30,7 @@ import { marketPalette, useCryptoPalette } from '../../marketPalette'
 import { safeLocalStorage } from '../../safeStorage'
 import {
   acceptChartTick, applyVenueMarket, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice, hashVenueMarketChange, matchesChartSource,
-  perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
+  perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, venueRecovered, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from '../../cryptoListModel'
@@ -136,7 +136,11 @@ export default function Crypto() {
   const [loadedMeta, setMeta] = useState<(CryptoKlineMeta & { key: string }) | null>(null)
   const meta = loadedMeta?.key === `${symbol}:${interval}:${venue}:${market}` ? loadedMeta : null
   const lastChartTick = useRef<CryptoTick | null>(null)
-  const [liveTick, setLiveTick] = useState<CryptoTick | null>(null)
+  const [liveTick, setLiveTick] = useState<{ tick: CryptoTick; pushed: boolean } | null>(null)
+  useEffect(() => {
+    // 重连后先等本主题的新报价，不能让断线前的快照重新亮绿点。
+    if (streamStatus !== 'connected') setLiveTick(prev => prev?.pushed ? null : prev)
+  }, [streamStatus])
   const [unavailable, setUnavailable] = useState<CryptoUnavailable | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [backfill, setBackfill] = useState<CryptoBackfillStatus | null>(null)
@@ -455,8 +459,16 @@ export default function Crypto() {
     setTicks(prev => prev[tick.symbol] && Date.parse(prev[tick.symbol].time) > time ? prev : { ...prev, [tick.symbol]: tick })
   }
 
+  // 回退期间只查本地覆盖范围。所选交易所补齐该周期后，整图重取，避免拼接两所价格。
+  useVisibilityPoll(async ({ active }) => {
+    const snapshot = await api.crypto()
+    if (active() && snapshot.configured && venueRecovered(snapshot.coverage, venue, market, symbol, interval)) {
+      setReloadKey(k => k + 1)
+    }
+  }, liveOn && meta?.fallback ? 60_000 : null, { key: meta?.key })
+
   // 图表实时价：只接收与当前实际来源（venue/market/symbol）一致的事件。
-  const applyChartTick = (tick: CryptoTick) => {
+  const applyChartTick = (tick: CryptoTick, topic: string) => {
     if (!acceptChartTick(tick, lastChartTick.current, meta, market, symbol)) return
     const time = Date.parse(tick.time)
     const key = `${symbol}:${interval}:${venue}:${market}`
@@ -468,7 +480,7 @@ export default function Crypto() {
     if (bucket < formed.bucket) return
     // 同批推流在 React 提交前就可能乱序，三个显示位置共用同步记录的时间。
     lastChartTick.current = tick
-    setLiveTick(tick)
+    setLiveTick({ tick, pushed: !!topic })
     setUnavailable(null)
     if (formed.bucket && bucket > formed.bucket && (interval !== '1m' || formed.exactMinute !== formed.bucket)) {
       void syncTail()
@@ -504,7 +516,10 @@ export default function Crypto() {
   }
   // RO6：只在事件 venue 等于当前显示的数据来源时提示「实时不可用」。
   const applyUnavailable = (u: CryptoUnavailable) => {
-    if (matchesChartSource(u, meta, market, symbol)) setUnavailable(u)
+    if (matchesChartSource(u, meta, market, symbol)) {
+      setLiveTick(null)
+      setUnavailable(u)
+    }
   }
 
   const stripTopics = state?.configured ? [...new Set(state.symbols)].sort().map(code => `crypto:${code}`).join(',') : ''
@@ -513,7 +528,7 @@ export default function Crypto() {
     { crypto_tick: applyStripTick },
     async () => symbol ? { crypto_tick: await api.cryptoPrice(symbol) } : {},
   )
-  const chartTopic = state?.configured && symbol ? cryptoTopic(venue, market, symbol) : ''
+  const chartTopic = state?.configured ? cryptoTopic(meta, market, symbol) : ''
   useLiveStream<{ crypto_tick: CryptoTick; crypto_bar: CryptoBar; crypto_unavailable: CryptoUnavailable }>(
     chartTopic && liveOn ? chartTopic : null,
     { crypto_tick: applyChartTick, crypto_bar: applyMinute, crypto_unavailable: applyUnavailable },
@@ -705,7 +720,6 @@ export default function Crypto() {
   }
 
   const last = meta ? bars.at(-1) : undefined
-  const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
   const perpOk = perpSupported(symbol, !!state?.perpEnabled, state?.perpSymbols ?? [])
   const bottomTabs = cryptoBottomTabs({ overview: overviewAvailable(overview), perp: perpOk })
@@ -714,7 +728,12 @@ export default function Crypto() {
   const item = followedItems[symbol] ?? null
   const intervalMs = IV_MS[interval] ?? 60_000
   const closed = last && last.t + intervalMs > Date.now() ? bars.at(-2) : last
-  const head = chartQuote({ symbol, market, meta, tick: liveTick, bar: closed, now })
+  // 共用 SSE 连接打开不等于本合约有报价。现货断线时的 REST 兜底也不能点亮推流。
+  const connected = streamStatus === 'connected'
+  const tick = liveTick?.pushed === connected ? liveTick.tick : null
+  const head = chartQuote({ symbol, market, meta, tick, bar: closed, current: last, now })
+  const chg = head.change
+  const status = !liveOn ? '已暂停' : head.status ?? STREAM_STATUS_TEXT[streamStatus]
   const { price: shownPrice, pct24h: pct24, source: priceSource } = head
   const chartMode = chartState(bars.length, symbol, state?.configured ? state.coverage : [], !!running || syncQueue.queued || pendingSelect === symbol)
   const up = colors.upClass
@@ -748,11 +767,11 @@ export default function Crypto() {
         {market === 'perp' && <span className="tag tag-muted">永续</span>}
         <span className="crypto-price mono">{fmtPairPrice(shownPrice, quote) || '—'}</span>
         {pct24 != null && <span className={`mono text-xs ${pct24 >= 0 ? up : down}`}>{pct24 >= 0 ? '+' : '−'}{Math.abs(pct24).toFixed(2)}% · 24h</span>}
-        {chg !== null && <span className={`mono text-xs ${chg >= 0 ? up : down}`} title="当前这根 K 线的开盘到现在">本根 {signedPct(chg, 2)}</span>}
-        <button type="button" onClick={() => setLiveOn((v) => !v)} className="crypto-live"
-          title={liveOn && (market !== 'spot' || venue !== 'auto') ? '仅使用图表对应的推流，断线时等待恢复（点击暂停）' : liveOn ? `${STREAM_STATUS_TEXT[streamStatus]}：${streamStatus === 'connected' ? '图表与现价由推流实时刷新' : '推流未连接，每 12 秒兜底刷新'}（点击暂停）` : '实时刷新已暂停（点击恢复）'}>
-          <span className={`crypto-dot ${!liveOn ? '' : streamStatus === 'connected' ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
-          {liveOn ? STREAM_STATUS_TEXT[streamStatus] : '已暂停'}
+        {chg !== null && <span className={`mono text-xs ${chg >= 0 ? up : down}`} title={head.tickTime ? '当前这根 K 线的开盘到现在' : '已收盘这根 K 线的开盘到收盘'}>本根 {signedPct(chg, 2)}</span>}
+        <button type="button" onClick={() => { setLiveTick(null); setLiveOn(v => !v) }} className="crypto-live"
+          title={!liveOn ? '实时刷新已暂停（点击恢复）' : head.status ? '正在等待主图交易所的实时报价（点击暂停）' : `${status}（点击暂停）`}>
+          <span className={`crypto-dot ${!liveOn || head.status ? '' : connected ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
+          {status}
         </button>
         {(priceSource || stamp.text) ? <span className="crypto-meta mono" title={[[priceSource, stamp.text].filter(Boolean).join(' · '), stamp.title || '时间均为北京时间'].join('\n')}>{[priceSource, stamp.text].filter(Boolean).join(' · ')}</span> : null}
         {liveOn && head.stale && !unavailable && <span className="tag tag-warn">报价已过期</span>}
