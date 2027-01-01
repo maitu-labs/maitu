@@ -153,7 +153,11 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 			}
 		}
 		subscribed[i] = t
-		for _, last := range t.latest {
+		for kind, last := range t.latest {
+			// 保留报价时间供现货轮询节流，但不向新订阅重放故障前的旧报价。
+			if u := t.latest["crypto_unavailable"]; kind == "crypto_tick" && u.source == last.source && !u.at.Before(last.at) {
+				continue
+			}
 			snapshots = append(snapshots, last.event)
 		}
 	}
@@ -472,6 +476,11 @@ func (h *LiveQuoteHub) publishLocked(key string, forTopic *liveTopic, event Live
 		return
 	}
 	if key != "alerts" && key != "news" && key != "news:important" {
+		if event.Type == "crypto_tick" && t.latest["crypto_unavailable"].source == source {
+			delete(t.latest, "crypto_unavailable")
+		} else if event.Type == "crypto_bar" && t.latest["crypto_unavailable:bar"].source == source {
+			delete(t.latest, "crypto_unavailable:bar")
+		}
 		t.latest[event.Type] = liveSnapshot{event: event, at: now, source: source}
 	}
 	for client := range t.clients {
@@ -507,34 +516,49 @@ func (h *LiveQuoteHub) cryptoTopicKeysLocked(venue, market, symbol string) []str
 
 // CryptoUnavailable 标明该交易所/市场实时不可用（连接失败或 451/403 短路），不悄悄替换其他交易所价格。
 type CryptoUnavailable struct {
-	Venue  string `json:"venue"`
-	Market string `json:"market"`
-	Symbol string `json:"symbol"`
-	Reason string `json:"reason"`
+	Venue   string `json:"venue"`
+	Market  string `json:"market"`
+	Symbol  string `json:"symbol"`
+	Reason  string `json:"reason"`
+	Purpose string `json:"purpose"` // quote / bar / liquidation
 }
 
-func (h *LiveQuoteHub) publishUnavailable(venue, market string, symbols []string, reason string) {
+func (h *LiveQuoteHub) publishUnavailable(feed exchangeFeed, reason string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
-	for _, symbol := range symbols {
-		event := LiveEvent{"crypto_unavailable", CryptoUnavailable{Venue: venue, Market: market, Symbol: symbol, Reason: reason}}
-		keys := h.cryptoTopicKeysLocked(venue, market, symbol)
-		if market == "perp" {
-			keys = append(keys, "crypto:liq:"+venue+":"+symbol) // X4：永续不可用同时通知强平流订阅者
-		}
-		for _, key := range keys {
+	venue, market := feed.source, feed.market
+	for _, symbol := range feed.symbols {
+		send := func(key, purpose string) {
 			t := h.topics[key]
-			if t == nil || now.Sub(t.latest["crypto_unavailable"].at) < 10*time.Second {
-				continue
+			slot := "crypto_unavailable"
+			if purpose == "bar" {
+				slot += ":bar" // 分钟线失败不能占掉报价的限流窗口
 			}
-			t.latest["crypto_unavailable"] = liveSnapshot{event: event, at: now, source: venue}
+			if t == nil || now.Sub(t.latest[slot].at) < 10*time.Second {
+				return
+			}
+			event := LiveEvent{"crypto_unavailable", CryptoUnavailable{Venue: venue, Market: market, Symbol: symbol, Reason: reason, Purpose: purpose}}
+			t.latest[slot] = liveSnapshot{event: event, at: now, source: venue}
 			for client := range t.clients {
 				select {
 				case client <- event:
 				default:
 				}
 			}
+		}
+		if !feed.liq {
+			purpose := "quote"
+			if feed.barOnly {
+				purpose = "bar"
+			}
+			for _, key := range h.cryptoTopicKeysLocked(venue, market, symbol) {
+				send(key, purpose)
+			}
+		}
+		// OKX 永续的报价和强平共用连接，币安分开。
+		if feed.liq || market == "perp" && venue == "okx" {
+			send("crypto:liq:"+venue+":"+symbol, "liquidation")
 		}
 	}
 }

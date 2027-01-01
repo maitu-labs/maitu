@@ -134,7 +134,7 @@ func TestPublishUnavailableThrottle(t *testing.T) {
 	t.Cleanup(h.Close)
 	ch, stop := h.Subscribe("crypto:binance:perp:BTCUSDT")
 	defer stop()
-	h.publishUnavailable("binance", "perp", []string{"BTCUSDT"}, "451/403 短路")
+	h.publishUnavailable(exchangeFeed{source: "binance", market: "perp", symbols: []string{"BTCUSDT"}}, "451/403 短路")
 	select {
 	case ev := <-ch:
 		data, ok := ev.Data.(CryptoUnavailable)
@@ -144,7 +144,7 @@ func TestPublishUnavailableThrottle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing unavailable event")
 	}
-	h.publishUnavailable("binance", "perp", []string{"BTCUSDT"}, "451/403 短路")
+	h.publishUnavailable(exchangeFeed{source: "binance", market: "perp", symbols: []string{"BTCUSDT"}}, "451/403 短路")
 	select {
 	case ev := <-ch:
 		t.Fatalf("10 秒内应节流：%+v", ev)
@@ -165,5 +165,51 @@ func TestAnnotateCryptoVenue(t *testing.T) {
 	bar, ok := ev.Data.(CryptoBar)
 	if !ok || bar.Venue != "okx" || bar.Market != "spot" {
 		t.Fatalf("annotate bar：%+v", ev)
+	}
+}
+
+func TestUnavailableByFeed(t *testing.T) {
+	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer h.Close()
+	symbols := []string{"BTCUSDT"}
+	spot, stop := h.Subscribe("crypto:okx:spot:BTCUSDT")
+	defer stop()
+	quote, stop := h.Subscribe("crypto:binance:perp:BTCUSDT")
+	defer stop()
+	liq, stop := h.Subscribe("crypto:liq:binance:BTCUSDT")
+	defer stop()
+	check := func(ch <-chan LiveEvent, purpose string) {
+		t.Helper()
+		select {
+		case ev := <-ch:
+			if u, ok := ev.Data.(CryptoUnavailable); !ok || u.Purpose != purpose {
+				t.Fatalf("want %s, got %+v", purpose, ev)
+			}
+		default:
+			t.Fatalf("missing %s", purpose)
+		}
+	}
+	okx := cryptoFeeds("okx", symbols)
+	h.publishUnavailable(okx[1], "分钟线故障")
+	h.publishUnavailable(okx[0], "报价故障")
+	check(spot, "bar")
+	check(spot, "quote")
+	bin := cryptoPerpFeeds("binance", symbols, nil)
+	h.publishUnavailable(bin[1], "强平故障")
+	check(liq, "liquidation")
+	if len(quote) != 0 {
+		t.Fatal("强平故障不应发送到报价主题")
+	}
+	h.publishCrypto("binance", "perp", symbols[0], LiveEvent{"crypto_tick", CryptoTick{Symbol: symbols[0], Price: 100}})
+	if len(quote) != 1 || (<-quote).Type != "crypto_tick" {
+		t.Fatal("未收到报价")
+	}
+	h.publishUnavailable(bin[0], "报价故障")
+	check(quote, "quote")
+	replay, closeReplay := h.Subscribe("crypto:binance:perp:BTCUSDT")
+	defer closeReplay()
+	check(replay, "quote")
+	if len(replay) != 0 {
+		t.Fatal("不能重放故障前的报价")
 	}
 }

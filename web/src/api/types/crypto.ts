@@ -27,7 +27,7 @@ export type CryptoBackfillStatus = {
   venue?: string; market?: string; symbol?: string; interval?: string; days?: number
   rows: number; pages: number; error?: string; startedAt?: number; finishedAt?: number
 }
-export type CryptoUnavailable = { venue: string; market: string; symbol: string; reason: string }
+export type CryptoUnavailable = { purpose?: 'quote' | 'bar' | 'liquidation'; venue: string; market: string; symbol: string; reason: string }
 export type CryptoTickerSnapshot = { symbol: string; points: { t: number; price: number }[]; tick: CryptoTick | null }
 export type CryptoDirection = 'up' | 'down' | 'flat' | 'unavailable'
 export type DerivativesSignal = { kind: 'overheat' | 'freeze'; status: 'triggered' | 'insufficient'; venue: string; reasons: string[]; asOf: number }
